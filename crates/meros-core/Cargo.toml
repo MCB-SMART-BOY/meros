@@ -1,0 +1,8 @@
+[package]
+name = "meros-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
