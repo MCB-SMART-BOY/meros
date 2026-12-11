@@ -1,0 +1,57 @@
+# 查询语义与核心不变量
+
+## 查询面
+
+P0 的全部查询能力（均为 `Store` 上的方法，无独立 Query 类型）：
+
+| 类别 | 入口 | 说明 |
+| --- | --- | --- |
+| 对象访问 | `get::<T>(id)`、`exists`、`is_scope`、`is_relation`、`type_key` | 类型化读取与种类识别 |
+| Scope | `members`、`is_subset`、`same_members`、`reachable` | 见 [scope-semantics](scope-semantics.md) |
+| Relation | `relations_of(schema)`、`involving(schema, obj)`、`bindings_of(id)`、`provenance_of(id)` | 模式内实例枚举、涉及某对象的实例、绑定读取 |
+
+Traversal 与 Join 是这些原子的组合，由调用方用迭代器完成；Core 不提供遍历引擎、规则引擎或逻辑编程机制（Bootstrap 3.5：初期不需要）。聚合与派生同样推迟到有真实用例。
+
+## 状态视图与快照一致性（AC-09）
+
+- 所有查询取 `&Store`，返回借用迭代器或拥有值。Rust 借用检查使"查询期间变更 Store"在编译期不可表达——一致的状态视图由类型系统保障，而非运行时机制。
+- 拥有的结果（如收集后的 `Vec<ObjectId>`）在后续变更下保持稳定：结果是计算时刻的快照值，不是懒视图。测试验证变更后旧结果不变。
+
+## 开放世界边界（Open Design Problem 10.4）
+
+P0 全部查询是**封闭世界**的：对 Store 当前内容求值，未找到即不存在。Store 是"已声明/已观察入内的事实"的完整记录；关于外部世界的未知与假之分不在 P0 表达范围。这是逐查询类型的显式选择，不是遗漏：任何需要开放世界语义的消费方应在上层建模（例如把"未知"表达为显式的 Observed 缺失关系）。
+
+## 推导边界
+
+子集传递性 `A⊆B ∧ B⊆C ⟹ A⊆C` 是集合运算的定律，由测试验证，不是推理引擎的输出。P0 不做一般性派生；"有限关系推导"属 P1（Bootstrap 13），且必须建立在显式规则之上，不对所有关系擅自应用传递性。
+
+## 核心不变量清单
+
+| 不变量 | P0 保障方式 | 验证 |
+| --- | --- | --- |
+| Identity Integrity | ID 单调、永不复用；身份与内容分离 | `tests/contracts.rs` |
+| Reference Integrity | 创建校验 + 删除阻断（正向不变量见 object-model） | 同上 |
+| Set Semantics | BTreeSet 成员语义；定律穷举验证 | `tests/set_laws.rs` |
+| Schema Validity | 提交时全量校验，失败即拒绝 | `tests/contracts.rs` |
+| Snapshot Consistency | `&Store` 借用 + 拥有值结果 | 同上 |
+| Semantic Integrity | Core 无派生机制可违反；定律即语义 | set_laws |
+| Mutation Atomicity | 先校验后应用的同步操作 | 失败路径测试断言 Store 不变 |
+| Authority Separation | Core 无任何授权/执行机制，成员与关系不授予权限 | 机制缺席（审查） |
+| Provenance | 实例级显式来源标记，不可推导故必须声明 | provenance 往返测试 |
+
+## 验收标准映射（Bootstrap §15）
+
+AC-01…AC-14 全部由 `tests/` 与示例覆盖，其中：AC-04（集合定律）由穷举集合定律测试承担；AC-10（语义独立）与 AC-14（AI 无关）由可审查的结构性事实承担——`meros-core` 零依赖、无网络、无 AI 接口，核心逻辑与公开 API 不含领域词汇（示例、doctest 与测试使用任意演示类型）；AC-11（无冗余语义）由专门契约测试承担：重复成员创建时坍缩为一次，派生 Scope 的子集关系、可达性与涉及性查询均无需用户冗余声明即成立；AC-13（可用性）以 poc 示例（`crates/meros-core/examples/poc.rs`）的实际运行作为证据。
+
+## P0 边界决策汇总（Open Design Problems）
+
+| 问题 | 决策 | 依据 |
+| --- | --- | --- |
+| 10.1 递归环 | P0 公开 API 下环不可构造（成员创建时固定且经存在性校验，无成员变更入口）；可达性带访问集合，终止性对任意有限结构无条件成立 | 可验证且保证 halt；为未来可能的成员变更机制预留正确性 |
+| 10.2 动态 Scope | P0 无存储型动态 Scope；谓词是查询不是类型 | 失效/缓存问题随机制缺席 |
+| 10.3 Relation 身份 | 实例永不自动合并；等价是显式查询 | 合并是领域决策 |
+| 10.4 开放世界 | P0 封闭世界，逐查询显式选择 | 多值逻辑超出 P0 需求 |
+| 10.5 存储 | 纯内存；数据结构（拥有字符串、Copy ID）为序列化预留形态但不实现持久化 | 无真实需求不建存储层 |
+| 10.6 扩展性 | TypeKey/SchemaKey 注册制；验证集中于提交点，第三方无法绕过核心不变量 | 开放不以破坏不变量为代价 |
+
+明确排除（Bootstrap §13）：Workflow Engine、Agent Runtime、推理引擎、调度器、分布式机制、自定义协议、通用语言/编译器、GUI/TUI。Core 无任何执行语义，"Emergent Execution"因此与 Core 平凡相容——没有东西在 Core 里执行，并行与否的区分完全属于上层。

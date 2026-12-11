@@ -1,0 +1,11 @@
+# Cargo build artifacts (root workspace). The uah tool workspace's target and
+# state directories are ignored by .agents/.gitignore.
+/target
+
+# OS and editor temporary files.
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
