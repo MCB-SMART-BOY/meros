@@ -6,11 +6,14 @@ P0 的全部查询能力（均为 `Store` 上的方法，无独立 Query 类型�
 
 | 类别 | 入口 | 说明 |
 | --- | --- | --- |
-| 对象访问 | `get::<T>(id)`、`exists`、`is_scope`、`is_relation`、`type_key` | 类型化读取与种类识别 |
-| Scope | `members`、`is_subset`、`same_members`、`reachable` | 见 [scope-semantics](scope-semantics.md) |
-| Relation | `relations_of(schema)`、`involving(schema, obj)`、`bindings_of(id)`、`provenance_of(id)` | 模式内实例枚举、涉及某对象的实例、绑定读取 |
+| 对象访问 | `get::<T>(id)`、`exists`、`is_scope`、`is_relation`、`type_key`、`as_scope`、`as_relation` | 类型化读取与种类识别；句柄构造 |
+| Scope | `members`、`view`、`is_subset`、`same_members`、`reachable`、`contains_member` | 见 [scope-semantics](scope-semantics.md)；集合代数走只读视图 |
+| Relation | `relations_of(schema)`、`involving(schema, obj)`、`involving_role(schema, role, obj)`、`involving_any(schema, objs)`、`find_equivalent(schema, bindings)`、`bindings_of(id)`、`provenance_of(id)` | 模式内实例枚举、涉及某对象的实例（含角色感知）、内容等价查询、绑定读取 |
+| 注册表 | `objects_of_type(key)`、`schemas()` | 类型对象与模式键的确定性枚举 |
 
 Traversal 与 Join 是这些原子的组合，由调用方用迭代器完成；Core 不提供遍历引擎、规则引擎或逻辑编程机制（Bootstrap 3.5：初期不需要）。聚合与派生同样推迟到有真实用例。
+
+关系查询对未注册模式键返回 `SchemaNotFound`、对不存在对象返回 `NotFound`，与 Scope 查询的错误契约一致——静默空迭代器不再是契约的一部分。
 
 ## 状态视图与快照一致性（AC-09）
 

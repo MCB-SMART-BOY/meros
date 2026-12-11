@@ -39,8 +39,8 @@ pub(crate) struct ScopeData {
 }
 
 pub(crate) struct RelationData {
-    pub schema_key: String,
-    pub bindings: Vec<(String, ObjectId)>,
+    pub schema_key: Arc<str>,
+    pub bindings: Vec<(Arc<str>, ObjectId)>,
     pub provenance: Provenance,
 }
 

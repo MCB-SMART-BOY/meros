@@ -11,7 +11,7 @@
 //! project-level rules live in the root `AGENTS.md`.
 //!
 //! ```
-//! use meros_core::{Multiplicity, Provenance, Store};
+//! use meros_core::{Multiplicity, Provenance, RoleTarget, Store};
 //!
 //! struct Sensor(f64);
 //! struct Reading(f64);
@@ -22,8 +22,8 @@
 //! store.register_schema(
 //!     "demo.observed_on",
 //!     [
-//!         ("reading", Some("demo.reading"), Multiplicity::ExactlyOne),
-//!         ("sensor", Some("demo.sensor"), Multiplicity::ExactlyOne),
+//!         ("reading", RoleTarget::Data("demo.reading".into()), Multiplicity::ExactlyOne),
+//!         ("sensor", RoleTarget::Any, Multiplicity::ExactlyOne),
 //!     ],
 //! )?;
 //!
@@ -34,10 +34,10 @@
 //!     &[("reading", reading), ("sensor", sensor)],
 //!     Provenance::Observed,
 //! )?;
-//! let batch = store.create_scope([reading, sensor, observation])?;
+//! let batch = store.create_scope([reading, sensor, observation.into()])?;
 //!
-//! assert_eq!(store.members(batch)?.count(), 3);
-//! assert_eq!(store.involving("demo.observed_on", sensor).count(), 1);
+//! assert_eq!(store.members(batch.object_id())?.count(), 3);
+//! assert_eq!(store.involving("demo.observed_on", sensor)?.count(), 1);
 //! # Ok::<(), meros_core::MerosError>(())
 //! ```
 
@@ -53,8 +53,9 @@ mod store;
 mod types;
 
 pub use crate::error::MerosError;
-pub use crate::id::ObjectId;
+pub use crate::id::{ObjectId, RelationId, SchemaId, ScopeId};
 pub use crate::object::Provenance;
-pub use crate::schema::{Multiplicity, RoleSpec, SchemaDef};
+pub use crate::schema::{Multiplicity, RoleSpec, RoleTarget, SchemaDef};
+pub use crate::scope::ScopeView;
 pub use crate::store::Store;
 pub use crate::types::TypeKey;

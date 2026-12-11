@@ -6,7 +6,13 @@ use crate::id::ObjectId;
 
 /// Every failure mode of the core API. Each variant corresponds to a checked,
 /// tested contract in `tests/contracts.rs`; no variant is decorative.
-#[derive(Debug)]
+///
+/// The enum is `#[non_exhaustive]`: matching it outside this crate requires a
+/// wildcard arm, so new failure modes are additive, not breaking. All payloads
+/// are plain data, so equality is decidable and tests can assert on exact
+/// errors.
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MerosError {
     /// The referenced object does not exist in the store.
     NotFound(ObjectId),
@@ -16,8 +22,12 @@ pub enum MerosError {
     NotAScope(ObjectId),
     /// Relation-instance access was requested for an object that is not a relation.
     NotARelation(ObjectId),
-    /// The object's registered type key differs from the requested one.
+    /// The bound object's kind or registered type key differs from what the
+    /// role requires. `role` is `None` when the violation was caught by a
+    /// schema-level check rather than a specific binding.
     TypeMismatch {
+        object: ObjectId,
+        role: Option<String>,
         expected: String,
         actual: Option<String>,
     },
@@ -59,6 +69,10 @@ pub enum MerosError {
         object: ObjectId,
         blockers: Vec<ObjectId>,
     },
+    /// A schema declares no roles; a relation instance needs at least one role.
+    EmptySchema(String),
+    /// A registration key or role name is empty.
+    EmptyKey(&'static str),
 }
 
 impl fmt::Display for MerosError {
@@ -68,16 +82,29 @@ impl fmt::Display for MerosError {
             Self::NotADataObject(id) => write!(f, "object {id} is not a data object"),
             Self::NotAScope(id) => write!(f, "object {id} is not a scope"),
             Self::NotARelation(id) => write!(f, "object {id} is not a relation instance"),
-            Self::TypeMismatch { expected, actual } => match actual {
-                Some(actual) => {
-                    write!(f, "type mismatch: expected '{expected}', found '{actual}'")
+            Self::TypeMismatch {
+                object,
+                role,
+                expected,
+                actual,
+            } => {
+                let role = match role {
+                    Some(role) => format!(" of role '{role}'"),
+                    None => String::new(),
+                };
+                match actual {
+                    Some(actual) => write!(
+                        f,
+                        "object {object}{role}: type mismatch, expected '{expected}', \
+                         found '{actual}'"
+                    ),
+                    None => write!(
+                        f,
+                        "object {object}{role}: expected data type '{expected}', \
+                         but the object is a scope or relation without a data type"
+                    ),
                 }
-                None => write!(
-                    f,
-                    "type mismatch: expected data type '{expected}', \
-                     but the object is a scope or relation without a data type"
-                ),
-            },
+            }
             Self::UnregisteredType(name) => {
                 write!(f, "rust type '{name}' has no registered type key")
             }
@@ -131,6 +158,10 @@ impl fmt::Display for MerosError {
                     .join(", ");
                 write!(f, "object {object} is still referenced by: {joined}")
             }
+            Self::EmptySchema(key) => {
+                write!(f, "schema '{key}' declares no roles")
+            }
+            Self::EmptyKey(what) => write!(f, "{what} must not be empty"),
         }
     }
 }

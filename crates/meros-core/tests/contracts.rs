@@ -3,7 +3,7 @@
 //! by `set_laws.rs`; AC-10/AC-14 are structural facts of a dependency-free,
 //! domain-free core, reinforced here by the extensibility tests.
 
-use meros_core::{MerosError, Multiplicity, ObjectId, Provenance, Store};
+use meros_core::{MerosError, Multiplicity, ObjectId, Provenance, RoleTarget, Store};
 
 // Deliberately arbitrary, non-domain names: the core must not know any
 // business vocabulary (AC-10), and these types prove registration is open.
@@ -26,9 +26,9 @@ fn ac01_heterogeneous_composition() {
     let mut store = store_with_types();
     let zibble = store.insert(Zibble(1)).unwrap();
     let zorble = store.insert(Zorble("one".into())).unwrap();
-    let inner = store.create_scope([zibble, zorble]).unwrap();
+    let inner = store.create_scope([zibble, zorble]).unwrap().object_id();
     let other = store.insert(Zibble(2)).unwrap();
-    let outer = store.create_scope([inner, other]).unwrap();
+    let outer = store.create_scope([inner, other]).unwrap().object_id();
 
     assert!(store.is_scope(inner) && store.is_scope(outer));
     assert!(!store.is_relation(inner));
@@ -46,8 +46,8 @@ fn ac01_heterogeneous_composition() {
 fn ac02_recursive_composition_and_terminating_traversal() {
     let mut store = store_with_types();
     let leaf = store.insert(Zibble(7)).unwrap();
-    let inner = store.create_scope([leaf]).unwrap();
-    let outer = store.create_scope([inner]).unwrap();
+    let inner = store.create_scope([leaf]).unwrap().object_id();
+    let outer = store.create_scope([inner]).unwrap().object_id();
 
     // Reachability descends through nested scopes and includes intermediates.
     let reached = store.reachable(outer).unwrap();
@@ -63,8 +63,8 @@ fn ac02_recursive_composition_and_terminating_traversal() {
         .register_schema(
             "arb.link",
             [
-                ("left", None, Multiplicity::ExactlyOne),
-                ("right", None, Multiplicity::ExactlyOne),
+                ("left", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("right", RoleTarget::Any, Multiplicity::ExactlyOne),
             ],
         )
         .unwrap();
@@ -74,8 +74,9 @@ fn ac02_recursive_composition_and_terminating_traversal() {
             &[("left", leaf), ("right", inner)],
             Provenance::Declared,
         )
-        .unwrap();
-    let holder = store.create_scope([link]).unwrap();
+        .unwrap()
+        .object_id();
+    let holder = store.create_scope([link]).unwrap().object_id();
     let reached = store.reachable(holder).unwrap();
     assert!(reached.contains(&link));
 
@@ -90,7 +91,7 @@ fn ac02_recursive_composition_and_terminating_traversal() {
     let leaf = deep.insert(Zibble(0)).unwrap();
     let mut current = leaf;
     for _ in 0..100 {
-        current = deep.create_scope([current]).unwrap();
+        current = deep.create_scope([current]).unwrap().object_id();
     }
     let reached = deep.reachable(current).unwrap();
     // The start scope is excluded (no cycle): 99 intermediate scopes + leaf.
@@ -111,9 +112,9 @@ fn ac02_recursive_composition_and_terminating_traversal() {
 fn ac03_shared_identity_across_scopes() {
     let mut store = store_with_types();
     let shared = store.insert(Zibble(42)).unwrap();
-    let left = store.create_scope([shared]).unwrap();
+    let left = store.create_scope([shared]).unwrap().object_id();
     let extra = store.insert(Zorble("x".into())).unwrap();
-    let right = store.create_scope([shared, extra]).unwrap();
+    let right = store.create_scope([shared, extra]).unwrap().object_id();
 
     // Same identity in both scopes; aggregation copies nothing.
     assert!(store.members(left).unwrap().any(|m| m == shared));
@@ -136,10 +137,18 @@ fn ac05_nary_relation_structure() {
         .register_schema(
             "arb.quad",
             [
-                ("a", Some("arb.zibble"), Multiplicity::ExactlyOne),
-                ("b", Some("arb.zorble"), Multiplicity::AtMostOne),
-                ("c", None, Multiplicity::ZeroOrMore),
-                ("d", None, Multiplicity::ExactlyOne),
+                (
+                    "a",
+                    RoleTarget::Data("arb.zibble".into()),
+                    Multiplicity::ExactlyOne,
+                ),
+                (
+                    "b",
+                    RoleTarget::Data("arb.zorble".into()),
+                    Multiplicity::AtMostOne,
+                ),
+                ("c", RoleTarget::Any, Multiplicity::ZeroOrMore),
+                ("d", RoleTarget::Any, Multiplicity::ExactlyOne),
             ],
         )
         .unwrap();
@@ -154,7 +163,8 @@ fn ac05_nary_relation_structure() {
             &[("a", z), ("b", o), ("c", d), ("d", z)],
             Provenance::Declared,
         )
-        .unwrap();
+        .unwrap()
+        .object_id();
     assert!(store.is_relation(full));
     assert_eq!(store.relation_schema(full), Some("arb.quad"));
 
@@ -184,7 +194,7 @@ fn ac05_nary_relation_structure() {
     assert!(matches!(err, MerosError::UnknownRole { role, .. } if role == "e"));
 
     // Rejected instances leave the store unchanged (atomicity).
-    assert_eq!(store.relations_of("arb.quad").count(), 2);
+    assert_eq!(store.relations_of("arb.quad").unwrap().count(), 2);
 }
 
 // -- AC-06 relations as objects ----------------------------------------------
@@ -196,8 +206,8 @@ fn ac06_relations_as_objects() {
         .register_schema(
             "arb.link",
             [
-                ("left", None, Multiplicity::ExactlyOne),
-                ("right", None, Multiplicity::ExactlyOne),
+                ("left", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("right", RoleTarget::Any, Multiplicity::ExactlyOne),
             ],
         )
         .unwrap();
@@ -209,20 +219,22 @@ fn ac06_relations_as_objects() {
             &[("left", z1), ("right", z2)],
             Provenance::Declared,
         )
-        .unwrap();
+        .unwrap()
+        .object_id();
 
     // A relation binding another relation instance, and a scope as an object.
-    let group = store.create_scope([z1]).unwrap();
+    let group = store.create_scope([z1]).unwrap().object_id();
     let link2 = store
         .insert_relation(
             "arb.link",
             &[("left", link1), ("right", group)],
             Provenance::Observed,
         )
-        .unwrap();
+        .unwrap()
+        .object_id();
 
     // The referenced relation is found by participation.
-    let found: Vec<ObjectId> = store.involving("arb.link", link1).collect();
+    let found: Vec<ObjectId> = store.involving("arb.link", link1).unwrap().collect();
     assert_eq!(found, vec![link2]);
 
     // Bindings round-trip in insertion order, including object kinds.
@@ -230,7 +242,7 @@ fn ac06_relations_as_objects() {
     assert_eq!(bindings, vec![("left", link1), ("right", group)]);
 
     // Relations are ordinary scope members.
-    let archive = store.create_scope([link1, link2]).unwrap();
+    let archive = store.create_scope([link1, link2]).unwrap().object_id();
     assert_eq!(store.members(archive).unwrap().count(), 2);
 }
 
@@ -242,36 +254,46 @@ fn ac07_type_validity_rejections() {
     store
         .register_schema(
             "arb.typed",
-            [("value", Some("arb.zibble"), Multiplicity::ExactlyOne)],
+            [(
+                "value",
+                RoleTarget::Data("arb.zibble".into()),
+                Multiplicity::ExactlyOne,
+            )],
         )
         .unwrap();
     let z = store.insert(Zibble(1)).unwrap();
     let o = store.insert(Zorble("o".into())).unwrap();
-    let scope = store.create_scope([z]).unwrap();
+    let scope = store.create_scope([z]).unwrap().object_id();
 
     // Wrong data type.
     let err = store
         .insert_relation("arb.typed", &[("value", o)], Provenance::Declared)
         .unwrap_err();
-    assert!(matches!(&err, MerosError::TypeMismatch { expected, actual }
-        if expected == "arb.zibble" && actual.as_deref() == Some("arb.zorble")));
+    assert!(
+        matches!(&err, MerosError::TypeMismatch { object, role, expected, actual }
+        if *object == o && role.as_deref() == Some("value")
+            && expected == "a data object of type 'arb.zibble'"
+            && actual.as_deref() == Some("data object"))
+    );
 
     // A scope bound to a typed role has no data type.
     let err = store
         .insert_relation("arb.typed", &[("value", scope)], Provenance::Declared)
         .unwrap_err();
-    assert!(matches!(&err, MerosError::TypeMismatch { expected, actual }
-        if expected == "arb.zibble" && actual.is_none()));
+    assert!(
+        matches!(&err, MerosError::TypeMismatch { object, actual, .. }
+        if *object == scope && actual.as_deref() == Some("scope"))
+    );
 
     // Nonexistent bound object.
     let err = store
         .insert_relation(
             "arb.typed",
-            &[("value", ObjectId::from_raw(999))],
+            &[("value", ObjectId::from_raw(999).unwrap())],
             Provenance::Declared,
         )
         .unwrap_err();
-    assert!(matches!(err, MerosError::NotFound(id) if id == ObjectId::from_raw(999)));
+    assert!(matches!(err, MerosError::NotFound(id) if id == ObjectId::from_raw(999).unwrap()));
 
     // Unregistered schema key.
     let err = store
@@ -284,8 +306,8 @@ fn ac07_type_validity_rejections() {
         .register_schema(
             "arb.dup",
             [
-                ("r", None, Multiplicity::ExactlyOne),
-                ("r", None, Multiplicity::AtMostOne),
+                ("r", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("r", RoleTarget::Any, Multiplicity::AtMostOne),
             ],
         )
         .unwrap_err();
@@ -293,10 +315,16 @@ fn ac07_type_validity_rejections() {
 
     // Schema key reuse is refused; evolution means a new key.
     store
-        .register_schema("arb.once", [("r", None, Multiplicity::ExactlyOne)])
+        .register_schema(
+            "arb.once",
+            [("r", RoleTarget::Any, Multiplicity::ExactlyOne)],
+        )
         .unwrap();
     let err = store
-        .register_schema("arb.once", [("r", None, Multiplicity::ZeroOrMore)])
+        .register_schema(
+            "arb.once",
+            [("r", RoleTarget::Any, Multiplicity::ZeroOrMore)],
+        )
         .unwrap_err();
     assert!(matches!(&err, MerosError::SchemaExists(key) if key == "arb.once"));
 
@@ -304,7 +332,11 @@ fn ac07_type_validity_rejections() {
     let err = store
         .register_schema(
             "arb.badkey",
-            [("r", Some("arb.missing"), Multiplicity::ExactlyOne)],
+            [(
+                "r",
+                RoleTarget::Data("arb.missing".into()),
+                Multiplicity::ExactlyOne,
+            )],
         )
         .unwrap_err();
     assert!(matches!(&err, MerosError::UnregisteredTypeKey(key) if key == "arb.missing"));
@@ -313,7 +345,11 @@ fn ac07_type_validity_rejections() {
     store
         .register_schema(
             "arb.atmost",
-            [("r", Some("arb.zibble"), Multiplicity::AtMostOne)],
+            [(
+                "r",
+                RoleTarget::Data("arb.zibble".into()),
+                Multiplicity::AtMostOne,
+            )],
         )
         .unwrap();
     let err = store
@@ -325,13 +361,126 @@ fn ac07_type_validity_rejections() {
     store
         .register_schema(
             "arb.exactly",
-            [("r", Some("arb.zibble"), Multiplicity::ExactlyOne)],
+            [(
+                "r",
+                RoleTarget::Data("arb.zibble".into()),
+                Multiplicity::ExactlyOne,
+            )],
         )
         .unwrap();
     let err = store
         .insert_relation("arb.exactly", &[("r", z), ("r", z)], Provenance::Declared)
         .unwrap_err();
     assert!(matches!(&err, MerosError::MultiplicityViolation { actual, .. } if *actual == 2));
+
+    // OneOrMore violated by zero bindings.
+    store
+        .register_schema(
+            "arb.oneormore",
+            [(
+                "r",
+                RoleTarget::Data("arb.zibble".into()),
+                Multiplicity::OneOrMore,
+            )],
+        )
+        .unwrap();
+    let err = store
+        .insert_relation("arb.oneormore", &[], Provenance::Declared)
+        .unwrap_err();
+    assert!(matches!(&err, MerosError::MissingRole { role, .. } if role == "r"));
+
+    // Empty schema key, empty role name, and zero-role schemas are refused.
+    assert_eq!(
+        store.register_schema("", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)]),
+        Err(MerosError::EmptyKey("schema key"))
+    );
+    assert_eq!(
+        store.register_schema(
+            "arb.empty_role",
+            [("", RoleTarget::Any, Multiplicity::ExactlyOne)]
+        ),
+        Err(MerosError::EmptyKey("role name"))
+    );
+    assert_eq!(
+        store.register_schema("arb.no_roles", [] as [(&str, RoleTarget, Multiplicity); 0]),
+        Err(MerosError::EmptySchema("arb.no_roles".to_owned()))
+    );
+    // Empty type keys are refused too.
+    assert_eq!(
+        store.register_type::<Zibble>(""),
+        Err(MerosError::EmptyKey("type key"))
+    );
+
+    // RoleTarget kind constraints: a scope cannot bind where a relation is
+    // required, and vice versa.
+    store
+        .register_schema(
+            "arb.relation_only",
+            [("r", RoleTarget::AnyRelation, Multiplicity::ExactlyOne)],
+        )
+        .unwrap();
+    let err = store
+        .insert_relation("arb.relation_only", &[("r", scope)], Provenance::Declared)
+        .unwrap_err();
+    assert!(
+        matches!(&err, MerosError::TypeMismatch { object, actual, .. }
+        if *object == scope && actual.as_deref() == Some("scope"))
+    );
+    let err = store
+        .insert_relation("arb.relation_only", &[("r", z)], Provenance::Declared)
+        .unwrap_err();
+    assert!(matches!(&err, MerosError::TypeMismatch { object, .. } if *object == z));
+
+    // RelationOf: only instances of the target schema pass.
+    store
+        .register_schema(
+            "arb.target",
+            [("r", RoleTarget::Any, Multiplicity::ExactlyOne)],
+        )
+        .unwrap();
+    let target_instance = store
+        .insert_relation("arb.target", &[("r", z)], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let target_key = store.schema("arb.target").unwrap().key().into();
+    store
+        .register_schema(
+            "arb.refs_target",
+            [(
+                "r",
+                RoleTarget::RelationOf(target_key),
+                Multiplicity::ExactlyOne,
+            )],
+        )
+        .unwrap();
+    let foreign = link_of(&mut store);
+    let err = store
+        .insert_relation("arb.refs_target", &[("r", foreign)], Provenance::Declared)
+        .unwrap_err();
+    assert!(matches!(&err, MerosError::TypeMismatch { .. }));
+    store
+        .insert_relation(
+            "arb.refs_target",
+            &[("r", target_instance)],
+            Provenance::Declared,
+        )
+        .unwrap();
+}
+
+fn link_of(store: &mut Store) -> ObjectId {
+    // An instance of a different schema ("arb.link" from ac06 is not in this
+    // store); create one here to prove RelationOf rejects foreign schemas.
+    store
+        .register_schema(
+            "arb.other",
+            [("r", RoleTarget::Any, Multiplicity::ExactlyOne)],
+        )
+        .unwrap();
+    let z = store.insert(Zibble(0)).unwrap();
+    store
+        .insert_relation("arb.other", &[("r", z)], Provenance::Declared)
+        .unwrap()
+        .object_id()
 }
 
 // -- AC-08 referential integrity ---------------------------------------------
@@ -343,21 +492,22 @@ fn ac08_referential_integrity() {
         .register_schema(
             "arb.link",
             [
-                ("left", None, Multiplicity::ExactlyOne),
-                ("right", None, Multiplicity::ExactlyOne),
+                ("left", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("right", RoleTarget::Any, Multiplicity::ExactlyOne),
             ],
         )
         .unwrap();
     let z = store.insert(Zibble(1)).unwrap();
     let o = store.insert(Zorble("o".into())).unwrap();
-    let scope = store.create_scope([z]).unwrap();
+    let scope = store.create_scope([z]).unwrap().object_id();
     let link = store
         .insert_relation(
             "arb.link",
             &[("left", z), ("right", o)],
             Provenance::Declared,
         )
-        .unwrap();
+        .unwrap()
+        .object_id();
 
     // Removal blocked while referenced; every blocker is named.
     let err = store.remove(z).unwrap_err();
@@ -382,7 +532,7 @@ fn ac08_referential_integrity() {
     assert_ne!(fresh, z);
 
     // Unknown ids: creation and removal both report NotFound.
-    let ghost = ObjectId::from_raw(4242);
+    let ghost = ObjectId::from_raw(4242).unwrap();
     assert!(!store.exists(ghost));
     assert!(matches!(store.remove(ghost).unwrap_err(), MerosError::NotFound(id) if id == ghost));
     assert!(matches!(
@@ -394,7 +544,7 @@ fn ac08_referential_integrity() {
     // survive and become removable when nothing else references them.
     let mut store2 = store_with_types();
     let x = store2.insert(Zibble(9)).unwrap();
-    let s = store2.create_scope([x]).unwrap();
+    let s = store2.create_scope([x]).unwrap().object_id();
     store2.remove(s).unwrap();
     assert!(store2.exists(x));
     store2.remove(x).unwrap();
@@ -409,8 +559,12 @@ fn ac09_query_composition_and_snapshots() {
         .register_schema(
             "arb.observes",
             [
-                ("observer", Some("arb.zibble"), Multiplicity::ExactlyOne),
-                ("observed", None, Multiplicity::ZeroOrMore),
+                (
+                    "observer",
+                    RoleTarget::Data("arb.zibble".into()),
+                    Multiplicity::ExactlyOne,
+                ),
+                ("observed", RoleTarget::Any, Multiplicity::ZeroOrMore),
             ],
         )
         .unwrap();
@@ -423,14 +577,15 @@ fn ac09_query_composition_and_snapshots() {
             &[("observer", a), ("observed", target)],
             Provenance::Declared,
         )
-        .unwrap();
-    let group = store.create_scope([a, b]).unwrap();
+        .unwrap()
+        .object_id();
+    let group = store.create_scope([a, b]).unwrap().object_id();
 
     // Compose: members → per-member participation queries.
     let members: Vec<ObjectId> = store.members(group).unwrap().collect();
     let observed_by: Vec<Vec<ObjectId>> = members
         .iter()
-        .map(|&m| store.involving("arb.observes", m).collect())
+        .map(|&m| store.involving("arb.observes", m).unwrap().collect())
         .collect();
     assert_eq!(observed_by, vec![vec![rel_a], vec![]]);
 
@@ -444,7 +599,8 @@ fn ac09_query_composition_and_snapshots() {
             &[("observer", b), ("observed", late)],
             Provenance::Observed,
         )
-        .unwrap();
+        .unwrap()
+        .object_id();
     let _ = late_rel;
     assert_eq!(store.reachable(group).unwrap(), snapshot);
     assert_eq!(members, vec![a, b]);
@@ -462,16 +618,16 @@ fn ac11_no_redundant_semantics() {
 
     // Bootstrap 2.1 / AC-11: uniqueness is derived from set semantics; the
     // user never declares "no duplicates", a repeated member just collapses.
-    let dupes = store.create_scope([a, a, b]).unwrap();
+    let dupes = store.create_scope([a, a, b]).unwrap().object_id();
     assert_eq!(members_count(&store, dupes), 2);
     assert!(store.members(dupes).unwrap().any(|m| m == a));
     assert!(store.members(dupes).unwrap().any(|m| m == b));
 
     // Bootstrap 2.1 / AC-11: subset facts are computed from membership on
     // demand; no subset fact exists anywhere in the store to maintain.
-    let s1 = store.create_scope([a, b]).unwrap();
-    let s2 = store.create_scope([a, b, c]).unwrap();
-    let s3 = store.create_scope([a, b, c, d]).unwrap();
+    let s1 = store.create_scope([a, b]).unwrap().object_id();
+    let s2 = store.create_scope([a, b, c]).unwrap().object_id();
+    let s3 = store.create_scope([a, b, c, d]).unwrap().object_id();
     assert!(store.is_subset(s1, s2).unwrap());
     // Bootstrap 3.5's example: subset transitivity holds by computation;
     // derived, not re-declared (the set law itself is AC-04/set_laws.rs).
@@ -481,15 +637,15 @@ fn ac11_no_redundant_semantics() {
     // Bootstrap 2.1 / AC-11: order-independence is derived from construction;
     // two scopes built from the same objects in different orders are
     // membership-equivalent although they remain distinct identities.
-    let reordered = store.create_scope([c, a, b]).unwrap();
+    let reordered = store.create_scope([c, a, b]).unwrap().object_id();
     assert_ne!(reordered, s2);
     assert!(store.same_members(reordered, s2).unwrap());
 
     // Bootstrap 2.1 / AC-11: reachability descends through nesting alone; `a`
     // is only a member of `inner`, yet reachable(outer) includes it with no
     // transitive-membership declaration anywhere.
-    let inner = store.create_scope([a]).unwrap();
-    let outer = store.create_scope([inner, b]).unwrap();
+    let inner = store.create_scope([a]).unwrap().object_id();
+    let outer = store.create_scope([inner, b]).unwrap().object_id();
     let reached = store.reachable(outer).unwrap();
     assert!(reached.contains(&inner) && reached.contains(&b) && reached.contains(&a));
 
@@ -500,8 +656,8 @@ fn ac11_no_redundant_semantics() {
         .register_schema(
             "arb.link",
             [
-                ("left", None, Multiplicity::ExactlyOne),
-                ("right", None, Multiplicity::ExactlyOne),
+                ("left", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("right", RoleTarget::Any, Multiplicity::ExactlyOne),
             ],
         )
         .unwrap();
@@ -511,17 +667,18 @@ fn ac11_no_redundant_semantics() {
             &[("left", a), ("right", b)],
             Provenance::Declared,
         )
-        .unwrap();
+        .unwrap()
+        .object_id();
     assert_eq!(
-        store.relations_of("arb.link").collect::<Vec<_>>(),
+        store.relations_of("arb.link").unwrap().collect::<Vec<_>>(),
         vec![link]
     );
     assert_eq!(
-        store.involving("arb.link", a).collect::<Vec<_>>(),
+        store.involving("arb.link", a).unwrap().collect::<Vec<_>>(),
         vec![link]
     );
     assert_eq!(
-        store.involving("arb.link", b).collect::<Vec<_>>(),
+        store.involving("arb.link", b).unwrap().collect::<Vec<_>>(),
         vec![link]
     );
     let bindings: Vec<(&str, ObjectId)> = store.bindings_of(link).unwrap().collect();
@@ -545,25 +702,33 @@ fn ac12_extensibility_and_ac10_domain_independence() {
         .register_schema(
             "plant.supplies",
             [
-                ("source", Some("plant.reactor"), Multiplicity::ExactlyOne),
-                ("sink", None, Multiplicity::ZeroOrMore),
+                (
+                    "source",
+                    RoleTarget::Data("plant.reactor".into()),
+                    Multiplicity::ExactlyOne,
+                ),
+                ("sink", RoleTarget::Any, Multiplicity::ZeroOrMore),
             ],
         )
         .unwrap();
     let reactor = store.insert(ReactorPayload { output_mw: 900.0 }).unwrap();
-    let grid = store.create_scope([]).unwrap();
+    let grid = store.create_scope([]).unwrap().object_id();
     let supply = store
         .insert_relation(
             "plant.supplies",
             &[("source", reactor), ("sink", grid)],
             Provenance::Declared,
         )
-        .unwrap();
+        .unwrap()
+        .object_id();
 
     // Round-trip through typed access preserves the payload exactly.
     let back = store.get::<ReactorPayload>(reactor).unwrap();
     assert_eq!(back.output_mw, 900.0);
-    assert_eq!(store.involving("plant.supplies", reactor).count(), 1);
+    assert_eq!(
+        store.involving("plant.supplies", reactor).unwrap().count(),
+        1
+    );
     assert_eq!(store.bindings_of(supply).unwrap().count(), 2);
 
     // The same store also serves the arbitrary test types: no closed enums.
@@ -583,8 +748,16 @@ fn ac13_usability_flow() {
         .register_schema(
             "arb.requires",
             [
-                ("consumer", Some("arb.experiment"), Multiplicity::ExactlyOne),
-                ("resource", Some("arb.device"), Multiplicity::ZeroOrMore),
+                (
+                    "consumer",
+                    RoleTarget::Data("arb.experiment".into()),
+                    Multiplicity::ExactlyOne,
+                ),
+                (
+                    "resource",
+                    RoleTarget::Data("arb.device".into()),
+                    Multiplicity::ZeroOrMore,
+                ),
             ],
         )
         .unwrap();
@@ -608,13 +781,16 @@ fn ac13_usability_flow() {
         )
         .unwrap();
 
-    let team_a = store.create_scope([exp1]).unwrap();
-    let team_b = store.create_scope([exp2, gpu]).unwrap();
-    let shared = store.intersection(team_a, team_b).unwrap();
-    assert_eq!(members_count(&store, shared), 0);
+    let team_a = store.create_scope([exp1]).unwrap().object_id();
+    let team_b = store.create_scope([exp2, gpu]).unwrap().object_id();
+    let shared = store
+        .view(team_a)
+        .unwrap()
+        .intersection(&store.view(team_b).unwrap());
+    assert!(shared.is_empty());
 
     // GPU is demanded by both experiments; that participation is queryable.
-    let demands: Vec<ObjectId> = store.involving("arb.requires", gpu).collect();
+    let demands: Vec<ObjectId> = store.involving("arb.requires", gpu).unwrap().collect();
     assert_eq!(demands.len(), 2);
     let consumers: Vec<ObjectId> = demands
         .iter()
@@ -642,8 +818,8 @@ fn provenance_is_explicit_and_roundtrips() {
         .register_schema(
             "arb.link",
             [
-                ("left", None, Multiplicity::ExactlyOne),
-                ("right", None, Multiplicity::ExactlyOne),
+                ("left", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("right", RoleTarget::Any, Multiplicity::ExactlyOne),
             ],
         )
         .unwrap();
@@ -656,7 +832,8 @@ fn provenance_is_explicit_and_roundtrips() {
     ] {
         let rel = store
             .insert_relation("arb.link", &[("left", z), ("right", z)], provenance)
-            .unwrap();
+            .unwrap()
+            .object_id();
         assert_eq!(store.provenance_of(rel), Some(provenance));
     }
     assert_eq!(store.provenance_of(z), None);
@@ -668,7 +845,7 @@ fn typed_access_and_registry_contracts() {
     #[derive(Debug)]
     struct NeverRegistered;
     let z = store.insert(Zibble(1)).unwrap();
-    let scope = store.create_scope([z]).unwrap();
+    let scope = store.create_scope([z]).unwrap().object_id();
     // Zorble's payload round-trips through typed access (no dead field).
     let zorble = store.insert(Zorble("payload".into())).unwrap();
     assert_eq!(store.get::<Zorble>(zorble).unwrap().0, "payload");
@@ -684,7 +861,7 @@ fn typed_access_and_registry_contracts() {
         MerosError::NotADataObject(id) if id == scope
     ));
     // Unknown ids.
-    let ghost = ObjectId::from_raw(77);
+    let ghost = ObjectId::from_raw(77).unwrap();
     assert!(
         matches!(store.get::<Zibble>(ghost).unwrap_err(), MerosError::NotFound(id) if id == ghost)
     );
@@ -730,14 +907,14 @@ fn typed_access_and_registry_contracts() {
 fn scope_operation_error_contracts() {
     let mut store = store_with_types();
     let z = store.insert(Zibble(1)).unwrap();
-    let scope = store.create_scope([z]).unwrap();
+    let scope = store.create_scope([z]).unwrap().object_id();
     // Scope operations on non-scopes and unknown ids are precise errors.
     assert!(matches!(store.members(z).err(), Some(MerosError::NotAScope(id)) if id == z));
     assert!(matches!(store.is_subset(scope, z).unwrap_err(), MerosError::NotAScope(id) if id == z));
-    let ghost = ObjectId::from_raw(31);
+    let ghost = ObjectId::from_raw(31).unwrap();
     assert!(matches!(store.reachable(ghost).unwrap_err(), MerosError::NotFound(id) if id == ghost));
-    // Union of a scope with a non-scope is refused; nothing is created.
-    assert!(matches!(store.union(scope, z).unwrap_err(), MerosError::NotAScope(id) if id == z));
+    // A view of a non-scope is refused; nothing is created.
+    assert!(matches!(store.view(z), Err(MerosError::NotAScope(id)) if id == z));
 }
 
 #[test]
@@ -747,8 +924,12 @@ fn schema_introspection() {
         .register_schema(
             "arb.inspect",
             [
-                ("typed", Some("arb.zibble"), Multiplicity::ExactlyOne),
-                ("open", None, Multiplicity::ZeroOrMore),
+                (
+                    "typed",
+                    RoleTarget::Data("arb.zibble".into()),
+                    Multiplicity::ExactlyOne,
+                ),
+                ("open", RoleTarget::Any, Multiplicity::ZeroOrMore),
             ],
         )
         .unwrap();
@@ -759,7 +940,10 @@ fn schema_introspection() {
         .map(|role| {
             (
                 role.name(),
-                role.type_key().map(|key| key.as_str()),
+                match role.target() {
+                    RoleTarget::Data(key) => Some(key.as_str()),
+                    _ => None,
+                },
                 role.multiplicity(),
             )
         })
@@ -772,4 +956,111 @@ fn schema_introspection() {
         ]
     );
     assert!(store.schema("arb.absent").is_none());
+}
+
+// -- query primitives and strict error contracts -------------------------------
+
+#[test]
+fn query_primitives_and_strict_errors() {
+    let mut store = store_with_types();
+    store
+        .register_schema(
+            "arb.link",
+            [
+                ("left", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("right", RoleTarget::Any, Multiplicity::ExactlyOne),
+            ],
+        )
+        .unwrap();
+    let a = store.insert(Zibble(1)).unwrap();
+    let b = store.insert(Zorble("b".into())).unwrap();
+    let scope = store.create_scope([a]).unwrap().object_id();
+    let link = store
+        .insert_relation(
+            "arb.link",
+            &[("left", a), ("right", b)],
+            Provenance::Declared,
+        )
+        .unwrap()
+        .object_id();
+
+    // contains_member: single lookup, precise errors.
+    assert!(store.contains_member(scope, a).unwrap());
+    assert!(!store.contains_member(scope, b).unwrap());
+    assert!(matches!(
+        store.contains_member(link, a).err(),
+        Some(MerosError::NotAScope(id)) if id == link
+    ));
+
+    // objects_of_type and schemas enumerate deterministically.
+    assert_eq!(
+        store.objects_of_type("arb.zibble").collect::<Vec<_>>(),
+        vec![a]
+    );
+    assert_eq!(store.schemas().collect::<Vec<_>>(), vec!["arb.link"]);
+
+    // Strict relation queries: unregistered schema keys are errors.
+    assert!(matches!(
+        store.relations_of("arb.absent").err(),
+        Some(MerosError::SchemaNotFound(key)) if key == "arb.absent"
+    ));
+    assert!(matches!(
+        store.involving("arb.absent", a).err(),
+        Some(MerosError::SchemaNotFound(_))
+    ));
+    let ghost = ObjectId::from_raw(55).unwrap();
+    assert!(matches!(
+        store.involving("arb.link", ghost).err(),
+        Some(MerosError::NotFound(id)) if id == ghost
+    ));
+
+    // Role-aware participation.
+    assert_eq!(
+        store
+            .involving_role("arb.link", "left", a)
+            .unwrap()
+            .collect::<Vec<_>>(),
+        vec![link]
+    );
+    assert_eq!(
+        store
+            .involving_role("arb.link", "right", a)
+            .unwrap()
+            .collect::<Vec<_>>(),
+        Vec::<ObjectId>::new()
+    );
+    assert!(matches!(
+        store.involving_role("arb.link", "absent", a).err(),
+        Some(MerosError::UnknownRole { role, .. }) if role == "absent"
+    ));
+
+    // involving_any matches any of the given objects.
+    assert_eq!(
+        store
+            .involving_any("arb.link", &[a, b])
+            .unwrap()
+            .collect::<Vec<_>>(),
+        vec![link]
+    );
+    assert_eq!(
+        store
+            .involving_any("arb.link", &[b])
+            .unwrap()
+            .collect::<Vec<_>>(),
+        vec![link]
+    );
+
+    // find_equivalent: content equality as an explicit query.
+    assert_eq!(
+        store
+            .find_equivalent("arb.link", &[("left", a), ("right", b)])
+            .unwrap(),
+        Some(link)
+    );
+    assert_eq!(
+        store
+            .find_equivalent("arb.link", &[("left", b), ("right", a)])
+            .unwrap(),
+        None
+    );
 }

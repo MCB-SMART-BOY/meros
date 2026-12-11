@@ -38,10 +38,16 @@ impl std::borrow::Borrow<str> for TypeKey {
     }
 }
 
+impl From<&str> for TypeKey {
+    fn from(key: &str) -> Self {
+        Self::new(key)
+    }
+}
+
 /// Bijection between stable type keys and in-process Rust types, enforced at
 /// registration: one key per type, one type per key.
 pub(crate) struct TypeRegistry {
-    by_key: HashMap<TypeKey, (TypeId, String)>,
+    by_key: HashMap<TypeKey, String>,
     by_type: HashMap<TypeId, TypeKey>,
 }
 
@@ -71,7 +77,7 @@ impl TypeRegistry {
                 requested_key: key.to_owned(),
             });
         }
-        if let Some((_, existing_type)) = self.by_key.get(key) {
+        if let Some(existing_type) = self.by_key.get(key) {
             return Err(MerosError::KeyConflict {
                 key: key.to_owned(),
                 existing_type: existing_type.clone(),
@@ -79,7 +85,7 @@ impl TypeRegistry {
             });
         }
         let type_key = TypeKey::new(key);
-        self.by_key.insert(type_key.clone(), (type_id, name));
+        self.by_key.insert(type_key.clone(), name);
         self.by_type.insert(type_id, type_key);
         Ok(())
     }

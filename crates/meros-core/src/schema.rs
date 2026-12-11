@@ -1,10 +1,11 @@
 //! Schema contracts for relation instances.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use crate::error::MerosError;
-use crate::id::ObjectId;
+use crate::id::{ObjectId, SchemaId};
 use crate::object::ObjectData;
 use crate::types::TypeKey;
 
@@ -18,6 +19,8 @@ pub enum Multiplicity {
     AtMostOne,
     /// Any number of bindings, including none.
     ZeroOrMore,
+    /// One or more bindings; an instance must bind the role at least once.
+    OneOrMore,
 }
 
 impl Multiplicity {
@@ -26,6 +29,16 @@ impl Multiplicity {
             Self::ExactlyOne => "exactly one",
             Self::AtMostOne => "at most one",
             Self::ZeroOrMore => "zero or more",
+            Self::OneOrMore => "one or more",
+        }
+    }
+
+    fn satisfied(self, count: usize) -> bool {
+        match self {
+            Self::ExactlyOne => count == 1,
+            Self::AtMostOne => count <= 1,
+            Self::ZeroOrMore => true,
+            Self::OneOrMore => count >= 1,
         }
     }
 }
@@ -36,11 +49,84 @@ impl fmt::Display for Multiplicity {
     }
 }
 
+/// What a role's bindings must be. The target is part of the schema contract:
+/// a binding that violates it is rejected at insert time.
+#[derive(Clone, Debug)]
+pub enum RoleTarget {
+    /// Any object of any kind — data objects, scopes, and relation instances
+    /// alike (heterogeneous participation, relations referencing relations).
+    Any,
+    /// A data object whose registered type key equals the given key.
+    Data(TypeKey),
+    /// Any scope object.
+    AnyScope,
+    /// Any relation instance.
+    AnyRelation,
+    /// A relation instance of the schema registered under this key. The
+    /// target schema must be registered before the referencing one.
+    RelationOf(SchemaId),
+}
+
+impl RoleTarget {
+    /// Human-readable description of the requirement, for error messages.
+    fn description(&self) -> String {
+        match self {
+            Self::Any => "any object".to_owned(),
+            Self::Data(key) => format!("a data object of type '{}'", key.as_str()),
+            Self::AnyScope => "a scope object".to_owned(),
+            Self::AnyRelation => "a relation instance".to_owned(),
+            Self::RelationOf(id) => {
+                format!("an instance of schema '{}'", id.as_str())
+            }
+        }
+    }
+
+    /// Check one bound object against this target. `objects` resolves the
+    /// bound object's record; `schemas` resolves `RelationOf` targets.
+    fn check(
+        &self,
+        object: ObjectId,
+        objects: &BTreeMap<ObjectId, ObjectData>,
+        schemas: &BTreeMap<String, SchemaDef>,
+    ) -> Result<(), MerosError> {
+        let record = objects.get(&object).ok_or(MerosError::NotFound(object))?;
+        let ok = match (self, record) {
+            (Self::Any, _) => true,
+            (Self::Data(key), ObjectData::Payload(actual, _)) => actual == key,
+            (Self::AnyScope, ObjectData::Scope(_)) => true,
+            (Self::AnyRelation, ObjectData::Relation(_)) => true,
+            (Self::RelationOf(target), ObjectData::Relation(relation)) => schemas
+                .get(target.as_str())
+                .is_some_and(|def| def.key == relation.schema_key),
+            _ => false,
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(MerosError::TypeMismatch {
+                object,
+                role: None,
+                expected: self.description(),
+                actual: Some(kind_description(record).to_owned()),
+            })
+        }
+    }
+}
+
+/// Short description of an object record's kind, for error messages.
+fn kind_description(record: &ObjectData) -> &'static str {
+    match record {
+        ObjectData::Payload(..) => "data object",
+        ObjectData::Scope(_) => "scope",
+        ObjectData::Relation(_) => "relation instance",
+    }
+}
+
 /// One declared role of a schema.
 #[derive(Clone, Debug)]
 pub struct RoleSpec {
-    pub(crate) name: String,
-    pub(crate) type_key: Option<TypeKey>,
+    pub(crate) name: Arc<str>,
+    pub(crate) target: RoleTarget,
     pub(crate) multiplicity: Multiplicity,
 }
 
@@ -50,10 +136,9 @@ impl RoleSpec {
         &self.name
     }
 
-    /// The required data type key, if the role is typed. `None` accepts any
-    /// object, including scopes and other relation instances.
-    pub fn type_key(&self) -> Option<&TypeKey> {
-        self.type_key.as_ref()
+    /// What the role's bindings must be.
+    pub fn target(&self) -> &RoleTarget {
+        &self.target
     }
 
     /// The binding-count contract.
@@ -67,12 +152,21 @@ impl RoleSpec {
 /// require semantic definitions or verification mechanisms outside P0.
 #[derive(Clone, Debug)]
 pub struct SchemaDef {
+    pub(crate) key: Arc<str>,
     roles: Vec<RoleSpec>,
 }
 
 impl SchemaDef {
-    pub(crate) fn new(roles: Vec<RoleSpec>) -> Self {
-        Self { roles }
+    pub(crate) fn new(key: &str, roles: Vec<RoleSpec>) -> Self {
+        Self {
+            key: Arc::from(key),
+            roles,
+        }
+    }
+
+    /// The registration key of this schema.
+    pub fn key(&self) -> &str {
+        self.key.as_ref()
     }
 
     /// The declared roles in registration order.
@@ -85,65 +179,180 @@ impl SchemaDef {
     /// the caller applies nothing (atomicity by construction).
     pub(crate) fn validate(
         &self,
-        schema_key: &str,
         bindings: &[(&str, ObjectId)],
-        objects: &HashMap<ObjectId, ObjectData>,
+        objects: &BTreeMap<ObjectId, ObjectData>,
+        schemas: &BTreeMap<String, SchemaDef>,
     ) -> Result<(), MerosError> {
         for &(role, object) in bindings {
             let spec = self
                 .roles
                 .iter()
-                .find(|spec| spec.name == role)
+                .find(|spec| &*spec.name == role)
                 .ok_or_else(|| MerosError::UnknownRole {
-                    schema: schema_key.to_owned(),
+                    schema: self.key.to_string(),
                     role: role.to_owned(),
                 })?;
-            let record = objects.get(&object).ok_or(MerosError::NotFound(object))?;
-            if let Some(expected) = &spec.type_key {
-                let actual = match record {
-                    ObjectData::Payload(key, _) => Some(key),
-                    _ => None,
+            // Target check first: a binding that is not even of the required
+            // kind must not be type-checked against a payload it does not have.
+            spec.target.check(object, objects, schemas).map_err(|err| {
+                let MerosError::TypeMismatch {
+                    object,
+                    expected,
+                    actual,
+                    ..
+                } = err
+                else {
+                    return err;
                 };
-                if actual != Some(expected) {
-                    return Err(MerosError::TypeMismatch {
-                        expected: expected.to_string(),
-                        actual: actual.map(|key| key.to_string()),
-                    });
+                MerosError::TypeMismatch {
+                    object,
+                    role: Some(role.to_owned()),
+                    expected,
+                    actual,
                 }
-            }
+            })?;
         }
         for spec in &self.roles {
             let count = bindings
                 .iter()
-                .filter(|&&(role, _)| role == spec.name)
+                .filter(|&&(role, _)| &*spec.name == role)
                 .count();
-            match spec.multiplicity {
-                Multiplicity::ExactlyOne if count != 1 => {
-                    return Err(if count == 0 {
+            if !spec.multiplicity.satisfied(count) {
+                return Err(
+                    if count == 0
+                        && matches!(
+                            spec.multiplicity,
+                            Multiplicity::ExactlyOne | Multiplicity::OneOrMore
+                        )
+                    {
                         MerosError::MissingRole {
-                            schema: schema_key.to_owned(),
-                            role: spec.name.clone(),
+                            schema: self.key.to_string(),
+                            role: spec.name.to_string(),
                         }
                     } else {
                         MerosError::MultiplicityViolation {
-                            schema: schema_key.to_owned(),
-                            role: spec.name.clone(),
+                            schema: self.key.to_string(),
+                            role: spec.name.to_string(),
                             expected: spec.multiplicity.description(),
                             actual: count,
                         }
-                    });
-                }
-                Multiplicity::AtMostOne if count > 1 => {
-                    return Err(MerosError::MultiplicityViolation {
-                        schema: schema_key.to_owned(),
-                        role: spec.name.clone(),
-                        expected: spec.multiplicity.description(),
-                        actual: count,
-                    });
-                }
-                _ => {}
+                    },
+                );
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::object::{ObjectData, ScopeData};
+    use std::collections::BTreeSet;
+
+    fn objects() -> BTreeMap<ObjectId, ObjectData> {
+        let mut map = BTreeMap::new();
+        let data = ObjectId::from_raw(1).unwrap();
+        let scope = ObjectId::from_raw(2).unwrap();
+        let relation = ObjectId::from_raw(3).unwrap();
+        map.insert(
+            data,
+            ObjectData::Payload(TypeKey::new("t.data"), Arc::new(0u8)),
+        );
+        map.insert(
+            scope,
+            ObjectData::Scope(ScopeData {
+                members: BTreeSet::new(),
+            }),
+        );
+        map.insert(
+            relation,
+            ObjectData::Relation(crate::object::RelationData {
+                schema_key: Arc::from("t.rel"),
+                bindings: Vec::new(),
+                provenance: crate::object::Provenance::Declared,
+            }),
+        );
+        map
+    }
+
+    fn schemas() -> BTreeMap<String, SchemaDef> {
+        let mut map = BTreeMap::new();
+        map.insert("t.rel".to_owned(), SchemaDef::new("t.rel", Vec::new()));
+        map
+    }
+
+    #[test]
+    fn role_target_rejection_paths() {
+        let objects = objects();
+        let schemas = schemas();
+        let data = ObjectId::from_raw(1).unwrap();
+        let scope = ObjectId::from_raw(2).unwrap();
+        let relation = ObjectId::from_raw(3).unwrap();
+
+        // Data(TypeKey): only a payload of that exact key passes.
+        let target = RoleTarget::Data(TypeKey::new("t.data"));
+        assert!(target.check(data, &objects, &schemas).is_ok());
+        assert!(matches!(
+            target.check(scope, &objects, &schemas),
+            Err(MerosError::TypeMismatch { .. })
+        ));
+        let wrong = RoleTarget::Data(TypeKey::new("t.other"));
+        assert!(matches!(
+            wrong.check(data, &objects, &schemas),
+            Err(MerosError::TypeMismatch { object, .. }) if object == data
+        ));
+
+        // AnyScope / AnyRelation: kind-exact.
+        assert!(
+            RoleTarget::AnyScope
+                .check(scope, &objects, &schemas)
+                .is_ok()
+        );
+        assert!(matches!(
+            RoleTarget::AnyScope.check(data, &objects, &schemas),
+            Err(MerosError::TypeMismatch { .. })
+        ));
+        assert!(
+            RoleTarget::AnyRelation
+                .check(relation, &objects, &schemas)
+                .is_ok()
+        );
+        assert!(matches!(
+            RoleTarget::AnyRelation.check(scope, &objects, &schemas),
+            Err(MerosError::TypeMismatch { .. })
+        ));
+
+        // RelationOf: only an instance of the target schema passes.
+        let target = RoleTarget::RelationOf(SchemaId::new("t.rel"));
+        assert!(target.check(relation, &objects, &schemas).is_ok());
+        let other = RoleTarget::RelationOf(SchemaId::new("t.absent"));
+        assert!(matches!(
+            other.check(relation, &objects, &schemas),
+            Err(MerosError::TypeMismatch { .. })
+        ));
+
+        // Any: everything passes; unknown objects are NotFound.
+        assert!(RoleTarget::Any.check(scope, &objects, &schemas).is_ok());
+        let ghost = ObjectId::from_raw(99).unwrap();
+        assert!(matches!(
+            RoleTarget::Any.check(ghost, &objects, &schemas),
+            Err(MerosError::NotFound(id)) if id == ghost
+        ));
+    }
+
+    #[test]
+    fn multiplicity_satisfaction() {
+        assert!(Multiplicity::ExactlyOne.satisfied(1));
+        assert!(!Multiplicity::ExactlyOne.satisfied(0));
+        assert!(!Multiplicity::ExactlyOne.satisfied(2));
+        assert!(Multiplicity::AtMostOne.satisfied(0));
+        assert!(Multiplicity::AtMostOne.satisfied(1));
+        assert!(!Multiplicity::AtMostOne.satisfied(2));
+        assert!(Multiplicity::ZeroOrMore.satisfied(0));
+        assert!(Multiplicity::ZeroOrMore.satisfied(7));
+        assert!(!Multiplicity::OneOrMore.satisfied(0));
+        assert!(Multiplicity::OneOrMore.satisfied(1));
+        assert!(Multiplicity::OneOrMore.satisfied(7));
     }
 }

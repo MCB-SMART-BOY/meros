@@ -1,14 +1,15 @@
 //! The in-memory store: identity issuance, registries, and object lifecycle.
 
 use std::any::{Any, type_name};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use crate::error::MerosError;
-use crate::id::ObjectId;
+use crate::id::{ObjectId, RelationId, SchemaId, ScopeId};
 use crate::object::{ObjectData, Provenance};
-use crate::schema::{Multiplicity, RoleSpec, SchemaDef};
-use crate::types::{TypeKey, TypeRegistry};
+use crate::schema::{Multiplicity, RoleSpec, RoleTarget, SchemaDef};
+use crate::types::TypeRegistry;
 
 /// The single-owner in-memory state of a Meros environment: objects, scopes,
 /// relation instances, and the type and schema registries.
@@ -20,8 +21,10 @@ use crate::types::{TypeKey, TypeRegistry};
 /// persistence are P1 concerns; P0 promises none of them. See
 /// `specs/object-model.md` and `specs/query-and-invariants.md`.
 pub struct Store {
-    pub(crate) next_id: u64,
-    pub(crate) objects: HashMap<ObjectId, ObjectData>,
+    pub(crate) next_id: NonZeroU64,
+    /// Ordered by id, so enumeration (and the blockers a removal reports) is
+    /// deterministic across runs — no randomized hash iteration order.
+    pub(crate) objects: BTreeMap<ObjectId, ObjectData>,
     pub(crate) types: TypeRegistry,
     pub(crate) schemas: BTreeMap<String, SchemaDef>,
 }
@@ -37,15 +40,20 @@ impl Store {
     pub fn new() -> Self {
         Self {
             next_id: ObjectId::FIRST,
-            objects: HashMap::new(),
+            objects: BTreeMap::new(),
             types: TypeRegistry::new(),
             schemas: BTreeMap::new(),
         }
     }
 
     pub(crate) fn allocate_id(&mut self) -> ObjectId {
-        let id = ObjectId::from_raw(self.next_id);
-        self.next_id += 1;
+        let id = ObjectId(self.next_id);
+        // Issuing 2^64 ids is unreachable in practice; silent reuse would
+        // violate the never-reuse invariant, so exhaustion is a hard stop.
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .expect("object id space exhausted");
         id
     }
 
@@ -61,48 +69,76 @@ impl Store {
     where
         T: Any + Send + Sync,
     {
+        if key.is_empty() {
+            return Err(MerosError::EmptyKey("type key"));
+        }
         self.types.register::<T>(key)
     }
 
     /// Register a schema under `key`. Each role is declared as
-    /// `(role name, optional type key, multiplicity)`; a `None` type key
-    /// accepts any object. Role type keys must already be registered.
+    /// `(role name, target, multiplicity)`; the target states what bindings
+    /// of that role must be (see [`RoleTarget`]). A `RelationOf` target
+    /// requires its schema to be registered first. Role type keys must also
+    /// be registered.
+    ///
+    /// Empty schema keys, empty role names, and schemas without roles are
+    /// rejected: a relation instance needs at least one declared role to be
+    /// meaningful.
     ///
     /// A schema key cannot be re-registered: evolving a contract means
     /// declaring a new key, so existing instances keep the contract they were
     /// validated against.
-    pub fn register_schema<'a, I>(&mut self, key: &str, roles: I) -> Result<(), MerosError>
+    pub fn register_schema<'a, I>(&mut self, key: &str, roles: I) -> Result<SchemaId, MerosError>
     where
-        I: IntoIterator<Item = (&'a str, Option<&'a str>, Multiplicity)>,
+        I: IntoIterator<Item = (&'a str, RoleTarget, Multiplicity)>,
     {
+        if key.is_empty() {
+            return Err(MerosError::EmptyKey("schema key"));
+        }
         if self.schemas.contains_key(key) {
             return Err(MerosError::SchemaExists(key.to_owned()));
         }
         let mut specs: Vec<RoleSpec> = Vec::new();
-        for (role, type_key, multiplicity) in roles {
+        for (role, target, multiplicity) in roles {
+            if role.is_empty() {
+                return Err(MerosError::EmptyKey("role name"));
+            }
             if specs.iter().any(|spec: &RoleSpec| spec.name() == role) {
                 return Err(MerosError::DuplicateRole {
                     schema: key.to_owned(),
                     role: role.to_owned(),
                 });
             }
-            let resolved_key = match type_key {
-                Some(type_key) => {
-                    if !self.types.has_key(type_key) {
-                        return Err(MerosError::UnregisteredTypeKey(type_key.to_owned()));
+            let target = match target {
+                RoleTarget::Data(type_key) => {
+                    if !self.types.has_key(type_key.as_str()) {
+                        return Err(MerosError::UnregisteredTypeKey(
+                            type_key.as_str().to_owned(),
+                        ));
                     }
-                    Some(TypeKey::new(type_key))
+                    RoleTarget::Data(type_key)
                 }
-                None => None,
+                RoleTarget::RelationOf(target_id) => {
+                    if !self.schemas.contains_key(target_id.as_str()) {
+                        return Err(MerosError::SchemaNotFound(target_id.as_str().to_owned()));
+                    }
+                    RoleTarget::RelationOf(target_id)
+                }
+                other => other,
             };
             specs.push(RoleSpec {
-                name: role.to_owned(),
-                type_key: resolved_key,
+                name: Arc::from(role),
+                target,
                 multiplicity,
             });
         }
-        self.schemas.insert(key.to_owned(), SchemaDef::new(specs));
-        Ok(())
+        if specs.is_empty() {
+            return Err(MerosError::EmptySchema(key.to_owned()));
+        }
+        let id = SchemaId::new(key);
+        self.schemas
+            .insert(key.to_owned(), SchemaDef::new(key, specs));
+        Ok(id)
     }
 
     /// The registered schema under `key`, if any.
@@ -150,6 +186,8 @@ impl Store {
             .ok_or_else(|| MerosError::UnregisteredType(type_name::<T>().to_owned()))?;
         if key != expected {
             return Err(MerosError::TypeMismatch {
+                object: id,
+                role: None,
                 expected: expected.to_string(),
                 actual: Some(key.to_string()),
             });
@@ -157,6 +195,8 @@ impl Store {
         // The registry bijection makes this cast total in practice; the
         // fallback keeps the function panic-free without inventing semantics.
         payload.downcast_ref::<T>().ok_or(MerosError::TypeMismatch {
+            object: id,
+            role: None,
             expected: expected.to_string(),
             actual: Some(key.to_string()),
         })
@@ -179,6 +219,25 @@ impl Store {
         matches!(self.objects.get(&id), Some(ObjectData::Relation(_)))
     }
 
+    /// A [`ScopeId`] handle for `id` if it exists and is a scope; `None`
+    /// otherwise. P0 object kinds are immutable, so the handle stays valid.
+    pub fn as_scope(&self, id: ObjectId) -> Option<ScopeId> {
+        match self.objects.get(&id) {
+            Some(ObjectData::Scope(_)) => Some(ScopeId(id)),
+            _ => None,
+        }
+    }
+
+    /// A [`RelationId`] handle for `id` if it exists and is a relation
+    /// instance; `None` otherwise. P0 object kinds are immutable, so the
+    /// handle stays valid.
+    pub fn as_relation(&self, id: ObjectId) -> Option<RelationId> {
+        match self.objects.get(&id) {
+            Some(ObjectData::Relation(_)) => Some(RelationId(id)),
+            _ => None,
+        }
+    }
+
     /// The registered type key of a data object; `None` for scopes, relations
     /// and unknown ids.
     pub fn type_key(&self, id: ObjectId) -> Option<&str> {
@@ -191,7 +250,7 @@ impl Store {
     /// The schema key of a relation instance; `None` otherwise.
     pub fn relation_schema(&self, id: ObjectId) -> Option<&str> {
         match self.objects.get(&id) {
-            Some(ObjectData::Relation(relation)) => Some(&relation.schema_key),
+            Some(ObjectData::Relation(relation)) => Some(relation.schema_key.as_ref()),
             _ => None,
         }
     }
@@ -204,13 +263,38 @@ impl Store {
         }
     }
 
+    // -- query primitives ---------------------------------------------------
+
+    /// Whether `object` is a direct member of the scope `scope`. A single
+    /// ordered-set lookup, not a linear scan of the member list.
+    pub fn contains_member(&self, scope: ObjectId, object: ObjectId) -> Result<bool, MerosError> {
+        Ok(self.scope_members(scope)?.contains(&object))
+    }
+
+    /// Every data object whose registered type key equals `key`, in id order.
+    pub fn objects_of_type<'a>(&'a self, key: &'a str) -> impl Iterator<Item = ObjectId> + 'a {
+        self.objects
+            .iter()
+            .filter(move |(_, data)| match data {
+                ObjectData::Payload(type_key, _) => type_key.as_str() == key,
+                _ => false,
+            })
+            .map(|(id, _)| *id)
+    }
+
+    /// The keys of all registered schemas, in lexicographic order.
+    pub fn schemas(&self) -> impl Iterator<Item = &str> + '_ {
+        self.schemas.keys().map(String::as_str)
+    }
+
     // -- lifecycle ----------------------------------------------------------
 
     /// Remove an object. Refused with [`MerosError::Referenced`] while any
     /// scope lists it as a direct member or any relation instance binds it;
-    /// the error names every blocking structure. Removing a scope or relation
-    /// removes its internal memberships and bindings with it, so no dangling
-    /// reference state is representable (AC-08). Ids are never reused.
+    /// the error names every blocking structure, in id order. Removing a
+    /// scope or relation removes its internal memberships and bindings with
+    /// it, so no dangling reference state is representable (AC-08). Ids are
+    /// never reused.
     pub fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
         if !self.objects.contains_key(&id) {
             return Err(MerosError::NotFound(id));
@@ -236,5 +320,125 @@ impl Store {
         }
         self.objects.remove(&id);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::TypeKey;
+
+    struct Item;
+
+    #[test]
+    fn registration_rejects_empty_keys_and_role_lists() {
+        let mut store = Store::new();
+        assert_eq!(
+            store.register_type::<Item>(""),
+            Err(MerosError::EmptyKey("type key"))
+        );
+        assert_eq!(
+            store.register_schema("", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)]),
+            Err(MerosError::EmptyKey("schema key"))
+        );
+        assert_eq!(
+            store.register_schema("t.empty_roles", [] as [(&str, RoleTarget, Multiplicity); 0]),
+            Err(MerosError::EmptySchema("t.empty_roles".to_owned()))
+        );
+        assert_eq!(
+            store.register_schema(
+                "t.empty_role_name",
+                [("", RoleTarget::Any, Multiplicity::ExactlyOne)]
+            ),
+            Err(MerosError::EmptyKey("role name"))
+        );
+        // A rejected registration leaves nothing behind.
+        assert!(!store.schemas().any(|key| key == "t.empty_roles"));
+    }
+
+    #[test]
+    fn relation_of_target_requires_registered_schema() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        assert_eq!(
+            store.register_schema(
+                "t.refs_missing",
+                [(
+                    "r",
+                    RoleTarget::RelationOf(SchemaId::new("t.absent")),
+                    Multiplicity::ExactlyOne
+                )]
+            ),
+            Err(MerosError::SchemaNotFound("t.absent".to_owned()))
+        );
+        let target = store
+            .register_schema(
+                "t.target",
+                [(
+                    "r",
+                    RoleTarget::Data(TypeKey::new("t.item")),
+                    Multiplicity::ExactlyOne,
+                )],
+            )
+            .unwrap();
+        // The referencing schema registers only once the target exists.
+        let referencing = store
+            .register_schema(
+                "t.refs",
+                [(
+                    "r",
+                    RoleTarget::RelationOf(target.clone()),
+                    Multiplicity::ExactlyOne,
+                )],
+            )
+            .unwrap();
+        assert_eq!(referencing.as_str(), "t.refs");
+    }
+
+    #[test]
+    fn deterministic_enumeration_and_blockers() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        let a = store.insert(Item).unwrap();
+        let b = store.insert(Item).unwrap();
+        // Blockers are reported in id order regardless of insertion history.
+        let scope = store.create_scope([b, a]).unwrap();
+        let err = store.remove(a).unwrap_err();
+        assert_eq!(
+            err,
+            MerosError::Referenced {
+                object: a,
+                blockers: vec![scope.object_id()],
+            }
+        );
+        // objects_of_type and schemas enumerate deterministically.
+        assert_eq!(
+            store.objects_of_type("t.item").collect::<Vec<_>>(),
+            vec![a, b]
+        );
+        store
+            .register_schema("t.zed", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+        assert_eq!(store.schemas().collect::<Vec<_>>(), vec!["t.zed"]);
+    }
+
+    #[test]
+    fn kind_handles_track_object_kinds() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        let item = store.insert(Item).unwrap();
+        let scope = store.create_scope([item]).unwrap();
+        assert!(store.as_scope(scope.object_id()).is_some());
+        assert_eq!(store.as_scope(item), None);
+        assert_eq!(store.as_relation(scope.object_id()), None);
+        store
+            .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+        let relation = store
+            .insert_relation("t.link", &[("r", item)], Provenance::Declared)
+            .unwrap();
+        assert!(store.as_relation(relation.object_id()).is_some());
+        assert_eq!(store.as_relation(item), None);
+        assert_eq!(store.as_scope(relation.object_id()), None);
     }
 }

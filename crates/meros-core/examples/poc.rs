@@ -16,7 +16,7 @@
 
 use std::collections::BTreeSet;
 
-use meros_core::{MerosError, Multiplicity, ObjectId, Provenance, Store};
+use meros_core::{MerosError, Multiplicity, ObjectId, Provenance, RoleTarget, Store};
 
 // Domain types live entirely outside the core (AC-10, AC-12).
 struct Experiment {
@@ -56,21 +56,30 @@ fn nested_scopes_and_relations(store: &mut Store) -> Result<(), MerosError> {
     store.register_type::<Device>("poc.device")?;
     store.register_type::<Dataset>("poc.dataset")?;
 
-    // N-ary resource demand: one consumer, zero or more resources.
+    // N-ary resource demand: one consumer, one or more resources.
     store.register_schema(
         "poc.requires",
         [
-            ("consumer", Some("poc.experiment"), Multiplicity::ExactlyOne),
-            ("resource", Some("poc.device"), Multiplicity::ZeroOrMore),
+            (
+                "consumer",
+                RoleTarget::Data("poc.experiment".into()),
+                Multiplicity::ExactlyOne,
+            ),
+            (
+                "resource",
+                RoleTarget::Data("poc.device".into()),
+                Multiplicity::OneOrMore,
+            ),
         ],
     )?;
     // A relation between two relations: left and right bind relation instances
-    // (AC-06). The roles are untyped, so they accept any object.
+    // (AC-06). The roles are restricted to relations, so they accept no other
+    // kind of object.
     store.register_schema(
         "poc.equivalent",
         [
-            ("left", None, Multiplicity::ExactlyOne),
-            ("right", None, Multiplicity::ExactlyOne),
+            ("left", RoleTarget::AnyRelation, Multiplicity::ExactlyOne),
+            ("right", RoleTarget::AnyRelation, Multiplicity::ExactlyOne),
         ],
     )?;
 
@@ -82,38 +91,47 @@ fn nested_scopes_and_relations(store: &mut Store) -> Result<(), MerosError> {
     let corpus = store.insert(Dataset { label: "corpus" })?; // typed access below proves the payload round-trips
 
     // Relations.
-    let req_a = store.insert_relation(
-        "poc.requires",
-        &[("consumer", exp_a), ("resource", gpu)],
-        Provenance::Declared,
-    )?;
-    let req_b = store.insert_relation(
-        "poc.requires",
-        &[("consumer", exp_b), ("resource", cpu), ("resource", gpu)],
-        Provenance::Declared,
-    )?;
-    let constraint = store.insert_relation(
-        "poc.equivalent",
-        &[("left", req_a), ("right", req_b)],
-        Provenance::Observed,
-    )?;
+    let req_a = store
+        .insert_relation(
+            "poc.requires",
+            &[("consumer", exp_a), ("resource", gpu)],
+            Provenance::Declared,
+        )?
+        .object_id();
+    let req_b = store
+        .insert_relation(
+            "poc.requires",
+            &[("consumer", exp_b), ("resource", cpu), ("resource", gpu)],
+            Provenance::Declared,
+        )?
+        .object_id();
+    let constraint = store
+        .insert_relation(
+            "poc.equivalent",
+            &[("left", req_a), ("right", req_b)],
+            Provenance::Observed,
+        )?
+        .object_id();
 
     // Nested and intersecting heterogeneous scopes: experiments, datasets,
     // relations and scopes all live in one identity space. Both teams contain
     // the same GPU object, so their intersection is non-empty (AC-03).
-    let team_a = store.create_scope([exp_a, corpus, gpu])?;
-    let team_b = store.create_scope([exp_b, gpu])?;
-    let overlap = store.intersection(team_a, team_b)?;
-    assert_eq!(store.members(overlap)?.collect::<Vec<_>>(), vec![gpu]);
+    let team_a = store.create_scope([exp_a, corpus, gpu])?.object_id();
+    let team_b = store.create_scope([exp_b, gpu])?.object_id();
+    // Read-only set algebra: the intersection is a view, not a stored scope.
+    let overlap = store.view(team_a)?.intersection(&store.view(team_b)?);
+    assert_eq!(overlap.iter().collect::<Vec<_>>(), vec![gpu]);
 
-    let workspace = store.create_scope([team_a, team_b, req_a, req_b, constraint])?;
+    let workspace = store
+        .create_scope([team_a, team_b, req_a, req_b, constraint])?
+        .object_id();
     let reached = store.reachable(workspace)?;
     // Everything below the workspace is reachable through membership edges:
     // 2 teams + exp_a + corpus + exp_b + gpu + req_a + req_b + constraint.
     assert_eq!(reached.len(), 9);
 
     // Composed queries: who demands the GPU, and what does each demand bind?
-    let gpu_demands: Vec<_> = store.involving("poc.requires", gpu).collect();
+    let gpu_demands: Vec<_> = store.involving("poc.requires", gpu)?.collect();
     assert_eq!(gpu_demands.len(), 2);
     let mut consumers = Vec::new();
     for demand in gpu_demands {
@@ -126,7 +144,7 @@ fn nested_scopes_and_relations(store: &mut Store) -> Result<(), MerosError> {
     assert!(consumers.contains(&exp_a) && consumers.contains(&exp_b));
 
     // The relation-of-relations is queryable like any object.
-    let equivalents: Vec<_> = store.involving("poc.equivalent", req_a).collect();
+    let equivalents: Vec<_> = store.involving("poc.equivalent", req_a)?.collect();
     assert_eq!(equivalents, vec![constraint]);
     assert_eq!(store.provenance_of(constraint), Some(Provenance::Observed));
 
@@ -149,8 +167,16 @@ fn workflow_dependency_projection(store: &mut Store) -> Result<(), MerosError> {
     store.register_schema(
         "poc.depends_on",
         [
-            ("step", Some("poc.step"), Multiplicity::ExactlyOne),
-            ("prerequisite", Some("poc.step"), Multiplicity::ExactlyOne),
+            (
+                "step",
+                RoleTarget::Data("poc.step".into()),
+                Multiplicity::ExactlyOne,
+            ),
+            (
+                "prerequisite",
+                RoleTarget::Data("poc.step".into()),
+                Multiplicity::ExactlyOne,
+            ),
         ],
     )?;
 
@@ -176,7 +202,7 @@ fn workflow_dependency_projection(store: &mut Store) -> Result<(), MerosError> {
             Provenance::Declared,
         )?;
     }
-    assert_eq!(store.relations_of("poc.depends_on").count(), 5);
+    assert_eq!(store.relations_of("poc.depends_on")?.count(), 5);
 
     // Transitive prerequisites: a caller-side fixed point over the relation
     // instances. Traversal is composition of primitives, not a core engine
@@ -192,9 +218,11 @@ fn workflow_dependency_projection(store: &mut Store) -> Result<(), MerosError> {
     // direct prerequisites are all complete become ready. The set is derived
     // by projection alone — no scheduler or executor type exists anywhere
     // (Bootstrap 2.2: nothing about execution is prescribed here).
-    let done = store.create_scope([design])?;
+    let done = store.create_scope([design])?.object_id();
     let completed = member_set(store, done)?;
-    let steps = store.create_scope([design, api, ui, integrate, release])?;
+    let steps = store
+        .create_scope([design, api, ui, integrate, release])?
+        .object_id();
     let mut ready = Vec::new();
     for step in store.members(steps)? {
         if completed.contains(&step) {
@@ -224,13 +252,17 @@ fn workflow_dependency_projection(store: &mut Store) -> Result<(), MerosError> {
 fn agent_context_organization(store: &mut Store) -> Result<(), MerosError> {
     store.register_type::<Agent>("poc.agent")?;
     store.register_type::<Document>("poc.document")?;
-    // The "context" role is untyped, so it binds a Scope object like any other
-    // object: contexts are ordinary scopes linked by an ordinary relation.
+    // The "context" role is restricted to scopes: contexts are ordinary
+    // scopes linked by an ordinary relation, and nothing else can bind.
     store.register_schema(
         "poc.has_context",
         [
-            ("agent", Some("poc.agent"), Multiplicity::ExactlyOne),
-            ("context", None, Multiplicity::ExactlyOne),
+            (
+                "agent",
+                RoleTarget::Data("poc.agent".into()),
+                Multiplicity::ExactlyOne,
+            ),
+            ("context", RoleTarget::AnyScope, Multiplicity::ExactlyOne),
         ],
     )?;
 
@@ -240,29 +272,33 @@ fn agent_context_organization(store: &mut Store) -> Result<(), MerosError> {
     let api_doc = store.insert(Document)?;
     let runbook = store.insert(Document)?;
 
-    let alice_ctx = store.create_scope([spec, api_doc])?;
-    let bob_ctx = store.create_scope([spec, runbook])?;
-    let alice_link = store.insert_relation(
-        "poc.has_context",
-        &[("agent", alice), ("context", alice_ctx)],
-        Provenance::Declared,
-    )?;
-    let bob_link = store.insert_relation(
-        "poc.has_context",
-        &[("agent", bob), ("context", bob_ctx)],
-        Provenance::Declared,
-    )?;
+    let alice_ctx = store.create_scope([spec, api_doc])?.object_id();
+    let bob_ctx = store.create_scope([spec, runbook])?.object_id();
+    let alice_link = store
+        .insert_relation(
+            "poc.has_context",
+            &[("agent", alice), ("context", alice_ctx)],
+            Provenance::Declared,
+        )?
+        .object_id();
+    let bob_link = store
+        .insert_relation(
+            "poc.has_context",
+            &[("agent", bob), ("context", bob_ctx)],
+            Provenance::Declared,
+        )?
+        .object_id();
 
     // An agent's context is obtained by relation projection plus a members
     // query — the core stores no dedicated context structure.
     assert_eq!(
         store
-            .involving("poc.has_context", alice)
+            .involving("poc.has_context", alice)?
             .collect::<Vec<_>>(),
         vec![alice_link]
     );
     assert_eq!(
-        store.involving("poc.has_context", bob).collect::<Vec<_>>(),
+        store.involving("poc.has_context", bob)?.collect::<Vec<_>>(),
         vec![bob_link]
     );
     let alice_ctx_found = store
@@ -277,12 +313,12 @@ fn agent_context_organization(store: &mut Store) -> Result<(), MerosError> {
     // Shared knowledge: the intersection of both context scopes. The same
     // document object is a member of both contexts without being copied —
     // shared identity (AC-03).
-    let shared = store.intersection(alice_ctx, bob_ctx)?;
-    assert_eq!(member_set(store, shared)?, [spec].into_iter().collect());
+    let shared = store.view(alice_ctx)?.intersection(&store.view(bob_ctx)?);
+    assert_eq!(shared.iter().collect::<Vec<_>>(), vec![spec]);
 
     println!(
         "poc 5/6 agent contexts: {} document shared between two agents",
-        member_set(store, shared)?.len()
+        shared.len()
     );
     Ok(())
 }
@@ -295,25 +331,49 @@ fn knowledge_and_evidence(store: &mut Store) -> Result<(), MerosError> {
     store.register_schema(
         "poc.supports",
         [
-            ("source", Some("poc.source"), Multiplicity::ExactlyOne),
-            ("claim", Some("poc.claim"), Multiplicity::ExactlyOne),
+            (
+                "source",
+                RoleTarget::Data("poc.source".into()),
+                Multiplicity::ExactlyOne,
+            ),
+            (
+                "claim",
+                RoleTarget::Data("poc.claim".into()),
+                Multiplicity::ExactlyOne,
+            ),
         ],
     )?;
     store.register_schema(
         "poc.contradicts",
         [
-            ("source", Some("poc.source"), Multiplicity::ExactlyOne),
-            ("claim", Some("poc.claim"), Multiplicity::ExactlyOne),
+            (
+                "source",
+                RoleTarget::Data("poc.source".into()),
+                Multiplicity::ExactlyOne,
+            ),
+            (
+                "claim",
+                RoleTarget::Data("poc.claim".into()),
+                Multiplicity::ExactlyOne,
+            ),
         ],
     )?;
-    // N-ary evidence: source, claim, and an optional untyped "via" role that
-    // may bind another relation instance — relations as objects (AC-06).
+    // N-ary evidence: source, claim, and an optional "via" role restricted to
+    // relation instances — relations as objects (AC-06).
     store.register_schema(
         "poc.evidence_for",
         [
-            ("source", Some("poc.source"), Multiplicity::ExactlyOne),
-            ("claim", Some("poc.claim"), Multiplicity::ExactlyOne),
-            ("via", None, Multiplicity::AtMostOne),
+            (
+                "source",
+                RoleTarget::Data("poc.source".into()),
+                Multiplicity::ExactlyOne,
+            ),
+            (
+                "claim",
+                RoleTarget::Data("poc.claim".into()),
+                Multiplicity::ExactlyOne,
+            ),
+            ("via", RoleTarget::AnyRelation, Multiplicity::AtMostOne),
         ],
     )?;
 
@@ -326,25 +386,31 @@ fn knowledge_and_evidence(store: &mut Store) -> Result<(), MerosError> {
     // hypothesis, an observation citing it through the "via" role, and a later
     // conclusion. The core does not vouch for the tags' truth — it only keeps
     // them distinct.
-    let hypothesis = store.insert_relation(
-        "poc.supports",
-        &[("source", paper), ("claim", claim_a)],
-        Provenance::Declared,
-    )?;
-    let observation = store.insert_relation(
-        "poc.evidence_for",
-        &[
-            ("source", notebook),
-            ("claim", claim_b),
-            ("via", hypothesis),
-        ],
-        Provenance::Observed,
-    )?;
-    let conclusion = store.insert_relation(
-        "poc.supports",
-        &[("source", paper), ("claim", claim_b)],
-        Provenance::Derived,
-    )?;
+    let hypothesis = store
+        .insert_relation(
+            "poc.supports",
+            &[("source", paper), ("claim", claim_a)],
+            Provenance::Declared,
+        )?
+        .object_id();
+    let observation = store
+        .insert_relation(
+            "poc.evidence_for",
+            &[
+                ("source", notebook),
+                ("claim", claim_b),
+                ("via", hypothesis),
+            ],
+            Provenance::Observed,
+        )?
+        .object_id();
+    let conclusion = store
+        .insert_relation(
+            "poc.supports",
+            &[("source", paper), ("claim", claim_b)],
+            Provenance::Derived,
+        )?
+        .object_id();
     assert_eq!(store.provenance_of(hypothesis), Some(Provenance::Declared));
     assert_eq!(store.provenance_of(observation), Some(Provenance::Observed));
     assert_eq!(store.provenance_of(conclusion), Some(Provenance::Derived));
@@ -363,7 +429,7 @@ fn knowledge_and_evidence(store: &mut Store) -> Result<(), MerosError> {
 
     // Claims supported by one source, derived by projection alone.
     let mut supported_by_paper = BTreeSet::new();
-    for instance in store.involving("poc.supports", paper) {
+    for instance in store.involving("poc.supports", paper)? {
         for (role, bound) in store.bindings_of(instance)? {
             if role == "claim" {
                 supported_by_paper.insert(bound);
@@ -380,10 +446,12 @@ fn knowledge_and_evidence(store: &mut Store) -> Result<(), MerosError> {
         Provenance::Observed,
     )?;
     assert_eq!(
-        store.involving("poc.supports", claim_a).collect::<Vec<_>>(),
+        store
+            .involving("poc.supports", claim_a)?
+            .collect::<Vec<_>>(),
         vec![hypothesis]
     );
-    assert_eq!(store.involving("poc.contradicts", claim_a).count(), 1);
+    assert_eq!(store.involving("poc.contradicts", claim_a)?.count(), 1);
 
     println!(
         "poc 6/6 knowledge: {} claims supported by one source, contradictions stored unresolved",
@@ -400,23 +468,16 @@ fn member_set(store: &Store, scope: ObjectId) -> Result<BTreeSet<ObjectId>, Mero
     Ok(store.members(scope)?.collect())
 }
 
-// Direct prerequisites of `step` under "poc.depends_on". `involving` matches
-// any role binding, so only instances where `step` occupies the "step" role
-// count as outgoing dependencies — role-aware projection is the caller's job.
+// Direct prerequisites of `step` under "poc.depends_on". The role-aware
+// primitive `involving_role` matches only instances where `step` occupies the
+// "step" role, so no caller-side re-filtering is needed.
 fn direct_prerequisites(store: &Store, step: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
     let mut prerequisites = Vec::new();
-    for instance in store.involving("poc.depends_on", step) {
-        let mut outgoing = false;
-        let mut bound = Vec::new();
+    for instance in store.involving_role("poc.depends_on", "step", step)? {
         for (role, object) in store.bindings_of(instance)? {
-            match (role, object == step) {
-                ("step", true) => outgoing = true,
-                ("prerequisite", _) => bound.push(object),
-                _ => {}
+            if role == "prerequisite" {
+                prerequisites.push(object);
             }
-        }
-        if outgoing {
-            prerequisites.extend(bound);
         }
     }
     Ok(prerequisites)

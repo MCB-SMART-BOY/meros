@@ -3,10 +3,13 @@
 //! The universe is a 4-object store; all 16 subsets become scopes, and every
 //! law is checked over all pairs (and triples for associativity). This is
 //! stronger than sampled property testing and needs no external dependencies.
+//! Set algebra runs on read-only [`ScopeView`]s: the laws are verified
+//! without materializing a single derived scope, so no permanent garbage
+//! identities are created.
 
 use std::collections::BTreeSet;
 
-use meros_core::{ObjectId, Store};
+use meros_core::{ObjectId, ScopeView, Store};
 
 struct Item; // contentless marker: the laws are about identity, not content
 
@@ -27,7 +30,7 @@ fn powerset(store: &mut Store, objects: &[ObjectId]) -> Vec<ObjectId> {
                 .enumerate()
                 .filter(|(bit, _)| mask & (1 << bit) != 0)
                 .map(|(_, object)| *object);
-            store.create_scope(members).unwrap()
+            store.create_scope(members).unwrap().object_id()
         })
         .collect()
 }
@@ -36,27 +39,32 @@ fn members_of(store: &Store, scope: ObjectId) -> BTreeSet<ObjectId> {
     store.members(scope).unwrap().collect()
 }
 
+fn view(store: &Store, scope: ObjectId) -> ScopeView {
+    store.view(scope).unwrap()
+}
+
 #[test]
 fn idempotence_and_commutativity() {
-    let (mut store, objects) = universe();
+    let (store, objects) = universe();
+    let mut store = store;
     let scopes = powerset(&mut store, &objects);
     for &a in &scopes {
         // A ∪ A = A and A ∩ A = A (membership equivalence).
-        let union_aa = store.union(a, a).unwrap();
-        let inter_aa = store.intersection(a, a).unwrap();
-        assert!(store.same_members(union_aa, a).unwrap());
-        assert!(store.same_members(inter_aa, a).unwrap());
+        let union_aa = view(&store, a).union(&view(&store, a));
+        let inter_aa = view(&store, a).intersection(&view(&store, a));
+        assert!(union_aa.same_members(&view(&store, a)));
+        assert!(inter_aa.same_members(&view(&store, a)));
         // A \ A = ∅.
-        let diff_aa = store.difference(a, a).unwrap();
-        assert_eq!(members_of(&store, diff_aa), BTreeSet::new());
+        let diff_aa = view(&store, a).difference(&view(&store, a));
+        assert_eq!(diff_aa.iter().collect::<Vec<_>>(), Vec::new());
         for &b in &scopes {
             // Commutativity of ∪ and ∩.
-            let ab = store.union(a, b).unwrap();
-            let ba = store.union(b, a).unwrap();
-            assert!(store.same_members(ab, ba).unwrap());
-            let ab = store.intersection(a, b).unwrap();
-            let ba = store.intersection(b, a).unwrap();
-            assert!(store.same_members(ab, ba).unwrap());
+            let ab = view(&store, a).union(&view(&store, b));
+            let ba = view(&store, b).union(&view(&store, a));
+            assert!(ab.same_members(&ba));
+            let ab = view(&store, a).intersection(&view(&store, b));
+            let ba = view(&store, b).intersection(&view(&store, a));
+            assert!(ab.same_members(&ba));
         }
     }
 }
@@ -68,16 +76,15 @@ fn associativity_over_all_triples() {
     for &a in &scopes {
         for &b in &scopes {
             for &c in &scopes {
-                let ab = store.union(a, b).unwrap();
-                let left = store.union(ab, c).unwrap();
-                let bc = store.union(b, c).unwrap();
-                let right = store.union(a, bc).unwrap();
-                assert!(store.same_members(left, right).unwrap());
-                let ab = store.intersection(a, b).unwrap();
-                let left = store.intersection(ab, c).unwrap();
-                let bc = store.intersection(b, c).unwrap();
-                let right = store.intersection(a, bc).unwrap();
-                assert!(store.same_members(left, right).unwrap());
+                let va = view(&store, a);
+                let vb = view(&store, b);
+                let vc = view(&store, c);
+                let left = va.union(&vb).union(&vc);
+                let right = va.union(&vb.union(&vc));
+                assert!(left.same_members(&right));
+                let left = va.intersection(&vb).intersection(&vc);
+                let right = va.intersection(&vb.intersection(&vc));
+                assert!(left.same_members(&right));
             }
         }
     }
@@ -114,14 +121,22 @@ fn derived_scopes_have_fresh_identities_and_stay_composable() {
     let scopes = powerset(&mut store, &objects);
     for &a in &scopes {
         for &b in &scopes {
-            let union = store.union(a, b).unwrap();
-            // Results are new identities even when membership matches an operand.
+            // Read-only algebra first: no identity is issued.
+            let union_view = view(&store, a).union(&view(&store, b));
+            let before = store.reachable(a).unwrap().len();
+            // Materialization is explicit and issues exactly one identity.
+            let union = union_view
+                .clone()
+                .materialize(&mut store)
+                .unwrap()
+                .object_id();
+            assert_eq!(store.reachable(a).unwrap().len(), before);
             assert_ne!(union, a);
             assert_ne!(union, b);
             assert!(store.is_scope(union));
             // The result is itself a valid operand: (A ∪ B) ∪ A = A ∪ B.
-            let again = store.union(union, a).unwrap();
-            assert!(store.same_members(again, union).unwrap());
+            let again = view(&store, union).union(&view(&store, a));
+            assert!(again.same_members(&union_view));
         }
     }
 }
