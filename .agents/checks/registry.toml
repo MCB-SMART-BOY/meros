@@ -1,0 +1,27 @@
+# Execute the argv arrays from the repository root. Cargo owns target discovery.
+[checks.format]
+command = ["cargo", "fmt", "--all", "--", "--check"]
+
+[checks.check-core]
+command = ["cargo", "check", "-p", "meros-core"]
+
+[checks.lint-core]
+command = ["cargo", "clippy", "-p", "meros-core", "--all-targets", "--", "-D", "warnings"]
+
+[checks.test-core]
+command = ["cargo", "test", "-p", "meros-core"]
+
+[checks.example-poc]
+command = ["cargo", "run", "-p", "meros-core", "--example", "poc"]
+
+[checks.harness]
+command = ["cargo", "run", "--locked", "--manifest-path", ".agents/tools/uah/Cargo.toml", "--", "check"]
+
+[checks.harness-tests]
+command = ["cargo", "test", "--locked", "--manifest-path", ".agents/tools/uah/Cargo.toml"]
+
+[checks.fmt-harness]
+command = ["cargo", "fmt", "--manifest-path", ".agents/tools/uah/Cargo.toml", "--", "--check"]
+
+[checks.lint-harness]
+command = ["cargo", "clippy", "--locked", "--manifest-path", ".agents/tools/uah/Cargo.toml", "--all-targets", "--", "-D", "warnings"]

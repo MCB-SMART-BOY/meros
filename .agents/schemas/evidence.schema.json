@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://meros.dev/uah/v1/evidence.schema.json",
+  "title": "Meros 检查证据 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "check_id", "status"],
+  "properties": {
+    "version": { "const": 1 },
+    "check_id": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/id" },
+    "status": { "enum": ["passed", "failed", "not-run"] },
+    "argv": {
+      "description": "实际尝试运行的参数数组，仅用于记录。",
+      "type": "array",
+      "minItems": 1,
+      "prefixItems": [{ "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/text" }],
+      "items": { "type": "string" }
+    },
+    "exit_code": { "type": ["integer", "null"] },
+    "reason": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/text" }
+  },
+  "oneOf": [
+    {
+      "properties": { "status": { "const": "passed" }, "exit_code": { "const": 0 } },
+      "required": ["argv", "exit_code"],
+      "not": { "required": ["reason"] }
+    },
+    {
+      "properties": { "status": { "const": "failed" }, "exit_code": { "not": { "const": 0 } } },
+      "required": ["argv", "exit_code", "reason"]
+    },
+    {
+      "properties": { "status": { "const": "not-run" } },
+      "required": ["reason"],
+      "not": { "anyOf": [{ "required": ["argv"] }, { "required": ["exit_code"] }] }
+    }
+  ]
+}

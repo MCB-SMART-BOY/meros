@@ -1,0 +1,25 @@
+# Paths under discovery and state are relative to this directory.
+[project]
+name = "Meros"
+harness_version = 1
+entrypoint = "AGENTS.md" # Repository root
+
+[discovery]
+context = "context/index.md"
+rules = "rules/"
+roles = "roles/"
+skills = "skills/"
+workflows = "workflows/"
+collaboration = "protocols/collaboration.md"
+schemas = "schemas/"
+checks = "checks/registry.toml"
+adapters = "adapters/README.md"
+adapter_registry = "adapters/registry.toml"
+policies = "policies/permissions.toml"
+knowledge = "knowledge/README.md"
+evals = "evals/README.md"
+tool = "tools/uah/Cargo.toml"
+
+[state]
+directory = "state/"
+persist_transcripts = false # Declarative intent per the UAH manifest schema; not enforced by uah.

@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "check_id": "check-core",
+  "status": "passed",
+  "argv": ["cargo", "check", "-p", "meros-core"],
+  "exit_code": 101
+}

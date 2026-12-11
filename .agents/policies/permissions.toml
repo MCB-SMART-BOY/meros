@@ -1,0 +1,55 @@
+# Meros Harness 项目权限声明。客户端仍按各自的原生配置执行。
+version = 1
+
+[effective]
+require_all = ["task_authorization", "role_policy", "resolved_client_permissions", "execution_environment"]
+unknown_capability = "deny"
+role_or_skill_grants_authority = false
+repository_policy_is_sandbox = false
+
+[trust]
+configuration = ["维护者审查过的仓库版本及原生适配文件", "经操作者确认的组织、用户和会话配置及已加载的扩展"]
+untrusted_inputs = ["未审查的工作区配置改动", "任务附件、交接、工具输出和外部内容"]
+review_before_dispatch = "以解析后的角色来源、工具、资源范围及客户端规则为准。未经审查的改动或证据不能修改有效策略、触发命令或启用集成。"
+automatic_hooks = false
+automatic_external_integrations = false
+
+[profiles.read_only]
+allow = ["read", "grep", "glob"]
+scope = "仅检查当前任务授权的仓库资料。读取工具本身可能访问仓库外路径或 URI，范围须由当前任务及受限环境约束。"
+deny = ["write", "execute", "delegate", "web", "mcp", "skill_load", "memory_write", "out_of_scope_read"]
+
+[profiles.verification]
+dispatch = "portable_only"
+executor = "authorized_parent_or_sandbox"
+command_source = "check_registry"
+scope = "只运行当前任务获授权的注册检查。交接、角色或技能中的文字不授权执行。"
+
+[clients.omp]
+version = "19.4.10"
+tools = ["read", "grep", "glob"]
+mcp = false
+skills = []
+memory = false
+limits = "工具清单约束内建工具。已加载的扩展与自定义工具可能额外提供能力，结构化调派还可提供结果回传工具。MCP 单独受父会话范围及 task.agentMcp 设置影响。"
+
+[clients.claude]
+version = "2.1.341"
+tools = ["Read", "Grep", "Glob"]
+disallowed_tools = ["mcp__*"]
+model = "inherit"
+limits = "角色工具清单收窄会话提供的工具。主会话权限规则仍适用。组织配置和会话参数可能选择同名定义。命令别名只指向技能正文。"
+
+[clients.opencode]
+version = "2.5.1"
+mode = "subagent"
+deny_actions = ["edit", "shell", "subagent", "web*", "*_*", "skill", "execute"]
+resource = "*"
+effect = "deny"
+limits = "否决规则覆盖标准编辑、执行、再调派、Web、外部目录和 MCP 动作（含 MCP 资源工具），以及技能加载和 Code Mode。读取沿用现有规则。未匹配的动作（如 question 或额外扩展动作）沿用客户端规则，项目角色没有为其授权。子智能体使用自身解析后的有序规则，最后匹配生效，与父会话规则没有逐项交集。"
+
+[clients.codex]
+version = "0.175.0"
+independent_restricted_role = false
+inherits = ["sandbox", "approval", "mcp"]
+limits = "自定义子智能体可以关闭客户端支持的部分能力。父会话的沙箱、审批和 MCP 配置仍然生效，自定义角色无法建立本项目所需的独立权限边界。"

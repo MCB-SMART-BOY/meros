@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "task": {
+    "version": 1,
+    "task_id": "scope-direct-members",
+    "goal": "为 P0 Scope 实现直接成员的插入和查询。",
+    "read_paths": ["docs/architecture/bootstrap.md", "crates/meros-core", ".agents/checks/registry.toml"],
+    "write_paths": ["crates/meros-core/src/lib.rs", "crates/meros-core/src/scope.rs"],
+    "constraints": ["使用 Safe Rust。递归可达性留在独立查询中。"],
+    "depends_on": [
+      {
+        "task_id": "scope-membership-semantics",
+        "deliverable": "Scope 的直接成员按对象身份去重，直接成员关系与递归可达性分别定义。"
+      }
+    ],
+    "acceptance": ["重复插入同一对象仅产生一个直接成员。嵌套 Scope 的成员不会成为外层的直接成员。"],
+    "check_ids": ["format", "check-core", "test-core"]
+  },
+  "result": {
+    "version": 1,
+    "task_id": "scope-direct-members",
+    "status": "in-progress",
+    "summary": "已实现直接成员存储并接入 Core。成员迭代器仍有类型错误。",
+    "changed_paths": ["crates/meros-core/src/lib.rs", "crates/meros-core/src/scope.rs"],
+    "decisions": ["重复插入返回是否新增成员，保持成员集合的幂等性。"],
+    "evidence": [
+      {
+        "version": 1,
+        "check_id": "format",
+        "status": "passed",
+        "argv": ["cargo", "fmt", "--all", "--", "--check"],
+        "exit_code": 0
+      },
+      {
+        "version": 1,
+        "check_id": "check-core",
+        "status": "failed",
+        "argv": ["cargo", "check", "-p", "meros-core"],
+        "exit_code": 101,
+        "reason": "成员迭代器的元素类型与签名不一致。"
+      },
+      {
+        "version": 1,
+        "check_id": "test-core",
+        "status": "not-run",
+        "reason": "等待 Core 通过编译检查。"
+      }
+    ],
+    "review": {
+      "status": "changes-requested",
+      "summary": "审查直接成员的集合语义。",
+      "findings": ["在 scope.rs 增加重复插入的测试，断言查询结果恰好包含同一身份一次。"]
+    }
+  },
+  "workspace": {
+    "repository": "meros",
+    "branch": "master",
+    "head": null,
+    "source": { "kind": "worktree", "location": "/worktrees/meros-scope-membership" },
+    "pending": {
+      "staged": ["crates/meros-core/src/lib.rs"],
+      "unstaged": [],
+      "untracked": ["crates/meros-core/src/scope.rs"]
+    }
+  },
+  "next_steps": [
+    "修正成员迭代器的签名并补充重复插入和嵌套 Scope 的测试。",
+    "由有权限的主会话对更新后的工作区执行适用检查并复审。"
+  ],
+  "blockers": []
+}

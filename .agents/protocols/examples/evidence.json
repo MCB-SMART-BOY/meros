@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "check_id": "format",
+  "status": "passed",
+  "argv": ["cargo", "fmt", "--all", "--", "--check"],
+  "exit_code": 0
+}

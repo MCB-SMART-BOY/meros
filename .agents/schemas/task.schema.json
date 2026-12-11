@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://meros.dev/uah/v1/task.schema.json",
+  "title": "Meros 委派任务 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "task_id", "goal", "read_paths", "write_paths", "constraints", "depends_on", "acceptance", "check_ids"],
+  "properties": {
+    "version": { "const": 1 },
+    "task_id": { "$ref": "#/$defs/id" },
+    "goal": { "$ref": "#/$defs/text" },
+    "read_paths": { "$ref": "#/$defs/scopePaths" },
+    "write_paths": { "$ref": "#/$defs/scopePaths" },
+    "constraints": { "$ref": "#/$defs/textList" },
+    "depends_on": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["task_id", "deliverable"],
+        "properties": {
+          "task_id": { "$ref": "#/$defs/id" },
+          "deliverable": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "acceptance": { "$ref": "#/$defs/textList", "minItems": 1 },
+    "check_ids": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/id" }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "not": { "pattern": "[^a-z0-9-]" }
+    },
+    "text": { "type": "string", "pattern": "\\S" },
+    "textList": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/text" }
+    },
+    "relativePath": {
+      "type": "string",
+      "pattern": "^[^/\\\\:]+(?:/[^/\\\\:]+)*$",
+      "not": { "pattern": "(^|/)\\.{1,2}(/|$)|[\\u0000-\\u001f]" }
+    },
+    "relativePaths": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/relativePath" }
+    },
+    "scopePaths": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "anyOf": [{ "const": "." }, { "$ref": "#/$defs/relativePath" }] }
+    }
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://meros.dev/uah/v1/result.schema.json",
+  "title": "Meros 任务结果 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "task_id", "status", "summary", "changed_paths", "decisions", "evidence", "review"],
+  "properties": {
+    "version": { "const": 1 },
+    "task_id": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/id" },
+    "status": { "enum": ["completed", "in-progress", "blocked"] },
+    "summary": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/text" },
+    "changed_paths": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/relativePaths" },
+    "decisions": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/textList" },
+    "evidence": {
+      "type": "array",
+      "items": { "$ref": "https://meros.dev/uah/v1/evidence.schema.json" }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "summary"],
+      "properties": {
+        "status": { "enum": ["approved", "changes-requested", "not-run"] },
+        "summary": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/text" },
+        "findings": {
+          "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/textList",
+          "minItems": 1
+        }
+      },
+      "if": { "properties": { "status": { "const": "changes-requested" } } },
+      "then": { "required": ["findings"] },
+      "else": { "not": { "required": ["findings"] } }
+    }
+  }
+}

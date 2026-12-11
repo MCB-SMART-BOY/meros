@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://meros.dev/uah/v1/handoff.schema.json",
+  "title": "Meros 工作区交接 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "task", "result", "workspace", "next_steps", "blockers"],
+  "properties": {
+    "version": { "const": 1 },
+    "task": { "$ref": "https://meros.dev/uah/v1/task.schema.json" },
+    "result": { "$ref": "https://meros.dev/uah/v1/result.schema.json" },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "branch", "head", "source", "pending"],
+      "properties": {
+        "repository": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/text" },
+        "branch": {
+          "description": "detached HEAD 使用 null。",
+          "anyOf": [{ "type": "null" }, { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/text" }]
+        },
+        "head": {
+          "description": "完整 Git 提交对象 ID，分支尚无首个提交时使用 null。",
+          "anyOf": [{ "type": "null" }, { "type": "string", "minLength": 40, "maxLength": 64, "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$", "not": { "pattern": "[^0-9a-f]" } }]
+        },
+        "source": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "location"],
+              "properties": {
+                "kind": { "const": "worktree" },
+                "location": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/text" }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "path"],
+              "properties": {
+                "kind": { "const": "patch-bundle" },
+                "path": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/relativePath" }
+              }
+            }
+          ]
+        },
+        "pending": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["staged", "unstaged", "untracked"],
+          "properties": {
+            "staged": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/relativePaths" },
+            "unstaged": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/relativePaths" },
+            "untracked": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/relativePaths" }
+          }
+        }
+      }
+    },
+    "next_steps": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/textList", "minItems": 1 },
+    "blockers": { "$ref": "https://meros.dev/uah/v1/task.schema.json#/$defs/textList" }
+  }
+}

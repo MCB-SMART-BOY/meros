@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "task_id": "scope-direct-members",
+  "status": "in-progress",
+  "summary": "已实现直接成员存储并接入 Core。成员迭代器仍有类型错误。",
+  "changed_paths": ["crates/meros-core/src/lib.rs", "crates/meros-core/src/scope.rs"],
+  "decisions": ["重复插入返回是否新增成员，保持成员集合的幂等性。"],
+  "evidence": [
+    {
+      "version": 1,
+      "check_id": "format",
+      "status": "passed",
+      "argv": ["cargo", "fmt", "--all", "--", "--check"],
+      "exit_code": 0
+    },
+    {
+      "version": 1,
+      "check_id": "check-core",
+      "status": "failed",
+      "argv": ["cargo", "check", "-p", "meros-core"],
+      "exit_code": 101,
+      "reason": "成员迭代器的元素类型与签名不一致。"
+    },
+    {
+      "version": 1,
+      "check_id": "test-core",
+      "status": "not-run",
+      "reason": "等待 Core 通过编译检查。"
+    }
+  ],
+  "review": {
+    "status": "changes-requested",
+    "summary": "审查直接成员的集合语义。",
+    "findings": ["在 scope.rs 增加重复插入的测试，断言查询结果恰好包含同一身份一次。"]
+  }
+}

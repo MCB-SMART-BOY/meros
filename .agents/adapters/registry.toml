@@ -1,0 +1,23 @@
+# 路径相对于仓库根。原生角色取自 .agents/roles/，技能取自 .agents/skills/。
+[clients.omp]
+role_mode = "restricted"
+agent_dir = ".omp/agents"
+skill_mode = "native"
+
+[clients.claude]
+role_mode = "restricted"
+agent_dir = ".claude/agents"
+skill_mode = "reference"
+skill_dir = ".claude/commands"
+
+[clients.opencode]
+role_mode = "restricted"
+agent_dir = ".opencode/agents"
+skill_mode = "native"
+
+[clients.codex]
+role_mode = "inherited"
+skill_mode = "native"
+
+[roles]
+portable_only = ["meros-verify"]
