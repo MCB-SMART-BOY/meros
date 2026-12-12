@@ -328,4 +328,188 @@ mod tests {
             Some(MerosError::SchemaNotFound(_))
         ));
     }
+
+    #[test]
+    fn enumeration_is_in_id_order_and_deduplicates() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        store
+            .register_schema(
+                "t.link",
+                [
+                    ("left", RoleTarget::Any, Multiplicity::ExactlyOne),
+                    ("right", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ],
+            )
+            .unwrap();
+        let a = store.insert(Item).unwrap();
+        let b = store.insert(Item).unwrap();
+
+        // Interleave unrelated records so enumeration cannot come from
+        // insertion adjacency: only relations of this schema are listed.
+        let filler = store.create_scope([a]).unwrap().object_id();
+        let r1 = store
+            .insert_relation("t.link", &[("left", a), ("right", b)], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        let filler2 = store.insert(Item).unwrap();
+        let r2 = store
+            .insert_relation("t.link", &[("left", b), ("right", a)], Provenance::Declared)
+            .unwrap()
+            .object_id();
+
+        assert_eq!(
+            store.relations_of("t.link").unwrap().collect::<Vec<_>>(),
+            vec![r1, r2]
+        );
+        // involving matches any role and stays in id order.
+        assert_eq!(
+            store.involving("t.link", a).unwrap().collect::<Vec<_>>(),
+            vec![r1, r2]
+        );
+        assert_eq!(
+            store.involving("t.link", b).unwrap().collect::<Vec<_>>(),
+            vec![r1, r2]
+        );
+
+        // A third instance with the same content as r1 is still its own
+        // identity; involving_any reports each instance exactly once even
+        // when it binds both queried objects.
+        let both = store
+            .insert_relation("t.link", &[("left", a), ("right", b)], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        assert_eq!(
+            store
+                .involving_any("t.link", &[a, b])
+                .unwrap()
+                .collect::<Vec<_>>(),
+            vec![r1, r2, both]
+        );
+
+        // involving_role filters by role name.
+        assert_eq!(
+            store
+                .involving_role("t.link", "left", a)
+                .unwrap()
+                .collect::<Vec<_>>(),
+            vec![r1, both]
+        );
+        assert_eq!(
+            store
+                .involving_role("t.link", "right", a)
+                .unwrap()
+                .collect::<Vec<_>>(),
+            vec![r2]
+        );
+
+        // The filler records never appear in relation queries.
+        assert!(
+            !store
+                .relations_of("t.link")
+                .unwrap()
+                .any(|id| id == filler || id == filler2)
+        );
+    }
+
+    #[test]
+    fn bindings_preserve_insertion_order_and_duplicates() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        store
+            .register_schema(
+                "t.bag",
+                [
+                    ("items", RoleTarget::Any, Multiplicity::ZeroOrMore),
+                    ("tag", RoleTarget::Any, Multiplicity::AtMostOne),
+                ],
+            )
+            .unwrap();
+        let x = store.insert(Item).unwrap();
+        let y = store.insert(Item).unwrap();
+
+        // The same role may repeat when its multiplicity allows; bindings_of
+        // returns the ordered slice as inserted, duplicates included.
+        let bag = store
+            .insert_relation(
+                "t.bag",
+                &[("items", x), ("tag", y), ("items", y)],
+                Provenance::Observed,
+            )
+            .unwrap()
+            .object_id();
+        assert_eq!(
+            store.bindings_of(bag).unwrap().collect::<Vec<_>>(),
+            vec![("items", x), ("tag", y), ("items", y)]
+        );
+
+        // ExactlyOne rejects a repeated role with the exact count.
+        store
+            .register_schema("t.one", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+        assert_eq!(
+            store
+                .insert_relation("t.one", &[("r", x), ("r", y)], Provenance::Declared)
+                .err(),
+            Some(MerosError::MultiplicityViolation {
+                schema: "t.one".to_owned(),
+                role: "r".to_owned(),
+                expected: "exactly one",
+                actual: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn query_error_precedence_is_schema_then_role_then_object() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        store
+            .register_schema(
+                "t.link",
+                [("left", RoleTarget::Any, Multiplicity::ExactlyOne)],
+            )
+            .unwrap();
+        let item = store.insert(Item).unwrap();
+        let ghost = ObjectId::from_raw(42).unwrap();
+
+        // Unknown schema wins even when role and object are also invalid.
+        assert_eq!(
+            store.involving_role("t.absent", "nope", ghost).err(),
+            Some(MerosError::SchemaNotFound("t.absent".to_owned()))
+        );
+        // Known schema, unknown role: reported before the object check.
+        assert_eq!(
+            store.involving_role("t.link", "nope", ghost).err(),
+            Some(MerosError::UnknownRole {
+                schema: "t.link".to_owned(),
+                role: "nope".to_owned()
+            })
+        );
+        // Known schema and role, unknown object.
+        assert_eq!(
+            store.involving_role("t.link", "left", ghost).err(),
+            Some(MerosError::NotFound(ghost))
+        );
+        // All valid: an empty result, not an error.
+        assert_eq!(
+            store
+                .involving_role("t.link", "left", item)
+                .unwrap()
+                .count(),
+            0
+        );
+
+        // involving_any validates every object first, reporting the first unknown.
+        assert_eq!(
+            store.involving_any("t.link", &[item, ghost]).err(),
+            Some(MerosError::NotFound(ghost))
+        );
+        assert_eq!(
+            store.involving_any("t.absent", &[]).err(),
+            Some(MerosError::SchemaNotFound("t.absent".to_owned()))
+        );
+        // An empty object list over a valid schema is an empty result.
+        assert_eq!(store.involving_any("t.link", &[]).unwrap().count(), 0);
+    }
 }

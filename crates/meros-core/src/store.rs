@@ -441,4 +441,186 @@ mod tests {
         assert_eq!(store.as_relation(item), None);
         assert_eq!(store.as_scope(relation.object_id()), None);
     }
+
+    use std::any::type_name;
+
+    #[test]
+    fn conflicting_registrations_are_rejected_without_side_effects() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        // The same pairing again is idempotent.
+        assert_eq!(store.register_type::<Item>("t.item"), Ok(()));
+
+        struct Other;
+        // Key reused for another type, and the type re-registered under a new
+        // key: both are exact bijection conflicts.
+        assert_eq!(
+            store.register_type::<Other>("t.item"),
+            Err(MerosError::KeyConflict {
+                key: "t.item".to_owned(),
+                existing_type: type_name::<Item>().to_owned(),
+                requested_type: type_name::<Other>().to_owned(),
+            })
+        );
+        assert_eq!(
+            store.register_type::<Item>("t.other"),
+            Err(MerosError::TypeConflict {
+                type_name: type_name::<Item>().to_owned(),
+                existing_key: "t.item".to_owned(),
+                requested_key: "t.other".to_owned(),
+            })
+        );
+
+        // A schema role naming an unregistered type key is refused at
+        // registration time, with the exact key in the error.
+        assert_eq!(
+            store.register_schema(
+                "t.bad",
+                [(
+                    "r",
+                    RoleTarget::Data("t.absent".into()),
+                    Multiplicity::ExactlyOne
+                )]
+            ),
+            Err(MerosError::UnregisteredTypeKey("t.absent".to_owned()))
+        );
+        // A RelationOf target that was never registered is refused too.
+        assert_eq!(
+            store.register_schema(
+                "t.bad2",
+                [(
+                    "r",
+                    RoleTarget::RelationOf(SchemaId::new("t.absent")),
+                    Multiplicity::ExactlyOne
+                )]
+            ),
+            Err(MerosError::SchemaNotFound("t.absent".to_owned()))
+        );
+
+        // Neither failure consumed anything: the registry still serves the
+        // original pairing, and correct registrations keep working.
+        let item = store.insert(Item).unwrap();
+        assert_eq!(store.type_key(item), Some("t.item"));
+        store.register_type::<Other>("t.other").unwrap();
+        let ok = store
+            .register_schema("t.ok", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+        assert_eq!(ok.as_str(), "t.ok");
+        assert!(!store.schemas().any(|key| key == "t.bad" || key == "t.bad2"));
+    }
+
+    #[test]
+    fn failed_writes_leave_no_trace() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        store
+            .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+        let item = store.insert(Item).unwrap();
+
+        // A scope with an unknown member is refused before any id is issued.
+        let ghost = ObjectId::from_raw(99).unwrap();
+        let before = store.next_id;
+        assert_eq!(
+            store.create_scope([item, ghost]),
+            Err(MerosError::NotFound(ghost))
+        );
+        assert_eq!(store.next_id, before);
+
+        // A relation rejected by validation writes nothing either.
+        assert_eq!(
+            store
+                .insert_relation("t.link", &[("r", ghost)], Provenance::Declared)
+                .err(),
+            Some(MerosError::NotFound(ghost))
+        );
+        assert_eq!(store.next_id, before);
+
+        // A blocked removal changes nothing.
+        let holder = store.create_scope([item]).unwrap().object_id();
+        let after_holder = store.next_id;
+        assert_eq!(
+            store.remove(item),
+            Err(MerosError::Referenced {
+                object: item,
+                blockers: vec![holder]
+            })
+        );
+        assert_eq!(store.next_id, after_holder);
+        assert!(store.exists(holder) && store.exists(item));
+
+        // The next successful write lands exactly at the expected slot.
+        let next = store.insert(Item).unwrap();
+        assert_eq!(next.as_raw(), after_holder.get());
+    }
+
+    #[test]
+    fn removal_unlinks_internal_references_and_orders_blockers() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        store
+            .register_schema(
+                "t.link",
+                [
+                    ("left", RoleTarget::Any, Multiplicity::ExactlyOne),
+                    ("right", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ],
+            )
+            .unwrap();
+
+        // Id order: x=1, s1=2, s2=3, y=4, link=5.
+        let x = store.insert(Item).unwrap();
+        let s1 = store.create_scope([x]).unwrap().object_id();
+        let s2 = store.create_scope([s1]).unwrap().object_id();
+        let y = store.insert(Item).unwrap();
+        let link = store
+            .insert_relation("t.link", &[("left", x), ("right", y)], Provenance::Declared)
+            .unwrap()
+            .object_id();
+
+        // Blockers are reported in ascending id order, across both kinds.
+        assert_eq!(
+            store.remove(x),
+            Err(MerosError::Referenced {
+                object: x,
+                blockers: vec![s1, link]
+            })
+        );
+        // Removing the last referencer of s2 is free; then s1 unblocks too.
+        assert!(store.remove(s2).is_ok());
+        assert!(store.remove(s1).is_ok());
+        // With the scopes gone, only the relation still blocks x.
+        assert_eq!(
+            store.remove(x),
+            Err(MerosError::Referenced {
+                object: x,
+                blockers: vec![link]
+            })
+        );
+        assert!(store.remove(link).is_ok());
+        assert!(store.remove(y).is_ok());
+        assert!(store.remove(x).is_ok());
+
+        // Ids are never reused after removal.
+        let fresh = store.insert(Item).unwrap();
+        assert_eq!(fresh.as_raw(), 6);
+    }
+
+    #[test]
+    fn ids_are_monotonic_and_never_reused() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        let a = store.insert(Item).unwrap();
+        assert_eq!(a.as_raw(), 1);
+        let b = store.insert(Item).unwrap();
+        let c = store.create_scope([]).unwrap().object_id();
+        assert_eq!((b.as_raw(), c.as_raw()), (2, 3));
+
+        assert!(store.remove(b).is_ok());
+        let d = store.insert(Item).unwrap();
+        // The removed id is never reissued; allocation continues monotonically.
+        assert_eq!(d.as_raw(), 4);
+        assert_ne!(d, b);
+        assert!(!store.exists(b));
+    }
 }

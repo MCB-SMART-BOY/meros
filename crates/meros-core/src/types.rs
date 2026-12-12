@@ -101,3 +101,32 @@ impl TypeRegistry {
         self.by_type.get(&TypeId::of::<T>())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn type_key_conversions_and_borrowed_lookups() {
+        let key = TypeKey::new("t.item");
+        assert_eq!(key.as_str(), "t.item");
+        assert_eq!(key.to_string(), "t.item");
+
+        // From<&str> is lossless and agrees with as_str.
+        let from_str: TypeKey = "t.other".into();
+        assert_eq!(from_str.as_str(), "t.other");
+
+        // Equality and hashing are content-based, so a &str can look up a
+        // TypeKey in a hash map (this is how the registry resolves keys).
+        let mut map: HashMap<TypeKey, u32> = HashMap::new();
+        map.insert(key.clone(), 1);
+        assert_eq!(map.get("t.item"), Some(&1));
+        assert_eq!(map.get("t.absent"), None);
+
+        // The same key built two ways is the same registry entry.
+        let rebuilt = TypeKey::from("t.item");
+        assert_eq!(key, rebuilt);
+        assert_eq!(map.get(rebuilt.as_str()), Some(&1));
+    }
+}

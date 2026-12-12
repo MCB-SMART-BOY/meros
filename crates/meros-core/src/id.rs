@@ -150,4 +150,15 @@ mod tests {
         assert_eq!(String::from(id.clone()), "demo.schema");
         assert_eq!(id.to_string(), "demo.schema");
     }
+
+    #[test]
+    fn raw_boundaries_are_exact() {
+        // Zero is unrepresentable; the first and last raw values round-trip.
+        assert_eq!(ObjectId::from_raw(0), None);
+        let first = ObjectId::from_raw(ObjectId::FIRST.get()).unwrap();
+        assert_eq!(first.as_raw(), 1);
+        let max = ObjectId::from_raw(u64::MAX).unwrap();
+        assert_eq!(max.as_raw(), u64::MAX);
+        assert!(ObjectId::FIRST.get() < max.as_raw());
+    }
 }

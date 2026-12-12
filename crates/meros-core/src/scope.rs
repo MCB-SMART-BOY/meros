@@ -257,4 +257,88 @@ mod tests {
             Err(MerosError::NotFound(id)) if id == ghost
         ));
     }
+
+    #[test]
+    fn reachable_terminates_on_constructed_cycles() {
+        // Cycles cannot be built through the public API — membership is fixed
+        // at creation and validated against existing ids — so the traversal's
+        // termination guarantee is exercised by assembling records directly.
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        let item = store.insert(Item).unwrap();
+
+        fn force_members(store: &mut Store, id: ObjectId, members: Vec<ObjectId>) {
+            match store.objects.get_mut(&id).unwrap() {
+                ObjectData::Scope(scope) => {
+                    scope.members.clear();
+                    scope.members.extend(members);
+                }
+                _ => panic!("expected a scope record"),
+            }
+        }
+
+        // Self-loop: the start is reached through its own edge.
+        let selfy = store.create_scope([item]).unwrap().object_id();
+        force_members(&mut store, selfy, vec![selfy]);
+        assert_eq!(
+            store.reachable(selfy).unwrap(),
+            [selfy].into_iter().collect()
+        );
+
+        // Two-cycle: a <-> b. Each node is expanded exactly once.
+        let a = store.create_scope([]).unwrap().object_id();
+        let b = store.create_scope([]).unwrap().object_id();
+        force_members(&mut store, a, vec![b]);
+        force_members(&mut store, b, vec![a]);
+        assert_eq!(store.reachable(a).unwrap(), [a, b].into_iter().collect());
+        assert_eq!(store.reachable(b).unwrap(), [a, b].into_iter().collect());
+
+        // Three-cycle: a -> b -> c -> a.
+        let c = store.create_scope([]).unwrap().object_id();
+        force_members(&mut store, a, vec![b]);
+        force_members(&mut store, b, vec![c]);
+        force_members(&mut store, c, vec![a]);
+        assert_eq!(store.reachable(a).unwrap(), [a, b, c].into_iter().collect());
+    }
+
+    #[test]
+    fn reachable_deduplicates_shared_nodes_in_a_diamond() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        let leaf = store.insert(Item).unwrap();
+        let left = store.create_scope([leaf]).unwrap().object_id();
+        let right = store.create_scope([leaf]).unwrap().object_id();
+        let top = store.create_scope([left, right]).unwrap().object_id();
+
+        // Each shared node is reached exactly once: {left, right, leaf}.
+        assert_eq!(
+            store.reachable(top).unwrap(),
+            [left, right, leaf].into_iter().collect()
+        );
+    }
+
+    #[test]
+    fn empty_scopes_and_empty_views_are_valid_edges() {
+        let mut store = Store::new();
+        // The first identity issued in a fresh store is raw 1; the empty
+        // scope is a valid member of the identity space.
+        let empty = store.create_scope([]).unwrap().object_id();
+        assert_eq!(empty.as_raw(), 1);
+
+        let view = store.view(empty).unwrap();
+        assert!(view.is_empty());
+        assert_eq!(view.iter().count(), 0);
+        assert!(store.reachable(empty).unwrap().is_empty());
+
+        // Materializing an empty view still registers exactly one identity.
+        let materialized = store.view(empty).unwrap().materialize(&mut store).unwrap();
+        assert_ne!(materialized.object_id(), empty);
+        assert!(store.is_scope(materialized.object_id()));
+        assert_eq!(store.members(materialized.object_id()).unwrap().count(), 0);
+
+        // Two distinct empty scopes are membership-equivalent, not identical.
+        let other = store.create_scope([]).unwrap().object_id();
+        assert_ne!(other, materialized.object_id());
+        assert!(store.same_members(empty, other).unwrap());
+    }
 }
