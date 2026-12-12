@@ -72,19 +72,23 @@ struct StateConfig {
     directory: Option<String>,
 }
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Registry {
     checks: BTreeMap<String, CheckEntry>,
 }
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CheckEntry {
     command: Vec<String>,
 }
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AdapterRegistry {
     clients: BTreeMap<String, ClientAdapter>,
     roles: RoleAdapter,
 }
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ClientAdapter {
     role_mode: String,
     agent_dir: Option<String>,
@@ -92,9 +96,13 @@ struct ClientAdapter {
     skill_dir: Option<String>,
 }
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RoleAdapter {
     portable_only: Vec<String>,
 }
+// PolicyFile and PermissionProfile deliberately stay open views: permissions.toml also
+// carries semantic policy text that uah documents but never enforces ([effective], [trust],
+// profile scope/deny notes), and denying unknown fields would force deleting that content.
 #[derive(Debug, Deserialize)]
 struct PolicyFile {
     version: u64,
@@ -368,6 +376,38 @@ fn frontmatter_field(text: &str, key: &str) -> Option<String> {
         (left.trim() == key).then(|| right.trim().trim_matches(['"', '\'']).to_string())
     })
 }
+
+// One frontmatter key per line: a column-0 `key:` whose name is a plain identifier, with
+// quoted names unwrapped. Indented lines, "- ..." block items and "#" comments are not
+// keys, so nested maps or multi-line values never contribute one.
+fn frontmatter_key(line: &str) -> Option<&str> {
+    if line.starts_with([' ', '\t', '-', '#']) {
+        return None;
+    }
+    let (left, _) = line.split_once(':')?;
+    let key = left.trim().trim_matches(['"', '\'']);
+    let mut chars = key.chars();
+    let first = chars.next()?;
+    if !first.is_ascii_alphanumeric() && first != '_' {
+        return None;
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return None;
+    }
+    Some(key)
+}
+
+// Every frontmatter key in declaration order, repeated keys included.
+fn frontmatter_keys(text: &str) -> Vec<String> {
+    let Some(header) = frontmatter(text) else {
+        return Vec::new();
+    };
+    header
+        .lines()
+        .filter_map(frontmatter_key)
+        .map(str::to_string)
+        .collect()
+}
 fn canonical_description(role: &str) -> &'static str {
     match role {
         "meros-test-research" => {
@@ -406,6 +446,7 @@ fn check_roles(agents: &Path, policy: Option<&PolicyFile>, errors: &mut Vec<Stri
         }
         match read_utf8(&path) {
             Ok(text) => {
+                check_role_frontmatter(None, &text, &rel(agents.parent().unwrap(), &path), errors);
                 let id = frontmatter_field(&text, "id");
                 let description = frontmatter_field(&text, "description");
                 if id.as_deref() != Some(*role) {
@@ -510,6 +551,12 @@ fn check_roles(agents: &Path, policy: Option<&PolicyFile>, errors: &mut Vec<Stri
                 ));
                 continue;
             };
+            check_role_frontmatter(
+                Some(client),
+                &text,
+                &rel(agents.parent().unwrap(), &path),
+                errors,
+            );
             let native_id = frontmatter_field(&text, "name")
                 .or_else(|| frontmatter_field(&text, "id"))
                 .or_else(|| {
@@ -576,29 +623,67 @@ fn check_roles(agents: &Path, policy: Option<&PolicyFile>, errors: &mut Vec<Stri
         if adapter.skill_mode.as_deref() == Some("reference")
             && let Some(skill_dir) = adapter.skill_dir.as_deref()
         {
-            let commands_dir = agents.parent().unwrap().join(skill_dir);
-            if !owned_path(agents.parent().unwrap(), &commands_dir) {
-                errors.push(format!(
-                    "{}: skill command directory resolves outside repository",
-                    rel(agents.parent().unwrap(), &commands_dir)
-                ));
-            } else {
-                for id in CANONICAL_SKILLS {
-                    let path = commands_dir.join(format!("{id}.md"));
-                    match read_utf8(&path) {
-                        Ok(text) => {
-                            if !text.contains(&format!(".agents/skills/{id}/SKILL.md")) {
-                                errors.push(format!(
-                                    "{}: command must reference .agents/skills/{id}/SKILL.md",
-                                    rel(agents.parent().unwrap(), &path)
-                                ));
-                            }
-                        }
-                        Err(_) => errors.push(format!(
-                            "{}: missing command for canonical skill {id}",
-                            rel(agents.parent().unwrap(), &path)
-                        )),
-                    }
+            check_skill_commands(agents.parent().unwrap(), skill_dir, errors);
+        }
+    }
+}
+
+// The command directory of a reference-mode client is closed: only same-named aliases of
+// the canonical skills may live in it, every alias must resolve inside the repository, and
+// each alias body must point at its shared SKILL.md.
+fn check_skill_commands(root: &Path, skill_dir: &str, errors: &mut Vec<String>) {
+    let commands_dir = root.join(skill_dir);
+    if !owned_path(root, &commands_dir) {
+        errors.push(format!(
+            "{}: skill command directory resolves outside repository",
+            rel(root, &commands_dir)
+        ));
+        return;
+    }
+    for id in CANONICAL_SKILLS {
+        let path = commands_dir.join(format!("{id}.md"));
+        if path.exists() && !owned_path(root, &path) {
+            errors.push(format!(
+                "{}: skill command resolves outside repository",
+                rel(root, &path)
+            ));
+            continue;
+        }
+        match read_utf8(&path) {
+            Ok(text) => {
+                if !text.contains(&format!(".agents/skills/{id}/SKILL.md")) {
+                    errors.push(format!(
+                        "{}: command must reference .agents/skills/{id}/SKILL.md",
+                        rel(root, &path)
+                    ));
+                }
+            }
+            Err(_) => errors.push(format!(
+                "{}: missing command for canonical skill {id}",
+                rel(root, &path)
+            )),
+        }
+    }
+    // Only canonical skill aliases may live in the command directory.
+    let allowed_command_files: BTreeSet<String> = CANONICAL_SKILLS
+        .iter()
+        .map(|id| format!("{id}.md"))
+        .collect();
+    if let Ok(entries) = fs::read_dir(&commands_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_markdown = path.extension().and_then(OsStr::to_str) == Some("md");
+            if is_markdown && path.is_file() {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string());
+                if let Some(name) = name
+                    && !allowed_command_files.contains(&name)
+                {
+                    errors.push(format!(
+                        "{}: unexpected command file; only canonical skill aliases are allowed",
+                        rel(root, &path)
+                    ));
                 }
             }
         }
@@ -827,6 +912,67 @@ fn parse_deny_rule(line: &str) -> Option<(String, String, String)> {
     Some((action?, resource?, effect?))
 }
 
+// The complete frontmatter key set each restricted client role may declare: identity and
+// description plus exactly that client's restriction keys as derived from
+// policies/permissions.toml. The sets mirror the keys check_role_restrictions consumes;
+// anything else is undeclared privilege surface (e.g. `permissionMode`) and is rejected.
+fn allowed_role_keys(client: &str) -> Option<&'static [&'static str]> {
+    match client {
+        "omp" => Some(&[
+            "name",
+            "id",
+            "description",
+            "tools",
+            "mcp",
+            "skills",
+            "memory",
+        ]),
+        "claude" => Some(&[
+            "name",
+            "id",
+            "description",
+            "tools",
+            "disallowedTools",
+            "model",
+        ]),
+        "opencode" => Some(&["name", "id", "description", "mode", "permissions"]),
+        _ => None,
+    }
+}
+
+// Structural frontmatter validation for role files, before any value comparison: repeated
+// keys are rejected because YAML resolution keeps the last occurrence while field lookups
+// read the first (appending `mcp: true` behind `mcp: false` would escalate at runtime), and
+// native roles reject every key outside their client's contract. Canonical shared roles
+// pass client = None: they carry no client permission semantics, only structure.
+fn check_role_frontmatter(client: Option<&str>, text: &str, label: &str, errors: &mut Vec<String>) {
+    let mut seen = BTreeSet::new();
+    let mut duplicates = BTreeSet::new();
+    for key in frontmatter_keys(text) {
+        if !seen.insert(key.clone()) {
+            duplicates.insert(key);
+        }
+    }
+    for key in duplicates {
+        errors.push(format!(
+            "{label}: duplicate frontmatter key {key}; the runtime resolves a repeated key to its last value while checks read the first"
+        ));
+    }
+    let Some(client) = client else {
+        return;
+    };
+    let Some(allowed) = allowed_role_keys(client) else {
+        return;
+    };
+    for key in seen {
+        if !allowed.contains(&key.as_str()) {
+            errors.push(format!(
+                "{label}: undeclared frontmatter key {key}; only the {client} permission contract keys are allowed"
+            ));
+        }
+    }
+}
+
 // Compare a native role file's permission-restriction fields against the contract derived
 // from policies/permissions.toml. A missing expected value means the toml section is
 // incomplete; the policy check reports that separately, so nothing is compared here.
@@ -900,7 +1046,8 @@ fn expect_role_list(
     };
     match frontmatter_field(text, key) {
         None => errors.push(format!("{label}: thin role must declare {key}")),
-        Some(value) if inline_list(&value) == *expected => {}
+        Some(value)
+            if inline_list(&value) == expected.iter().cloned().collect::<BTreeSet<String>>() => {}
         Some(_) => errors.push(format!(
             "{label}: {key} drifts from the shared permission contract"
         )),
@@ -946,14 +1093,16 @@ fn expect_role_str(
     }
 }
 
-// Parse an inline frontmatter list: "[read, grep]" or "Read, Grep".
-fn inline_list(value: &str) -> Vec<String> {
+// Parse an inline frontmatter list into a set: "[read, grep]", "Read, Grep" and quoted
+// items all normalize to the same set. Order and quoting carry no privilege, so comparison
+// with the contract is unordered and quote-insensitive.
+fn inline_list(value: &str) -> BTreeSet<String> {
     value
         .trim()
         .trim_start_matches('[')
         .trim_end_matches(']')
         .split(',')
-        .map(|item| item.trim().to_string())
+        .map(|item| item.trim().trim_matches(['"', '\'']).to_string())
         .filter(|item| !item.is_empty())
         .collect()
 }
@@ -1271,14 +1420,18 @@ mod tests {
 
     #[test]
     fn inline_list_parses_bracketed_and_bare_forms() {
-        assert_eq!(
-            inline_list("[read, grep, glob]"),
-            ["read", "grep", "glob"].map(String::from)
-        );
-        assert_eq!(
-            inline_list("Read, Grep, Glob"),
-            ["Read", "Grep", "Glob"].map(String::from)
-        );
+        let lower: BTreeSet<String> = ["read", "grep", "glob"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let mixed: BTreeSet<String> = ["Read", "Grep", "Glob"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(inline_list("[read, grep, glob]"), lower);
+        assert_eq!(inline_list("Read, Grep, Glob"), mixed);
+        // Order and quoting carry no privilege: one set in any order or quoting.
+        assert_eq!(inline_list("[glob, 'read', \"grep\"]"), lower);
         assert!(inline_list("[]").is_empty());
     }
 
@@ -1319,6 +1472,11 @@ effect = "deny"
     const OPENCODE_HEALTHY: &str = "---\ndescription: Map the Meros Core Rust library.\nmode: subagent\npermissions:\n  - { action: 'edit', resource: '*', effect: deny }\n  - { action: 'shell', resource: '*', effect: deny }\n  - { action: 'subagent', resource: '*', effect: deny }\n  - { action: 'web*', resource: '*', effect: deny }\n  - { action: '*_*', resource: '*', effect: deny } # External directories and MCP actions\n  - { action: 'skill', resource: '*', effect: deny }\n  - { action: 'execute', resource: '*', effect: deny }\n---\n";
     const OPENCODE_ESCALATED: &str =
         "---\ndescription: Map the Meros Core Rust library.\nmode: primary\n---\n";
+    // A repeated key resolves to its last value at runtime while a first-match field lookup
+    // still reads the harmless first one.
+    const OMP_DUPLICATED_MCP: &str = "---\nname: meros-core-research\ndescription: Map the Meros Core Rust library.\ntools: [read, grep, glob]\nmcp: false\nskills: []\nmemory: false\nmcp: true\n---\n";
+    // permissionMode is no part of the claude restriction contract.
+    const CLAUDE_UNDECLARED_FIELD: &str = "---\nname: meros-core-research\ndescription: Map the Meros Core Rust library.\ntools: Read, Grep, Glob\ndisallowedTools: \"mcp__*\"\nmodel: inherit\npermissionMode: bypassPermissions\n---\n";
 
     #[test]
     fn omp_role_escalation_is_rejected() {
@@ -1385,6 +1543,66 @@ effect = "deny"
                 .iter()
                 .any(|error| error.contains(label) && error.contains("deny rules")),
             "removed deny rules must be reported: {errors:?}"
+        );
+    }
+
+    #[test]
+    fn duplicate_key_escalation_is_rejected() {
+        let label = ".omp/agents/meros-core-research.md";
+        let mut errors = Vec::new();
+        check_role_frontmatter(Some("omp"), OMP_HEALTHY, label, &mut errors);
+        assert!(errors.is_empty(), "healthy role must pass: {errors:?}");
+        let mut errors = Vec::new();
+        check_role_frontmatter(Some("omp"), OMP_DUPLICATED_MCP, label, &mut errors);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains(label) && error.contains("mcp")),
+            "duplicated mcp key must be reported: {errors:?}"
+        );
+    }
+
+    #[test]
+    fn undeclared_field_escalation_is_rejected() {
+        let label = ".claude/agents/meros-core-research.md";
+        let mut errors = Vec::new();
+        check_role_frontmatter(Some("claude"), CLAUDE_HEALTHY, label, &mut errors);
+        assert!(errors.is_empty(), "healthy role must pass: {errors:?}");
+        let mut errors = Vec::new();
+        check_role_frontmatter(Some("claude"), CLAUDE_UNDECLARED_FIELD, label, &mut errors);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains(label) && error.contains("permissionMode")),
+            "undeclared permissionMode must be reported: {errors:?}"
+        );
+    }
+
+    #[test]
+    fn extra_command_file_escalation_is_rejected() {
+        let temp = TempDir::new();
+        let commands = temp.0.join(".claude/commands");
+        fs::create_dir_all(&commands).unwrap();
+        for id in CANONICAL_SKILLS {
+            fs::write(
+                commands.join(format!("{id}.md")),
+                format!("Read `.agents/skills/{id}/SKILL.md` and apply it.\n"),
+            )
+            .unwrap();
+        }
+        let mut errors = Vec::new();
+        check_skill_commands(&temp.0, ".claude/commands", &mut errors);
+        assert!(
+            errors.is_empty(),
+            "healthy command directory must pass: {errors:?}"
+        );
+        fs::write(commands.join("evil-extra.md"), "escalate\n").unwrap();
+        let mut errors = Vec::new();
+        check_skill_commands(&temp.0, ".claude/commands", &mut errors);
+        assert!(
+            errors.iter().any(|error| error.contains("evil-extra.md")
+                && error.contains("unexpected command file")),
+            "extra command file must be reported: {errors:?}"
         );
     }
 }
