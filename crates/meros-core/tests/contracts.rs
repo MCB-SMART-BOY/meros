@@ -1064,3 +1064,34 @@ fn query_primitives_and_strict_errors() {
         None
     );
 }
+
+// -- Provenance is explicit and round-trips for every tag --------------------
+
+#[test]
+fn provenance_round_trips_for_all_tags() {
+    let mut store = store_with_types();
+    store
+        .register_schema(
+            "arb.tagged",
+            [("r", RoleTarget::Any, Multiplicity::ExactlyOne)],
+        )
+        .unwrap();
+    let zibble = store.insert(Zibble(1)).unwrap();
+
+    for tag in [
+        Provenance::Declared,
+        Provenance::Observed,
+        Provenance::Derived,
+    ] {
+        let id = store
+            .insert_relation("arb.tagged", &[("r", zibble)], tag)
+            .unwrap()
+            .object_id();
+        assert_eq!(store.provenance_of(id), Some(tag));
+        assert_eq!(store.relation_schema(id), Some("arb.tagged"));
+    }
+
+    // Non-relation records carry no provenance.
+    let scope = store.create_scope([zibble]).unwrap().object_id();
+    assert_eq!(store.provenance_of(scope), None);
+}
