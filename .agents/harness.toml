@@ -1,6 +1,5 @@
 # Paths under discovery and state are relative to this directory.
 [project]
-name = "Meros"
 harness_version = 1
 entrypoint = "AGENTS.md" # Repository root
 
@@ -22,4 +21,3 @@ tool = "tools/uah/Cargo.toml"
 
 [state]
 directory = "state/"
-persist_transcripts = false # Declarative intent per the UAH manifest schema; not enforced by uah.
