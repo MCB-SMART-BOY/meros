@@ -35,6 +35,7 @@ impl Failure {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HarnessConfig {
     project: ProjectConfig,
     discovery: DiscoveryConfig,
@@ -42,10 +43,13 @@ struct HarnessConfig {
     state: StateConfig,
 }
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ProjectConfig {
+    harness_version: u64,
     entrypoint: String,
 }
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DiscoveryConfig {
     context: String,
     rules: String,
@@ -63,6 +67,7 @@ struct DiscoveryConfig {
     tool: String,
 }
 #[derive(Debug, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 struct StateConfig {
     directory: Option<String>,
 }
@@ -111,7 +116,9 @@ fn main() -> ExitCode {
         Some("check") if args.len() == 2 => check(&root),
         Some("verify") if args.len() >= 3 => verify(&root, &args[2..]),
         Some("validate") if args.len() == 4 => validate(&root, &args[2], Path::new(&args[3])),
-        _ => Err(Failure::new("usage: meros-uah check | verify <check-id>... | validate <task|result|handoff|evidence> <json-file>")),
+        _ => Err(Failure::new(
+            "usage: meros-uah check | verify <check-id>... | validate <task|result|handoff|evidence> <json-file>",
+        )),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -207,6 +214,9 @@ fn check(root: &Path) -> Result<()> {
         ("discovery.knowledge", harness.discovery.knowledge.as_str()),
         ("discovery.tool", harness.discovery.tool.as_str()),
     ];
+    if harness.project.harness_version != 1 {
+        errors.push("harness.toml: project.harness_version must be 1".to_string());
+    }
     if let Err(error) = root_relative(root, &harness.project.entrypoint, "project.entrypoint") {
         errors.push(error.0);
     }
@@ -215,19 +225,19 @@ fn check(root: &Path) -> Result<()> {
             errors.push(error.0);
         }
     }
-    if let Some(state) = harness.state.directory.as_deref() {
-        if Path::new(state).is_absolute()
+    if let Some(state) = harness.state.directory.as_deref()
+        && (Path::new(state).is_absolute()
             || Path::new(state)
                 .components()
-                .any(|c| matches!(c, Component::ParentDir))
-        {
-            errors.push(format!(
-                "state.directory: path must remain repository-relative: {state}"
-            ));
-        }
+                .any(|c| matches!(c, Component::ParentDir)))
+    {
+        errors.push(format!(
+            "state.directory: path must remain repository-relative: {state}"
+        ));
     }
-    check_markdown_links(root, &agents, &mut errors);
-    check_roles(&agents, &mut errors);
+    let policy = read_toml::<PolicyFile>(&agents.join(&harness.discovery.policies)).ok();
+    check_markdown_links(root, &mut errors);
+    check_roles(&agents, policy.as_ref(), &mut errors);
     check_skills(&agents, &mut errors);
     check_configs(root, &agents, &harness.discovery, &mut errors);
     if errors.is_empty() {
@@ -263,9 +273,10 @@ fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) {
         }
     }
 }
-fn check_markdown_links(root: &Path, agents: &Path, errors: &mut Vec<String>) {
+fn check_markdown_links(root: &Path, errors: &mut Vec<String>) {
     let mut files = Vec::new();
-    walk_files(agents, &mut files);
+    walk_files(root, &mut files);
+    let scope = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     for path in files
         .into_iter()
         .filter(|p| p.extension().and_then(OsStr::to_str) == Some("md"))
@@ -319,7 +330,7 @@ fn check_markdown_links(root: &Path, agents: &Path, errors: &mut Vec<String>) {
                     ));
                     continue;
                 };
-                if !canonical.starts_with(root) {
+                if !canonical.starts_with(&scope) {
                     errors.push(format!(
                         "{}:{}: Markdown link escapes repository: {}",
                         rel(root, &path),
@@ -359,17 +370,29 @@ fn frontmatter_field(text: &str, key: &str) -> Option<String> {
 }
 fn canonical_description(role: &str) -> &'static str {
     match role {
-        "meros-test-research" => "Locate Meros tests and examples, map invariant coverage, and select focused Cargo checks.",
-        "meros-docs-research" => "Review Meros repository documentation, semantic specifications, developer scripts, and CI workflows.",
-        "meros-core-research" => "Map the Meros Core Rust library, its public API, and its state and query semantics.",
-        "meros-build-research" => "Inspect the Cargo workspace, Rust toolchain and dependency configuration, and applicable development commands.",
-        "meros-review" => "Review Meros Core changes for semantic regressions and missing verification.",
-        "meros-verify" => "Select focused Meros checks, route them to an authorized session, and report observed results and missing verification evidence.",
+        "meros-test-research" => {
+            "Locate Meros tests and examples, map invariant coverage, and select focused Cargo checks."
+        }
+        "meros-docs-research" => {
+            "Review Meros repository documentation, semantic specifications, developer scripts, and CI workflows."
+        }
+        "meros-core-research" => {
+            "Map the Meros Core Rust library, its public API, and its state and query semantics."
+        }
+        "meros-build-research" => {
+            "Inspect the Cargo workspace, Rust toolchain and dependency configuration, and applicable development commands."
+        }
+        "meros-review" => {
+            "Review Meros Core changes for semantic regressions and missing verification."
+        }
+        "meros-verify" => {
+            "Select focused Meros checks, route them to an authorized session, and report observed results and missing verification evidence."
+        }
         _ => "",
     }
 }
 
-fn check_roles(agents: &Path, errors: &mut Vec<String>) {
+fn check_roles(agents: &Path, policy: Option<&PolicyFile>, errors: &mut Vec<String>) {
     let roles_dir = agents.join("roles");
     let mut descriptions = BTreeMap::new();
     for role in CANONICAL_ROLES {
@@ -461,6 +484,12 @@ fn check_roles(agents: &Path, errors: &mut Vec<String>) {
         if adapter.skill_mode.as_deref() == Some("native") && adapter.skill_dir.is_some() {
             errors.push(format!("adapters/registry.toml: clients.{client}.skill_dir is only valid for reference skills"));
         }
+        // Expected permission-restriction values are derived from the single source of
+        // truth, policies/permissions.toml; no policy constants live in this file.
+        let contract = policy
+            .and_then(|policy| policy.clients.as_ref())
+            .and_then(|clients| clients.get(*client))
+            .map(client_contract);
         let dir = agents.parent().unwrap().join(agent_dir);
         for role in CANONICAL_ROLES
             .iter()
@@ -493,31 +522,22 @@ fn check_roles(agents: &Path, errors: &mut Vec<String>) {
                     rel(agents.parent().unwrap(), &path)
                 ));
             }
-            if let Some(expected) = descriptions.get(*role) {
-                if frontmatter_field(&text, "description").as_deref() != Some(expected.as_str()) {
-                    errors.push(format!(
-                        "{}: description drifts from canonical role",
-                        rel(agents.parent().unwrap(), &path)
-                    ));
-                }
+            if let Some(expected) = descriptions.get(*role)
+                && frontmatter_field(&text, "description").as_deref() != Some(expected.as_str())
+            {
+                errors.push(format!(
+                    "{}: description drifts from canonical role",
+                    rel(agents.parent().unwrap(), &path)
+                ));
             }
-            // Tool contract per client, mirrored from policies/permissions.toml.
-            let expected_tools = client_tools(client);
-            if !expected_tools.is_empty() {
-                match frontmatter_field(&text, "tools")
-                    .as_deref()
-                    .map(inline_list)
-                {
-                    Some(actual) if actual == expected_tools => {}
-                    Some(_) => errors.push(format!(
-                        "{}: tools drift from the clients.{client} permission contract",
-                        rel(agents.parent().unwrap(), &path)
-                    )),
-                    None => errors.push(format!(
-                        "{}: thin role must declare tools",
-                        rel(agents.parent().unwrap(), &path)
-                    )),
-                }
+            if let Some(contract) = contract.as_ref() {
+                check_role_restrictions(
+                    client,
+                    &text,
+                    contract,
+                    &rel(agents.parent().unwrap(), &path),
+                    errors,
+                );
             }
             if !text.contains(&format!(".agents/roles/{role}.md")) {
                 errors.push(format!(
@@ -540,44 +560,44 @@ fn check_roles(agents: &Path, errors: &mut Vec<String>) {
                     let name = path
                         .file_name()
                         .map(|name| name.to_string_lossy().to_string());
-                    if let Some(name) = name {
-                        if !allowed_role_files.contains(&name) {
-                            errors.push(format!(
-                                "{}: unexpected agent file; only canonical thin roles are allowed",
-                                rel(agents.parent().unwrap(), &path)
-                            ));
-                        }
+                    if let Some(name) = name
+                        && !allowed_role_files.contains(&name)
+                    {
+                        errors.push(format!(
+                            "{}: unexpected agent file; only canonical thin roles are allowed",
+                            rel(agents.parent().unwrap(), &path)
+                        ));
                     }
                 }
             }
         }
         // Reference-mode clients alias each canonical skill through a
         // same-named command whose body points at the shared SKILL.md.
-        if adapter.skill_mode.as_deref() == Some("reference") {
-            if let Some(skill_dir) = adapter.skill_dir.as_deref() {
-                let commands_dir = agents.parent().unwrap().join(skill_dir);
-                if !owned_path(agents.parent().unwrap(), &commands_dir) {
-                    errors.push(format!(
-                        "{}: skill command directory resolves outside repository",
-                        rel(agents.parent().unwrap(), &commands_dir)
-                    ));
-                } else {
-                    for id in CANONICAL_SKILLS {
-                        let path = commands_dir.join(format!("{id}.md"));
-                        match read_utf8(&path) {
-                            Ok(text) => {
-                                if !text.contains(&format!(".agents/skills/{id}/SKILL.md")) {
-                                    errors.push(format!(
-                                        "{}: command must reference .agents/skills/{id}/SKILL.md",
-                                        rel(agents.parent().unwrap(), &path)
-                                    ));
-                                }
+        if adapter.skill_mode.as_deref() == Some("reference")
+            && let Some(skill_dir) = adapter.skill_dir.as_deref()
+        {
+            let commands_dir = agents.parent().unwrap().join(skill_dir);
+            if !owned_path(agents.parent().unwrap(), &commands_dir) {
+                errors.push(format!(
+                    "{}: skill command directory resolves outside repository",
+                    rel(agents.parent().unwrap(), &commands_dir)
+                ));
+            } else {
+                for id in CANONICAL_SKILLS {
+                    let path = commands_dir.join(format!("{id}.md"));
+                    match read_utf8(&path) {
+                        Ok(text) => {
+                            if !text.contains(&format!(".agents/skills/{id}/SKILL.md")) {
+                                errors.push(format!(
+                                    "{}: command must reference .agents/skills/{id}/SKILL.md",
+                                    rel(agents.parent().unwrap(), &path)
+                                ));
                             }
-                            Err(_) => errors.push(format!(
-                                "{}: missing command for canonical skill {id}",
-                                rel(agents.parent().unwrap(), &path)
-                            )),
                         }
+                        Err(_) => errors.push(format!(
+                            "{}: missing command for canonical skill {id}",
+                            rel(agents.parent().unwrap(), &path)
+                        )),
                     }
                 }
             }
@@ -717,29 +737,212 @@ fn table_bool(table: &toml::Table, key: &str) -> Option<bool> {
     table.get(key)?.as_bool()
 }
 
-fn expect_policy_field<T: PartialEq>(
-    path: &Path,
-    errors: &mut Vec<String>,
-    client: &str,
-    key: &str,
-    actual: Option<T>,
-    expected: T,
-) {
-    if actual.as_ref() != Some(&expected) {
-        errors.push(format!(
-            "{}: clients.{client}.{key} drifts from shared permission contract",
-            path.display()
-        ));
+fn table_str(table: &toml::Table, key: &str) -> Option<String> {
+    table.get(key)?.as_str().map(str::to_owned)
+}
+
+// The single derivation point for expected permission-restriction values. Every value is
+// read from policies/permissions.toml, the sole source of truth; this file holds no policy
+// constants. A None field means the toml section does not declare that key with the
+// enforced type, which the policy check reports separately.
+struct ClientContract {
+    tools: Option<Vec<String>>,
+    mcp: Option<bool>,
+    skills: Option<Vec<String>>,
+    memory: Option<bool>,
+    disallowed_tools: Option<Vec<String>>,
+    model: Option<String>,
+    mode: Option<String>,
+    deny_rules: Option<BTreeSet<(String, String, String)>>,
+    independent_restricted_role: Option<bool>,
+}
+
+fn client_contract(table: &toml::Table) -> ClientContract {
+    let resource = table_str(table, "resource");
+    let effect = table_str(table, "effect");
+    ClientContract {
+        tools: table_strings(table, "tools"),
+        mcp: table_bool(table, "mcp"),
+        skills: table_strings(table, "skills"),
+        memory: table_bool(table, "memory"),
+        disallowed_tools: table_strings(table, "disallowed_tools"),
+        model: table_str(table, "model"),
+        mode: table_str(table, "mode"),
+        deny_rules: match (table_strings(table, "deny_actions"), resource, effect) {
+            (Some(actions), Some(resource), Some(effect)) => Some(
+                actions
+                    .into_iter()
+                    .map(|action| (action, resource.clone(), effect.clone()))
+                    .collect(),
+            ),
+            _ => None,
+        },
+        independent_restricted_role: table_bool(table, "independent_restricted_role"),
     }
 }
 
-// Per-client tool contract, mirrored from policies/permissions.toml [clients.*].tools.
-// An empty result means the client's thin roles declare no tools list (e.g. opencode).
-fn client_tools(client: &str) -> Vec<String> {
+// Collect the "- ..." lines under a frontmatter key until the block ends.
+fn frontmatter_block_lines(text: &str, key: &str) -> Option<Vec<String>> {
+    let header = frontmatter(text)?;
+    let mut lines = header.lines();
+    while let Some(line) = lines.next() {
+        if let Some((left, _)) = line.split_once(':')
+            && left.trim() == key
+        {
+            let mut block = Vec::new();
+            for line in lines.by_ref() {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if !trimmed.starts_with('-') {
+                    break;
+                }
+                block.push(trimmed.to_string());
+            }
+            return Some(block);
+        }
+    }
+    None
+}
+
+// Parse one OpenCode permission rule: "- { action: 'edit', resource: '*', effect: deny }".
+fn parse_deny_rule(line: &str) -> Option<(String, String, String)> {
+    let line = line.trim().strip_prefix('-')?.trim_start();
+    let inner = line.strip_prefix('{')?;
+    let end = inner.find('}')?;
+    let mut action = None;
+    let mut resource = None;
+    let mut effect = None;
+    for part in inner[..end].split(',') {
+        let (key, value) = part.split_once(':')?;
+        let value = value.trim().trim_matches(['"', '\'']).to_string();
+        match key.trim() {
+            "action" => action = Some(value),
+            "resource" => resource = Some(value),
+            "effect" => effect = Some(value),
+            _ => return None,
+        }
+    }
+    Some((action?, resource?, effect?))
+}
+
+// Compare a native role file's permission-restriction fields against the contract derived
+// from policies/permissions.toml. A missing expected value means the toml section is
+// incomplete; the policy check reports that separately, so nothing is compared here.
+fn check_role_restrictions(
+    client: &str,
+    text: &str,
+    contract: &ClientContract,
+    label: &str,
+    errors: &mut Vec<String>,
+) {
     match client {
-        "omp" => vec!["read".into(), "grep".into(), "glob".into()],
-        "claude" => vec!["Read".into(), "Grep".into(), "Glob".into()],
-        _ => Vec::new(),
+        "omp" => {
+            expect_role_list(text, "tools", &contract.tools, label, errors);
+            expect_role_bool(text, "mcp", &contract.mcp, label, errors);
+            expect_role_list(text, "skills", &contract.skills, label, errors);
+            expect_role_bool(text, "memory", &contract.memory, label, errors);
+        }
+        "claude" => {
+            expect_role_list(text, "tools", &contract.tools, label, errors);
+            expect_role_list(
+                text,
+                "disallowedTools",
+                &contract.disallowed_tools,
+                label,
+                errors,
+            );
+            expect_role_str(text, "model", &contract.model, label, errors);
+        }
+        "opencode" => {
+            expect_role_str(text, "mode", &contract.mode, label, errors);
+            let Some(expected) = contract.deny_rules.as_ref() else {
+                return;
+            };
+            match frontmatter_block_lines(text, "permissions") {
+                None => errors.push(format!(
+                    "{label}: thin role must declare permission deny rules"
+                )),
+                Some(lines) => {
+                    let mut actual = BTreeSet::new();
+                    for line in &lines {
+                        match parse_deny_rule(line) {
+                            Some(rule) => {
+                                actual.insert(rule);
+                            }
+                            None => {
+                                errors.push(format!("{label}: malformed permission rule {line}"))
+                            }
+                        }
+                    }
+                    if &actual != expected {
+                        errors.push(format!(
+                            "{label}: permission deny rules drift from the shared permission contract"
+                        ));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn expect_role_list(
+    text: &str,
+    key: &str,
+    expected: &Option<Vec<String>>,
+    label: &str,
+    errors: &mut Vec<String>,
+) {
+    let Some(expected) = expected else {
+        return;
+    };
+    match frontmatter_field(text, key) {
+        None => errors.push(format!("{label}: thin role must declare {key}")),
+        Some(value) if inline_list(&value) == *expected => {}
+        Some(_) => errors.push(format!(
+            "{label}: {key} drifts from the shared permission contract"
+        )),
+    }
+}
+
+fn expect_role_bool(
+    text: &str,
+    key: &str,
+    expected: &Option<bool>,
+    label: &str,
+    errors: &mut Vec<String>,
+) {
+    let Some(expected) = expected else {
+        return;
+    };
+    match frontmatter_field(text, key).as_deref() {
+        None => errors.push(format!("{label}: thin role must declare {key}")),
+        Some("true") if *expected => {}
+        Some("false") if !*expected => {}
+        _ => errors.push(format!(
+            "{label}: {key} drifts from the shared permission contract"
+        )),
+    }
+}
+
+fn expect_role_str(
+    text: &str,
+    key: &str,
+    expected: &Option<String>,
+    label: &str,
+    errors: &mut Vec<String>,
+) {
+    let Some(expected) = expected else {
+        return;
+    };
+    match frontmatter_field(text, key) {
+        None => errors.push(format!("{label}: thin role must declare {key}")),
+        Some(value) if &value == expected => {}
+        Some(_) => errors.push(format!(
+            "{label}: {key} drifts from the shared permission contract"
+        )),
     }
 }
 
@@ -784,10 +987,13 @@ fn check_permission_policy(
         errors.push(format!("{}: profiles.read_only missing", rel(root, &path)));
         return;
     };
-    let expected = ["read".to_string(), "grep".to_string(), "glob".to_string()];
-    if profiles.get("read_only").and_then(|p| p.allow.as_deref()) != Some(expected.as_slice()) {
+    if profiles
+        .get("read_only")
+        .and_then(|profile| profile.allow.as_ref())
+        .is_none()
+    {
         errors.push(format!(
-            "{}: profiles.read_only.allow must be [read, grep, glob]",
+            "{}: profiles.read_only must declare allow",
             rel(root, &path)
         ));
     }
@@ -796,126 +1002,45 @@ fn check_permission_policy(
         if !adapters.clients.contains_key(client) {
             continue;
         }
-        if !clients.contains_key(client) {
+        let Some(table) = clients.get(client) else {
             errors.push(format!(
                 "{}: clients.{client} permission profile missing",
                 rel(root, &path)
             ));
+            continue;
+        };
+        // Structural completeness only: every enforcement key must be declared with the
+        // enforced type. Values are policy content and live solely in this toml file.
+        let contract = client_contract(table);
+        let required: &[(&str, bool)] = match client {
+            "omp" => &[
+                ("tools", contract.tools.is_some()),
+                ("mcp", contract.mcp.is_some()),
+                ("skills", contract.skills.is_some()),
+                ("memory", contract.memory.is_some()),
+            ],
+            "claude" => &[
+                ("tools", contract.tools.is_some()),
+                ("disallowed_tools", contract.disallowed_tools.is_some()),
+                ("model", contract.model.is_some()),
+            ],
+            "opencode" => &[
+                ("mode", contract.mode.is_some()),
+                ("deny_actions", contract.deny_rules.is_some()),
+            ],
+            _ => &[(
+                "independent_restricted_role",
+                contract.independent_restricted_role.is_some(),
+            )],
+        };
+        for (key, declared) in required {
+            if !declared {
+                errors.push(format!(
+                    "{}: clients.{client}.{key} must be declared with the enforced type",
+                    rel(root, &path)
+                ));
+            }
         }
-    }
-    if let Some(table) = clients.get("omp") {
-        expect_policy_field(
-            &path,
-            errors,
-            "omp",
-            "tools",
-            table_strings(table, "tools"),
-            client_tools("omp"),
-        );
-        expect_policy_field(&path, errors, "omp", "mcp", table_bool(table, "mcp"), false);
-        expect_policy_field(
-            &path,
-            errors,
-            "omp",
-            "skills",
-            table_strings(table, "skills"),
-            Vec::new(),
-        );
-        expect_policy_field(
-            &path,
-            errors,
-            "omp",
-            "memory",
-            table_bool(table, "memory"),
-            false,
-        );
-    }
-    if let Some(table) = clients.get("claude") {
-        expect_policy_field(
-            &path,
-            errors,
-            "claude",
-            "tools",
-            table_strings(table, "tools"),
-            client_tools("claude"),
-        );
-        expect_policy_field(
-            &path,
-            errors,
-            "claude",
-            "disallowed_tools",
-            table_strings(table, "disallowed_tools"),
-            vec!["mcp__*".to_string()],
-        );
-        expect_policy_field(
-            &path,
-            errors,
-            "claude",
-            "model",
-            table
-                .get("model")
-                .and_then(toml::Value::as_str)
-                .map(str::to_string),
-            "inherit".to_string(),
-        );
-    }
-    if let Some(table) = clients.get("opencode") {
-        expect_policy_field(
-            &path,
-            errors,
-            "opencode",
-            "mode",
-            table
-                .get("mode")
-                .and_then(toml::Value::as_str)
-                .map(str::to_string),
-            "subagent".to_string(),
-        );
-        expect_policy_field(
-            &path,
-            errors,
-            "opencode",
-            "resource",
-            table
-                .get("resource")
-                .and_then(toml::Value::as_str)
-                .map(str::to_string),
-            "*".to_string(),
-        );
-        expect_policy_field(
-            &path,
-            errors,
-            "opencode",
-            "effect",
-            table
-                .get("effect")
-                .and_then(toml::Value::as_str)
-                .map(str::to_string),
-            "deny".to_string(),
-        );
-        let required = [
-            "edit", "shell", "subagent", "web*", "*_*", "skill", "execute",
-        ];
-        let actual = table_strings(table, "deny_actions").unwrap_or_default();
-        if required
-            .iter()
-            .any(|entry| !actual.iter().any(|value| value == entry))
-        {
-            errors.push(format!(
-                "{}: clients.opencode.deny_actions drifts from shared permission contract",
-                path.display()
-            ));
-        }
-    }
-    if let Some(table) = clients.get("codex") {
-        expect_policy_field(
-            &path,
-            errors,
-            "codex",
-            "independent_restricted_role",
-            table_bool(table, "independent_restricted_role"),
-            false,
-        );
     }
 }
 
@@ -1093,7 +1218,7 @@ mod tests {
         )
         .unwrap();
         let mut errors = Vec::new();
-        check_markdown_links(&temp.0, &agents, &mut errors);
+        check_markdown_links(&temp.0, &mut errors);
         assert!(errors.is_empty(), "unexpected errors: {errors:?}");
     }
 
@@ -1104,10 +1229,12 @@ mod tests {
         fs::create_dir_all(&agents).unwrap();
         fs::write(agents.join("doc.md"), "[missing](missing.md)\n").unwrap();
         let mut errors = Vec::new();
-        check_markdown_links(&temp.0, &agents, &mut errors);
-        assert!(errors
-            .iter()
-            .any(|error| error.contains("missing Markdown link target")));
+        check_markdown_links(&temp.0, &mut errors);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("missing Markdown link target"))
+        );
     }
 
     #[test]
@@ -1153,5 +1280,111 @@ mod tests {
             ["Read", "Grep", "Glob"].map(String::from)
         );
         assert!(inline_list("[]").is_empty());
+    }
+
+    fn fixture_clients() -> BTreeMap<String, toml::Table> {
+        let text = r#"[clients.omp]
+version = "19.4.10"
+tools = ["read", "grep", "glob"]
+mcp = false
+skills = []
+memory = false
+
+[clients.claude]
+version = "2.1.341"
+tools = ["Read", "Grep", "Glob"]
+disallowed_tools = ["mcp__*"]
+model = "inherit"
+
+[clients.opencode]
+version = "2.5.1"
+mode = "subagent"
+deny_actions = ["edit", "shell", "subagent", "web*", "*_*", "skill", "execute"]
+resource = "*"
+effect = "deny"
+"#;
+        let table: toml::Table = toml::from_str(text).unwrap();
+        table
+            .get("clients")
+            .cloned()
+            .unwrap()
+            .try_into::<BTreeMap<String, toml::Table>>()
+            .unwrap()
+    }
+
+    const OMP_HEALTHY: &str = "---\nname: meros-core-research\ndescription: Map the Meros Core Rust library.\ntools: [read, grep, glob]\nmcp: false\nskills: []\nmemory: false\n---\n";
+    const OMP_ESCALATED: &str = "---\nname: meros-core-research\ndescription: Map the Meros Core Rust library.\ntools: [read, grep, glob]\nmcp: true\nskills: [\"*\"]\nmemory: true\n---\n";
+    const CLAUDE_HEALTHY: &str = "---\nname: meros-core-research\ndescription: Map the Meros Core Rust library.\ntools: Read, Grep, Glob\ndisallowedTools: \"mcp__*\"\nmodel: inherit\n---\n";
+    const CLAUDE_ESCALATED: &str = "---\nname: meros-core-research\ndescription: Map the Meros Core Rust library.\ntools: Read, Grep, Glob\nmodel: inherit\n---\n";
+    const OPENCODE_HEALTHY: &str = "---\ndescription: Map the Meros Core Rust library.\nmode: subagent\npermissions:\n  - { action: 'edit', resource: '*', effect: deny }\n  - { action: 'shell', resource: '*', effect: deny }\n  - { action: 'subagent', resource: '*', effect: deny }\n  - { action: 'web*', resource: '*', effect: deny }\n  - { action: '*_*', resource: '*', effect: deny } # External directories and MCP actions\n  - { action: 'skill', resource: '*', effect: deny }\n  - { action: 'execute', resource: '*', effect: deny }\n---\n";
+    const OPENCODE_ESCALATED: &str =
+        "---\ndescription: Map the Meros Core Rust library.\nmode: primary\n---\n";
+
+    #[test]
+    fn omp_role_escalation_is_rejected() {
+        let clients = fixture_clients();
+        let contract = client_contract(clients.get("omp").unwrap());
+        let label = ".omp/agents/meros-core-research.md";
+        let mut errors = Vec::new();
+        check_role_restrictions("omp", OMP_HEALTHY, &contract, label, &mut errors);
+        assert!(errors.is_empty(), "healthy role must pass: {errors:?}");
+        let mut errors = Vec::new();
+        check_role_restrictions("omp", OMP_ESCALATED, &contract, label, &mut errors);
+        for key in ["mcp", "skills", "memory"] {
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error.contains(label) && error.contains(key)),
+                "{key} escalation must be reported: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn claude_role_escalation_is_rejected() {
+        let clients = fixture_clients();
+        let contract = client_contract(clients.get("claude").unwrap());
+        let label = ".claude/agents/meros-core-research.md";
+        let mut errors = Vec::new();
+        check_role_restrictions("claude", CLAUDE_HEALTHY, &contract, label, &mut errors);
+        assert!(errors.is_empty(), "healthy role must pass: {errors:?}");
+        let mut errors = Vec::new();
+        check_role_restrictions("claude", CLAUDE_ESCALATED, &contract, label, &mut errors);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains(label) && error.contains("disallowedTools")),
+            "removed disallowedTools must be reported: {errors:?}"
+        );
+    }
+
+    #[test]
+    fn opencode_role_escalation_is_rejected() {
+        let clients = fixture_clients();
+        let contract = client_contract(clients.get("opencode").unwrap());
+        let label = ".opencode/agents/meros-core-research.md";
+        let mut errors = Vec::new();
+        check_role_restrictions("opencode", OPENCODE_HEALTHY, &contract, label, &mut errors);
+        assert!(errors.is_empty(), "healthy role must pass: {errors:?}");
+        let mut errors = Vec::new();
+        check_role_restrictions(
+            "opencode",
+            OPENCODE_ESCALATED,
+            &contract,
+            label,
+            &mut errors,
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains(label) && error.contains("mode")),
+            "mode escalation must be reported: {errors:?}"
+        );
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains(label) && error.contains("deny rules")),
+            "removed deny rules must be reported: {errors:?}"
+        );
     }
 }
