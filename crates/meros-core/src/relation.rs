@@ -6,7 +6,8 @@ use std::sync::Arc;
 use crate::error::MerosError;
 use crate::id::{ObjectId, RelationId};
 use crate::object::{ObjectData, Provenance, RelationData};
-use crate::store::Store;
+use crate::schema::AlgebraicAnnotation;
+use crate::store::{Revision, Store};
 
 impl Store {
     /// Create a relation instance: a schema key, named-role bindings to
@@ -251,6 +252,51 @@ impl Store {
             Some(_) => Err(MerosError::NotARelation(id)),
             None => Err(MerosError::NotFound(id)),
         }
+    }
+}
+
+/// The derivation record Core attaches to every product instance it produces
+/// (`specs/provenance-and-derivation.md`, 裁决 4 谱系记录结构). Three frozen
+/// elements: the triggering annotation itself — property plus ordered role
+/// pair; the product's schema is the rule's schema — the input instance set,
+/// for Transitive exactly the two trigger instances I₁ and I₂ (the
+/// first-production group when several could trigger a product), and
+/// `produced_at`, the revision of the store state the product enters.
+///
+/// Stored independently of relation records: 裁决 4 rejected方案 (c) — non-
+/// derived instances (the vast majority) would otherwise carry an empty field,
+/// and undo-log granularity would coarsen. Instances inserted manually with
+/// [`Provenance::Derived`] carry no Core lineage;
+/// [`Store::lineage_of`](crate::Store::lineage_of) answers `None` for them
+/// honestly — "no Core-recorded lineage", not "no origin" (P0 precedent:
+/// upper layers run and record their own derivation).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lineage {
+    rule: AlgebraicAnnotation,
+    inputs: BTreeSet<ObjectId>,
+    produced_at: Revision,
+}
+
+impl Lineage {
+    /// The triggering annotation itself: property plus ordered role pair.
+    pub fn rule(&self) -> &AlgebraicAnnotation {
+        &self.rule
+    }
+
+    /// The input instance set — for Transitive exactly the two trigger
+    /// instances I₁ and I₂ of the first-production group. Reverse-lookupable
+    /// through existing primitives (`bindings_of`, `provenance_of`,
+    /// `involving_role`, …); 裁决 4 requires no new query surface for it.
+    pub fn inputs(&self) -> &BTreeSet<ObjectId> {
+        &self.inputs
+    }
+
+    /// The version boundary the product entered the store state at: from the
+    /// moment the product exists, this equals [`Store::revision`] — a
+    /// standalone derivation's single advance or a transaction commit's
+    /// whole-batch +1 has landed by then.
+    pub fn produced_at(&self) -> Revision {
+        self.produced_at
     }
 }
 

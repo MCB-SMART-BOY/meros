@@ -13,6 +13,7 @@ use crate::error::MerosError;
 use crate::id::{ObjectId, RelationId, SchemaId, ScopeId};
 use crate::index::Indexes;
 use crate::object::{ObjectData, PayloadData, Provenance};
+use crate::relation::Lineage;
 use crate::schema::{AlgebraicAnnotation, Multiplicity, RoleSpec, RoleTarget, SchemaDef};
 use crate::types::TypeRegistry;
 
@@ -37,6 +38,13 @@ pub struct Store {
     pub(crate) indexes: Indexes,
     pub(crate) types: TypeRegistry,
     pub(crate) schemas: BTreeMap<String, SchemaDef>,
+    /// Core-recorded derivation lineage, keyed by product instance id — the
+    /// independent storage 裁决 4 froze (relation records never carry it;
+    /// rejected方案 (c)). Written only by the derive engine and cleared by
+    /// [`apply_remove`](Self::apply_remove) on every deletion path, so no
+    /// entry outlives its product. Derived metadata only: like the indexes,
+    /// it never decides what exists.
+    pub(crate) lineages: BTreeMap<ObjectId, Lineage>,
     /// Memoized resolutions of predicate-defined scopes, keyed by scope id and
     /// tagged with the revision that produced them (frozen contract: 重解析
     /// 时机). Derived cache only — it never decides what exists. Every
@@ -158,6 +166,7 @@ impl Store {
             indexes: Indexes::default(),
             types: TypeRegistry::new(),
             schemas: BTreeMap::new(),
+            lineages: BTreeMap::new(),
             dynamic_cache: RefCell::new(BTreeMap::new()),
             resolving: RefCell::new(BTreeSet::new()),
             revision: Revision(0),
@@ -611,6 +620,20 @@ impl Store {
         }
     }
 
+    /// The Core-recorded lineage of a derived product instance, or `None` for
+    /// every id without one: unknown ids, removed ids (deletion clears the
+    /// record together with its product), and manual [`Provenance::Derived`]
+    /// instances — the P0 precedent keeps upper-layer derivation outside
+    /// Core's records, so `None` honestly means "no Core-recorded lineage",
+    /// not "no origin". Point-lookup metadata exactly like
+    /// [`provenance_of`](Self::provenance_of): not part of the lazy stream
+    /// algebra (specs/provenance-and-derivation.md, 裁决 2/4 same
+    /// characterization); lineage filtering is caller-side composition over
+    /// existing iterators. Returns an owned value per the frozen signature.
+    pub fn lineage_of(&self, id: ObjectId) -> Option<Lineage> {
+        self.lineages.get(&id).cloned()
+    }
+
     // -- query primitives ---------------------------------------------------
 
     /// Whether `object` is a direct member of the scope `scope`. For an
@@ -694,6 +717,10 @@ impl Store {
             // and die at the next advance_revision. Payloads likewise leave no trace.
             Some(ObjectData::Dynamic(_)) | Some(ObjectData::Payload(..)) | None => {}
         }
+        // Lineage dies with its product on every removal path — single-step
+        // remove, transactional remove/delete_batch and undo replays all funnel
+        // through here — so no entry can outlive the instance it records.
+        self.lineages.remove(&id);
     }
 }
 

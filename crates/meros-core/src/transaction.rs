@@ -20,6 +20,7 @@ use std::sync::Arc;
 use crate::error::MerosError;
 use crate::id::{ObjectId, RelationId, ScopeId};
 use crate::object::{ObjectData, Provenance};
+use crate::relation::Lineage;
 use crate::store::Store;
 
 /// One inverse operation over the two mutable layers of a store: object
@@ -31,10 +32,12 @@ enum UndoRecord {
     /// index footprint its kind carries (read from the live record, which is
     /// still present when this replay runs: later steps' undos execute first).
     Inserted(ObjectId),
-    /// An object record was removed → restore the captured old value and
-    /// rebuild its index entries from it. Ids are never reused and no API
-    /// inserts at a given id, so the slot is guaranteed free at replay time.
-    Removed(ObjectId, ObjectData),
+    /// An object record was removed → restore the captured old value, rebuild
+    /// its index entries from it, and put a lineage record back when one
+    /// existed (deletion clears it with the product; rollback must undo that
+    /// too). Ids are never reused and no API inserts at a given id, so the
+    /// slot is guaranteed free at replay time.
+    Removed(ObjectId, ObjectData, Option<Lineage>),
     /// A payload slot was replaced → put the old `Arc` handle and tag back
     /// (both moved out of the log; payload data itself was shared, never
     /// copied). The tag is part of the record's content state, so restoring
@@ -55,7 +58,7 @@ impl UndoRecord {
     fn undo(self, store: &mut Store) {
         match self {
             Self::Inserted(id) => store.apply_remove(id),
-            Self::Removed(id, data) => {
+            Self::Removed(id, data, lineage) => {
                 match &data {
                     ObjectData::Scope(scope) => {
                         store.indexes.scope_inserted(id, &scope.members);
@@ -73,6 +76,9 @@ impl UndoRecord {
                     ObjectData::Dynamic(_) | ObjectData::Payload(..) => {}
                 }
                 store.objects.insert(id, data);
+                if let Some(lineage) = lineage {
+                    store.lineages.insert(id, lineage);
+                }
             }
             Self::PayloadRestored(id, provenance, payload) => {
                 if let Some(ObjectData::Payload(data)) = store.objects.get_mut(&id) {
@@ -320,8 +326,9 @@ impl<'a> Transaction<'a> {
     }
 
     /// Transactional [`remove`](Store::remove): the same strict-blocking
-    /// validation, with the record's old value captured for the undo log —
-    /// one clone of exactly this object, never a store-wide copy.
+    /// validation, with the record's old value and any lineage entry it
+    /// carries captured for the undo log — clones of exactly this step's
+    /// delta, never a store-wide copy.
     pub fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
         if let Some(error) = self.rejection() {
             return Err(error);
@@ -330,13 +337,16 @@ impl<'a> Transaction<'a> {
             return Err(self.abort_with(error));
         }
         // check_removable proved existence, and nothing runs between the two
-        // steps; the clone captures this one record's old value.
+        // steps; the clones capture this one record's old value and any
+        // lineage entry it carries.
         let previous = match self.store.objects.get(&id) {
             Some(record) => record.clone(),
             None => unreachable!("check_removable validated existence"),
         };
+        let previous_lineage = self.store.lineages.get(&id).cloned();
         self.store.apply_remove(id);
-        self.undo_log.push(UndoRecord::Removed(id, previous));
+        self.undo_log
+            .push(UndoRecord::Removed(id, previous, previous_lineage));
         Ok(())
     }
 
@@ -394,8 +404,10 @@ impl<'a> Transaction<'a> {
                 Some(record) => record.clone(),
                 None => unreachable!("delete_batch validated existence of every target"),
             };
+            let previous_lineage = self.store.lineages.get(&id).cloned();
             self.store.apply_remove(id);
-            self.undo_log.push(UndoRecord::Removed(id, previous));
+            self.undo_log
+                .push(UndoRecord::Removed(id, previous, previous_lineage));
         }
         Ok(())
     }
