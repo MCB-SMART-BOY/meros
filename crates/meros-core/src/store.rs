@@ -18,9 +18,10 @@ use crate::types::TypeRegistry;
 /// All operations are synchronous "validate fully, then apply": a failed
 /// operation leaves the store unchanged. Queries take `&self`, so mutating
 /// during a query is unrepresentable — snapshot consistency comes from the
-/// borrow checker, not runtime machinery (AC-09). Concurrency, versioning and
-/// persistence are P1 concerns; P0 promises none of them. See
-/// `specs/object-model.md` and `specs/query-and-invariants.md`.
+/// borrow checker, not runtime machinery (AC-09). Concurrency and persistence
+/// remain P1 concerns; state changes are observable through the read-only
+/// [`revision`](Self::revision) counter. See `specs/object-model.md` and
+/// `specs/query-and-invariants.md`.
 pub struct Store {
     pub(crate) next_id: NonZeroU64,
     /// Ordered by id, so enumeration (and the blockers a removal reports) is
@@ -32,6 +33,27 @@ pub struct Store {
     pub(crate) indexes: Indexes,
     pub(crate) types: TypeRegistry,
     pub(crate) schemas: BTreeMap<String, SchemaDef>,
+    /// Monotonic version counter; only effective state changes advance it.
+    revision: Revision,
+}
+
+/// The store-wide version counter: how many effective state changes have
+/// happened since the store was created.
+///
+/// Monotonic and orthogonal to object identity — identity is independent of
+/// content, while a revision only answers "when did the state last change".
+/// Observation is read-only and never advances it; every successful
+/// state-changing write advances it by exactly one (`checked_add`, overflow
+/// panics rather than wrapping). See `specs/object-model.md` (版本).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Revision(u64);
+
+impl Revision {
+    /// The raw count of effective changes so far. Read-only: observing never
+    /// advances the revision.
+    pub fn as_u64(self) -> u64 {
+        self.0
+    }
 }
 
 impl Default for Store {
@@ -49,7 +71,25 @@ impl Store {
             indexes: Indexes::default(),
             types: TypeRegistry::new(),
             schemas: BTreeMap::new(),
+            revision: Revision(0),
         }
+    }
+
+    /// The store's current revision: the count of effective state changes so
+    /// far. Read-only observation — querying never advances it.
+    pub fn revision(&self) -> Revision {
+        self.revision
+    }
+
+    /// Advance the revision by exactly one after an effective state change.
+    /// Overflow panics rather than wrapping (`specs/object-model.md`, 版本).
+    pub(crate) fn advance_revision(&mut self) {
+        self.revision = Revision(
+            self.revision
+                .as_u64()
+                .checked_add(1)
+                .expect("revision space exhausted"),
+        );
     }
 
     pub(crate) fn allocate_id(&mut self) -> ObjectId {
@@ -168,6 +208,7 @@ impl Store {
         let id = self.allocate_id();
         self.objects
             .insert(id, ObjectData::Payload(key, Arc::new(value)));
+        self.advance_revision();
         Ok(id)
     }
 
@@ -327,6 +368,7 @@ impl Store {
             Some(ObjectData::Scope(scope)) => self.indexes.scope_removed(id, &scope.members),
             Some(ObjectData::Payload(..)) | None => {}
         }
+        self.advance_revision();
         Ok(())
     }
 }
@@ -630,5 +672,87 @@ mod tests {
         assert_eq!(d.as_raw(), 4);
         assert_ne!(d, b);
         assert!(!store.exists(b));
+    }
+
+    #[test]
+    fn revision_starts_at_zero_and_observation_never_advances() {
+        let store = Store::new();
+        assert_eq!(store.revision().as_u64(), 0);
+        // Read-only observation, repeated any number of times, changes nothing.
+        for _ in 0..3 {
+            assert_eq!(store.revision().as_u64(), 0);
+        }
+    }
+
+    #[test]
+    fn every_successful_write_advances_the_revision_by_one() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        store
+            .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+
+        // Id order: item=1, scope=2, link=3; each write changes state once.
+        let item = store.insert(Item).unwrap();
+        assert_eq!(store.revision().as_u64(), 1);
+        let scope = store.create_scope([item]).unwrap();
+        assert_eq!(store.revision().as_u64(), 2);
+        let link = store
+            .insert_relation("t.link", &[("r", item)], Provenance::Declared)
+            .unwrap();
+        assert_eq!(store.revision().as_u64(), 3);
+
+        // Removals are state changes too: link gone, scope unblocked, item free.
+        assert!(store.remove(link.object_id()).is_ok());
+        assert_eq!(store.revision().as_u64(), 4);
+        assert!(store.remove(scope.object_id()).is_ok());
+        assert_eq!(store.revision().as_u64(), 5);
+        assert!(store.remove(item).is_ok());
+        assert_eq!(store.revision().as_u64(), 6);
+    }
+
+    #[test]
+    fn failed_writes_never_advance_the_revision() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        store
+            .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+        let item = store.insert(Item).unwrap();
+        assert_eq!(store.revision().as_u64(), 1);
+
+        // Unregistered payload type: refused before anything is written.
+        struct Unregistered;
+        assert!(matches!(
+            store.insert(Unregistered),
+            Err(MerosError::UnregisteredType(_))
+        ));
+        // Unknown scope member, unknown relation binding, absent schema.
+        let ghost = ObjectId::from_raw(99).unwrap();
+        assert_eq!(
+            store.create_scope([ghost]),
+            Err(MerosError::NotFound(ghost))
+        );
+        assert_eq!(
+            store.insert_relation("t.link", &[("r", ghost)], Provenance::Declared),
+            Err(MerosError::NotFound(ghost))
+        );
+        assert!(matches!(
+            store.insert_relation("t.absent", &[], Provenance::Declared),
+            Err(MerosError::SchemaNotFound(_))
+        ));
+        // Unknown removal target, and a blocked removal.
+        assert_eq!(store.remove(ghost), Err(MerosError::NotFound(ghost)));
+        let holder = store.create_scope([item]).unwrap().object_id();
+        assert_eq!(
+            store.remove(item),
+            Err(MerosError::Referenced {
+                object: item,
+                blockers: vec![holder]
+            })
+        );
+
+        // Every failure above left the revision exactly where it was.
+        assert_eq!(store.revision().as_u64(), 2);
     }
 }

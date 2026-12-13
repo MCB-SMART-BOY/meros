@@ -121,6 +121,7 @@ impl Store {
         self.indexes.scope_inserted(id, &set);
         self.objects
             .insert(id, ObjectData::Scope(ScopeData { members: set }));
+        self.advance_revision();
         Ok(ScopeId(id))
     }
 

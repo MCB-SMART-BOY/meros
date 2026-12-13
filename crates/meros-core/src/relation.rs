@@ -44,6 +44,7 @@ impl Store {
         self.indexes
             .relation_inserted(id, &stored.schema_key, &stored.bindings);
         self.objects.insert(id, ObjectData::Relation(stored));
+        self.advance_revision();
         Ok(RelationId(id))
     }
 
