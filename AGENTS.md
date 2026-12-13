@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Meros 是可组合的关系计算框架。当前目标是用 Rust 实现 P0 内存核心，使异构对象可以通过 Scope 和 Relation 递归组合、验证和查询。完整项目要求见 [Bootstrap 规范](docs/architecture/bootstrap.md)，L2/L3 演进架构与路线图见 [运行时与编译器架构](docs/architecture/runtime-and-compiler.md)。
+Meros 是可组合的关系计算框架。Core 语义核（P0 及其扩展，至 P1-3 全域来源标记）已实现并通过契约测试；现状以代码、测试与 `specs/` 为准。下一阶段演进方向见两份提议稿——[动态系统需求规格说明书](docs/architecture/meros-dynamic-requirements.md)（MEROS-SRS-001：产品定位、八个场景、A–F 阶段门禁）与[软件工程与架构设计说明书](docs/architecture/meros-dynamic-engineering.md)（MEROS-SAD-001：架构决策、不变量、源码自我审查）；提案待维护者确认，不覆盖 `specs/` 冻结契约，正式采纳走 Stage A 裁决。历史动机与验收标准见 [Bootstrap 规范](docs/architecture/bootstrap.md)，L2/L3 演进架构与竞品机制取舍见 [运行时与编译器架构](docs/architecture/runtime-and-compiler.md)。
 
 ## Architecture and invariants
 
@@ -20,7 +20,9 @@ Meros 是可组合的关系计算框架。当前目标是用 Rust 实现 P0 内�
 | --- | --- |
 | `Cargo.toml` | Cargo workspace 清单 |
 | `crates/meros-core/src/lib.rs` | Core 库入口 |
-| `docs/architecture/`、`specs/` | 正式设计、验收要求和语义规格 |
+| `docs/guides/` | 用户教程与设计前提指南（示例引用输出须与实测逐字一致） |
+| `docs/architecture/` | Bootstrap 规范（历史）、运行时与编译器架构（L2/L3 演进）、meros-dynamic-* 两份文档（演进提案，提议稿待确认） |
+| `specs/` | 六份正式语义契约（冻结；语义变更走 Stage A 裁决 → Stage B 实现与测试登记） |
 | `.agents/` | 项目智能体的上下文、规则、能力、协作协议及验证入口 |
 
 ## Development and verification

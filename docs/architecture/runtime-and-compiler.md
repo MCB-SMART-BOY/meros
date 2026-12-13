@@ -6,6 +6,20 @@
 > 1. **严守 `AC-10`（`meros-core` 纯洁性）**：L1 `meros-core` 只承载领域无关的数学与存储关系原语；`Task`、`Event`、`Capability`、`Resource`、`Artifact`、`Evidence`、`Constraint`、`Policy`、`Agent` 等均属于建立在 `meros-core` 类型与 Schema 机制之上的 **L2 标准语义模型层（`meros-model`）**，绝不硬编码进 `meros-core`。
 > 2. **逻辑分层 ≠ 预先分包**：第 13 节给出的模块树为演进期的**逻辑职责分层**，严禁预先创建空 Cargo crate 或占位模块；当前收尾中的 `P0 + P0.5 + P1` 对应 `v0.1 语义核` 主体，待 `v0.1` 封版进入 `v0.2` 后再按真实实现逐个建立物理 crate。
 > 3. **目标概念契约示意（非当前已冻结 API）**：本文档中的 Rust `struct` / `enum` / `trait` 代码块与 YAML DSL 均为面向 `v0.2+` 的**目标概念契约示意（非当前已冻结 API）**，不可当作 `v0.1` 现成接口直接调用；当前已实现接口以 [`crates/meros-core/src/lib.rs`](../../crates/meros-core/src/lib.rs) 与 [`specs/`](../../specs/) 为准。
+>
+> **提案定位更新（2026-12，提议稿·待维护者确认）**：[需求规格说明书 MEROS-SRS-001](meros-dynamic-requirements.md) 与 [工程设计说明书 MEROS-SAD-001](meros-dynamic-engineering.md) 重定位了本文档的执行中心假设——State Coordination 成为动态系统的关键机制，Compiler 从所有操作的必经路径降为可选的局部分析机制，里程碑改排 A–F 阶段（字母与 P0/P1、`v0.x` 编号的映射由维护者决定）。SAD §16 列出本文档的后续修订重点；正式修订前，方向性问题以两份提案为准，竞品取舍（§1）、逻辑分层与分包门禁（§13）、反模式边界（§16）仍按本文档有效。修订索引：
+>
+> | 本文章节 | 修订主题 | 提案位置 |
+> | --- | --- | --- |
+> | §2 语义对象二分 | 补 `Actor`、`Assignment`、`Interaction`（L2 最小集合，场景驱动渐进新增，非一次性强制表格） | SRS §3.1；SAD §8.1 |
+> | §3 七层架构 | 从固定编译链转为动态运行闭环：三种运行路径（Fast / Reaction / Execution），简单操作直达短事务，不强制穿过规划层 | SAD §2.2、ADR-02/04 |
+> | §6 子 Scope 隔离 | 已在节内就地修正注记：Scope 成员关系不自动授予权限或隔离边界 | SAD I-09、§12.4 |
+> | §12 Human Executor | 已在节内就地修正注记：人不是普通 Executor，交互是持久化请求 | SAD §8.3、§12.4 |
+> | §13 模块分层 | 逻辑模块名保留；物理分包由真实调用方与部署边界驱动（B/C 候选：`meros-model` / `meros-service` / `apps/meros-cli`），空 crate 门禁不变 | SAD §13.1–13.2、ADR-11 |
+> | §14 三种计划联合求解 | Plan 是基于局部状态的按需候选决策，不强制每次操作生成三套计划；有效条件谓词 + 提交时重查替代全局重编译 | SAD §6.4 |
+> | §17 里程碑 | A–F 阶段提案与退出门禁；`derive()` 完成不是首个可用应用的必要技术前提 | SRS §8；SAD §12.3、§15 |
+>
+> 新增的协调、授权与持久化契约见 SAD §5（命令与冲突）、§7（耐久提交与恢复）、§9（授权模型）。提案不覆盖 `specs/` 冻结条款。
 
 ---
 
@@ -198,6 +212,7 @@ Meros 借鉴 LangGraph 的不是“把世界的一切都建模成 `Node`”，�
 3. **Interrupt（一等人工中断）**：人类审批与干预不是临时回调或阻塞线程，而是一等运行时状态机转换：
    `Running -> WaitingForHuman -> Approved / Rejected`。
 4. **子 Scope 的上下文隔离**：子 Scope 在运行期映射为独立隔离边界，拥有独立的输入、运行状态、Context、权限、Artifact 与 Checkpoint；完成时**仅通过结构化 `Artifact` 和 `Evidence` 回传父 Scope**，绝不把内部探索噪音污染到父级状态。
+   - **修正注记（2026-12，[SAD I-09、§12.4](meros-dynamic-engineering.md)，提议稿）**：此处的隔离是**运行期机制的显式设计选择**，不是 Scope 语义的推论——Meros 中 Scope 成员关系不自动授予权限或构成隔离边界，「子 Scope 继承父 Scope 可见性」无依据。落地时隔离必须由显式的授权（Principal / Capability / Grant）与 Context 管线承担；仅凭成员关系推导隔离即违反 I-09。
 5. **原始状态与展示格式分离**：持久化保存原始代码、结构化测试结果、结构化约束与错误对象；面向 LLM 的 Prompt 文本只在 `Executor-specific Lowering` 阶段即时生成，绝不把拼好的 Prompt 当作系统永久状态。
 
 ---
@@ -301,6 +316,7 @@ pub struct MerosEvent {
 参考 OpenAI Agents SDK（[Building Agents](https://developers.openai.com/tracks/building-agents)）、Microsoft Agent Framework（[Overview](https://learn.microsoft.com/agent-framework/overview)）与 AutoGen 的工程实践，Meros 在适配器层统一异构执行主体接口：
 
 1. **统一 `Executor` 契约**：无论底层是确定性 Rust 程序、Shell 脚本、人类审批者还是 LLM Agent，对外都实现统一 `Executor` 抽象——显式声明 `capabilities`、`input_schema`、`output_schema`，接收结构化输入与编译好的 `ContextView`，优先产出结构化的 `artifact + evidence + confidence + unresolved`，而非无结构的自由文本字符串。
+   - **修正注记（2026-12，[SAD §8.3、§12.4](meros-dynamic-engineering.md)，提议稿）**：人类**不是普通 Executor**。统一契约只适用于确定性程序与 LLM Agent；人的参与是持久化的 `Interaction` 请求（Task / Assignment / Attempt / Lease / Interaction 分离，各有独立状态机），不能被「调用-返回」语义压平——等待人意味着释放执行资源、持久化挂起、由事件唤醒，而非阻塞一次 executor 调用。
 2. **状态转换式 Handoff**：Agent 或执行器之间的交接不是“把一整段聊天历史塞给下一个 Agent”，而是显式的产物与语义关系状态转换：
    `Agent A --produces--> AnalysisResult --enables--> Agent B`。
 3. **一等 Guardrail**：安全与合规护栏不再依赖“在 System Prompt 里叮嘱模型”，而是转化为一等的 `Policy + Constraint + Evidence + Approval` 规则，在 `ContextPipeline` 编译期与 `Runtime` 执行边界强制校验。
