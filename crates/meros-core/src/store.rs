@@ -249,6 +249,54 @@ impl Store {
         })
     }
 
+    /// Replace a data object's payload with another value of the same type `T`.
+    ///
+    /// Only same-type replacement is allowed: ObjectId, external references
+    /// (memberships, role bindings) and the registered TypeKey all stay put —
+    /// an object's kind and type key are immutable here, so a committed
+    /// `RoleTarget::Data(T)` contract can never be silently undercut. Payloads
+    /// have no equivalence contract: Core does not compare old and new values,
+    /// and a successful replacement counts as a state change (revision +1).
+    ///
+    /// Error priority is fixed: [`MerosError::NotFound`] →
+    /// [`MerosError::NotADataObject`] → [`MerosError::UnregisteredType`] →
+    /// [`MerosError::TypeMismatch`]. Every error leaves the store and its
+    /// revision untouched. See `specs/object-model.md` (受控变更).
+    pub fn update_payload<T>(&mut self, id: ObjectId, value: T) -> Result<(), MerosError>
+    where
+        T: Any + Send + Sync,
+    {
+        // Fixed priority order (specs/object-model.md, 受控变更): the record
+        // checks come before the registry check, which comes before the key
+        // comparison.
+        let object_key = match self.objects.get(&id) {
+            None => return Err(MerosError::NotFound(id)),
+            Some(ObjectData::Payload(key, _)) => key,
+            Some(_) => return Err(MerosError::NotADataObject(id)),
+        };
+        let expected = self
+            .types
+            .key_of::<T>()
+            .ok_or_else(|| MerosError::UnregisteredType(type_name::<T>().to_owned()))?;
+        if object_key != expected {
+            return Err(MerosError::TypeMismatch {
+                object: id,
+                role: None,
+                expected: expected.to_string(),
+                actual: Some(object_key.to_string()),
+            });
+        }
+        // The checks above prove this record is a data object carrying T's
+        // key; the replacement keeps identity, TypeKey and every external
+        // reference intact.
+        match self.objects.get_mut(&id) {
+            Some(ObjectData::Payload(_, slot)) => *slot = Arc::new(value),
+            _ => unreachable!("update_payload validated this record as a data object"),
+        }
+        self.advance_revision();
+        Ok(())
+    }
+
     // -- introspection ------------------------------------------------------
 
     /// Whether an object with this identity exists.
@@ -754,5 +802,90 @@ mod tests {
 
         // Every failure above left the revision exactly where it was.
         assert_eq!(store.revision().as_u64(), 2);
+    }
+
+    #[test]
+    fn update_payload_replaces_same_type_value_and_advances_revision() {
+        let mut store = Store::new();
+        struct Counter(u32);
+        store.register_type::<Counter>("t.counter").unwrap();
+        store
+            .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+
+        // External references: one membership and one role binding on the target.
+        let id = store.insert(Counter(1)).unwrap();
+        let scope = store.create_scope([id]).unwrap();
+        let link = store
+            .insert_relation("t.link", &[("r", id)], Provenance::Declared)
+            .unwrap();
+
+        let before = store.revision().as_u64();
+        // Payloads have no equivalence contract: even an equal value counts as
+        // a state change, and the replacement is observable through `get`.
+        assert_eq!(store.update_payload(id, Counter(2)), Ok(()));
+        assert_eq!(store.revision().as_u64(), before + 1);
+
+        // The payload was replaced; identity, kind and TypeKey are untouched.
+        assert_eq!(store.get::<Counter>(id).unwrap().0, 2);
+        assert!(store.exists(id));
+        assert_eq!(store.type_key(id), Some("t.counter"));
+        assert!(!store.is_scope(id) && !store.is_relation(id));
+
+        // External references survive: membership and binding both still resolve.
+        assert_eq!(store.contains_member(scope.object_id(), id), Ok(true));
+        assert_eq!(
+            store.remove(id),
+            Err(MerosError::Referenced {
+                object: id,
+                blockers: vec![scope.object_id(), link.object_id()],
+            })
+        );
+    }
+
+    #[test]
+    fn update_payload_error_priority_is_fixed_and_failures_change_nothing() {
+        let mut store = Store::new();
+        struct Registered(u32);
+        struct Unregistered;
+        store.register_type::<Registered>("t.reg").unwrap();
+        let id = store.insert(Registered(1)).unwrap();
+        let scope = store.create_scope([]).unwrap().object_id();
+        let ghost = ObjectId::from_raw(99).unwrap();
+        let before = store.revision().as_u64();
+
+        // 1. NotFound wins even when T is unregistered (priority over level 3).
+        assert_eq!(
+            store.update_payload(ghost, Unregistered),
+            Err(MerosError::NotFound(ghost))
+        );
+        // 2. NotADataObject for a scope, again ahead of the registry check.
+        assert_eq!(
+            store.update_payload(scope, Unregistered),
+            Err(MerosError::NotADataObject(scope))
+        );
+        // 3. UnregisteredType: existing data object, but T has no registered key.
+        assert_eq!(
+            store.update_payload(id, Unregistered),
+            Err(MerosError::UnregisteredType(
+                type_name::<Unregistered>().to_owned()
+            ))
+        );
+        // 4. TypeMismatch: both types registered, keys differ.
+        struct Other;
+        store.register_type::<Other>("t.other").unwrap();
+        assert_eq!(
+            store.update_payload(id, Other),
+            Err(MerosError::TypeMismatch {
+                object: id,
+                role: None,
+                expected: "t.other".to_owned(),
+                actual: Some("t.reg".to_owned()),
+            })
+        );
+
+        // Every failure left store and revision untouched.
+        assert_eq!(store.revision().as_u64(), before);
+        assert_eq!(store.get::<Registered>(id).unwrap().0, 1);
     }
 }
