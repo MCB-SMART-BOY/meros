@@ -175,6 +175,10 @@ pub enum AlgebraicAnnotation {
 pub struct SchemaDef {
     pub(crate) key: Arc<str>,
     roles: Vec<RoleSpec>,
+    /// The schema's asserted algebraic property, written once by
+    /// `Store::declare_algebra` after declaration-time validation; `None`
+    /// while the schema carries no annotation.
+    pub(crate) algebra: Option<AlgebraicAnnotation>,
 }
 
 impl SchemaDef {
@@ -182,6 +186,7 @@ impl SchemaDef {
         Self {
             key: Arc::from(key),
             roles,
+            algebra: None,
         }
     }
 
@@ -193,6 +198,13 @@ impl SchemaDef {
     /// The declared roles in registration order.
     pub fn roles(&self) -> &[RoleSpec] {
         &self.roles
+    }
+
+    /// The asserted algebraic property of this schema, if one was declared via
+    /// [`Store::declare_algebra`](crate::Store::declare_algebra). A schema
+    /// carries at most one annotation; an unannotated schema is `None`.
+    pub fn algebra(&self) -> Option<&AlgebraicAnnotation> {
+        self.algebra.as_ref()
     }
 
     /// Validate a candidate instance against this schema and the current

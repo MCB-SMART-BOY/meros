@@ -13,7 +13,7 @@ use crate::error::MerosError;
 use crate::id::{ObjectId, RelationId, SchemaId, ScopeId};
 use crate::index::Indexes;
 use crate::object::{ObjectData, PayloadData, Provenance};
-use crate::schema::{Multiplicity, RoleSpec, RoleTarget, SchemaDef};
+use crate::schema::{AlgebraicAnnotation, Multiplicity, RoleSpec, RoleTarget, SchemaDef};
 use crate::types::TypeRegistry;
 
 /// The single-owner in-memory state of a Meros environment: objects, scopes,
@@ -303,6 +303,66 @@ impl Store {
     /// The registered schema under `key`, if any.
     pub fn schema(&self, key: &str) -> Option<&SchemaDef> {
         self.schemas.get(key)
+    }
+
+    /// Assert an algebraic property about a registered schema's roles. The
+    /// annotation is stored inside the schema's own declaration record — no
+    /// side registry — and validated once at call time; after a successful
+    /// declaration it is always legal (specs/provenance-and-derivation.md,
+    /// 裁决 3). A schema carries at most one annotation: re-declaring is
+    /// rejected, so evolving an annotated contract means registering a new key.
+    ///
+    /// Validation order (frozen): unknown key → [`MerosError::SchemaNotFound`];
+    /// an annotation role the schema does not declare (`r_from` checked before
+    /// `r_to`) → [`MerosError::UnknownRole`]; structural incompatibility —
+    /// already annotated, one role named twice, or a schema that does not
+    /// declare exactly two distinct roles — → [`MerosError::IncompatibleAnnotation`].
+    pub fn declare_algebra(
+        &mut self,
+        key: &str,
+        annotation: AlgebraicAnnotation,
+    ) -> Result<(), MerosError> {
+        let def = self
+            .schemas
+            .get_mut(key)
+            .ok_or_else(|| MerosError::SchemaNotFound(key.to_owned()))?;
+        // Frozen priority: undeclared roles are reported before any structural
+        // incompatibility, even on an already-annotated schema. The pattern is
+        // irrefutable while the P1-3 closed set holds exactly one variant; a
+        // future frozen round that adds one must handle it here.
+        let AlgebraicAnnotation::Transitive { r_from, r_to } = &annotation;
+        for role in [r_from.as_ref(), r_to.as_ref()] {
+            if !def.roles().iter().any(|spec| spec.name() == role) {
+                return Err(MerosError::UnknownRole {
+                    schema: key.to_owned(),
+                    role: role.to_owned(),
+                });
+            }
+        }
+        // Structural checks in the frozen enumeration order of 裁决 3.
+        let incompatible = |reason: &'static str| MerosError::IncompatibleAnnotation {
+            schema: key.to_owned(),
+            r_from: r_from.to_string(),
+            r_to: r_to.to_string(),
+            reason,
+        };
+        if def.algebra.is_some() {
+            return Err(incompatible(
+                "schema already carries an algebraic annotation",
+            ));
+        }
+        if r_from == r_to {
+            return Err(incompatible(
+                "annotation names the same role twice; the two roles must be distinct",
+            ));
+        }
+        if def.roles().len() != 2 {
+            return Err(incompatible(
+                "Transitive requires a schema declaring exactly two distinct roles",
+            ));
+        }
+        def.algebra = Some(annotation);
+        Ok(())
     }
 
     // -- data objects -------------------------------------------------------
