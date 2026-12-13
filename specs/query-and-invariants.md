@@ -1,5 +1,7 @@
 # 查询语义与核心不变量
 
+> **导读**：查询面、错误契约、核心不变量清单与验收标准（AC）映射——本文件是 P0 期的冻结契约，新增查询原语或改变错误行为之前先读。后续演进条款见 [object-model](object-model.md)（受控变更与原子性）、[scope-semantics](scope-semantics.md)（Dynamic Scope，已实现）、[snapshot-semantics](snapshot-semantics.md)（快照与惰性组合）。
+
 ## 查询面
 
 P0 的全部查询能力（均为 `Store` 上的方法，无独立 Query 类型）：
@@ -10,8 +12,9 @@ P0 的全部查询能力（均为 `Store` 上的方法，无独立 Query 类型�
 | Scope | `members`、`view`、`is_subset`、`same_members`、`reachable`、`contains_member` | 见 [scope-semantics](scope-semantics.md)；集合代数走只读视图 |
 | Relation | `relations_of(schema)`、`involving(schema, obj)`、`involving_role(schema, role, obj)`、`involving_any(schema, objs)`、`find_equivalent(schema, bindings)`、`bindings_of(id)`、`provenance_of(id)` | 模式内实例枚举、涉及某对象的实例（含角色感知）、内容等价查询、绑定读取 |
 | 注册表 | `objects_of_type(key)`、`schemas()` | 类型对象与模式键的确定性枚举 |
+| 状态视图与惰性组合 | `Store::snapshot()`、`RoleJoin`（经 `role_join` 扩展 trait）、`FromIterator<ObjectId>` for `ScopeView` | 时点只读锚；role-to-role 共绑连接；惰性流进入集合代数的唯一转换桥。P1-2 已实现，见 [snapshot-semantics](snapshot-semantics.md) 裁决 2–3、6 |
 
-Traversal 与 Join 是这些原子的组合，由调用方用迭代器完成；Core 不提供遍历引擎、规则引擎或逻辑编程机制（Bootstrap 3.5：初期不需要）。聚合与派生同样推迟到有真实用例。
+Traversal 与 Join 是这些原子的组合，由调用方用迭代器完成；Core 不提供遍历引擎、规则引擎或逻辑编程机制（Bootstrap 3.5：初期不需要）。聚合与派生同样推迟到有真实用例。上表「状态视图与惰性组合」行按 [snapshot-semantics](snapshot-semantics.md) 裁决 4 的 Stage B 后续条款登记（实现已落地，验收见 `tests/snapshot_composition.rs`）；「由调用方组合」仍然成立——`RoleJoin` 是组合面上的迭代器适配器，不是查询引擎。
 
 关系查询对未注册模式键返回 `SchemaNotFound`、对不存在对象返回 `NotFound`，与 Scope 查询的错误契约一致——静默空迭代器不再是契约的一部分。
 

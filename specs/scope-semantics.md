@@ -1,5 +1,7 @@
 # Scope 语义
 
+> **导读**：成员资格、集合运算、递归可达性与运行期环、Dynamic Scope 边界契约的正式文本——涉及集合、可达性或谓词作用域之前先读这份；集合定律由 `tests/set_laws.rs` 穷举验证。设计动机与前提背景见[《前提与计算思想》](../docs/guides/concepts.md)。
+
 实现对应 `crates/meros-core/src/scope.rs`；集合定律由 `tests/set_laws.rs` 穷举验证。
 
 ## 成员资格
@@ -37,12 +39,12 @@
 
 ### Dynamic Scope 边界契约（冻结 Open Design Problem 10.2）
 
-P1-1 只在规范层闭合该问题；Dynamic/Predicate Scope 的代码实现属于 P1-2，P1-1 不引入任何实现载体。未来实现必须满足以下已冻结的契约：
+P1-1 只在规范层闭合该问题；Dynamic/Predicate Scope 的代码实现属于 P1-2，其后已按下列契约条款落地（见本节末「实现状态」注记）。实现必须满足以下已冻结的契约：
 
 - **重解析时机**：动态 Scope 的成员在每次查询时对当前 Store 状态求值；若其结果被缓存，则缓存以 Revision 为键——Revision 未变可复用，任一推进 Revision 的提交即失效。不存在后台自动刷新或跨 Revision 的陈旧命中。未提交事务的写入不属于 Store 状态，不进入动态 Scope 求值；提交推进 Revision 后统一失效。
 - **纯只读谓词边界**：谓词只能经 `&Store` 观察（查询原语与视图运算），不得写入、不得分配身份、不得产生副作用；求值期间 Store 不可变由借用检查保证，谓词不属于任何事务、也不得触发变更。
 - **缓存失效边界**：一切推进 Revision 的提交使全部动态 Scope 缓存失效；回滚/Drop/失败不推进 Revision，因而不触发失效——缓存以"状态确实变过"为唯一失效依据（Revision 语义见 [object-model](object-model.md)）。
-- 在 P1-2 落地之前上述契约没有实现载体：当前 Store 不含存储型动态 Scope，谓词查询仍是无缓存的纯查询行为。
+- **实现状态（历史注记，2026-12 文档轮）**：「在 P1-2 落地之前没有实现载体」是 P1-1 冻结期的历史状态陈述；Dynamic Scope 现已按上述契约实现于 `crates/meros-core/src/dynamic.rs`（`Store::create_dynamic_scope`、Revision 键控解析缓存、`DynamicResolutionCycle` 环守卫），验收测试见 `tests/dynamic_scopes.rs`。上述契约条款全部继续有效。
 
 ## 递归可达性与运行期环
 

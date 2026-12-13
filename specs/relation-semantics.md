@@ -1,5 +1,7 @@
 # Relation 语义
 
+> **导读**：关系实例、Schema 契约、提交时验证与来源标记的正式契约——涉及关联结构或写入校验之前先读这份。设计动机与前提背景见[《前提与计算思想》](../docs/guides/concepts.md)。
+
 实现对应 `crates/meros-core/src/{relation,schema}.rs`；验收映射见 [query-and-invariants](query-and-invariants.md)。
 
 ## 关系实例

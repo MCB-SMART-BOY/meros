@@ -1,6 +1,6 @@
 # 快照与惰性查询组合
 
-状态：**设计冻结文本（Stage A，只设计不实现）**。本文件冻结 P1-2 余项两项的语义裁决：基于 Revision 的只读快照、惰性查询组合（Selection / Projection / Join / SetOps）。代码与验收测试属 Stage B；落地前本文件是这两项语义的唯一权威。基线 `c403ae0`（master），工作分支 `MCB-SMART-BOY/meros-p12b-snapshot`。谓词/Dynamic Scope 部分已实现于 `crates/meros-core/src/dynamic.rs`，其契约仍由 [scope-semantics](scope-semantics.md)「Dynamic Scope 边界契约」节管辖，本文件不修改该契约。
+状态：**语义裁决已冻结（Stage A）；Stage B 实现已落地**。本文件冻结 P1-2 余项两项的语义裁决：基于 Revision 的只读快照、惰性查询组合（Selection / Projection / Join / SetOps）。`StoreSnapshot`、`RoleJoin` 与 `FromIterator<ObjectId> for ScopeView` 已实现于 `src/{store,relation,scope}.rs`，验收测试见 `tests/snapshot_composition.rs`；本文件仍是这两项语义的唯一权威。基线 `c403ae0`（master），工作分支 `MCB-SMART-BOY/meros-p12b-snapshot`。谓词/Dynamic Scope 部分已实现于 `crates/meros-core/src/dynamic.rs`，其契约仍由 [scope-semantics](scope-semantics.md)「Dynamic Scope 边界契约」节管辖，本文件不修改该契约。
 
 ## 选型理由（新增文件而非扩展既有 spec）
 
@@ -105,7 +105,7 @@
 
 **Open Problem 10.2 闭合声明**：维持由 [scope-semantics](scope-semantics.md) 冻结条款闭合；**快照/惰性组合不需要补充条款**——它们不引入存储、缓存或失效面，本文件裁决 1–5 是设计事实而非契约修改。
 
-**陈旧观察（仅记录，不改冻结文本）**：`scope-semantics.md`「Dynamic Scope 边界契约」节末句「在 P1-2 落地之前上述契约没有实现载体：当前 Store 不含存储型动态 Scope…」是 P1-1 冻结期的历史状态陈述；`c403ae0` 已实现 Dynamic Scope，该句对「当前」的描述已过时（契约条款本身仍全部有效）。按「不自行修改既有冻结条款」的边界纪律，本文件不修订它，建议后续文档轮将其转为显式历史注记。
+**陈旧观察（仅记录，不改冻结文本）**：`scope-semantics.md`「Dynamic Scope 边界契约」节末句「在 P1-2 落地之前上述契约没有实现载体：当前 Store 不含存储型动态 Scope…」是 P1-1 冻结期的历史状态陈述；`c403ae0` 已实现 Dynamic Scope，该句对「当前」的描述已过时（契约条款本身仍全部有效）。按「不自行修改既有冻结条款」的边界纪律，本文件不修订它，建议后续文档轮将其转为显式历史注记（2026-12 文档轮已完成，见开放问题清单第 4 条）。
 
 ## 裁决 6：既有原语盘点映射表
 
@@ -157,4 +157,4 @@
 1. 全角色连接是否需要 `participants(schema, role)` 辅助原语——仅在出现真实用例时引入（裁决 3 无锚条款）。
 2. `RoleJoin` 与扩展 trait 的最终命名——形状已冻结，命名由 Stage B 定夺但不得与既有导出冲突。
 3. 「无 Eq」与借用隔离条款是否需要 compile-fail 测试设施——现仓库无先例，默认审查性验证。
-4. `scope-semantics.md` 陈旧条款转历史注记的时机与归属（裁决 5 观察）——属文档轮而非 Stage B 代码范围，待协调者裁定。
+4. **已解决（2026-12 文档轮）**：`scope-semantics.md`「Dynamic Scope 边界契约」节的陈旧条款已转为显式历史注记（见该节「实现状态」条）；归属裁定为文档轮而非 Stage B 代码范围。

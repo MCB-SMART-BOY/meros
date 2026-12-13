@@ -1,5 +1,7 @@
 # 对象模型
 
+> **导读**：身份、种类、类型注册、版本（Revision）、受控变更、删除与变更原子性的正式契约——修改任何写入路径或公开类型之前先读这份。设计动机与前提背景见[《前提与计算思想》](../docs/guides/concepts.md)。
+
 实现对应 `crates/meros-core/src/{id,types,object,store}.rs`；验收映射见 [query-and-invariants](query-and-invariants.md)。
 
 ## 身份
