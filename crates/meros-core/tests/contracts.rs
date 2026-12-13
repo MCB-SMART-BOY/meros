@@ -262,6 +262,7 @@ fn ac07_type_validity_rejections() {
         )
         .unwrap();
     let z = store.insert(Zibble(1)).unwrap();
+    let z2 = store.insert(Zibble(2)).unwrap();
     let o = store.insert(Zorble("o".into())).unwrap();
     let scope = store.create_scope([z]).unwrap().object_id();
 
@@ -353,9 +354,16 @@ fn ac07_type_validity_rejections() {
         )
         .unwrap();
     let err = store
-        .insert_relation("arb.atmost", &[("r", z), ("r", z)], Provenance::Declared)
+        .insert_relation("arb.atmost", &[("r", z), ("r", z2)], Provenance::Declared)
         .unwrap_err();
     assert!(matches!(&err, MerosError::MultiplicityViolation { actual, .. } if *actual == 2));
+
+    // The same object twice under one role is rejected as a duplicate pair
+    // before any multiplicity counting (Set semantics).
+    let err = store
+        .insert_relation("arb.atmost", &[("r", z), ("r", z)], Provenance::Declared)
+        .unwrap_err();
+    assert!(matches!(&err, MerosError::DuplicateBinding { role, object } if role == "r" && *object == z));
 
     // ExactlyOne violated by two bindings (excess, not missing).
     store
@@ -369,7 +377,7 @@ fn ac07_type_validity_rejections() {
         )
         .unwrap();
     let err = store
-        .insert_relation("arb.exactly", &[("r", z), ("r", z)], Provenance::Declared)
+        .insert_relation("arb.exactly", &[("r", z), ("r", z2)], Provenance::Declared)
         .unwrap_err();
     assert!(matches!(&err, MerosError::MultiplicityViolation { actual, .. } if *actual == 2));
 

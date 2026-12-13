@@ -187,13 +187,15 @@ impl Model {
     }
 
     /// Mirrors `SchemaDef::validate` + allocation: the binding loop runs in
-    /// insertion order (unknown role, then existence, then target kind), then
-    /// multiplicities are checked in declaration order.
+    /// insertion order (unknown role, then existence, then target kind, then
+    /// duplicate rejection), then multiplicities are checked in declaration
+    /// order.
     fn insert_relation(
         &mut self,
         schema: &ModelSchema,
         bindings: &[(String, u64)],
     ) -> Result<u64, MerosError> {
+        let mut seen: BTreeSet<(String, u64)> = BTreeSet::new();
         for (role, bound) in bindings {
             let spec = schema
                 .roles
@@ -214,6 +216,13 @@ impl Model {
                     });
                 }
                 Some(_) => {}
+            }
+            // Set semantics: a repeated (role, object) pair is rejected.
+            if !seen.insert((role.clone(), *bound)) {
+                return Err(MerosError::DuplicateBinding {
+                    role: role.clone(),
+                    object: object(*bound),
+                });
             }
         }
         for spec in &schema.roles {
@@ -571,7 +580,8 @@ fn simulate(seed: u64, steps: u64) -> Vec<String> {
                         let id = relation.object_id();
                         assert_eq!(id.as_raw(), *raw);
                         assert!(store.is_relation(id) && !store.is_scope(id));
-                        // Bindings are stored in insertion order, duplicates included.
+                        // Bindings are stored in insertion order; a repeated role
+                        // carries distinct objects (duplicate pairs never reach storage).
                         let expected: Vec<(&str, ObjectId)> = bindings_raw
                             .iter()
                             .map(|(role, raw)| (role.as_str(), object(*raw)))

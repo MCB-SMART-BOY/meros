@@ -1,5 +1,6 @@
 //! Relation instances and their queries.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::error::MerosError;
@@ -11,12 +12,15 @@ impl Store {
     /// Create a relation instance: a schema key, named-role bindings to
     /// existing objects, and an explicit provenance tag.
     ///
-    /// Bindings are an ordered slice of `(role, object)` pairs; the same role
-    /// may repeat when its multiplicity allows. Every check — registered
-    /// schema, existing bound objects, declared roles, role targets,
-    /// multiplicities — runs before anything is written, so a rejected
-    /// instance leaves the store unchanged (AC-07). Provenance is a required
-    /// parameter because it cannot be derived: see `specs/relation-semantics.md`.
+    /// Bindings are an ordered slice of `(role, object)` pairs interpreted as
+    /// a set per role: the same role may repeat only with distinct objects,
+    /// and repeating one object under a role is rejected with
+    /// [`MerosError::DuplicateBinding`] instead of being silently deduplicated.
+    /// Every check - registered schema, existing bound objects, declared roles,
+    /// role targets, duplicate pairs, multiplicities - runs before anything is
+    /// written, so a rejected instance leaves the store unchanged (AC-07).
+    /// Provenance is a required parameter because it cannot be derived: see
+    /// `specs/relation-semantics.md`.
     pub fn insert_relation(
         &mut self,
         schema_key: &str,
@@ -170,28 +174,48 @@ impl Store {
             .map(|(id, _)| *id))
     }
 
-    /// The first instance of a schema whose bindings are exactly the given
-    /// `(role, object)` pairs in the same order — content equivalence as an
-    /// explicit query. Two instances with identical schemas and bindings are
-    /// never merged automatically (Open Design Problem 10.3); this is the
-    /// lookup a caller uses to decide whether to reuse one. Returns `None`
-    /// when no instance matches; fails with [`MerosError::SchemaNotFound`]
-    /// for unregistered keys.
+    /// The first instance of a schema whose bindings are content-equivalent to
+    /// the given `(role, object)` pairs. Equivalence follows Set semantics:
+    /// both sides are grouped by role into object sets, so binding order never
+    /// affects the result and repeated pairs in the query collapse naturally.
+    /// Two instances with identical schemas and bindings are never merged
+    /// automatically (Open Design Problem 10.3); this is the lookup a caller
+    /// uses to decide whether to reuse one, returning the first match in
+    /// deterministic id order. `Ok(None)` means the query is legal but no
+    /// instance matches; validation mirrors [`involving_role`](Self::involving_role):
+    /// unregistered schema -> [`MerosError::SchemaNotFound`], undeclared role
+    /// -> [`MerosError::UnknownRole`], unknown object -> [`MerosError::NotFound`].
     pub fn find_equivalent(
         &self,
         schema_key: &str,
         bindings: &[(&str, ObjectId)],
     ) -> Result<Option<ObjectId>, MerosError> {
-        self.require_schema(schema_key)?;
+        let definition = self
+            .schemas
+            .get(schema_key)
+            .ok_or_else(|| MerosError::SchemaNotFound(schema_key.to_owned()))?;
+        // Validate the query item by item in query order before matching.
+        let mut query: BTreeMap<&str, BTreeSet<ObjectId>> = BTreeMap::new();
+        for &(role, object) in bindings {
+            if !definition.roles().iter().any(|spec| spec.name() == role) {
+                return Err(MerosError::UnknownRole {
+                    schema: schema_key.to_owned(),
+                    role: role.to_owned(),
+                });
+            }
+            if !self.objects.contains_key(&object) {
+                return Err(MerosError::NotFound(object));
+            }
+            query.entry(role).or_default().insert(object);
+        }
+        // The first match in deterministic id order wins.
         Ok(self.objects.iter().find_map(|(id, data)| match data {
-            ObjectData::Relation(relation) => (relation.schema_key.as_ref() == schema_key
-                && relation.bindings.len() == bindings.len()
-                && relation.bindings.iter().zip(bindings).all(
-                    |((role, object), (expected_role, expected_object))| {
-                        &**role == *expected_role && object == expected_object
-                    },
-                ))
-            .then_some(*id),
+            ObjectData::Relation(relation) if relation.schema_key.as_ref() == schema_key => {
+                let groups = group_bindings(
+                    relation.bindings.iter().map(|(role, object)| (role.as_ref(), *object)),
+                );
+                equivalent_groups(&groups, &query).then_some(*id)
+            }
             _ => None,
         }))
     }
@@ -210,6 +234,29 @@ impl Store {
             None => Err(MerosError::NotFound(id)),
         }
     }
+}
+
+/// Group `(role, object)` pairs into role -> object sets (Set semantics):
+/// order never matters and repeated pairs collapse.
+fn group_bindings<'a>(
+    bindings: impl IntoIterator<Item = (&'a str, ObjectId)>,
+) -> BTreeMap<&'a str, BTreeSet<ObjectId>> {
+    let mut groups: BTreeMap<&str, BTreeSet<ObjectId>> = BTreeMap::new();
+    for (role, object) in bindings {
+        groups.entry(role).or_default().insert(object);
+    }
+    groups
+}
+
+/// Set equivalence of two role-grouped binding maps: the same roles, with the
+/// same objects under each. The key lifetimes are independent per argument.
+fn equivalent_groups(
+    a: &BTreeMap<&str, BTreeSet<ObjectId>>,
+    b: &BTreeMap<&str, BTreeSet<ObjectId>>,
+) -> bool {
+    a.len() == b.len()
+        && b.iter()
+            .all(|(role, objects)| a.get(*role).is_some_and(|set| set == objects))
 }
 
 #[cfg(test)]
@@ -303,23 +350,36 @@ mod tests {
             .object_id();
         assert_ne!(first, second);
 
-        // Same schema, same bindings in the same order: found.
+        // Same schema, same bindings: found - and position-independently,
+        // because bindings are compared as role-grouped sets.
         assert_eq!(
             store
                 .find_equivalent("t.link", &[("left", a), ("right", b)])
                 .unwrap(),
             Some(first)
         );
-        // Order matters: bindings are an ordered list.
         assert_eq!(
             store
                 .find_equivalent("t.link", &[("right", b), ("left", a)])
                 .unwrap(),
-            None
+            Some(first)
         );
-        // Different binding: not found.
+        // A repeated pair in the query collapses as a set.
+        assert_eq!(
+            store
+                .find_equivalent("t.link", &[("left", a), ("left", a), ("right", b)])
+                .unwrap(),
+            Some(first)
+        );
+        // Different binding: not found (missing role; swapped objects).
         assert_eq!(
             store.find_equivalent("t.link", &[("left", a)]).unwrap(),
+            None
+        );
+        assert_eq!(
+            store
+                .find_equivalent("t.link", &[("left", b), ("right", a)])
+                .unwrap(),
             None
         );
         // Unregistered schema: strict error.
@@ -327,6 +387,140 @@ mod tests {
             store.find_equivalent("t.absent", &[]).err(),
             Some(MerosError::SchemaNotFound(_))
         ));
+    }
+
+    #[test]
+    fn find_equivalent_validates_before_matching() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        store
+            .register_schema(
+                "t.link",
+                [
+                    ("left", RoleTarget::Any, Multiplicity::ExactlyOne),
+                    ("right", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ],
+            )
+            .unwrap();
+        let item = store.insert(Item).unwrap();
+        let ghost = ObjectId::from_raw(42).unwrap();
+
+        // Unregistered schema wins over every other defect.
+        assert_eq!(
+            store
+                .find_equivalent("t.absent", &[("nope", ghost)])
+                .err(),
+            Some(MerosError::SchemaNotFound("t.absent".to_owned()))
+        );
+        // Per item in query order: the role check precedes the object check.
+        assert_eq!(
+            store.find_equivalent("t.link", &[("nope", ghost)]).err(),
+            Some(MerosError::UnknownRole {
+                schema: "t.link".to_owned(),
+                role: "nope".to_owned()
+            })
+        );
+        assert_eq!(
+            store.find_equivalent("t.link", &[("left", ghost)]).err(),
+            Some(MerosError::NotFound(ghost))
+        );
+        // Item order decides which defect is reported first.
+        assert_eq!(
+            store
+                .find_equivalent("t.link", &[("left", ghost), ("nope", item)])
+                .err(),
+            Some(MerosError::NotFound(ghost))
+        );
+        assert_eq!(
+            store
+                .find_equivalent("t.link", &[("nope", item), ("left", ghost)])
+                .err(),
+            Some(MerosError::UnknownRole {
+                schema: "t.link".to_owned(),
+                role: "nope".to_owned()
+            })
+        );
+        // A legal query with no match is Ok(None), never an error. The same
+        // object under two distinct roles is two distinct pairs.
+        assert_eq!(
+            store
+                .find_equivalent("t.link", &[("left", item), ("right", item)])
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn duplicate_binding_is_rejected_at_write_time() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        store
+            .register_schema(
+                "t.set",
+                [("r", RoleTarget::Any, Multiplicity::ZeroOrMore)],
+            )
+            .unwrap();
+        let a = store.insert(Item).unwrap();
+
+        // The same object twice under one role: rejected, not deduplicated.
+        assert_eq!(
+            store
+                .insert_relation("t.set", &[("r", a), ("r", a)], Provenance::Declared)
+                .err(),
+            Some(MerosError::DuplicateBinding {
+                role: "r".to_owned(),
+                object: a
+            })
+        );
+        // The rejection leaves the store unchanged (AC-07): nothing written.
+        assert_eq!(store.relations_of("t.set").unwrap().count(), 0);
+
+        // Duplicate detection precedes cardinality: ExactlyOne with the same
+        // object twice reports the duplicate, not a multiplicity violation.
+        store
+            .register_schema(
+                "t.one",
+                [("r", RoleTarget::Any, Multiplicity::ExactlyOne)],
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .insert_relation("t.one", &[("r", a), ("r", a)], Provenance::Declared)
+                .err(),
+            Some(MerosError::DuplicateBinding {
+                role: "r".to_owned(),
+                object: a
+            })
+        );
+
+        // Distinct objects under one role remain legal; the same object under
+        // two distinct roles is two distinct pairs.
+        let b = store.insert(Item).unwrap();
+        let link = store
+            .insert_relation("t.set", &[("r", a), ("r", b)], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        assert_eq!(
+            store.bindings_of(link).unwrap().collect::<Vec<_>>(),
+            vec![("r", a), ("r", b)]
+        );
+        store
+            .register_schema(
+                "t.two",
+                [
+                    ("left", RoleTarget::Any, Multiplicity::ExactlyOne),
+                    ("right", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ],
+            )
+            .unwrap();
+        let both = store
+            .insert_relation("t.two", &[("left", a), ("right", a)], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        assert_eq!(
+            store.bindings_of(both).unwrap().collect::<Vec<_>>(),
+            vec![("left", a), ("right", a)]
+        );
     }
 
     #[test]
@@ -413,7 +607,7 @@ mod tests {
     }
 
     #[test]
-    fn bindings_preserve_insertion_order_and_duplicates() {
+    fn bindings_preserve_insertion_order_with_repeated_roles() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
         store
@@ -428,8 +622,8 @@ mod tests {
         let x = store.insert(Item).unwrap();
         let y = store.insert(Item).unwrap();
 
-        // The same role may repeat when its multiplicity allows; bindings_of
-        // returns the ordered slice as inserted, duplicates included.
+        // A repeated role carries distinct objects (Set semantics reject only
+        // repeated pairs); bindings_of returns the ordered slice as inserted.
         let bag = store
             .insert_relation(
                 "t.bag",
