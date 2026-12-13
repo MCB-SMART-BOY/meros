@@ -100,6 +100,24 @@ impl ScopeView {
     }
 }
 
+/// Bridge from lazy streams into the eager set algebra (specs/snapshot-semantics.md,
+/// 裁决 3): collecting an `Iterator<Item = ObjectId>` builds the view's ordered
+/// member set directly — BTreeSet collection deduplicates naturally and sorts
+/// ascending. This is the one explicit conversion boundary between lazy
+/// composition and set operations: after conversion the result is a captured
+/// point-in-time value, stable under later changes (the AC-09 materialization
+/// boundary), and the existing union/intersection/difference laws apply
+/// unchanged. The lazy surface itself never performs set algebra and never
+/// issues identities — [`materialize`](ScopeView::materialize) remains the only
+/// identity exit.
+impl FromIterator<ObjectId> for ScopeView {
+    fn from_iter<I: IntoIterator<Item = ObjectId>>(iter: I) -> Self {
+        ScopeView {
+            members: iter.into_iter().collect(),
+        }
+    }
+}
+
 impl Store {
     /// Create an explicit scope from an iterable of object ids.
     ///
@@ -749,5 +767,32 @@ mod tests {
         assert_eq!(store.add_member(b, a), Ok(()));
         assert_eq!(store.reachable(a).unwrap(), [a, b].into_iter().collect());
         assert_eq!(store.reachable(b).unwrap(), [a, b].into_iter().collect());
+    }
+
+    #[test]
+    fn from_iteritor_builds_views_that_behave_like_created_ones() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        let a = store.insert(Item).unwrap();
+        let b = store.insert(Item).unwrap();
+        let c = store.insert(Item).unwrap();
+
+        // Collection deduplicates naturally (BTreeSet) and sorts ascending —
+        // the bridge from lazy streams into the eager algebra (裁决 3).
+        let collected = vec![c, a, b, a].into_iter().collect::<ScopeView>();
+        assert_eq!(collected.iter().collect::<Vec<_>>(), vec![a, b, c]);
+
+        // Same members as the create_scope product: identical behavior under
+        // every set operation.
+        let created_scope = store.create_scope([b, a, c]).unwrap().object_id();
+        let created = store.view(created_scope).unwrap();
+        assert!(collected.same_members(&created));
+        assert_eq!(collected.union(&created).len(), 3);
+        assert_eq!(collected.intersection(&created).len(), 3);
+        assert_eq!(collected.difference(&created).len(), 0);
+
+        // An empty stream is the valid empty view.
+        let empty = std::iter::empty::<ObjectId>().collect::<ScopeView>();
+        assert!(empty.is_empty());
     }
 }
