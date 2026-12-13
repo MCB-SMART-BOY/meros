@@ -125,7 +125,7 @@ fn build(scale: u64) -> (Store, GroundTruth) {
     // Data objects: ids issued 1..=scale in order.
     let mut payloads: Vec<ObjectId> = Vec::with_capacity(scale as usize);
     for _ in 0..scale {
-        let id = store.insert(Item).unwrap();
+        let id = store.insert(Item, Provenance::Declared).unwrap();
         truth.live.push(id.as_raw());
         payloads.push(id);
     }
@@ -135,7 +135,10 @@ fn build(scale: u64) -> (Store, GroundTruth) {
     let mut idx = 0usize;
     while idx + 3 < payloads.len() {
         let members = [payloads[idx], payloads[idx + 1], payloads[idx + 2]];
-        let scope = store.create_scope(members).unwrap().object_id();
+        let scope = store
+            .create_scope(members, Provenance::Declared)
+            .unwrap()
+            .object_id();
         for &member in &members {
             truth
                 .blockers
@@ -298,8 +301,12 @@ fn txn_rollback_path(store: &mut Store, truth: &GroundTruth, rounds: usize) {
         txn.add_member(scope, member).unwrap();
         txn.remove_member(scope, member).ok();
         // An effective payload replacement, also undone by the rollback.
-        txn.update_payload(payloads[(round * 13) % payloads.len()], Item)
-            .ok();
+        txn.update_payload(
+            payloads[(round * 13) % payloads.len()],
+            Item,
+            Provenance::Declared,
+        )
+        .ok();
         txn.rollback();
         // End the exclusive borrow before reading the store back.
         drop(txn);

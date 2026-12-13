@@ -66,6 +66,17 @@ pub enum MerosError {
     DuplicateRole { schema: String, role: String },
     /// A relation instance binds a role the schema does not declare.
     UnknownRole { schema: String, role: String },
+    /// An algebraic annotation is incompatible with the schema's role
+    /// structure: the schema already carries an annotation, the annotation
+    /// names one role twice, or it does not cover a schema declaring exactly
+    /// two distinct roles. `reason` pins which structural rule fired; the
+    /// attempted role pair rides along for exact-match assertions.
+    IncompatibleAnnotation {
+        schema: String,
+        r_from: String,
+        r_to: String,
+        reason: &'static str,
+    },
     /// The same `(role, object)` pair is bound twice in one instance; Set
     /// semantics admit each pair at most once and reject repeats at write
     /// time instead of silently deduplicating.
@@ -162,6 +173,18 @@ impl fmt::Display for MerosError {
             Self::UnknownRole { schema, role } => {
                 write!(f, "schema '{schema}' does not declare role '{role}'")
             }
+            // The P1-3 closed set holds exactly one annotation variant; a
+            // future frozen round that adds one revisits this arm.
+            Self::IncompatibleAnnotation {
+                schema,
+                r_from,
+                r_to,
+                reason,
+            } => write!(
+                f,
+                "algebraic annotation Transitive('{r_from}', '{r_to}') is \
+                 incompatible with schema '{schema}': {reason}"
+            ),
             Self::DuplicateBinding { role, object } => {
                 write!(f, "role '{role}' already binds object {object}")
             }
@@ -307,6 +330,18 @@ mod tests {
             }
             .to_string(),
             "schema 't.s' does not declare role 'r'"
+        );
+        assert_eq!(
+            MerosError::IncompatibleAnnotation {
+                schema: "t.s".into(),
+                r_from: "r".into(),
+                r_to: "r".into(),
+                reason: "annotation names the same role twice; the two roles must be distinct"
+            }
+            .to_string(),
+            "algebraic annotation Transitive('r', 'r') is incompatible with \
+             schema 't.s': annotation names the same role twice; the two roles \
+             must be distinct"
         );
         assert_eq!(
             MerosError::DuplicateBinding {

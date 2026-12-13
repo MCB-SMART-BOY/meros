@@ -92,7 +92,7 @@ impl RoleTarget {
         let record = objects.get(&object).ok_or(MerosError::NotFound(object))?;
         let ok = match (self, record) {
             (Self::Any, _) => true,
-            (Self::Data(key), ObjectData::Payload(actual, _)) => actual == key,
+            (Self::Data(key), ObjectData::Payload(data)) => data.type_key == *key,
             // A predicate-defined scope is a scope for role targeting.
             (Self::AnyScope, ObjectData::Scope(_) | ObjectData::Dynamic(_)) => true,
             (Self::AnyRelation, ObjectData::Relation(_)) => true,
@@ -149,6 +149,25 @@ impl RoleSpec {
     }
 }
 
+/// An algebraic property asserted about a schema's roles. The assertion is a
+/// semantic contract, not a proof: the core accepts it and never verifies
+/// instances against it (specs/relation-semantics.md, 模式声明不证明数学性质).
+/// The P1-3 closed set holds exactly one annotation; extensions arrive only by
+/// demand-driven addition with their own frozen round
+/// (specs/provenance-and-derivation.md, 裁决 3/5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AlgebraicAnnotation {
+    /// Transitivity over two distinct roles, named in order. Declaration
+    /// precondition: the target schema declares exactly these two roles and
+    /// `r_from` differs from `r_to`. Trigger semantics: an instance binding
+    /// `x@r_from` and `y@r_to`, together with one binding `y@r_from` and
+    /// `z@r_to` (the middle object is the same), yields a product binding
+    /// `x@r_from` and `z@r_to`. Only instances with exactly one binding per
+    /// annotated role participate; products always bind exactly one object
+    /// per role, and multi-valued instances neither trigger nor are produced.
+    Transitive { r_from: Arc<str>, r_to: Arc<str> },
+}
+
 /// A registered structural contract for relation instances. Declarations do
 /// not prove mathematical properties (symmetry, transitivity, …); those would
 /// require semantic definitions or verification mechanisms outside P0.
@@ -156,6 +175,10 @@ impl RoleSpec {
 pub struct SchemaDef {
     pub(crate) key: Arc<str>,
     roles: Vec<RoleSpec>,
+    /// The schema's asserted algebraic property, written once by
+    /// `Store::declare_algebra` after declaration-time validation; `None`
+    /// while the schema carries no annotation.
+    pub(crate) algebra: Option<AlgebraicAnnotation>,
 }
 
 impl SchemaDef {
@@ -163,6 +186,7 @@ impl SchemaDef {
         Self {
             key: Arc::from(key),
             roles,
+            algebra: None,
         }
     }
 
@@ -174,6 +198,13 @@ impl SchemaDef {
     /// The declared roles in registration order.
     pub fn roles(&self) -> &[RoleSpec] {
         &self.roles
+    }
+
+    /// The asserted algebraic property of this schema, if one was declared via
+    /// [`Store::declare_algebra`](crate::Store::declare_algebra). A schema
+    /// carries at most one annotation; an unannotated schema is `None`.
+    pub fn algebra(&self) -> Option<&AlgebraicAnnotation> {
+        self.algebra.as_ref()
     }
 
     /// Validate a candidate instance against this schema and the current
@@ -269,12 +300,17 @@ mod tests {
         let relation = ObjectId::from_raw(3).unwrap();
         map.insert(
             data,
-            ObjectData::Payload(TypeKey::new("t.data"), Arc::new(0u8)),
+            ObjectData::Payload(crate::object::PayloadData {
+                type_key: TypeKey::new("t.data"),
+                payload: Arc::new(0u8),
+                provenance: crate::object::Provenance::Declared,
+            }),
         );
         map.insert(
             scope,
             ObjectData::Scope(ScopeData {
                 members: BTreeSet::new(),
+                provenance: crate::object::Provenance::Declared,
             }),
         );
         map.insert(

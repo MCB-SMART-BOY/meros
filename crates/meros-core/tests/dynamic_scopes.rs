@@ -77,9 +77,9 @@ fn fixture() -> (Store, Vec<ObjectId>) {
         )
         .unwrap();
     let tags = vec![
-        store.insert(Tag(1)).unwrap(),
-        store.insert(Tag(2)).unwrap(),
-        store.insert(Tag(3)).unwrap(),
+        store.insert(Tag(1), Provenance::Declared).unwrap(),
+        store.insert(Tag(2), Provenance::Declared).unwrap(),
+        store.insert(Tag(3), Provenance::Declared).unwrap(),
     ];
     (store, tags)
 }
@@ -100,7 +100,7 @@ fn members_track_state_across_revisions() {
     // A new qualifying object appears in the very next query — there is no
     // refresh API to call and nothing stale can survive: the insert advanced
     // the revision, which invalidated the cached resolution.
-    let d = store.insert(Tag(4)).unwrap();
+    let d = store.insert(Tag(4), Provenance::Declared).unwrap();
     assert_eq!(resolved(&store, dynamic_id), vec![a, b, c, d]);
 
     // Removal shrinks the resolution the same way (the candidate is gone from
@@ -131,7 +131,7 @@ fn uncommitted_writes_are_invisible_and_commit_invalidates_once() {
     // every other query primitive; see the design note in src/dynamic.rs.)
     {
         let mut t = store.begin_transaction();
-        t.insert(Tag(4)).unwrap();
+        t.insert(Tag(4), Provenance::Declared).unwrap();
         assert_eq!(resolved(&t, dynamic_id), vec![a, b, c]);
         assert_eq!(hits.load(Ordering::Relaxed), warm_hits);
         // The write is not effective state: dropping rolls it back completely.
@@ -145,7 +145,7 @@ fn uncommitted_writes_are_invisible_and_commit_invalidates_once() {
     // The commit path: one effective transaction advances the revision exactly
     // once and invalidates uniformly — the re-evaluation sees committed state.
     let mut t = store.begin_transaction();
-    let fresh = t.insert(Tag(4)).unwrap();
+    let fresh = t.insert(Tag(4), Provenance::Declared).unwrap();
     t.commit().unwrap();
     assert_eq!(store.revision().as_u64(), rev.as_u64() + 1);
     assert_eq!(resolved(&store, dynamic_id), vec![a, b, c, fresh]);
@@ -170,7 +170,10 @@ fn predicates_observe_only_through_store_primitives() {
     // read-only view algebra. The signature itself is the type-level boundary:
     // every mutating Store method needs `&mut self`, which `&Store` cannot
     // express, so evaluation cannot write or issue identities at all.
-    let excluded = store.create_scope([a]).unwrap().object_id();
+    let excluded = store
+        .create_scope([a], Provenance::Declared)
+        .unwrap()
+        .object_id();
     let dynamic = store
         .create_dynamic_scope(move |store, id| {
             if store.type_key(id) != Some("t.tag") {
@@ -195,18 +198,21 @@ fn evaluation_is_side_effect_free() {
     let hits = Arc::new(AtomicUsize::new(0));
     let dynamic = store.create_dynamic_scope(counting_all(Arc::clone(&hits)));
     let dynamic_id = dynamic.object_id();
-    let witness = store.create_scope([tags[0]]).unwrap().object_id();
+    let witness = store
+        .create_scope([tags[0]], Provenance::Declared)
+        .unwrap()
+        .object_id();
 
     // Evaluation changes no observable: revision, identity sequence and stored
     // state are all untouched by any number of queries.
     let rev = store.revision();
-    let probe_before = store.insert(Marker).unwrap();
+    let probe_before = store.insert(Marker, Provenance::Declared).unwrap();
     for _ in 0..3 {
         assert!(!resolved(&store, dynamic_id).is_empty());
         assert!(store.view(dynamic_id).unwrap().len() >= 4);
         assert!(!store.reachable(witness).unwrap().is_empty());
     }
-    let probe_after = store.insert(Marker).unwrap();
+    let probe_after = store.insert(Marker, Provenance::Declared).unwrap();
     // No identity was issued in between: ids are strictly sequential.
     assert_eq!(probe_after.as_raw(), probe_before.as_raw() + 1);
     // Only the two inserts above advanced the revision — evaluation never did.
@@ -217,7 +223,7 @@ fn evaluation_is_side_effect_free() {
     // residue: predicates belong to no transaction and trigger no change, so
     // the rollback has nothing to undo and the revision never moved. The
     // mid-transaction resolution stays cached (no invalidation happened).
-    store.insert(Tag(9)).unwrap(); // advance + clear caches -> cold path inside txn
+    store.insert(Tag(9), Provenance::Declared).unwrap(); // advance + clear caches -> cold path inside txn
     let rev = store.revision();
     {
         let t = store.begin_transaction();
@@ -255,21 +261,26 @@ fn every_advancing_commit_invalidates_all_dynamic_caches() {
     touch(&store, d1);
     touch(&store, d2);
     let (n1, n2) = (h1.load(Ordering::Relaxed), h2.load(Ordering::Relaxed));
-    store.insert(Tag(4)).unwrap();
+    store.insert(Tag(4), Provenance::Declared).unwrap();
     touch(&store, d1);
     touch(&store, d2);
     assert!(h1.load(Ordering::Relaxed) > n1 && h2.load(Ordering::Relaxed) > n2);
 
     // -- update_payload -------------------------------------------------------
     let (n1, n2) = (h1.load(Ordering::Relaxed), h2.load(Ordering::Relaxed));
-    store.update_payload(a, Tag(7)).unwrap();
+    store
+        .update_payload(a, Tag(7), Provenance::Declared)
+        .unwrap();
     touch(&store, d1);
     touch(&store, d2);
     assert!(h1.load(Ordering::Relaxed) > n1 && h2.load(Ordering::Relaxed) > n2);
 
     // -- create_scope ---------------------------------------------------------
     let (n1, n2) = (h1.load(Ordering::Relaxed), h2.load(Ordering::Relaxed));
-    let holder = store.create_scope([a]).unwrap().object_id();
+    let holder = store
+        .create_scope([a], Provenance::Declared)
+        .unwrap()
+        .object_id();
     touch(&store, d1);
     touch(&store, d2);
     assert!(h1.load(Ordering::Relaxed) > n1 && h2.load(Ordering::Relaxed) > n2);
@@ -301,7 +312,7 @@ fn every_advancing_commit_invalidates_all_dynamic_caches() {
 
     // -- insert_relation ------------------------------------------------------
     let (n1, n2) = (h1.load(Ordering::Relaxed), h2.load(Ordering::Relaxed));
-    let bound = store.insert(Tag(5)).unwrap();
+    let bound = store.insert(Tag(5), Provenance::Declared).unwrap();
     store
         .insert_relation(HOLDER_SCHEMA, &[("obj", bound)], Provenance::Declared)
         .unwrap();
@@ -311,7 +322,7 @@ fn every_advancing_commit_invalidates_all_dynamic_caches() {
 
     // -- remove ---------------------------------------------------------------
     let (n1, n2) = (h1.load(Ordering::Relaxed), h2.load(Ordering::Relaxed));
-    let doomed = store.insert(Tag(8)).unwrap();
+    let doomed = store.insert(Tag(8), Provenance::Declared).unwrap();
     assert!(resolved(&store, d1).contains(&doomed));
     store.remove(doomed).unwrap();
     assert!(!resolved(&store, d1).contains(&doomed)); // the candidate is simply gone
@@ -322,7 +333,7 @@ fn every_advancing_commit_invalidates_all_dynamic_caches() {
     let (n1, n2) = (h1.load(Ordering::Relaxed), h2.load(Ordering::Relaxed));
     {
         let mut t = store.begin_transaction();
-        t.insert(Tag(9)).unwrap();
+        t.insert(Tag(9), Provenance::Declared).unwrap();
         t.commit().unwrap();
     }
     touch(&store, d1);
@@ -348,7 +359,7 @@ fn rollback_drop_and_failure_never_invalidate() {
     // so the cache was never invalidated — the next query is a hit.
     {
         let mut t = store.begin_transaction();
-        t.insert(Tag(4)).unwrap();
+        t.insert(Tag(4), Provenance::Declared).unwrap();
         drop(t);
     }
     assert_eq!(store.revision(), rev);
@@ -358,7 +369,7 @@ fn rollback_drop_and_failure_never_invalidate() {
     // (b) Explicit rollback: same guarantee.
     {
         let mut t = store.begin_transaction();
-        t.insert(Tag(5)).unwrap();
+        t.insert(Tag(5), Provenance::Declared).unwrap();
         t.rollback();
     }
     assert_eq!(store.revision(), rev);
@@ -369,7 +380,7 @@ fn rollback_drop_and_failure_never_invalidate() {
     // the error and applies nothing — no revision advance, no invalidation.
     {
         let mut t = store.begin_transaction();
-        assert!(t.insert(Tag(6)).is_ok());
+        assert!(t.insert(Tag(6), Provenance::Declared).is_ok());
         assert_eq!(
             t.add_member(missing, tags[0]),
             Err(MerosError::NotFound(missing))
@@ -410,7 +421,9 @@ fn dynamic_scopes_answer_every_query_consistently() {
     );
     assert!(!store.is_relation(dynamic));
     assert_eq!(store.type_key(dynamic), None);
-    assert_eq!(store.provenance_of(dynamic), None);
+    // Structurally Declared (裁决 2): creating a dynamic scope *is* an explicit
+    // declaration, so provenance_of answers Some(Declared) with no stored field.
+    assert_eq!(store.provenance_of(dynamic), Some(Provenance::Declared));
     // It is not a data object: typed access fails as for any scope.
     assert_eq!(
         store.get::<Tag>(dynamic).err(),
@@ -434,8 +447,14 @@ fn dynamic_scopes_answer_every_query_consistently() {
     assert!(!store.contains_member(dynamic, a).unwrap());
 
     // Mixed explicit/dynamic algebra: subset and equivalence across kinds.
-    let bc = store.create_scope([b, c]).unwrap().object_id();
-    let ab = store.create_scope([a, b]).unwrap().object_id();
+    let bc = store
+        .create_scope([b, c], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let ab = store
+        .create_scope([a, b], Provenance::Declared)
+        .unwrap()
+        .object_id();
     assert!(store.is_subset(bc, dynamic).unwrap()); // {b,c} ⊆ D
     assert!(!store.is_subset(ab, dynamic).unwrap()); // a ∉ D
     assert!(store.is_subset(dynamic, bc).unwrap()); // D ⊆ {b,c}
@@ -452,7 +471,10 @@ fn dynamic_scopes_answer_every_query_consistently() {
 
     // Reachability expands dynamic edges like any membership edge: a witness
     // scope holding D reaches D and everything D resolves to.
-    let witness = store.create_scope([] as [ObjectId; 0]).unwrap().object_id();
+    let witness = store
+        .create_scope([] as [ObjectId; 0], Provenance::Declared)
+        .unwrap()
+        .object_id();
     store.add_member(witness, dynamic).unwrap();
     assert_eq!(
         store.reachable(witness).unwrap(),
@@ -463,7 +485,10 @@ fn dynamic_scopes_answer_every_query_consistently() {
     // via add_member) and a fresh holder listing D at creation — with blockers
     // reported in id order; the computed edges of D's own resolution never do.
     // delete_batch removes the whole blocking set atomically.
-    let holder = store.create_scope([dynamic]).unwrap().object_id();
+    let holder = store
+        .create_scope([dynamic], Provenance::Declared)
+        .unwrap()
+        .object_id();
     assert_eq!(
         store.remove(dynamic),
         Err(MerosError::Referenced {
@@ -504,7 +529,10 @@ fn cycles_through_dynamic_members_terminate_and_removal_never_dangles() {
     // An explicit scope S and a dynamic scope D whose predicate resolves to
     // exactly S. Adding D as a direct member of S closes a two-node cycle in
     // the membership graph (S → D → S) through one computed edge.
-    let s = store.create_scope([s_tag]).unwrap().object_id();
+    let s = store
+        .create_scope([s_tag], Provenance::Declared)
+        .unwrap()
+        .object_id();
     let dynamic = store
         .create_dynamic_scope(move |_store, id| id == s)
         .object_id();
@@ -580,6 +608,6 @@ fn transactional_dynamic_creation_commits_and_rolls_back() {
 
     // The committed scope keeps tracking: a new qualifying tag shows up after
     // the insert's invalidation.
-    let extra = store.insert(Tag(5)).unwrap();
+    let extra = store.insert(Tag(5), Provenance::Declared).unwrap();
     assert_eq!(resolved(&store, committed), vec![tags[1], tags[2], extra]);
 }

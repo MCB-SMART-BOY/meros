@@ -109,12 +109,12 @@ impl Store {
     /// # Examples
     ///
     /// ```
-    /// # use meros_core::{MerosError, Store};
+    /// # use meros_core::{MerosError, Provenance, Store};
     /// struct Tag(u32);
     /// let mut store = Store::new();
     /// store.register_type::<Tag>("t.tag")?;
-    /// let a = store.insert(Tag(1))?;
-    /// let b = store.insert(Tag(5))?;
+    /// let a = store.insert(Tag(1), Provenance::Declared)?;
+    /// let b = store.insert(Tag(5), Provenance::Declared)?;
     ///
     /// // Members = every live object whose payload is a Tag above 2, computed
     /// // at each query and memoized per revision.
@@ -123,7 +123,7 @@ impl Store {
     /// });
     /// assert_eq!(store.members(hot.object_id())?.count(), 1); // b only; `a` fails the predicate
     ///
-    /// let c = store.insert(Tag(9))?; // advances the revision -> cache invalidated
+    /// let c = store.insert(Tag(9), Provenance::Declared)?; // advances the revision -> cache invalidated
     /// assert_eq!(store.members(hot.object_id())?.count(), 2); // b and c
     /// # Ok::<(), MerosError>(())
     /// ```
@@ -234,6 +234,7 @@ impl Drop for ResolutionGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::object::Provenance;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Tag(u32);
@@ -243,9 +244,9 @@ mod tests {
         let mut store = Store::new();
         store.register_type::<Tag>("t.tag").unwrap();
         let ids = vec![
-            store.insert(Tag(1)).unwrap(),
-            store.insert(Tag(5)).unwrap(),
-            store.insert(Tag(9)).unwrap(),
+            store.insert(Tag(1), Provenance::Declared).unwrap(),
+            store.insert(Tag(5), Provenance::Declared).unwrap(),
+            store.insert(Tag(9), Provenance::Declared).unwrap(),
         ];
         (store, ids)
     }
@@ -290,7 +291,7 @@ mod tests {
 
         // Any effective write advances the revision and invalidates: the next
         // query re-evaluates (and sees the new object — no stale hit).
-        let extra = store.insert(Tag(13)).unwrap();
+        let extra = store.insert(Tag(13), Provenance::Declared).unwrap();
         let members: Vec<_> = store.members(dynamic_id).unwrap().collect();
         assert!(members.contains(&extra));
         assert!(hits.load(Ordering::Relaxed) > before);
@@ -357,12 +358,12 @@ mod tests {
 
         let mut store = Store::new();
         store.register_type::<Tag>("t.tag").unwrap();
-        store.insert(Tag(1)).unwrap();
+        store.insert(Tag(1), Provenance::Declared).unwrap();
         let dynamic = store.create_dynamic_scope(predicate);
         // Aim the predicate at its own scope, then force a cold evaluation by
         // advancing the revision with an unrelated write.
         *target.lock().unwrap() = Some(dynamic.object_id());
-        store.insert(Tag(2)).unwrap();
+        store.insert(Tag(2), Provenance::Declared).unwrap();
 
         // Terminates: the re-entrant query is rejected inside the predicate,
         // which observes the cycle error and completes the evaluation.
@@ -371,7 +372,7 @@ mod tests {
         assert!(fired.load(Ordering::Relaxed) > 0);
 
         // The guard unwound cleanly: later resolutions of the same scope work.
-        store.insert(Tag(3)).unwrap();
+        store.insert(Tag(3), Provenance::Declared).unwrap();
         assert!(store.members(dynamic.object_id()).unwrap().count() >= members);
     }
 

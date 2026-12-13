@@ -27,14 +27,14 @@
 //!     ],
 //! )?;
 //!
-//! let sensor = store.insert(Sensor(21.5))?;
-//! let reading = store.insert(Reading(20.0))?;
+//! let sensor = store.insert(Sensor(21.5), Provenance::Declared)?;
+//! let reading = store.insert(Reading(20.0), Provenance::Declared)?;
 //! let observation = store.insert_relation(
 //!     "demo.observed_on",
 //!     &[("reading", reading), ("sensor", sensor)],
 //!     Provenance::Observed,
 //! )?;
-//! let batch = store.create_scope([reading, sensor, observation.into()])?;
+//! let batch = store.create_scope([reading, sensor, observation.into()], Provenance::Declared)?;
 //!
 //! assert_eq!(store.members(batch.object_id())?.count(), 3);
 //! assert_eq!(store.involving("demo.observed_on", sensor)?.count(), 1);
@@ -59,8 +59,8 @@ pub use crate::dynamic::DynamicPredicate;
 pub use crate::error::MerosError;
 pub use crate::id::{ObjectId, RelationId, SchemaId, ScopeId};
 pub use crate::object::Provenance;
-pub use crate::relation::{RoleJoin, RoleJoinExt};
-pub use crate::schema::{Multiplicity, RoleSpec, RoleTarget, SchemaDef};
+pub use crate::relation::{Lineage, RoleJoin, RoleJoinExt};
+pub use crate::schema::{AlgebraicAnnotation, Multiplicity, RoleSpec, RoleTarget, SchemaDef};
 pub use crate::scope::ScopeView;
 pub use crate::store::{Revision, Store, StoreSnapshot};
 pub use crate::transaction::Transaction;

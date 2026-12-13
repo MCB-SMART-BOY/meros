@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::error::MerosError;
 use crate::id::{ObjectId, ScopeId};
-use crate::object::{ObjectData, ScopeData};
+use crate::object::{ObjectData, Provenance, ScopeData};
 use crate::store::Store;
 
 /// A read-only, point-in-time snapshot of a scope's direct members with eager
@@ -95,8 +95,18 @@ impl ScopeView {
     /// inside `create_scope` is the uniform write-path guarantee, not a new
     /// check. The result remains a valid operand for further operations and
     /// for other scopes' membership (AC-02).
-    pub fn materialize(self, store: &mut Store) -> Result<ScopeId, MerosError> {
-        store.create_scope(self.members)
+    ///
+    /// `provenance` is required and states how this grouping came to hold —
+    /// materialize is an explicit identity issuance, exactly like
+    /// `create_scope`, so the tag cannot be derived from the view's content
+    /// (specs/provenance-and-derivation.md, 裁决 2). It round-trips through
+    /// [`Store::provenance_of`](crate::Store::provenance_of).
+    pub fn materialize(
+        self,
+        store: &mut Store,
+        provenance: Provenance,
+    ) -> Result<ScopeId, MerosError> {
+        store.create_scope(self.members, provenance)
     }
 }
 
@@ -129,11 +139,22 @@ impl Store {
     /// as S∈S; [`reachable`](Self::reachable)'s visited set guarantees
     /// termination on any finite structure regardless (the reachability fixed
     /// point).
-    pub fn create_scope<I>(&mut self, members: I) -> Result<ScopeId, MerosError>
+    ///
+    /// `provenance` is required, with no default: whether the grouping holds
+    /// by policy declaration or by event aggregation cannot be derived from
+    /// its members, so it must be stated explicitly at creation and is fixed
+    /// thereafter — membership changes never re-tag (specs/provenance-and-
+    /// derivation.md, 裁决 2). It round-trips through
+    /// [`provenance_of`](Self::provenance_of).
+    pub fn create_scope<I>(
+        &mut self,
+        members: I,
+        provenance: Provenance,
+    ) -> Result<ScopeId, MerosError>
     where
         I: IntoIterator<Item = ObjectId>,
     {
-        let id = self.create_scope_inner(members)?;
+        let id = self.create_scope_inner(members, provenance)?;
         self.advance_revision();
         Ok(ScopeId(id))
     }
@@ -142,7 +163,11 @@ impl Store {
     /// the revision step (transactions advance once per commit). Member
     /// existence is validated before this scope's id is issued, so a rejected
     /// creation never consumes one.
-    pub(crate) fn create_scope_inner<I>(&mut self, members: I) -> Result<ObjectId, MerosError>
+    pub(crate) fn create_scope_inner<I>(
+        &mut self,
+        members: I,
+        provenance: Provenance,
+    ) -> Result<ObjectId, MerosError>
     where
         I: IntoIterator<Item = ObjectId>,
     {
@@ -155,8 +180,13 @@ impl Store {
         }
         let id = self.allocate_id();
         self.indexes.scope_inserted(id, &set);
-        self.objects
-            .insert(id, ObjectData::Scope(ScopeData { members: set }));
+        self.objects.insert(
+            id,
+            ObjectData::Scope(ScopeData {
+                members: set,
+                provenance,
+            }),
+        );
         Ok(id)
     }
 
@@ -466,11 +496,17 @@ mod tests {
     fn views_compose_without_allocating_identities() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let a = store.insert(Item).unwrap();
-        let b = store.insert(Item).unwrap();
-        let c = store.insert(Item).unwrap();
-        let left = store.create_scope([a, b]).unwrap().object_id();
-        let right = store.create_scope([b, c]).unwrap().object_id();
+        let a = store.insert(Item, Provenance::Declared).unwrap();
+        let b = store.insert(Item, Provenance::Declared).unwrap();
+        let c = store.insert(Item, Provenance::Declared).unwrap();
+        let left = store
+            .create_scope([a, b], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        let right = store
+            .create_scope([b, c], Provenance::Declared)
+            .unwrap()
+            .object_id();
 
         // Chained read-only algebra; nothing is written to the store.
         let union = store.view(left).unwrap().union(&store.view(right).unwrap());
@@ -493,7 +529,10 @@ mod tests {
         assert_eq!(store.next_id, before);
 
         // Materialization is the only write; it issues exactly one identity.
-        let materialized = union.clone().materialize(&mut store).unwrap();
+        let materialized = union
+            .clone()
+            .materialize(&mut store, Provenance::Declared)
+            .unwrap();
         assert_eq!(store.next_id, before.checked_add(1).unwrap());
         assert!(store.is_scope(materialized.object_id()));
         // The materialized scope is itself a valid view operand.
@@ -508,7 +547,7 @@ mod tests {
     fn view_errors_mirror_store_contracts() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let item = store.insert(Item).unwrap();
+        let item = store.insert(Item, Provenance::Declared).unwrap();
         assert!(matches!(
             store.view(item),
             Err(MerosError::NotAScope(id)) if id == item
@@ -527,7 +566,7 @@ mod tests {
         // termination on hand-built structures beyond any single API path.
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let item = store.insert(Item).unwrap();
+        let item = store.insert(Item, Provenance::Declared).unwrap();
 
         fn force_members(store: &mut Store, id: ObjectId, members: Vec<ObjectId>) {
             if let Some(ObjectData::Scope(scope)) = store.objects.get(&id) {
@@ -546,7 +585,10 @@ mod tests {
         }
 
         // Self-loop: the start is reached through its own edge.
-        let selfy = store.create_scope([item]).unwrap().object_id();
+        let selfy = store
+            .create_scope([item], Provenance::Declared)
+            .unwrap()
+            .object_id();
         force_members(&mut store, selfy, vec![selfy]);
         assert_eq!(
             store.reachable(selfy).unwrap(),
@@ -554,15 +596,24 @@ mod tests {
         );
 
         // Two-cycle: a <-> b. Each node is expanded exactly once.
-        let a = store.create_scope([]).unwrap().object_id();
-        let b = store.create_scope([]).unwrap().object_id();
+        let a = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        let b = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
         force_members(&mut store, a, vec![b]);
         force_members(&mut store, b, vec![a]);
         assert_eq!(store.reachable(a).unwrap(), [a, b].into_iter().collect());
         assert_eq!(store.reachable(b).unwrap(), [a, b].into_iter().collect());
 
         // Three-cycle: a -> b -> c -> a.
-        let c = store.create_scope([]).unwrap().object_id();
+        let c = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
         force_members(&mut store, a, vec![b]);
         force_members(&mut store, b, vec![c]);
         force_members(&mut store, c, vec![a]);
@@ -573,10 +624,19 @@ mod tests {
     fn reachable_deduplicates_shared_nodes_in_a_diamond() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let leaf = store.insert(Item).unwrap();
-        let left = store.create_scope([leaf]).unwrap().object_id();
-        let right = store.create_scope([leaf]).unwrap().object_id();
-        let top = store.create_scope([left, right]).unwrap().object_id();
+        let leaf = store.insert(Item, Provenance::Declared).unwrap();
+        let left = store
+            .create_scope([leaf], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        let right = store
+            .create_scope([leaf], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        let top = store
+            .create_scope([left, right], Provenance::Declared)
+            .unwrap()
+            .object_id();
 
         // Each shared node is reached exactly once: {left, right, leaf}.
         assert_eq!(
@@ -590,7 +650,10 @@ mod tests {
         let mut store = Store::new();
         // The first identity issued in a fresh store is raw 1; the empty
         // scope is a valid member of the identity space.
-        let empty = store.create_scope([]).unwrap().object_id();
+        let empty = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
         assert_eq!(empty.as_raw(), 1);
 
         let view = store.view(empty).unwrap();
@@ -599,13 +662,20 @@ mod tests {
         assert!(store.reachable(empty).unwrap().is_empty());
 
         // Materializing an empty view still registers exactly one identity.
-        let materialized = store.view(empty).unwrap().materialize(&mut store).unwrap();
+        let materialized = store
+            .view(empty)
+            .unwrap()
+            .materialize(&mut store, Provenance::Declared)
+            .unwrap();
         assert_ne!(materialized.object_id(), empty);
         assert!(store.is_scope(materialized.object_id()));
         assert_eq!(store.members(materialized.object_id()).unwrap().count(), 0);
 
         // Two distinct empty scopes are membership-equivalent, not identical.
-        let other = store.create_scope([]).unwrap().object_id();
+        let other = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
         assert_ne!(other, materialized.object_id());
         assert!(store.same_members(empty, other).unwrap());
     }
@@ -614,8 +684,11 @@ mod tests {
     fn add_member_errors_leave_store_and_revision_untouched() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let item = store.insert(Item).unwrap();
-        let scope = store.create_scope([item]).unwrap().object_id();
+        let item = store.insert(Item, Provenance::Declared).unwrap();
+        let scope = store
+            .create_scope([item], Provenance::Declared)
+            .unwrap()
+            .object_id();
         let ghost = ObjectId::from_raw(99).unwrap();
         let other_ghost = ObjectId::from_raw(98).unwrap();
         let before = store.revision().as_u64();
@@ -648,9 +721,9 @@ mod tests {
     fn add_member_advances_revision_and_is_idempotent() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let a = store.insert(Item).unwrap();
-        let b = store.insert(Item).unwrap();
-        let scope_handle = store.create_scope([]).unwrap();
+        let a = store.insert(Item, Provenance::Declared).unwrap();
+        let b = store.insert(Item, Provenance::Declared).unwrap();
+        let scope_handle = store.create_scope([], Provenance::Declared).unwrap();
         let scope = scope_handle.object_id();
         let before = store.revision().as_u64();
 
@@ -665,7 +738,7 @@ mod tests {
 
         // Further additions advance again; scopes are valid members too.
         // (The inner scope's own creation advanced the revision separately.)
-        let inner = store.create_scope([]).unwrap();
+        let inner = store.create_scope([], Provenance::Declared).unwrap();
         let before_more = store.revision().as_u64();
         assert_eq!(store.add_member(scope, b), Ok(()));
         assert_eq!(store.add_member(scope, inner.object_id()), Ok(()));
@@ -694,9 +767,12 @@ mod tests {
     fn remove_member_errors_and_idempotence() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let a = store.insert(Item).unwrap();
-        let b = store.insert(Item).unwrap();
-        let scope = store.create_scope([a]).unwrap().object_id();
+        let a = store.insert(Item, Provenance::Declared).unwrap();
+        let b = store.insert(Item, Provenance::Declared).unwrap();
+        let scope = store
+            .create_scope([a], Provenance::Declared)
+            .unwrap()
+            .object_id();
         let ghost = ObjectId::from_raw(99).unwrap();
         let before = store.revision().as_u64();
 
@@ -722,8 +798,8 @@ mod tests {
     fn remove_member_advances_revision_and_prunes_the_index() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let a = store.insert(Item).unwrap();
-        let scope_handle = store.create_scope([a]).unwrap();
+        let a = store.insert(Item, Provenance::Declared).unwrap();
+        let scope_handle = store.create_scope([a], Provenance::Declared).unwrap();
         let scope = scope_handle.object_id();
 
         // While `a` is listed, removal checks see the scope as blocker.
@@ -756,13 +832,22 @@ mod tests {
     fn runtime_membership_cycles_terminate_reachable() {
         let mut store = Store::new();
         // Self-loop S∈S is constructible at runtime through add_member.
-        let s = store.create_scope([]).unwrap().object_id();
+        let s = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
         assert_eq!(store.add_member(s, s), Ok(()));
         assert_eq!(store.reachable(s).unwrap(), [s].into_iter().collect());
 
         // Mutual inclusion A↔B: each node is expanded exactly once.
-        let a = store.create_scope([]).unwrap().object_id();
-        let b = store.create_scope([]).unwrap().object_id();
+        let a = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        let b = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
         assert_eq!(store.add_member(a, b), Ok(()));
         assert_eq!(store.add_member(b, a), Ok(()));
         assert_eq!(store.reachable(a).unwrap(), [a, b].into_iter().collect());
@@ -773,9 +858,9 @@ mod tests {
     fn from_iteritor_builds_views_that_behave_like_created_ones() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let a = store.insert(Item).unwrap();
-        let b = store.insert(Item).unwrap();
-        let c = store.insert(Item).unwrap();
+        let a = store.insert(Item, Provenance::Declared).unwrap();
+        let b = store.insert(Item, Provenance::Declared).unwrap();
+        let c = store.insert(Item, Provenance::Declared).unwrap();
 
         // Collection deduplicates naturally (BTreeSet) and sorts ascending —
         // the bridge from lazy streams into the eager algebra (裁决 3).
@@ -784,7 +869,10 @@ mod tests {
 
         // Same members as the create_scope product: identical behavior under
         // every set operation.
-        let created_scope = store.create_scope([b, a, c]).unwrap().object_id();
+        let created_scope = store
+            .create_scope([b, a, c], Provenance::Declared)
+            .unwrap()
+            .object_id();
         let created = store.view(created_scope).unwrap();
         assert!(collected.same_members(&created));
         assert_eq!(collected.union(&created).len(), 3);

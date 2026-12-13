@@ -12,8 +12,9 @@ use crate::dynamic::ResolutionCache;
 use crate::error::MerosError;
 use crate::id::{ObjectId, RelationId, SchemaId, ScopeId};
 use crate::index::Indexes;
-use crate::object::{ObjectData, Provenance};
-use crate::schema::{Multiplicity, RoleSpec, RoleTarget, SchemaDef};
+use crate::object::{ObjectData, PayloadData, Provenance};
+use crate::relation::Lineage;
+use crate::schema::{AlgebraicAnnotation, Multiplicity, RoleSpec, RoleTarget, SchemaDef};
 use crate::types::TypeRegistry;
 
 /// The single-owner in-memory state of a Meros environment: objects, scopes,
@@ -37,6 +38,13 @@ pub struct Store {
     pub(crate) indexes: Indexes,
     pub(crate) types: TypeRegistry,
     pub(crate) schemas: BTreeMap<String, SchemaDef>,
+    /// Core-recorded derivation lineage, keyed by product instance id — the
+    /// independent storage 裁决 4 froze (relation records never carry it;
+    /// rejected方案 (c)). Written only by the derive engine and cleared by
+    /// [`apply_remove`](Self::apply_remove) on every deletion path, so no
+    /// entry outlives its product. Derived metadata only: like the indexes,
+    /// it never decides what exists.
+    pub(crate) lineages: BTreeMap<ObjectId, Lineage>,
     /// Memoized resolutions of predicate-defined scopes, keyed by scope id and
     /// tagged with the revision that produced them (frozen contract: 重解析
     /// 时机). Derived cache only — it never decides what exists. Every
@@ -158,6 +166,7 @@ impl Store {
             indexes: Indexes::default(),
             types: TypeRegistry::new(),
             schemas: BTreeMap::new(),
+            lineages: BTreeMap::new(),
             dynamic_cache: RefCell::new(BTreeMap::new()),
             resolving: RefCell::new(BTreeSet::new()),
             revision: Revision(0),
@@ -305,15 +314,81 @@ impl Store {
         self.schemas.get(key)
     }
 
+    /// Assert an algebraic property about a registered schema's roles. The
+    /// annotation is stored inside the schema's own declaration record — no
+    /// side registry — and validated once at call time; after a successful
+    /// declaration it is always legal (specs/provenance-and-derivation.md,
+    /// 裁决 3). A schema carries at most one annotation: re-declaring is
+    /// rejected, so evolving an annotated contract means registering a new key.
+    ///
+    /// Validation order (frozen): unknown key → [`MerosError::SchemaNotFound`];
+    /// an annotation role the schema does not declare (`r_from` checked before
+    /// `r_to`) → [`MerosError::UnknownRole`]; structural incompatibility —
+    /// already annotated, one role named twice, or a schema that does not
+    /// declare exactly two distinct roles — → [`MerosError::IncompatibleAnnotation`].
+    pub fn declare_algebra(
+        &mut self,
+        key: &str,
+        annotation: AlgebraicAnnotation,
+    ) -> Result<(), MerosError> {
+        let def = self
+            .schemas
+            .get_mut(key)
+            .ok_or_else(|| MerosError::SchemaNotFound(key.to_owned()))?;
+        // Frozen priority: undeclared roles are reported before any structural
+        // incompatibility, even on an already-annotated schema. The pattern is
+        // irrefutable while the P1-3 closed set holds exactly one variant; a
+        // future frozen round that adds one must handle it here.
+        let AlgebraicAnnotation::Transitive { r_from, r_to } = &annotation;
+        for role in [r_from.as_ref(), r_to.as_ref()] {
+            if !def.roles().iter().any(|spec| spec.name() == role) {
+                return Err(MerosError::UnknownRole {
+                    schema: key.to_owned(),
+                    role: role.to_owned(),
+                });
+            }
+        }
+        // Structural checks in the frozen enumeration order of 裁决 3.
+        let incompatible = |reason: &'static str| MerosError::IncompatibleAnnotation {
+            schema: key.to_owned(),
+            r_from: r_from.to_string(),
+            r_to: r_to.to_string(),
+            reason,
+        };
+        if def.algebra.is_some() {
+            return Err(incompatible(
+                "schema already carries an algebraic annotation",
+            ));
+        }
+        if r_from == r_to {
+            return Err(incompatible(
+                "annotation names the same role twice; the two roles must be distinct",
+            ));
+        }
+        if def.roles().len() != 2 {
+            return Err(incompatible(
+                "Transitive requires a schema declaring exactly two distinct roles",
+            ));
+        }
+        def.algebra = Some(annotation);
+        Ok(())
+    }
+
     // -- data objects -------------------------------------------------------
 
     /// Insert a typed data object and return its fresh identity. The type must
     /// be registered first via [`register_type`](Self::register_type).
-    pub fn insert<T>(&mut self, value: T) -> Result<ObjectId, MerosError>
+    ///
+    /// `provenance` is required, with no default: whether the payload's fact
+    /// originates from a user declaration or an external observation cannot be
+    /// derived by the system, so every write entry states it explicitly
+    /// (specs/provenance-and-derivation.md, 裁决 2). The tag round-trips
+    /// through [`provenance_of`](Self::provenance_of).
+    pub fn insert<T>(&mut self, value: T, provenance: Provenance) -> Result<ObjectId, MerosError>
     where
         T: Any + Send + Sync,
     {
-        let id = self.insert_inner(value)?;
+        let id = self.insert_inner(value, provenance)?;
         self.advance_revision();
         Ok(id)
     }
@@ -323,7 +398,11 @@ impl Store {
     /// `commit` advance the revision once for the whole batch. The type-key
     /// check runs before any id is issued, so a rejected insert never
     /// consumes one.
-    pub(crate) fn insert_inner<T>(&mut self, value: T) -> Result<ObjectId, MerosError>
+    pub(crate) fn insert_inner<T>(
+        &mut self,
+        value: T,
+        provenance: Provenance,
+    ) -> Result<ObjectId, MerosError>
     where
         T: Any + Send + Sync,
     {
@@ -333,8 +412,14 @@ impl Store {
             .ok_or_else(|| MerosError::UnregisteredType(type_name::<T>().to_owned()))?
             .clone();
         let id = self.allocate_id();
-        self.objects
-            .insert(id, ObjectData::Payload(key, Arc::new(value)));
+        self.objects.insert(
+            id,
+            ObjectData::Payload(PayloadData {
+                type_key: key,
+                payload: Arc::new(value),
+                provenance,
+            }),
+        );
         Ok(id)
     }
 
@@ -350,7 +435,7 @@ impl Store {
     {
         let record = self.objects.get(&id).ok_or(MerosError::NotFound(id))?;
         let (key, payload) = match record {
-            ObjectData::Payload(key, payload) => (key, payload),
+            ObjectData::Payload(data) => (&data.type_key, &data.payload),
             _ => return Err(MerosError::NotADataObject(id)),
         };
         let expected = self
@@ -384,30 +469,43 @@ impl Store {
     /// have no equivalence contract: Core does not compare old and new values,
     /// and a successful replacement counts as a state change (revision +1).
     ///
+    /// The provenance tag is replaced together with the payload: the new
+    /// value's origin is stated by this call and is never inherited from the
+    /// old record — carrying the old tag over would assert an undecidable,
+    /// possibly false fact about the current content (specs/provenance-and-
+    /// derivation.md, 裁决 2). All frozen behavior clauses above are unchanged;
+    /// only the signature evolved.
+    ///
     /// Error priority is fixed: [`MerosError::NotFound`] →
     /// [`MerosError::NotADataObject`] → [`MerosError::UnregisteredType`] →
     /// [`MerosError::TypeMismatch`]. Every error leaves the store and its
     /// revision untouched. See `specs/object-model.md` (受控变更).
-    pub fn update_payload<T>(&mut self, id: ObjectId, value: T) -> Result<(), MerosError>
+    pub fn update_payload<T>(
+        &mut self,
+        id: ObjectId,
+        value: T,
+        provenance: Provenance,
+    ) -> Result<(), MerosError>
     where
         T: Any + Send + Sync,
     {
-        self.update_payload_inner(id, value)?;
+        self.update_payload_inner(id, value, provenance)?;
         self.advance_revision();
         Ok(())
     }
 
     /// Validate-and-apply half of [`update_payload`](Self::update_payload),
     /// minus the revision step (see [`insert_inner`](Self::insert_inner) for
-    /// why transactions use it). Returns the replaced payload handle by move:
-    /// a transaction hands it straight to its undo log, so restoring an old
-    /// value copies the `Arc` pointer at most — payload data is never
-    /// duplicated. The single-step path drops it immediately.
+    /// why transactions use it). Returns the replaced payload handle and tag
+    /// by move: a transaction hands them straight to its undo log, so rolling
+    /// back restores both — copying the `Arc` pointer at most, payload data is
+    /// never duplicated. The single-step path drops them immediately.
     pub(crate) fn update_payload_inner<T>(
         &mut self,
         id: ObjectId,
         value: T,
-    ) -> Result<Arc<dyn Any + Send + Sync>, MerosError>
+        provenance: Provenance,
+    ) -> Result<(Arc<dyn Any + Send + Sync>, Provenance), MerosError>
     where
         T: Any + Send + Sync,
     {
@@ -416,7 +514,7 @@ impl Store {
         // comparison.
         let object_key = match self.objects.get(&id) {
             None => return Err(MerosError::NotFound(id)),
-            Some(ObjectData::Payload(key, _)) => key,
+            Some(ObjectData::Payload(data)) => &data.type_key,
             Some(_) => return Err(MerosError::NotADataObject(id)),
         };
         let expected = self
@@ -433,9 +531,13 @@ impl Store {
         }
         // The checks above prove this record is a data object carrying T's
         // key; the replacement keeps identity, TypeKey and every external
-        // reference intact.
+        // reference intact. Payload and tag move together (裁决 2).
         match self.objects.get_mut(&id) {
-            Some(ObjectData::Payload(_, slot)) => Ok(std::mem::replace(slot, Arc::new(value))),
+            Some(ObjectData::Payload(data)) => {
+                let previous = std::mem::replace(&mut data.payload, Arc::new(value));
+                let previous_provenance = std::mem::replace(&mut data.provenance, provenance);
+                Ok((previous, previous_provenance))
+            }
             _ => unreachable!("update_payload validated this record as a data object"),
         }
     }
@@ -485,7 +587,7 @@ impl Store {
     /// and unknown ids.
     pub fn type_key(&self, id: ObjectId) -> Option<&str> {
         match self.objects.get(&id) {
-            Some(ObjectData::Payload(key, _)) => Some(key.as_str()),
+            Some(ObjectData::Payload(data)) => Some(data.type_key.as_str()),
             _ => None,
         }
     }
@@ -498,12 +600,38 @@ impl Store {
         }
     }
 
-    /// The declared provenance of a relation instance; `None` otherwise.
+    /// The declared provenance tag of any existing object — data, explicit
+    /// scope, predicate-defined scope or relation instance. Every record
+    /// carries one; a dynamic scope's is structurally [`Provenance::Declared`]
+    /// because creating it *is* an explicit declaration (specs/provenance-and-
+    /// derivation.md, 裁决 2). Only unknown ids answer `None`. Like the other
+    /// point-lookup metadata (`type_key`, `relation_schema`), this is not part
+    /// of the lazy stream algebra: provenance filtering is caller-side
+    /// composition over existing iterators.
     pub fn provenance_of(&self, id: ObjectId) -> Option<Provenance> {
         match self.objects.get(&id) {
+            Some(ObjectData::Payload(data)) => Some(data.provenance),
+            Some(ObjectData::Scope(scope)) => Some(scope.provenance),
+            // Structural fact, not a stored field: the predicate is a
+            // declaration in code, so no other tag can ever be reported.
+            Some(ObjectData::Dynamic(_)) => Some(Provenance::Declared),
             Some(ObjectData::Relation(relation)) => Some(relation.provenance),
-            _ => None,
+            None => None,
         }
+    }
+
+    /// The Core-recorded lineage of a derived product instance, or `None` for
+    /// every id without one: unknown ids, removed ids (deletion clears the
+    /// record together with its product), and manual [`Provenance::Derived`]
+    /// instances — the P0 precedent keeps upper-layer derivation outside
+    /// Core's records, so `None` honestly means "no Core-recorded lineage",
+    /// not "no origin". Point-lookup metadata exactly like
+    /// [`provenance_of`](Self::provenance_of): not part of the lazy stream
+    /// algebra (specs/provenance-and-derivation.md, 裁决 2/4 same
+    /// characterization); lineage filtering is caller-side composition over
+    /// existing iterators. Returns an owned value per the frozen signature.
+    pub fn lineage_of(&self, id: ObjectId) -> Option<Lineage> {
+        self.lineages.get(&id).cloned()
     }
 
     // -- query primitives ---------------------------------------------------
@@ -521,7 +649,7 @@ impl Store {
         self.objects
             .iter()
             .filter(move |(_, data)| match data {
-                ObjectData::Payload(type_key, _) => type_key.as_str() == key,
+                ObjectData::Payload(data) => data.type_key.as_str() == key,
                 _ => false,
             })
             .map(|(id, _)| *id)
@@ -589,6 +717,10 @@ impl Store {
             // and die at the next advance_revision. Payloads likewise leave no trace.
             Some(ObjectData::Dynamic(_)) | Some(ObjectData::Payload(..)) | None => {}
         }
+        // Lineage dies with its product on every removal path — single-step
+        // remove, transactional remove/delete_batch and undo replays all funnel
+        // through here — so no entry can outlive the instance it records.
+        self.lineages.remove(&id);
     }
 }
 
@@ -668,10 +800,10 @@ mod tests {
     fn deterministic_enumeration_and_blockers() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let a = store.insert(Item).unwrap();
-        let b = store.insert(Item).unwrap();
+        let a = store.insert(Item, Provenance::Declared).unwrap();
+        let b = store.insert(Item, Provenance::Declared).unwrap();
         // Blockers are reported in id order regardless of insertion history.
-        let scope = store.create_scope([b, a]).unwrap();
+        let scope = store.create_scope([b, a], Provenance::Declared).unwrap();
         let err = store.remove(a).unwrap_err();
         assert_eq!(
             err,
@@ -695,8 +827,8 @@ mod tests {
     fn kind_handles_track_object_kinds() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let item = store.insert(Item).unwrap();
-        let scope = store.create_scope([item]).unwrap();
+        let item = store.insert(Item, Provenance::Declared).unwrap();
+        let scope = store.create_scope([item], Provenance::Declared).unwrap();
         assert!(store.as_scope(scope.object_id()).is_some());
         assert_eq!(store.as_scope(item), None);
         assert_eq!(store.as_relation(scope.object_id()), None);
@@ -768,7 +900,7 @@ mod tests {
 
         // Neither failure consumed anything: the registry still serves the
         // original pairing, and correct registrations keep working.
-        let item = store.insert(Item).unwrap();
+        let item = store.insert(Item, Provenance::Declared).unwrap();
         assert_eq!(store.type_key(item), Some("t.item"));
         store.register_type::<Other>("t.other").unwrap();
         let ok = store
@@ -785,13 +917,13 @@ mod tests {
         store
             .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
             .unwrap();
-        let item = store.insert(Item).unwrap();
+        let item = store.insert(Item, Provenance::Declared).unwrap();
 
         // A scope with an unknown member is refused before any id is issued.
         let ghost = ObjectId::from_raw(99).unwrap();
         let before = store.next_id;
         assert_eq!(
-            store.create_scope([item, ghost]),
+            store.create_scope([item, ghost], Provenance::Declared),
             Err(MerosError::NotFound(ghost))
         );
         assert_eq!(store.next_id, before);
@@ -806,7 +938,10 @@ mod tests {
         assert_eq!(store.next_id, before);
 
         // A blocked removal changes nothing.
-        let holder = store.create_scope([item]).unwrap().object_id();
+        let holder = store
+            .create_scope([item], Provenance::Declared)
+            .unwrap()
+            .object_id();
         let after_holder = store.next_id;
         assert_eq!(
             store.remove(item),
@@ -819,7 +954,7 @@ mod tests {
         assert!(store.exists(holder) && store.exists(item));
 
         // The next successful write lands exactly at the expected slot.
-        let next = store.insert(Item).unwrap();
+        let next = store.insert(Item, Provenance::Declared).unwrap();
         assert_eq!(next.as_raw(), after_holder.get());
     }
 
@@ -838,10 +973,16 @@ mod tests {
             .unwrap();
 
         // Id order: x=1, s1=2, s2=3, y=4, link=5.
-        let x = store.insert(Item).unwrap();
-        let s1 = store.create_scope([x]).unwrap().object_id();
-        let s2 = store.create_scope([s1]).unwrap().object_id();
-        let y = store.insert(Item).unwrap();
+        let x = store.insert(Item, Provenance::Declared).unwrap();
+        let s1 = store
+            .create_scope([x], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        let s2 = store
+            .create_scope([s1], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        let y = store.insert(Item, Provenance::Declared).unwrap();
         let link = store
             .insert_relation("t.link", &[("left", x), ("right", y)], Provenance::Declared)
             .unwrap()
@@ -871,7 +1012,7 @@ mod tests {
         assert!(store.remove(x).is_ok());
 
         // Ids are never reused after removal.
-        let fresh = store.insert(Item).unwrap();
+        let fresh = store.insert(Item, Provenance::Declared).unwrap();
         assert_eq!(fresh.as_raw(), 6);
     }
 
@@ -879,14 +1020,17 @@ mod tests {
     fn ids_are_monotonic_and_never_reused() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let a = store.insert(Item).unwrap();
+        let a = store.insert(Item, Provenance::Declared).unwrap();
         assert_eq!(a.as_raw(), 1);
-        let b = store.insert(Item).unwrap();
-        let c = store.create_scope([]).unwrap().object_id();
+        let b = store.insert(Item, Provenance::Declared).unwrap();
+        let c = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
         assert_eq!((b.as_raw(), c.as_raw()), (2, 3));
 
         assert!(store.remove(b).is_ok());
-        let d = store.insert(Item).unwrap();
+        let d = store.insert(Item, Provenance::Declared).unwrap();
         // The removed id is never reissued; allocation continues monotonically.
         assert_eq!(d.as_raw(), 4);
         assert_ne!(d, b);
@@ -912,9 +1056,9 @@ mod tests {
             .unwrap();
 
         // Id order: item=1, scope=2, link=3; each write changes state once.
-        let item = store.insert(Item).unwrap();
+        let item = store.insert(Item, Provenance::Declared).unwrap();
         assert_eq!(store.revision().as_u64(), 1);
-        let scope = store.create_scope([item]).unwrap();
+        let scope = store.create_scope([item], Provenance::Declared).unwrap();
         assert_eq!(store.revision().as_u64(), 2);
         let link = store
             .insert_relation("t.link", &[("r", item)], Provenance::Declared)
@@ -937,19 +1081,19 @@ mod tests {
         store
             .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
             .unwrap();
-        let item = store.insert(Item).unwrap();
+        let item = store.insert(Item, Provenance::Declared).unwrap();
         assert_eq!(store.revision().as_u64(), 1);
 
         // Unregistered payload type: refused before anything is written.
         struct Unregistered;
         assert!(matches!(
-            store.insert(Unregistered),
+            store.insert(Unregistered, Provenance::Declared),
             Err(MerosError::UnregisteredType(_))
         ));
         // Unknown scope member, unknown relation binding, absent schema.
         let ghost = ObjectId::from_raw(99).unwrap();
         assert_eq!(
-            store.create_scope([ghost]),
+            store.create_scope([ghost], Provenance::Declared),
             Err(MerosError::NotFound(ghost))
         );
         assert_eq!(
@@ -962,7 +1106,10 @@ mod tests {
         ));
         // Unknown removal target, and a blocked removal.
         assert_eq!(store.remove(ghost), Err(MerosError::NotFound(ghost)));
-        let holder = store.create_scope([item]).unwrap().object_id();
+        let holder = store
+            .create_scope([item], Provenance::Declared)
+            .unwrap()
+            .object_id();
         assert_eq!(
             store.remove(item),
             Err(MerosError::Referenced {
@@ -985,8 +1132,8 @@ mod tests {
             .unwrap();
 
         // External references: one membership and one role binding on the target.
-        let id = store.insert(Counter(1)).unwrap();
-        let scope = store.create_scope([id]).unwrap();
+        let id = store.insert(Counter(1), Provenance::Declared).unwrap();
+        let scope = store.create_scope([id], Provenance::Declared).unwrap();
         let link = store
             .insert_relation("t.link", &[("r", id)], Provenance::Declared)
             .unwrap();
@@ -994,7 +1141,10 @@ mod tests {
         let before = store.revision().as_u64();
         // Payloads have no equivalence contract: even an equal value counts as
         // a state change, and the replacement is observable through `get`.
-        assert_eq!(store.update_payload(id, Counter(2)), Ok(()));
+        assert_eq!(
+            store.update_payload(id, Counter(2), Provenance::Declared),
+            Ok(())
+        );
         assert_eq!(store.revision().as_u64(), before + 1);
 
         // The payload was replaced; identity, kind and TypeKey are untouched.
@@ -1020,24 +1170,27 @@ mod tests {
         struct Registered(u32);
         struct Unregistered;
         store.register_type::<Registered>("t.reg").unwrap();
-        let id = store.insert(Registered(1)).unwrap();
-        let scope = store.create_scope([]).unwrap().object_id();
+        let id = store.insert(Registered(1), Provenance::Declared).unwrap();
+        let scope = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
         let ghost = ObjectId::from_raw(99).unwrap();
         let before = store.revision().as_u64();
 
         // 1. NotFound wins even when T is unregistered (priority over level 3).
         assert_eq!(
-            store.update_payload(ghost, Unregistered),
+            store.update_payload(ghost, Unregistered, Provenance::Declared),
             Err(MerosError::NotFound(ghost))
         );
         // 2. NotADataObject for a scope, again ahead of the registry check.
         assert_eq!(
-            store.update_payload(scope, Unregistered),
+            store.update_payload(scope, Unregistered, Provenance::Declared),
             Err(MerosError::NotADataObject(scope))
         );
         // 3. UnregisteredType: existing data object, but T has no registered key.
         assert_eq!(
-            store.update_payload(id, Unregistered),
+            store.update_payload(id, Unregistered, Provenance::Declared),
             Err(MerosError::UnregisteredType(
                 type_name::<Unregistered>().to_owned()
             ))
@@ -1046,7 +1199,7 @@ mod tests {
         struct Other;
         store.register_type::<Other>("t.other").unwrap();
         assert_eq!(
-            store.update_payload(id, Other),
+            store.update_payload(id, Other, Provenance::Declared),
             Err(MerosError::TypeMismatch {
                 object: id,
                 role: None,
@@ -1064,8 +1217,11 @@ mod tests {
     fn snapshot_captures_revision_and_observation_never_advances_it() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let item = store.insert(Item).unwrap();
-        let scope = store.create_scope([item]).unwrap().object_id();
+        let item = store.insert(Item, Provenance::Declared).unwrap();
+        let scope = store
+            .create_scope([item], Provenance::Declared)
+            .unwrap()
+            .object_id();
 
         // Capture-time equality with the source store, stable across repeated
         // observation (裁决 2: 取得时刻相等 + 跨查询稳定).
@@ -1083,8 +1239,11 @@ mod tests {
     fn snapshot_anchors_point_in_time_reads_and_fresh_anchors_see_latest() {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
-        let a = store.insert(Item).unwrap();
-        let scope = store.create_scope([a]).unwrap().object_id();
+        let a = store.insert(Item, Provenance::Declared).unwrap();
+        let scope = store
+            .create_scope([a], Provenance::Declared)
+            .unwrap()
+            .object_id();
 
         // An owned artifact taken on the anchor is frozen: within one immutable
         // borrow no change is possible (裁决 1), and the captured view outlives
@@ -1092,7 +1251,7 @@ mod tests {
         let frozen = store.snapshot().view(scope).unwrap();
         assert_eq!(frozen.iter().collect::<Vec<_>>(), vec![a]);
 
-        let b = store.insert(Item).unwrap();
+        let b = store.insert(Item, Provenance::Declared).unwrap();
         store.add_member(scope, b).unwrap();
         assert_eq!(frozen.iter().collect::<Vec<_>>(), vec![a]);
 
@@ -1124,9 +1283,12 @@ mod tests {
         store
             .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
             .unwrap();
-        let a = store.insert(Item).unwrap();
-        let b = store.insert(Item).unwrap();
-        let scope = store.create_scope([a, b]).unwrap().object_id();
+        let a = store.insert(Item, Provenance::Declared).unwrap();
+        let b = store.insert(Item, Provenance::Declared).unwrap();
+        let scope = store
+            .create_scope([a, b], Provenance::Declared)
+            .unwrap()
+            .object_id();
         let link = store
             .insert_relation("t.link", &[("r", a)], Provenance::Declared)
             .unwrap()
