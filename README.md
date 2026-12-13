@@ -93,7 +93,8 @@ meros/
 │   └── meros-core/        # 核心库（src/、tests/、examples/）
 ├── docs/
 │   ├── architecture/
-│   │   └── bootstrap.md   # 设计总纲、验收标准与阶段规划
+│   │   ├── bootstrap.md            # 设计总纲、验收标准与阶段规划
+│   │   └── runtime-and-compiler.md # L2/L3 演进架构、上下文编译与耐久运行时路线图
 │   └── guides/
 │       └── getting-started.md  # 使用教程
 ├── specs/                 # 四份正式语义规范
@@ -110,4 +111,5 @@ meros/
 | [Getting Started](docs/guides/getting-started.md) | 从空 Store 到完整示例的使用教程与 API 导览。 |
 | [specs/](specs/) | 四份语义规范：对象模型、Scope、Relation、查询与不变量。 |
 | [Bootstrap 规范](docs/architecture/bootstrap.md) | 设计动机、数学基础、验收标准 AC-01…AC-14、P0/P1 边界。 |
+| [运行时与编译器架构](docs/architecture/runtime-and-compiler.md) | 语义平面、计划编译器、耐久运行时、反模式边界与 v0.1/v0.2/v1.0 路线图。 |
 | [AGENTS.md](AGENTS.md) | 仓库工程指令；智能体与 Harness 入口见 [.agents/README.md](.agents/README.md)。 |

@@ -4,7 +4,7 @@
 
 | 需要 | 入口 |
 | --- | --- |
-| 定位 Meros 语义和项目规则 | [上下文索引](context/index.md)、[Core 规则](rules/core.md)、[Harness 规则](rules/harness.md) |
+| 定位 Meros 语义和项目规则 | [上下文索引](context/index.md)、[Core 规则](rules/core.md)、[Runtime 演进规则](rules/runtime.md)、[Harness 规则](rules/harness.md) |
 | 选择功能、修复、重构、审查或研究流程 | [工作流索引](workflows/index.md) |
 | 调查或委派具体职责 | [角色](roles/)、[并行研究](workflows/research.md) |
 | 设计、审查和验证 Core 变更 | [项目技能](skills/)、[检查注册表](checks/registry.toml) |

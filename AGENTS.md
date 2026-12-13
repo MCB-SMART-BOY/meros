@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Meros 是可组合的关系计算框架。当前目标是用 Rust 实现 P0 内存核心，使异构对象可以通过 Scope 和 Relation 递归组合、验证和查询。完整项目要求见 [Bootstrap 规范](docs/architecture/bootstrap.md)。
+Meros 是可组合的关系计算框架。当前目标是用 Rust 实现 P0 内存核心，使异构对象可以通过 Scope 和 Relation 递归组合、验证和查询。完整项目要求见 [Bootstrap 规范](docs/architecture/bootstrap.md)，L2/L3 演进架构与路线图见 [运行时与编译器架构](docs/architecture/runtime-and-compiler.md)。
 
 ## Architecture and invariants
 
