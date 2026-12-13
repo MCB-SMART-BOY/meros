@@ -11,8 +11,7 @@ use crate::types::TypeKey;
 
 /// How a relation instance entered the store. The tag is declared, never
 /// derived by the core: provenance cannot be reliably computed from existing
-/// information, so it must be stated explicitly (Bootstrap 2.1). `Realized`
-/// state belongs to execution layers above the core and is deliberately absent.
+/// information, so it must be stated explicitly (Bootstrap 2.1).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Provenance {
     /// Explicitly declared by a user or program.
@@ -22,6 +21,15 @@ pub enum Provenance {
     /// Computed from existing information by explicit rules; P0 has no
     /// derivation mechanism, so producers appear with P1.
     Derived,
+    /// Marks a state formed after actual decision and operation. The core
+    /// never produces this tag and does not verify its truth; derivation
+    /// products are always [`Derived`](Self::Derived). Its only writer is an
+    /// upper-layer executor, passed in through the existing explicit write
+    /// paths — no code path inside the core stamps it automatically, and no
+    /// conversion between variants exists: recording a derived result as an
+    /// executed fact must be an explicit wrong-tag choice by the caller,
+    /// never a silent default (specs/provenance-and-derivation.md, 裁决 1).
+    Realized,
 }
 
 impl fmt::Display for Provenance {
@@ -30,6 +38,7 @@ impl fmt::Display for Provenance {
             Self::Declared => "declared",
             Self::Observed => "observed",
             Self::Derived => "derived",
+            Self::Realized => "realized",
         };
         f.write_str(word)
     }
