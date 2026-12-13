@@ -50,9 +50,14 @@ fn register_all(store: &mut Store) {
 fn fixture() -> (Store, Ids) {
     let mut store = Store::new();
     register_all(&mut store);
-    let p1 = store.insert(Zibble(1)).unwrap();
-    let p2 = store.insert(Zorble("two".to_owned())).unwrap();
-    let s1 = store.create_scope([p1]).unwrap().object_id();
+    let p1 = store.insert(Zibble(1), Provenance::Declared).unwrap();
+    let p2 = store
+        .insert(Zorble("two".to_owned()), Provenance::Declared)
+        .unwrap();
+    let s1 = store
+        .create_scope([p1], Provenance::Declared)
+        .unwrap()
+        .object_id();
     let r1 = store
         .insert_relation(
             LINK_SCHEMA,
@@ -69,9 +74,13 @@ fn fixture() -> (Store, Ids) {
 /// binding both pre-existing and transaction-created objects. Returns the ids
 /// issued inside the transaction (they stay burned after any rollback).
 fn apply_changes(t: &mut Transaction<'_>, ids: &Ids) -> (ObjectId, ObjectId, ObjectId) {
-    t.update_payload(ids.p1, Zibble(99)).unwrap();
-    let p3 = t.insert(Zibble(3)).unwrap();
-    let s2 = t.create_scope([p3]).unwrap().object_id();
+    t.update_payload(ids.p1, Zibble(99), Provenance::Declared)
+        .unwrap();
+    let p3 = t.insert(Zibble(3), Provenance::Declared).unwrap();
+    let s2 = t
+        .create_scope([p3], Provenance::Declared)
+        .unwrap()
+        .object_id();
     t.add_member(ids.s1, p3).unwrap();
     let r2 = t
         .insert_relation(
@@ -180,11 +189,12 @@ fn transaction_reads_see_the_transactions_own_writes() {
     let allocated = store
         .transaction(|t| -> Result<(ObjectId, ObjectId, ObjectId), MerosError> {
             // Payload replacement is visible immediately ...
-            t.update_payload(ids.p1, Zibble(9)).unwrap();
+            t.update_payload(ids.p1, Zibble(9), Provenance::Declared)
+                .unwrap();
             assert_eq!(t.get::<Zibble>(ids.p1).unwrap().0, 9);
             // ... new objects and scopes too (record side) ...
-            let p3 = t.insert(Zibble(3)).unwrap();
-            let s2 = t.create_scope([p3]).unwrap();
+            let p3 = t.insert(Zibble(3), Provenance::Declared).unwrap();
+            let s2 = t.create_scope([p3], Provenance::Declared).unwrap();
             assert!(t.exists(p3) && t.is_scope(s2.object_id()));
             assert_eq!(
                 t.members(s2.object_id()).unwrap().collect::<Vec<_>>(),
@@ -255,7 +265,7 @@ fn explicit_rollback_restores_objects_indexes_and_revision() {
     assert!(!store.exists(p3) && !store.exists(s2) && !store.exists(r2));
     assert_restored(&mut store, &ids, before);
     // The ids stay burned: later allocations continue past them.
-    let next = store.insert(Zibble(8)).unwrap();
+    let next = store.insert(Zibble(8), Provenance::Declared).unwrap();
     assert!(next.as_raw() > r2.as_raw());
 }
 
@@ -330,7 +340,7 @@ fn rolled_back_ids_are_never_reused() {
     // A payload id and a relation id are issued inside a transaction that then
     // rolls back (the relation binds the transaction's own write — RYOW).
     let outcome = store.transaction(|t| -> Result<(), MerosError> {
-        let first = t.insert(Zibble(1))?; // burns id 1
+        let first = t.insert(Zibble(1), Provenance::Declared)?; // burns id 1
         t.insert_relation("arb.single", &[("only", first)], Provenance::Declared)?; // burns id 2
         Err(MerosError::NotFound(first))
     });
@@ -340,7 +350,7 @@ fn rolled_back_ids_are_never_reused() {
 
     // next_id did not move back: the burned ids are gone for good (no ABA
     // ghost collisions, specs/object-model.md 变更原子性).
-    let next = store.insert(Zibble(2)).unwrap();
+    let next = store.insert(Zibble(2), Provenance::Declared).unwrap();
     assert_eq!(next.as_raw(), 3);
 }
 
@@ -353,12 +363,12 @@ fn the_first_error_aborts_every_later_step_and_commit() {
     let missing = ObjectId::from_raw(99).unwrap();
 
     let mut t = store.begin_transaction();
-    let p_new = t.insert(Zibble(5)).unwrap(); // effective ...
+    let p_new = t.insert(Zibble(5), Provenance::Declared).unwrap(); // effective ...
     let first = t.add_member(missing, ids.p1).unwrap_err(); // ... then this fails: abort
     assert_eq!(first, MerosError::NotFound(missing));
 
     // A step that would succeed on its own is now rejected with the replay.
-    let second = t.create_scope([]).unwrap_err();
+    let second = t.create_scope([], Provenance::Declared).unwrap_err();
     assert_eq!(second, first);
 
     // commit applies nothing and replays the first error — a half-applied state
@@ -379,9 +389,10 @@ fn commit_advances_the_revision_once_per_nonempty_log() {
 
     store
         .transaction(|t| {
-            t.update_payload(ids.p1, Zibble(7)).unwrap(); // effective 1
+            t.update_payload(ids.p1, Zibble(7), Provenance::Declared)
+                .unwrap(); // effective 1
             assert_eq!(t.revision().as_u64(), before); // no per-step advance ...
-            let p3 = t.insert(Zibble(3)).unwrap(); // effective 2
+            let p3 = t.insert(Zibble(3), Provenance::Declared).unwrap(); // effective 2
             t.add_member(ids.s1, p3).unwrap(); // effective 3
             assert_eq!(t.revision().as_u64(), before); // ... mid-transaction
             Ok(())
@@ -452,7 +463,7 @@ fn delete_batch_with_a_missing_target_fails_the_whole_transaction() {
     // transaction rolls back with zero residue.
     {
         let mut t = store.begin_transaction();
-        let p_new = t.insert(Zibble(5)).unwrap();
+        let p_new = t.insert(Zibble(5), Provenance::Declared).unwrap();
         let err = t.delete_batch([ids.p2, missing]).unwrap_err();
         assert_eq!(err, MerosError::NotFound(missing));
         // Abort state: even a perfectly valid step is rejected with the replay.
@@ -464,7 +475,7 @@ fn delete_batch_with_a_missing_target_fails_the_whole_transaction() {
 
     // Closure form: the Err propagates and auto-rolls-back the same way.
     let outcome = store.transaction(|t| {
-        t.insert(Zibble(6))?;
+        t.insert(Zibble(6), Provenance::Declared)?;
         t.delete_batch([missing])?;
         Ok(())
     });
@@ -478,9 +489,18 @@ fn delete_batch_removes_fully_internal_blocking_structures() {
     // Mutual inclusion s_a ↔ s_b and a self-loop s_self ∈ s_self: individually
     // every one is blocked (each is its own or the other's blocker), but as a
     // batch all blockers are internal, so the whole set deletes.
-    let s_a = store.create_scope([]).unwrap().object_id();
-    let s_b = store.create_scope([]).unwrap().object_id();
-    let s_self = store.create_scope([]).unwrap().object_id();
+    let s_a = store
+        .create_scope([], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let s_b = store
+        .create_scope([], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let s_self = store
+        .create_scope([], Provenance::Declared)
+        .unwrap()
+        .object_id();
     store.add_member(s_a, s_b).unwrap();
     store.add_member(s_b, s_a).unwrap();
     store.add_member(s_self, s_self).unwrap();
@@ -534,13 +554,16 @@ fn delete_batch_takes_a_relation_and_what_it_binds_together() {
 fn delete_batch_with_an_outside_blocker_names_the_crossing_pair() {
     let (mut store, ids) = fixture();
     // s3 lists s1 — a blocker outside any deletion batch.
-    let s3 = store.create_scope([ids.s1]).unwrap().object_id();
+    let s3 = store
+        .create_scope([ids.s1], Provenance::Declared)
+        .unwrap()
+        .object_id();
     let before = store.revision().as_u64();
 
     // The batch covers p2 together with its binder r1 (internal), but s1's
     // blocker s3 crosses the boundary: whole transaction fails, naming the pair.
     let outcome = store.transaction(|t| {
-        t.insert(Zibble(5))?; // an earlier effective step: must be undone too
+        t.insert(Zibble(5), Provenance::Declared)?; // an earlier effective step: must be undone too
         t.delete_batch([ids.p2, ids.r1, ids.s1])
     });
 
@@ -572,7 +595,7 @@ fn relation_change_is_delete_plus_create_in_one_transaction() {
             |t| -> Result<(ObjectId, meros_core::RelationId), MerosError> {
                 t.remove(ids.r1)?;
                 // The new instance may bind objects this transaction created (RYOW).
-                let p3 = t.insert(Zibble(3))?;
+                let p3 = t.insert(Zibble(3), Provenance::Declared)?;
                 let r2 = t.insert_relation(
                     LINK_SCHEMA,
                     &[("left", p3), ("right", ids.p2)],

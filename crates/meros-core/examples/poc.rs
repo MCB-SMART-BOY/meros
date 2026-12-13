@@ -84,11 +84,11 @@ fn nested_scopes_and_relations(store: &mut Store) -> Result<(), MerosError> {
     )?;
 
     // Objects.
-    let exp_a = store.insert(Experiment { name: "exp-a" })?;
-    let exp_b = store.insert(Experiment { name: "exp-b" })?;
-    let gpu = store.insert(Device { label: "gpu-0" })?;
-    let cpu = store.insert(Device { label: "cpu-0" })?;
-    let corpus = store.insert(Dataset { label: "corpus" })?; // typed access below proves the payload round-trips
+    let exp_a = store.insert(Experiment { name: "exp-a" }, Provenance::Declared)?;
+    let exp_b = store.insert(Experiment { name: "exp-b" }, Provenance::Declared)?;
+    let gpu = store.insert(Device { label: "gpu-0" }, Provenance::Declared)?;
+    let cpu = store.insert(Device { label: "cpu-0" }, Provenance::Declared)?;
+    let corpus = store.insert(Dataset { label: "corpus" }, Provenance::Declared)?; // typed access below proves the payload round-trips
 
     // Relations.
     let req_a = store
@@ -116,14 +116,21 @@ fn nested_scopes_and_relations(store: &mut Store) -> Result<(), MerosError> {
     // Nested and intersecting heterogeneous scopes: experiments, datasets,
     // relations and scopes all live in one identity space. Both teams contain
     // the same GPU object, so their intersection is non-empty (AC-03).
-    let team_a = store.create_scope([exp_a, corpus, gpu])?.object_id();
-    let team_b = store.create_scope([exp_b, gpu])?.object_id();
+    let team_a = store
+        .create_scope([exp_a, corpus, gpu], Provenance::Declared)?
+        .object_id();
+    let team_b = store
+        .create_scope([exp_b, gpu], Provenance::Declared)?
+        .object_id();
     // Read-only set algebra: the intersection is a view, not a stored scope.
     let overlap = store.view(team_a)?.intersection(&store.view(team_b)?);
     assert_eq!(overlap.iter().collect::<Vec<_>>(), vec![gpu]);
 
     let workspace = store
-        .create_scope([team_a, team_b, req_a, req_b, constraint])?
+        .create_scope(
+            [team_a, team_b, req_a, req_b, constraint],
+            Provenance::Declared,
+        )?
         .object_id();
     let reached = store.reachable(workspace)?;
     // Everything below the workspace is reachable through membership edges:
@@ -180,11 +187,11 @@ fn workflow_dependency_projection(store: &mut Store) -> Result<(), MerosError> {
         ],
     )?;
 
-    let design = store.insert(Step)?;
-    let api = store.insert(Step)?;
-    let ui = store.insert(Step)?;
-    let integrate = store.insert(Step)?;
-    let release = store.insert(Step)?;
+    let design = store.insert(Step, Provenance::Declared)?;
+    let api = store.insert(Step, Provenance::Declared)?;
+    let ui = store.insert(Step, Provenance::Declared)?;
+    let integrate = store.insert(Step, Provenance::Declared)?;
+    let release = store.insert(Step, Provenance::Declared)?;
 
     // A small DAG: design feeds api and ui, both feed integrate, which feeds
     // release. Dependencies are plain relation instances — the core has no
@@ -218,10 +225,12 @@ fn workflow_dependency_projection(store: &mut Store) -> Result<(), MerosError> {
     // direct prerequisites are all complete become ready. The set is derived
     // by projection alone — no scheduler or executor type exists anywhere
     // (Bootstrap 2.2: nothing about execution is prescribed here).
-    let done = store.create_scope([design])?.object_id();
+    let done = store
+        .create_scope([design], Provenance::Declared)?
+        .object_id();
     let completed = member_set(store, done)?;
     let steps = store
-        .create_scope([design, api, ui, integrate, release])?
+        .create_scope([design, api, ui, integrate, release], Provenance::Declared)?
         .object_id();
     let mut ready = Vec::new();
     for step in store.members(steps)? {
@@ -266,14 +275,18 @@ fn agent_context_organization(store: &mut Store) -> Result<(), MerosError> {
         ],
     )?;
 
-    let alice = store.insert(Agent)?;
-    let bob = store.insert(Agent)?;
-    let spec = store.insert(Document)?;
-    let api_doc = store.insert(Document)?;
-    let runbook = store.insert(Document)?;
+    let alice = store.insert(Agent, Provenance::Declared)?;
+    let bob = store.insert(Agent, Provenance::Declared)?;
+    let spec = store.insert(Document, Provenance::Declared)?;
+    let api_doc = store.insert(Document, Provenance::Declared)?;
+    let runbook = store.insert(Document, Provenance::Declared)?;
 
-    let alice_ctx = store.create_scope([spec, api_doc])?.object_id();
-    let bob_ctx = store.create_scope([spec, runbook])?.object_id();
+    let alice_ctx = store
+        .create_scope([spec, api_doc], Provenance::Declared)?
+        .object_id();
+    let bob_ctx = store
+        .create_scope([spec, runbook], Provenance::Declared)?
+        .object_id();
     let alice_link = store
         .insert_relation(
             "poc.has_context",
@@ -377,10 +390,10 @@ fn knowledge_and_evidence(store: &mut Store) -> Result<(), MerosError> {
         ],
     )?;
 
-    let paper = store.insert(Source)?;
-    let notebook = store.insert(Source)?;
-    let claim_a = store.insert(Claim)?;
-    let claim_b = store.insert(Claim)?;
+    let paper = store.insert(Source, Provenance::Declared)?;
+    let notebook = store.insert(Source, Provenance::Declared)?;
+    let claim_a = store.insert(Claim, Provenance::Declared)?;
+    let claim_b = store.insert(Claim, Provenance::Declared)?;
 
     // Provenance is declared, never derived by the core (Bootstrap 4): a
     // hypothesis, an observation citing it through the "via" role, and a later

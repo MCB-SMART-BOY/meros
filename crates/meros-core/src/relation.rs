@@ -450,7 +450,7 @@ mod tests {
         store
             .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
             .unwrap();
-        let item = store.insert(Item).unwrap();
+        let item = store.insert(Item, Provenance::Declared).unwrap();
         let link = store
             .insert_relation("t.link", &[("r", item)], Provenance::Declared)
             .unwrap()
@@ -492,7 +492,7 @@ mod tests {
             vec![link]
         );
         // involving_any accepts a mix of known ids and matches any binding.
-        let other = store.insert(Item).unwrap();
+        let other = store.insert(Item, Provenance::Declared).unwrap();
         assert_eq!(
             store
                 .involving_any("t.link", &[item, other])
@@ -515,8 +515,8 @@ mod tests {
                 ],
             )
             .unwrap();
-        let a = store.insert(Item).unwrap();
-        let b = store.insert(Item).unwrap();
+        let a = store.insert(Item, Provenance::Declared).unwrap();
+        let b = store.insert(Item, Provenance::Declared).unwrap();
         let first = store
             .insert_relation("t.link", &[("left", a), ("right", b)], Provenance::Declared)
             .unwrap()
@@ -580,7 +580,7 @@ mod tests {
                 ],
             )
             .unwrap();
-        let item = store.insert(Item).unwrap();
+        let item = store.insert(Item, Provenance::Declared).unwrap();
         let ghost = ObjectId::from_raw(42).unwrap();
 
         // Unregistered schema wins over every other defect.
@@ -633,7 +633,7 @@ mod tests {
         store
             .register_schema("t.set", [("r", RoleTarget::Any, Multiplicity::ZeroOrMore)])
             .unwrap();
-        let a = store.insert(Item).unwrap();
+        let a = store.insert(Item, Provenance::Declared).unwrap();
 
         // The same object twice under one role: rejected, not deduplicated.
         assert_eq!(
@@ -665,7 +665,7 @@ mod tests {
 
         // Distinct objects under one role remain legal; the same object under
         // two distinct roles is two distinct pairs.
-        let b = store.insert(Item).unwrap();
+        let b = store.insert(Item, Provenance::Declared).unwrap();
         let link = store
             .insert_relation("t.set", &[("r", a), ("r", b)], Provenance::Declared)
             .unwrap()
@@ -706,17 +706,20 @@ mod tests {
                 ],
             )
             .unwrap();
-        let a = store.insert(Item).unwrap();
-        let b = store.insert(Item).unwrap();
+        let a = store.insert(Item, Provenance::Declared).unwrap();
+        let b = store.insert(Item, Provenance::Declared).unwrap();
 
         // Interleave unrelated records so enumeration cannot come from
         // insertion adjacency: only relations of this schema are listed.
-        let filler = store.create_scope([a]).unwrap().object_id();
+        let filler = store
+            .create_scope([a], Provenance::Declared)
+            .unwrap()
+            .object_id();
         let r1 = store
             .insert_relation("t.link", &[("left", a), ("right", b)], Provenance::Declared)
             .unwrap()
             .object_id();
-        let filler2 = store.insert(Item).unwrap();
+        let filler2 = store.insert(Item, Provenance::Declared).unwrap();
         let r2 = store
             .insert_relation("t.link", &[("left", b), ("right", a)], Provenance::Declared)
             .unwrap()
@@ -789,8 +792,8 @@ mod tests {
                 ],
             )
             .unwrap();
-        let x = store.insert(Item).unwrap();
-        let y = store.insert(Item).unwrap();
+        let x = store.insert(Item, Provenance::Declared).unwrap();
+        let y = store.insert(Item, Provenance::Declared).unwrap();
 
         // A repeated role carries distinct objects (Set semantics reject only
         // repeated pairs); bindings_of returns the ordered slice as inserted.
@@ -834,7 +837,7 @@ mod tests {
                 [("left", RoleTarget::Any, Multiplicity::ExactlyOne)],
             )
             .unwrap();
-        let item = store.insert(Item).unwrap();
+        let item = store.insert(Item, Provenance::Declared).unwrap();
         let ghost = ObjectId::from_raw(42).unwrap();
 
         // Unknown schema wins even when role and object are also invalid.
@@ -890,11 +893,11 @@ mod tests {
                 ],
             )
             .unwrap();
-        let a1 = store.insert(Item).unwrap();
-        let a2 = store.insert(Item).unwrap();
-        let b1 = store.insert(Item).unwrap();
-        let b2 = store.insert(Item).unwrap();
-        let b3 = store.insert(Item).unwrap();
+        let a1 = store.insert(Item, Provenance::Declared).unwrap();
+        let a2 = store.insert(Item, Provenance::Declared).unwrap();
+        let b1 = store.insert(Item, Provenance::Declared).unwrap();
+        let b2 = store.insert(Item, Provenance::Declared).unwrap();
+        let b3 = store.insert(Item, Provenance::Declared).unwrap();
 
         // Instance ids ascend with insertion; i4 repeats i1's content under a
         // later identity (relations are never merged automatically).
@@ -957,9 +960,9 @@ mod tests {
                 ],
             )
             .unwrap();
-        let owner = store.insert(Item).unwrap();
-        let t1 = store.insert(Item).unwrap();
-        let t2 = store.insert(Item).unwrap();
+        let owner = store.insert(Item, Provenance::Declared).unwrap();
+        let t1 = store.insert(Item, Provenance::Declared).unwrap();
+        let t2 = store.insert(Item, Provenance::Declared).unwrap();
         store
             .insert_relation(
                 "t.bag",
@@ -986,7 +989,7 @@ mod tests {
                 [("left", RoleTarget::Any, Multiplicity::ExactlyOne)],
             )
             .unwrap();
-        let item = store.insert(Item).unwrap();
+        let item = store.insert(Item, Provenance::Declared).unwrap();
 
         // Construction reuses the existing error contract with involving_role's
         // priority — schema first, then roles (裁决 3: no new variants).
@@ -1017,7 +1020,7 @@ mod tests {
 
         // A legal construction with no matches is an empty iteration, never an
         // error (the left element simply binds nothing under rA).
-        let unbound = store.insert(Item).unwrap();
+        let unbound = store.insert(Item, Provenance::Declared).unwrap();
         assert_eq!(
             std::iter::once(unbound)
                 .role_join(&store, "t.link", "left", "left")
@@ -1040,8 +1043,8 @@ mod tests {
                 ],
             )
             .unwrap();
-        let a = store.insert(Item).unwrap();
-        let b = store.insert(Item).unwrap();
+        let a = store.insert(Item, Provenance::Declared).unwrap();
+        let b = store.insert(Item, Provenance::Declared).unwrap();
         store
             .insert_relation("t.link", &[("left", a), ("right", b)], Provenance::Declared)
             .unwrap();

@@ -92,7 +92,7 @@ impl RoleTarget {
         let record = objects.get(&object).ok_or(MerosError::NotFound(object))?;
         let ok = match (self, record) {
             (Self::Any, _) => true,
-            (Self::Data(key), ObjectData::Payload(actual, _)) => actual == key,
+            (Self::Data(key), ObjectData::Payload(data)) => data.type_key == *key,
             // A predicate-defined scope is a scope for role targeting.
             (Self::AnyScope, ObjectData::Scope(_) | ObjectData::Dynamic(_)) => true,
             (Self::AnyRelation, ObjectData::Relation(_)) => true,
@@ -269,12 +269,17 @@ mod tests {
         let relation = ObjectId::from_raw(3).unwrap();
         map.insert(
             data,
-            ObjectData::Payload(TypeKey::new("t.data"), Arc::new(0u8)),
+            ObjectData::Payload(crate::object::PayloadData {
+                type_key: TypeKey::new("t.data"),
+                payload: Arc::new(0u8),
+                provenance: crate::object::Provenance::Declared,
+            }),
         );
         map.insert(
             scope,
             ObjectData::Scope(ScopeData {
                 members: BTreeSet::new(),
+                provenance: crate::object::Provenance::Declared,
             }),
         );
         map.insert(

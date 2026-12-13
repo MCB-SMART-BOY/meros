@@ -413,7 +413,7 @@ mod tests {
             // creation, or removal - including deliberately corrupt attempts.
             match rng.below(8) {
                 0..=2 => {
-                    assert!(store.insert(Item).is_ok());
+                    assert!(store.insert(Item, Provenance::Declared).is_ok());
                 }
                 3..=5 => {
                     let (schema_key, role_names) = SCHEMAS[rng.index(SCHEMAS.len())];
@@ -451,7 +451,7 @@ mod tests {
                             }
                         })
                         .collect();
-                    assert!(store.create_scope(members).is_ok());
+                    assert!(store.create_scope(members, Provenance::Declared).is_ok());
                 }
                 _ => {
                     let live = live_ids(&store);

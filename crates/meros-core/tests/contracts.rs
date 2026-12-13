@@ -24,11 +24,19 @@ fn store_with_types() -> Store {
 #[test]
 fn ac01_heterogeneous_composition() {
     let mut store = store_with_types();
-    let zibble = store.insert(Zibble(1)).unwrap();
-    let zorble = store.insert(Zorble("one".into())).unwrap();
-    let inner = store.create_scope([zibble, zorble]).unwrap().object_id();
-    let other = store.insert(Zibble(2)).unwrap();
-    let outer = store.create_scope([inner, other]).unwrap().object_id();
+    let zibble = store.insert(Zibble(1), Provenance::Declared).unwrap();
+    let zorble = store
+        .insert(Zorble("one".into()), Provenance::Declared)
+        .unwrap();
+    let inner = store
+        .create_scope([zibble, zorble], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let other = store.insert(Zibble(2), Provenance::Declared).unwrap();
+    let outer = store
+        .create_scope([inner, other], Provenance::Declared)
+        .unwrap()
+        .object_id();
 
     assert!(store.is_scope(inner) && store.is_scope(outer));
     assert!(!store.is_relation(inner));
@@ -45,9 +53,15 @@ fn ac01_heterogeneous_composition() {
 #[test]
 fn ac02_recursive_composition_and_terminating_traversal() {
     let mut store = store_with_types();
-    let leaf = store.insert(Zibble(7)).unwrap();
-    let inner = store.create_scope([leaf]).unwrap().object_id();
-    let outer = store.create_scope([inner]).unwrap().object_id();
+    let leaf = store.insert(Zibble(7), Provenance::Declared).unwrap();
+    let inner = store
+        .create_scope([leaf], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let outer = store
+        .create_scope([inner], Provenance::Declared)
+        .unwrap()
+        .object_id();
 
     // Reachability descends through nested scopes and includes intermediates.
     let reached = store.reachable(outer).unwrap();
@@ -76,7 +90,10 @@ fn ac02_recursive_composition_and_terminating_traversal() {
         )
         .unwrap()
         .object_id();
-    let holder = store.create_scope([link]).unwrap().object_id();
+    let holder = store
+        .create_scope([link], Provenance::Declared)
+        .unwrap()
+        .object_id();
     let reached = store.reachable(holder).unwrap();
     assert!(reached.contains(&link));
 
@@ -88,10 +105,13 @@ fn ac02_recursive_composition_and_terminating_traversal() {
     // reachability on deep nesting terminates and is exact.
     let mut deep = Store::new();
     deep.register_type::<Zibble>("arb.zibble").unwrap();
-    let leaf = deep.insert(Zibble(0)).unwrap();
+    let leaf = deep.insert(Zibble(0), Provenance::Declared).unwrap();
     let mut current = leaf;
     for _ in 0..100 {
-        current = deep.create_scope([current]).unwrap().object_id();
+        current = deep
+            .create_scope([current], Provenance::Declared)
+            .unwrap()
+            .object_id();
     }
     let reached = deep.reachable(current).unwrap();
     // The start scope is excluded (no cycle): 99 intermediate scopes + leaf.
@@ -111,10 +131,18 @@ fn ac02_recursive_composition_and_terminating_traversal() {
 #[test]
 fn ac03_shared_identity_across_scopes() {
     let mut store = store_with_types();
-    let shared = store.insert(Zibble(42)).unwrap();
-    let left = store.create_scope([shared]).unwrap().object_id();
-    let extra = store.insert(Zorble("x".into())).unwrap();
-    let right = store.create_scope([shared, extra]).unwrap().object_id();
+    let shared = store.insert(Zibble(42), Provenance::Declared).unwrap();
+    let left = store
+        .create_scope([shared], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let extra = store
+        .insert(Zorble("x".into()), Provenance::Declared)
+        .unwrap();
+    let right = store
+        .create_scope([shared, extra], Provenance::Declared)
+        .unwrap()
+        .object_id();
 
     // Same identity in both scopes; aggregation copies nothing.
     assert!(store.members(left).unwrap().any(|m| m == shared));
@@ -152,9 +180,11 @@ fn ac05_nary_relation_structure() {
             ],
         )
         .unwrap();
-    let z = store.insert(Zibble(1)).unwrap();
-    let o = store.insert(Zorble("o".into())).unwrap();
-    let d = store.insert(Zibble(2)).unwrap();
+    let z = store.insert(Zibble(1), Provenance::Declared).unwrap();
+    let o = store
+        .insert(Zorble("o".into()), Provenance::Declared)
+        .unwrap();
+    let d = store.insert(Zibble(2), Provenance::Declared).unwrap();
 
     // Four roles, mixed typed/untyped and cardinalities: valid.
     let full = store
@@ -211,8 +241,8 @@ fn ac06_relations_as_objects() {
             ],
         )
         .unwrap();
-    let z1 = store.insert(Zibble(1)).unwrap();
-    let z2 = store.insert(Zibble(2)).unwrap();
+    let z1 = store.insert(Zibble(1), Provenance::Declared).unwrap();
+    let z2 = store.insert(Zibble(2), Provenance::Declared).unwrap();
     let link1 = store
         .insert_relation(
             "arb.link",
@@ -223,7 +253,10 @@ fn ac06_relations_as_objects() {
         .object_id();
 
     // A relation binding another relation instance, and a scope as an object.
-    let group = store.create_scope([z1]).unwrap().object_id();
+    let group = store
+        .create_scope([z1], Provenance::Declared)
+        .unwrap()
+        .object_id();
     let link2 = store
         .insert_relation(
             "arb.link",
@@ -242,7 +275,10 @@ fn ac06_relations_as_objects() {
     assert_eq!(bindings, vec![("left", link1), ("right", group)]);
 
     // Relations are ordinary scope members.
-    let archive = store.create_scope([link1, link2]).unwrap().object_id();
+    let archive = store
+        .create_scope([link1, link2], Provenance::Declared)
+        .unwrap()
+        .object_id();
     assert_eq!(store.members(archive).unwrap().count(), 2);
 }
 
@@ -261,10 +297,15 @@ fn ac07_type_validity_rejections() {
             )],
         )
         .unwrap();
-    let z = store.insert(Zibble(1)).unwrap();
-    let z2 = store.insert(Zibble(2)).unwrap();
-    let o = store.insert(Zorble("o".into())).unwrap();
-    let scope = store.create_scope([z]).unwrap().object_id();
+    let z = store.insert(Zibble(1), Provenance::Declared).unwrap();
+    let z2 = store.insert(Zibble(2), Provenance::Declared).unwrap();
+    let o = store
+        .insert(Zorble("o".into()), Provenance::Declared)
+        .unwrap();
+    let scope = store
+        .create_scope([z], Provenance::Declared)
+        .unwrap()
+        .object_id();
 
     // Wrong data type.
     let err = store
@@ -486,7 +527,7 @@ fn link_of(store: &mut Store) -> ObjectId {
             [("r", RoleTarget::Any, Multiplicity::ExactlyOne)],
         )
         .unwrap();
-    let z = store.insert(Zibble(0)).unwrap();
+    let z = store.insert(Zibble(0), Provenance::Declared).unwrap();
     store
         .insert_relation("arb.other", &[("r", z)], Provenance::Declared)
         .unwrap()
@@ -507,9 +548,14 @@ fn ac08_referential_integrity() {
             ],
         )
         .unwrap();
-    let z = store.insert(Zibble(1)).unwrap();
-    let o = store.insert(Zorble("o".into())).unwrap();
-    let scope = store.create_scope([z]).unwrap().object_id();
+    let z = store.insert(Zibble(1), Provenance::Declared).unwrap();
+    let o = store
+        .insert(Zorble("o".into()), Provenance::Declared)
+        .unwrap();
+    let scope = store
+        .create_scope([z], Provenance::Declared)
+        .unwrap()
+        .object_id();
     let link = store
         .insert_relation(
             "arb.link",
@@ -538,7 +584,7 @@ fn ac08_referential_integrity() {
     assert!(!store.exists(z));
 
     // Ids are never reused: a fresh object gets a different id.
-    let fresh = store.insert(Zibble(2)).unwrap();
+    let fresh = store.insert(Zibble(2), Provenance::Declared).unwrap();
     assert_ne!(fresh, z);
 
     // Unknown ids: creation and removal both report NotFound.
@@ -546,15 +592,18 @@ fn ac08_referential_integrity() {
     assert!(!store.exists(ghost));
     assert!(matches!(store.remove(ghost).unwrap_err(), MerosError::NotFound(id) if id == ghost));
     assert!(matches!(
-        store.create_scope([ghost]).unwrap_err(),
+        store.create_scope([ghost], Provenance::Declared).unwrap_err(),
         MerosError::NotFound(id) if id == ghost
     ));
 
     // Removing a scope removes its memberships with it; contained objects
     // survive and become removable when nothing else references them.
     let mut store2 = store_with_types();
-    let x = store2.insert(Zibble(9)).unwrap();
-    let s = store2.create_scope([x]).unwrap().object_id();
+    let x = store2.insert(Zibble(9), Provenance::Declared).unwrap();
+    let s = store2
+        .create_scope([x], Provenance::Declared)
+        .unwrap()
+        .object_id();
     store2.remove(s).unwrap();
     assert!(store2.exists(x));
     store2.remove(x).unwrap();
@@ -578,9 +627,11 @@ fn ac09_query_composition_and_snapshots() {
             ],
         )
         .unwrap();
-    let a = store.insert(Zibble(1)).unwrap();
-    let b = store.insert(Zibble(2)).unwrap();
-    let target = store.insert(Zorble("t".into())).unwrap();
+    let a = store.insert(Zibble(1), Provenance::Declared).unwrap();
+    let b = store.insert(Zibble(2), Provenance::Declared).unwrap();
+    let target = store
+        .insert(Zorble("t".into()), Provenance::Declared)
+        .unwrap();
     let rel_a = store
         .insert_relation(
             "arb.observes",
@@ -589,7 +640,10 @@ fn ac09_query_composition_and_snapshots() {
         )
         .unwrap()
         .object_id();
-    let group = store.create_scope([a, b]).unwrap().object_id();
+    let group = store
+        .create_scope([a, b], Provenance::Declared)
+        .unwrap()
+        .object_id();
 
     // Compose: members → per-member participation queries.
     let members: Vec<ObjectId> = store.members(group).unwrap().collect();
@@ -601,8 +655,10 @@ fn ac09_query_composition_and_snapshots() {
 
     // Owned results are snapshots: later mutations do not change them.
     let snapshot = store.reachable(group).unwrap();
-    store.insert(Zibble(3)).unwrap();
-    let late = store.insert(Zorble("late".into())).unwrap();
+    store.insert(Zibble(3), Provenance::Declared).unwrap();
+    let late = store
+        .insert(Zorble("late".into()), Provenance::Declared)
+        .unwrap();
     let late_rel = store
         .insert_relation(
             "arb.observes",
@@ -621,23 +677,39 @@ fn ac09_query_composition_and_snapshots() {
 #[test]
 fn ac11_no_redundant_semantics() {
     let mut store = store_with_types();
-    let a = store.insert(Zibble(1)).unwrap();
-    let b = store.insert(Zibble(2)).unwrap();
-    let c = store.insert(Zorble("c".into())).unwrap();
-    let d = store.insert(Zorble("d".into())).unwrap();
+    let a = store.insert(Zibble(1), Provenance::Declared).unwrap();
+    let b = store.insert(Zibble(2), Provenance::Declared).unwrap();
+    let c = store
+        .insert(Zorble("c".into()), Provenance::Declared)
+        .unwrap();
+    let d = store
+        .insert(Zorble("d".into()), Provenance::Declared)
+        .unwrap();
 
     // Bootstrap 2.1 / AC-11: uniqueness is derived from set semantics; the
     // user never declares "no duplicates", a repeated member just collapses.
-    let dupes = store.create_scope([a, a, b]).unwrap().object_id();
+    let dupes = store
+        .create_scope([a, a, b], Provenance::Declared)
+        .unwrap()
+        .object_id();
     assert_eq!(members_count(&store, dupes), 2);
     assert!(store.members(dupes).unwrap().any(|m| m == a));
     assert!(store.members(dupes).unwrap().any(|m| m == b));
 
     // Bootstrap 2.1 / AC-11: subset facts are computed from membership on
     // demand; no subset fact exists anywhere in the store to maintain.
-    let s1 = store.create_scope([a, b]).unwrap().object_id();
-    let s2 = store.create_scope([a, b, c]).unwrap().object_id();
-    let s3 = store.create_scope([a, b, c, d]).unwrap().object_id();
+    let s1 = store
+        .create_scope([a, b], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let s2 = store
+        .create_scope([a, b, c], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let s3 = store
+        .create_scope([a, b, c, d], Provenance::Declared)
+        .unwrap()
+        .object_id();
     assert!(store.is_subset(s1, s2).unwrap());
     // Bootstrap 3.5's example: subset transitivity holds by computation;
     // derived, not re-declared (the set law itself is AC-04/set_laws.rs).
@@ -647,15 +719,24 @@ fn ac11_no_redundant_semantics() {
     // Bootstrap 2.1 / AC-11: order-independence is derived from construction;
     // two scopes built from the same objects in different orders are
     // membership-equivalent although they remain distinct identities.
-    let reordered = store.create_scope([c, a, b]).unwrap().object_id();
+    let reordered = store
+        .create_scope([c, a, b], Provenance::Declared)
+        .unwrap()
+        .object_id();
     assert_ne!(reordered, s2);
     assert!(store.same_members(reordered, s2).unwrap());
 
     // Bootstrap 2.1 / AC-11: reachability descends through nesting alone; `a`
     // is only a member of `inner`, yet reachable(outer) includes it with no
     // transitive-membership declaration anywhere.
-    let inner = store.create_scope([a]).unwrap().object_id();
-    let outer = store.create_scope([inner, b]).unwrap().object_id();
+    let inner = store
+        .create_scope([a], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let outer = store
+        .create_scope([inner, b], Provenance::Declared)
+        .unwrap()
+        .object_id();
     let reached = store.reachable(outer).unwrap();
     assert!(reached.contains(&inner) && reached.contains(&b) && reached.contains(&a));
 
@@ -721,8 +802,13 @@ fn ac12_extensibility_and_ac10_domain_independence() {
             ],
         )
         .unwrap();
-    let reactor = store.insert(ReactorPayload { output_mw: 900.0 }).unwrap();
-    let grid = store.create_scope([]).unwrap().object_id();
+    let reactor = store
+        .insert(ReactorPayload { output_mw: 900.0 }, Provenance::Declared)
+        .unwrap();
+    let grid = store
+        .create_scope([], Provenance::Declared)
+        .unwrap()
+        .object_id();
     let supply = store
         .insert_relation(
             "plant.supplies",
@@ -743,7 +829,7 @@ fn ac12_extensibility_and_ac10_domain_independence() {
 
     // The same store also serves the arbitrary test types: no closed enums.
     store.register_type::<Zibble>("arb.zibble").unwrap();
-    let z = store.insert(Zibble(0)).unwrap();
+    let z = store.insert(Zibble(0), Provenance::Declared).unwrap();
     assert_eq!(store.get::<Zibble>(z).unwrap().0, 0);
 }
 
@@ -772,10 +858,14 @@ fn ac13_usability_flow() {
         )
         .unwrap();
 
-    let exp1 = store.insert(Zibble(1)).unwrap();
-    let exp2 = store.insert(Zibble(2)).unwrap();
-    let gpu = store.insert(Zorble("gpu".into())).unwrap();
-    let cpu = store.insert(Zorble("cpu".into())).unwrap();
+    let exp1 = store.insert(Zibble(1), Provenance::Declared).unwrap();
+    let exp2 = store.insert(Zibble(2), Provenance::Declared).unwrap();
+    let gpu = store
+        .insert(Zorble("gpu".into()), Provenance::Declared)
+        .unwrap();
+    let cpu = store
+        .insert(Zorble("cpu".into()), Provenance::Declared)
+        .unwrap();
     store
         .insert_relation(
             "arb.requires",
@@ -791,8 +881,14 @@ fn ac13_usability_flow() {
         )
         .unwrap();
 
-    let team_a = store.create_scope([exp1]).unwrap().object_id();
-    let team_b = store.create_scope([exp2, gpu]).unwrap().object_id();
+    let team_a = store
+        .create_scope([exp1], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let team_b = store
+        .create_scope([exp2, gpu], Provenance::Declared)
+        .unwrap()
+        .object_id();
     let shared = store
         .view(team_a)
         .unwrap()
@@ -833,7 +929,7 @@ fn provenance_is_explicit_and_roundtrips() {
             ],
         )
         .unwrap();
-    let z = store.insert(Zibble(1)).unwrap();
+    let z = store.insert(Zibble(1), Provenance::Declared).unwrap();
     // Provenance is a required parameter: it cannot be forgotten or derived.
     for provenance in [
         Provenance::Declared,
@@ -846,7 +942,9 @@ fn provenance_is_explicit_and_roundtrips() {
             .object_id();
         assert_eq!(store.provenance_of(rel), Some(provenance));
     }
-    assert_eq!(store.provenance_of(z), None);
+    // Full-domain provenance (specs/provenance-and-derivation.md, 裁决 2):
+    // the data object carries its declared tag too; only unknown ids answer None.
+    assert_eq!(store.provenance_of(z), Some(Provenance::Declared));
 }
 
 #[test]
@@ -854,10 +952,15 @@ fn typed_access_and_registry_contracts() {
     let mut store = store_with_types();
     #[derive(Debug)]
     struct NeverRegistered;
-    let z = store.insert(Zibble(1)).unwrap();
-    let scope = store.create_scope([z]).unwrap().object_id();
+    let z = store.insert(Zibble(1), Provenance::Declared).unwrap();
+    let scope = store
+        .create_scope([z], Provenance::Declared)
+        .unwrap()
+        .object_id();
     // Zorble's payload round-trips through typed access (no dead field).
-    let zorble = store.insert(Zorble("payload".into())).unwrap();
+    let zorble = store
+        .insert(Zorble("payload".into()), Provenance::Declared)
+        .unwrap();
     assert_eq!(store.get::<Zorble>(zorble).unwrap().0, "payload");
 
     // Wrong type for the object's key.
@@ -882,7 +985,7 @@ fn typed_access_and_registry_contracts() {
     ));
     // Inserting an unregistered type is refused before anything is stored.
     assert!(matches!(
-        store.insert(NeverRegistered).err(),
+        store.insert(NeverRegistered, Provenance::Declared).err(),
         Some(MerosError::UnregisteredType(_))
     ));
 
@@ -916,8 +1019,11 @@ fn typed_access_and_registry_contracts() {
 #[test]
 fn scope_operation_error_contracts() {
     let mut store = store_with_types();
-    let z = store.insert(Zibble(1)).unwrap();
-    let scope = store.create_scope([z]).unwrap().object_id();
+    let z = store.insert(Zibble(1), Provenance::Declared).unwrap();
+    let scope = store
+        .create_scope([z], Provenance::Declared)
+        .unwrap()
+        .object_id();
     // Scope operations on non-scopes and unknown ids are precise errors.
     assert!(matches!(store.members(z).err(), Some(MerosError::NotAScope(id)) if id == z));
     assert!(matches!(store.is_subset(scope, z).unwrap_err(), MerosError::NotAScope(id) if id == z));
@@ -982,9 +1088,14 @@ fn query_primitives_and_strict_errors() {
             ],
         )
         .unwrap();
-    let a = store.insert(Zibble(1)).unwrap();
-    let b = store.insert(Zorble("b".into())).unwrap();
-    let scope = store.create_scope([a]).unwrap().object_id();
+    let a = store.insert(Zibble(1), Provenance::Declared).unwrap();
+    let b = store
+        .insert(Zorble("b".into()), Provenance::Declared)
+        .unwrap();
+    let scope = store
+        .create_scope([a], Provenance::Declared)
+        .unwrap()
+        .object_id();
     let link = store
         .insert_relation(
             "arb.link",
@@ -1086,7 +1197,7 @@ fn provenance_round_trips_for_all_tags() {
             [("r", RoleTarget::Any, Multiplicity::ExactlyOne)],
         )
         .unwrap();
-    let zibble = store.insert(Zibble(1)).unwrap();
+    let zibble = store.insert(Zibble(1), Provenance::Declared).unwrap();
 
     for tag in [
         Provenance::Declared,
@@ -1101,9 +1212,12 @@ fn provenance_round_trips_for_all_tags() {
         assert_eq!(store.relation_schema(id), Some("arb.tagged"));
     }
 
-    // Non-relation records carry no provenance.
-    let scope = store.create_scope([zibble]).unwrap().object_id();
-    assert_eq!(store.provenance_of(scope), None);
+    // Full-domain provenance (裁决 2): non-relation records carry their tag too.
+    let scope = store
+        .create_scope([zibble], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    assert_eq!(store.provenance_of(scope), Some(Provenance::Declared));
 }
 
 // -- relation self-reference and index consistency ---------------------------
@@ -1133,8 +1247,10 @@ fn relation_self_reference_bindings_are_index_consistent() {
         .unwrap();
 
     // One payload per chain link, plus one spare that nothing references.
-    let anchors: Vec<ObjectId> = (0..5).map(|i| store.insert(Zibble(i)).unwrap()).collect();
-    let spare = store.insert(Zibble(99)).unwrap();
+    let anchors: Vec<ObjectId> = (0..5)
+        .map(|i| store.insert(Zibble(i), Provenance::Declared).unwrap())
+        .collect();
+    let spare = store.insert(Zibble(99), Provenance::Declared).unwrap();
 
     // A same-schema chain: link i anchors payload i and peers with link i-1, so
     // every link after the first binds another instance of "rs.chain".

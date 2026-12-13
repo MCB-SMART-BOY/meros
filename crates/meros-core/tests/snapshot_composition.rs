@@ -26,12 +26,12 @@ struct Tag(u32);
 fn transaction_anchor_sees_ryow_and_drop_leaves_revision_untouched() {
     let mut store = Store::new();
     store.register_type::<Tag>("t.tag").unwrap();
-    let base = store.insert(Tag(1)).unwrap();
+    let base = store.insert(Tag(1), Provenance::Declared).unwrap();
     let before = store.revision().as_u64();
 
     let fresh = {
         let mut t = store.begin_transaction();
-        let id = t.insert(Tag(2)).unwrap(); // uncommitted write (RYOW)
+        let id = t.insert(Tag(2), Provenance::Declared).unwrap(); // uncommitted write (RYOW)
         // 经 Deref，事务内 tx.snapshot() 自动可用（裁决 2）。
         let snap = t.snapshot();
         // The anchor sees the transaction's own writes, consistent with direct reads.
@@ -52,7 +52,7 @@ fn transaction_anchor_sees_ryow_and_drop_leaves_revision_untouched() {
     // observes the committed state at the new revision.
     let committed = {
         let mut t = store.begin_transaction();
-        let id = t.insert(Tag(3)).unwrap();
+        let id = t.insert(Tag(3), Provenance::Declared).unwrap();
         t.commit().unwrap();
         id
     };
@@ -74,9 +74,12 @@ fn snapshot_revision_matches_store_and_stays_stable_across_queries() {
             [("r", RoleTarget::Any, Multiplicity::ExactlyOne)],
         )
         .unwrap();
-    let a = store.insert(Tag(1)).unwrap();
-    let b = store.insert(Tag(2)).unwrap();
-    let scope = store.create_scope([a, b]).unwrap().object_id();
+    let a = store.insert(Tag(1), Provenance::Declared).unwrap();
+    let b = store.insert(Tag(2), Provenance::Declared).unwrap();
+    let scope = store
+        .create_scope([a, b], Provenance::Declared)
+        .unwrap()
+        .object_id();
     let link = store
         .insert_relation("arb.link", &[("r", a)], Provenance::Declared)
         .unwrap()
@@ -97,7 +100,7 @@ fn snapshot_revision_matches_store_and_stays_stable_across_queries() {
     assert_eq!(snap.revision(), captured);
 
     // A write advances the source; a fresh anchor captures the new value.
-    let c = store.insert(Tag(3)).unwrap();
+    let c = store.insert(Tag(3), Provenance::Declared).unwrap();
     let fresh = store.snapshot();
     assert_eq!(fresh.revision().as_u64(), captured.as_u64() + 1);
     assert_eq!(fresh.revision(), store.revision());
@@ -112,8 +115,11 @@ fn snapshot_revision_matches_store_and_stays_stable_across_queries() {
 fn coexisting_snapshots_observe_identical_content_without_equality_machinery() {
     let mut store = Store::new();
     store.register_type::<Tag>("t.tag").unwrap();
-    let a = store.insert(Tag(1)).unwrap();
-    let scope = store.create_scope([a]).unwrap().object_id();
+    let a = store.insert(Tag(1), Provenance::Declared).unwrap();
+    let scope = store
+        .create_scope([a], Provenance::Declared)
+        .unwrap()
+        .object_id();
 
     let s1 = store.snapshot();
     let s2 = store.snapshot();
@@ -137,8 +143,8 @@ fn coexisting_snapshots_observe_identical_content_without_equality_machinery() {
 fn lazy_chain_dynamic_observation_follows_existing_cache_contract() {
     let mut store = Store::new();
     store.register_type::<Tag>("t.tag").unwrap();
-    let a = store.insert(Tag(1)).unwrap();
-    let b = store.insert(Tag(2)).unwrap();
+    let a = store.insert(Tag(1), Provenance::Declared).unwrap();
+    let b = store.insert(Tag(2), Provenance::Declared).unwrap();
 
     // Counting predicate: every live object is a candidate; the counter is the
     // observable separating cache hits from re-evaluations (dynamic_scopes.rs 模式).
@@ -175,7 +181,7 @@ fn lazy_chain_dynamic_observation_follows_existing_cache_contract() {
 
     // A commit-side change advances the revision → uniform invalidation; a
     // fresh anchor re-evaluates once and sees the new state.
-    let c = store.insert(Tag(3)).unwrap();
+    let c = store.insert(Tag(3), Provenance::Declared).unwrap();
     let snap3 = store.snapshot();
     let third: Vec<ObjectId> = snap3
         .members(dyn_id)
@@ -205,9 +211,9 @@ fn lazy_chain_consumption_has_no_store_side_effects() {
             ],
         )
         .unwrap();
-    let x1 = store.insert(Tag(2)).unwrap(); // even: passes Selection
-    let x2 = store.insert(Tag(3)).unwrap(); // odd: filtered out before the join
-    let y1 = store.insert(Tag(4)).unwrap();
+    let x1 = store.insert(Tag(2), Provenance::Declared).unwrap(); // even: passes Selection
+    let x2 = store.insert(Tag(3), Provenance::Declared).unwrap(); // odd: filtered out before the join
+    let y1 = store.insert(Tag(4), Provenance::Declared).unwrap();
     store
         .insert_relation(
             "arb.pair",
@@ -215,8 +221,14 @@ fn lazy_chain_consumption_has_no_store_side_effects() {
             Provenance::Declared,
         )
         .unwrap();
-    let inner = store.create_scope([]).unwrap().object_id();
-    let all = store.create_scope([x1, x2, y1, inner]).unwrap().object_id();
+    let inner = store
+        .create_scope([], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let all = store
+        .create_scope([x1, x2, y1, inner], Provenance::Declared)
+        .unwrap()
+        .object_id();
 
     let rev_before = store.revision().as_u64();
     let objects_before: Vec<ObjectId> = store.objects_of_type("t.tag").collect();
@@ -261,7 +273,7 @@ fn lazy_chain_consumption_has_no_store_side_effects() {
     assert_eq!(objects_after, objects_before);
     // Store intact after drop: direct queries answer and writes work normally.
     assert_eq!(store.members(all).unwrap().count(), 4);
-    assert!(store.insert(Tag(0)).is_ok());
+    assert!(store.insert(Tag(0), Provenance::Declared).is_ok());
 }
 
 /// 裁决 3（Join 冻结语义）+ 映射预览行 6：快照锚上的流与直接 Store 锚结果一致；
@@ -280,14 +292,14 @@ fn role_join_acceptance_on_snapshot_anchored_streams() {
             ],
         )
         .unwrap();
-    let l1 = store.insert(Tag(1)).unwrap();
-    let l2 = store.insert(Tag(2)).unwrap();
+    let l1 = store.insert(Tag(1), Provenance::Declared).unwrap();
+    let l2 = store.insert(Tag(2), Provenance::Declared).unwrap();
     // An item never bound under "left" flows through the left stream and
     // contributes zero pairs — covered by the exact `expected` sequence below.
-    store.insert(Tag(3)).unwrap();
-    let r1 = store.insert(Tag(4)).unwrap();
-    let r2 = store.insert(Tag(5)).unwrap();
-    let r3 = store.insert(Tag(6)).unwrap();
+    store.insert(Tag(3), Provenance::Declared).unwrap();
+    let r1 = store.insert(Tag(4), Provenance::Declared).unwrap();
+    let r2 = store.insert(Tag(5), Provenance::Declared).unwrap();
+    let r3 = store.insert(Tag(6), Provenance::Declared).unwrap();
 
     // Instance ids ascend with insertion: j1 < j2 < j3 < j4. j4 repeats j1's
     // (l1, r1) pair under a later identity — relations are never merged.
@@ -381,7 +393,9 @@ fn role_join_acceptance_on_snapshot_anchored_streams() {
 fn from_iter_bridge_dedups_and_preserves_the_frozen_set_laws() {
     let mut store = Store::new();
     store.register_type::<Tag>("t.tag").unwrap();
-    let objects: Vec<ObjectId> = (0..4).map(|_| store.insert(Tag(0)).unwrap()).collect();
+    let objects: Vec<ObjectId> = (0..4)
+        .map(|_| store.insert(Tag(0), Provenance::Declared).unwrap())
+        .collect();
 
     // Dedup and ascending order at the conversion boundary.
     let collected = vec![objects[2], objects[0], objects[2], objects[1]]
@@ -460,7 +474,9 @@ fn from_iter_bridge_dedups_and_preserves_the_frozen_set_laws() {
         .filter(|id| *id != objects[0])
         .collect::<ScopeView>();
     assert_eq!(store.revision().as_u64(), rev_before); // collect issued nothing
-    let materialized = bridged.materialize(&mut store).unwrap();
+    let materialized = bridged
+        .materialize(&mut store, Provenance::Declared)
+        .unwrap();
     assert!(store.is_scope(materialized.object_id()));
     assert_eq!(store.revision().as_u64(), rev_before + 1);
     assert_eq!(store.members(materialized.object_id()).unwrap().count(), 3);
@@ -474,9 +490,12 @@ fn from_iter_bridge_dedups_and_preserves_the_frozen_set_laws() {
 fn lazy_chains_reevaluate_while_dynamic_scopes_memoize() {
     let mut store = Store::new();
     store.register_type::<Tag>("t.tag").unwrap();
-    let a = store.insert(Tag(1)).unwrap();
-    let b = store.insert(Tag(2)).unwrap();
-    let scope = store.create_scope([a, b]).unwrap().object_id();
+    let a = store.insert(Tag(1), Provenance::Declared).unwrap();
+    let b = store.insert(Tag(2), Provenance::Declared).unwrap();
+    let scope = store
+        .create_scope([a, b], Provenance::Declared)
+        .unwrap()
+        .object_id();
 
     // The stored side: same condition as the lazy Selection below — the contrast
     // is where memoization lives (per revision).

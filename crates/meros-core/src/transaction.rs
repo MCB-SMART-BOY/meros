@@ -35,9 +35,12 @@ enum UndoRecord {
     /// rebuild its index entries from it. Ids are never reused and no API
     /// inserts at a given id, so the slot is guaranteed free at replay time.
     Removed(ObjectId, ObjectData),
-    /// A payload slot was replaced → put the old `Arc` handle back (moved out
-    /// of the log; payload data itself was shared, never copied).
-    PayloadRestored(ObjectId, Arc<dyn Any + Send + Sync>),
+    /// A payload slot was replaced → put the old `Arc` handle and tag back
+    /// (both moved out of the log; payload data itself was shared, never
+    /// copied). The tag is part of the record's content state, so restoring
+    /// only the payload would leave a rollback asserting the new tag about
+    /// restored old content.
+    PayloadRestored(ObjectId, Provenance, Arc<dyn Any + Send + Sync>),
     /// One member key was added to a scope's set → remove that key again.
     MemberAdded(ObjectId, ObjectId),
     /// One member key was removed from a scope's set → put that key back.
@@ -71,9 +74,10 @@ impl UndoRecord {
                 }
                 store.objects.insert(id, data);
             }
-            Self::PayloadRestored(id, payload) => {
-                if let Some(ObjectData::Payload(_, slot)) = store.objects.get_mut(&id) {
-                    *slot = payload;
+            Self::PayloadRestored(id, provenance, payload) => {
+                if let Some(ObjectData::Payload(data)) = store.objects.get_mut(&id) {
+                    data.payload = payload;
+                    data.provenance = provenance;
                 }
             }
             Self::MemberAdded(scope, member) => {
@@ -165,15 +169,17 @@ impl<'a> Transaction<'a> {
     // first error instead of running the step at all.
 
     /// Transactional [`insert`](Store::insert): a fresh data object whose id
-    /// is issued only after the type key validates.
-    pub fn insert<T>(&mut self, value: T) -> Result<ObjectId, MerosError>
+    /// is issued only after the type key validates. The provenance tag is
+    /// required exactly as on the store entry (specs/provenance-and-
+    /// derivation.md, 裁决 2).
+    pub fn insert<T>(&mut self, value: T, provenance: Provenance) -> Result<ObjectId, MerosError>
     where
         T: Any + Send + Sync,
     {
         if let Some(error) = self.rejection() {
             return Err(error);
         }
-        match self.store.insert_inner(value) {
+        match self.store.insert_inner(value, provenance) {
             Ok(id) => {
                 self.undo_log.push(UndoRecord::Inserted(id));
                 Ok(id)
@@ -183,19 +189,28 @@ impl<'a> Transaction<'a> {
     }
 
     /// Transactional [`update_payload`](Store::update_payload): same-type
-    /// replacement with the fixed error priority. The old payload handle is
-    /// moved into the undo log — no copy of the payload data, ever.
-    pub fn update_payload<T>(&mut self, id: ObjectId, value: T) -> Result<(), MerosError>
+    /// replacement with the fixed error priority; the tag is replaced together
+    /// with the payload. The old payload handle and tag are moved into the undo
+    /// log — no copy of the payload data, ever, and rollback restores both.
+    pub fn update_payload<T>(
+        &mut self,
+        id: ObjectId,
+        value: T,
+        provenance: Provenance,
+    ) -> Result<(), MerosError>
     where
         T: Any + Send + Sync,
     {
         if let Some(error) = self.rejection() {
             return Err(error);
         }
-        match self.store.update_payload_inner(id, value) {
-            Ok(previous) => {
-                self.undo_log
-                    .push(UndoRecord::PayloadRestored(id, previous));
+        match self.store.update_payload_inner(id, value, provenance) {
+            Ok((previous, previous_provenance)) => {
+                self.undo_log.push(UndoRecord::PayloadRestored(
+                    id,
+                    previous_provenance,
+                    previous,
+                ));
                 Ok(())
             }
             Err(error) => Err(self.abort_with(error)),
@@ -203,15 +218,21 @@ impl<'a> Transaction<'a> {
     }
 
     /// Transactional [`create_scope`](Store::create_scope): members are
-    /// validated before this scope's id is issued.
-    pub fn create_scope<I>(&mut self, members: I) -> Result<ScopeId, MerosError>
+    /// validated before this scope's id is issued; the provenance tag is
+    /// required exactly as on the store entry (specs/provenance-and-
+    /// derivation.md, 裁决 2).
+    pub fn create_scope<I>(
+        &mut self,
+        members: I,
+        provenance: Provenance,
+    ) -> Result<ScopeId, MerosError>
     where
         I: IntoIterator<Item = ObjectId>,
     {
         if let Some(error) = self.rejection() {
             return Err(error);
         }
-        match self.store.create_scope_inner(members) {
+        match self.store.create_scope_inner(members, provenance) {
             Ok(id) => {
                 self.undo_log.push(UndoRecord::Inserted(id));
                 Ok(ScopeId(id))
@@ -223,9 +244,11 @@ impl<'a> Transaction<'a> {
     /// Transactional [`create_dynamic_scope`](Store::create_dynamic_scope):
     /// the predicate is registered as-is — there is nothing to validate, so
     /// the only failure mode is a rejected transaction replaying its first
-    /// error. The undo entry is the generic `Inserted` record: rolling back
-    /// drops the scope record and leaves no residue (its cache entries, if any
-    /// were made mid-transaction, are dead ids that never resolve again).
+    /// error. No provenance parameter exists here either: the scope's tag is
+    /// structurally `Declared` (裁决 2). The undo entry is the generic
+    /// `Inserted` record: rolling back drops the scope record and leaves no
+    /// residue (its cache entries, if any were made mid-transaction, are dead
+    /// ids that never resolve again).
     pub fn create_dynamic_scope<P>(&mut self, predicate: P) -> Result<ScopeId, MerosError>
     where
         P: Fn(&Store, ObjectId) -> bool + Send + Sync + 'static,
@@ -478,7 +501,7 @@ impl Store {
     /// reads through it see the transaction's own writes (RYOW).
     ///
     /// ```
-    /// # use meros_core::{MerosError, ObjectId, Store};
+    /// # use meros_core::{MerosError, ObjectId, Provenance, Store};
     /// struct Item(u32);
     /// let mut store = Store::new();
     /// store.register_type::<Item>("t.item")?;
@@ -486,7 +509,7 @@ impl Store {
     /// // Commit path: the batch counts as one effective change.
     /// let before = store.revision().as_u64();
     /// let extra = store.transaction(|t| {
-    ///     let id = t.insert(Item(2))?;
+    ///     let id = t.insert(Item(2), Provenance::Declared)?;
     ///     assert_eq!(t.get::<Item>(id).unwrap().0, 2); // RYOW: read your own write
     ///     Ok(id)
     /// })?;
@@ -496,8 +519,9 @@ impl Store {
     /// // Rollback path: the closure's Err undoes everything it did.
     /// let missing = ObjectId::from_raw(999).unwrap();
     /// let err = store.transaction(|t| {
-    ///     t.insert(Item(3))?;
-    ///     t.create_scope([missing])?; // fails validation: member does not exist
+    ///     t.insert(Item(3), Provenance::Declared)?;
+    ///     // Fails validation: the member does not exist.
+    ///     t.create_scope([missing], Provenance::Declared)?;
     ///     Ok(())
     /// });
     /// assert_eq!(err, Err(MerosError::NotFound(missing)));
@@ -533,14 +557,14 @@ impl Store {
     /// fits the call site.
     ///
     /// ```
-    /// # use meros_core::{MerosError, Store};
+    /// # use meros_core::{MerosError, Provenance, Store};
     /// struct Item(u32);
     /// let mut store = Store::new();
     /// store.register_type::<Item>("t.item")?;
     /// let before = store.revision().as_u64();
     /// {
     ///     let mut txn = store.begin_transaction();
-    ///     txn.insert(Item(1))?;
+    ///     txn.insert(Item(1), Provenance::Declared)?;
     ///     // Dropped without commit: the insert is rolled back completely.
     /// }
     /// assert_eq!(store.revision().as_u64(), before);
@@ -566,9 +590,12 @@ mod tests {
     #[test]
     fn idempotent_steps_record_nothing_and_do_not_advance() {
         let mut store = store_with_items();
-        let a = store.insert(Item(1)).unwrap();
-        let b = store.insert(Item(2)).unwrap();
-        let scope = store.create_scope([a]).unwrap().object_id();
+        let a = store.insert(Item(1), Provenance::Declared).unwrap();
+        let b = store.insert(Item(2), Provenance::Declared).unwrap();
+        let scope = store
+            .create_scope([a], Provenance::Declared)
+            .unwrap()
+            .object_id();
         let before = store.revision();
 
         store
@@ -588,18 +615,18 @@ mod tests {
     #[test]
     fn rollback_never_rewinds_next_id() {
         let mut store = store_with_items();
-        let first = store.insert(Item(1)).unwrap();
+        let first = store.insert(Item(1), Provenance::Declared).unwrap();
         assert_eq!(first.as_raw(), 1);
 
         let outcome = store.transaction(|t| -> Result<(), MerosError> {
-            t.insert(Item(2))?; // issues id 2, then the transaction rolls back
+            t.insert(Item(2), Provenance::Declared)?; // issues id 2, then the transaction rolls back
             Err(MerosError::NotFound(first))
         });
         assert!(outcome.is_err());
         // The burned id is gone for good: next_id did not move back.
         assert_eq!(store.next_id.get(), 3);
 
-        let third = store.insert(Item(3)).unwrap();
+        let third = store.insert(Item(3), Provenance::Declared).unwrap();
         assert_eq!(third.as_raw(), 3, "rolled-back ids are never reissued");
         assert!(!store.exists(ObjectId::from_raw(2).unwrap()));
     }
@@ -611,7 +638,7 @@ mod tests {
 
         // create_scope validates members before issuing this scope's id.
         let err = store
-            .transaction(|t| t.create_scope([missing]))
+            .transaction(|t| t.create_scope([missing], Provenance::Declared))
             .unwrap_err();
         assert_eq!(err, MerosError::NotFound(missing));
         // insert_relation validates schema and bindings before issuing too.
@@ -621,15 +648,18 @@ mod tests {
         assert_eq!(err, MerosError::SchemaNotFound("no.such".to_owned()));
 
         assert_eq!(store.next_id.get(), 1);
-        let a = store.insert(Item(1)).unwrap();
+        let a = store.insert(Item(1), Provenance::Declared).unwrap();
         assert_eq!(a.as_raw(), 1);
     }
 
     #[test]
     fn net_zero_sequence_still_records_entries_and_counts() {
         let mut store = store_with_items();
-        let a = store.insert(Item(1)).unwrap();
-        let scope = store.create_scope([]).unwrap().object_id();
+        let a = store.insert(Item(1), Provenance::Declared).unwrap();
+        let scope = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
         let before = store.revision();
 
         store
@@ -650,18 +680,18 @@ mod tests {
     #[test]
     fn aborted_transaction_rejects_later_steps_and_applies_nothing_on_commit() {
         let mut store = store_with_items();
-        let a = store.insert(Item(1)).unwrap();
+        let a = store.insert(Item(1), Provenance::Declared).unwrap();
         let missing_scope = ObjectId::from_raw(99).unwrap();
         let before = store.revision();
 
         // The closure swallows the failure and returns Ok — commit must still
         // refuse to apply anything and replay the first error.
         let outcome = store.transaction(|t| {
-            t.insert(Item(2)).unwrap(); // effective, would issue id 2
+            t.insert(Item(2), Provenance::Declared).unwrap(); // effective, would issue id 2
             let first = t.add_member(missing_scope, a).unwrap_err();
             assert_eq!(first, MerosError::NotFound(missing_scope));
             // A step that would succeed on its own is rejected now.
-            let second = t.create_scope([]).unwrap_err();
+            let second = t.create_scope([], Provenance::Declared).unwrap_err();
             assert_eq!(second, first);
             Ok(())
         });

@@ -744,9 +744,9 @@ fn insert_payload_txn(
     value: u64,
 ) -> Result<ObjectId, MerosError> {
     match key {
-        ALPHA => txn.insert(Alpha(value)),
-        BETA => txn.insert(Beta(value)),
-        _ => txn.insert(Gamma(value)),
+        ALPHA => txn.insert(Alpha(value), Provenance::Declared),
+        BETA => txn.insert(Beta(value), Provenance::Declared),
+        _ => txn.insert(Gamma(value), Provenance::Declared),
     }
 }
 
@@ -758,9 +758,9 @@ fn update_payload_txn(
     value: u64,
 ) -> Result<(), MerosError> {
     match key {
-        ALPHA => txn.update_payload(object(id), Alpha(value)),
-        BETA => txn.update_payload(object(id), Beta(value)),
-        _ => txn.update_payload(object(id), Gamma(value)),
+        ALPHA => txn.update_payload(object(id), Alpha(value), Provenance::Declared),
+        BETA => txn.update_payload(object(id), Beta(value), Provenance::Declared),
+        _ => txn.update_payload(object(id), Gamma(value), Provenance::Declared),
     }
 }
 
@@ -772,9 +772,9 @@ fn update_payload_store(
     value: u64,
 ) -> Result<(), MerosError> {
     match key {
-        ALPHA => store.update_payload(object(id), Alpha(value)),
-        BETA => store.update_payload(object(id), Beta(value)),
-        _ => store.update_payload(object(id), Gamma(value)),
+        ALPHA => store.update_payload(object(id), Alpha(value), Provenance::Declared),
+        BETA => store.update_payload(object(id), Beta(value), Provenance::Declared),
+        _ => store.update_payload(object(id), Gamma(value), Provenance::Declared),
     }
 }
 
@@ -812,7 +812,7 @@ fn apply_txn_step(
         }
         SubOp::CreateScope(members) => {
             let members_obj: Vec<ObjectId> = members.iter().copied().map(object).collect();
-            let got = txn.create_scope(members_obj);
+            let got = txn.create_scope(members_obj, Provenance::Declared);
             let want = model.create_scope(&members);
             match (&got, &want) {
                 (Ok(scope), Ok(raw)) => {
@@ -1340,9 +1340,9 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
                 };
                 let expected_raw = model.next_id;
                 let id = match key {
-                    ALPHA => store.insert(Alpha(value)).unwrap(),
-                    BETA => store.insert(Beta(value)).unwrap(),
-                    _ => store.insert(Gamma(value)).unwrap(),
+                    ALPHA => store.insert(Alpha(value), Provenance::Declared).unwrap(),
+                    BETA => store.insert(Beta(value), Provenance::Declared).unwrap(),
+                    _ => store.insert(Gamma(value), Provenance::Declared).unwrap(),
                 };
                 // ID monotonicity: the store issues exactly the modelled slot.
                 assert_eq!(id.as_raw(), expected_raw);
@@ -1364,7 +1364,7 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
                     }
                 }
                 let members: Vec<ObjectId> = member_raws.iter().map(|raw| object(*raw)).collect();
-                let got = store.create_scope(members);
+                let got = store.create_scope(members, Provenance::Declared);
                 let want = model.create_scope(&member_raws);
                 match (&got, &want) {
                     (Ok(scope), Ok(raw)) => {

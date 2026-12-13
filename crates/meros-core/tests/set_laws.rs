@@ -9,14 +9,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use meros_core::{MerosError, ObjectId, ScopeView, Store};
+use meros_core::{MerosError, ObjectId, Provenance, ScopeView, Store};
 
 struct Item; // contentless marker: the laws are about identity, not content
 
 fn universe() -> (Store, Vec<ObjectId>) {
     let mut store = Store::new();
     store.register_type::<Item>("laws.item").unwrap();
-    let objects: Vec<ObjectId> = (0..4).map(|_| store.insert(Item).unwrap()).collect();
+    let objects: Vec<ObjectId> = (0..4)
+        .map(|_| store.insert(Item, Provenance::Declared).unwrap())
+        .collect();
     (store, objects)
 }
 
@@ -30,7 +32,10 @@ fn powerset(store: &mut Store, objects: &[ObjectId]) -> Vec<ObjectId> {
                 .enumerate()
                 .filter(|(bit, _)| mask & (1 << bit) != 0)
                 .map(|(_, object)| *object);
-            store.create_scope(members).unwrap().object_id()
+            store
+                .create_scope(members, Provenance::Declared)
+                .unwrap()
+                .object_id()
         })
         .collect()
 }
@@ -127,7 +132,7 @@ fn derived_scopes_have_fresh_identities_and_stay_composable() {
             // Materialization is explicit and issues exactly one identity.
             let union = union_view
                 .clone()
-                .materialize(&mut store)
+                .materialize(&mut store, Provenance::Declared)
                 .unwrap()
                 .object_id();
             assert_eq!(store.reachable(a).unwrap().len(), before);
@@ -328,9 +333,15 @@ fn membership_is_not_subset_for_nested_scopes() {
     // relations; nesting separates them sharply.
     let mut store = Store::new();
     store.register_type::<Item>("laws.item").unwrap();
-    let x = store.insert(Item).unwrap();
-    let inner = store.create_scope([x]).unwrap().object_id();
-    let outer = store.create_scope([inner]).unwrap().object_id();
+    let x = store.insert(Item, Provenance::Declared).unwrap();
+    let inner = store
+        .create_scope([x], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let outer = store
+        .create_scope([inner], Provenance::Declared)
+        .unwrap()
+        .object_id();
 
     assert!(store.contains_member(outer, inner).unwrap()); // inner ∈ outer
     assert!(!store.is_subset(inner, outer).unwrap()); // but {inner} ⊄ {x}
@@ -354,10 +365,16 @@ fn membership_is_not_subset_for_nested_scopes() {
 fn chained_algebra_writes_nothing_until_materialized() {
     let mut store = Store::new();
     store.register_type::<Item>("laws.item").unwrap();
-    let a = store.insert(Item).unwrap();
-    let b = store.insert(Item).unwrap();
-    let left = store.create_scope([a]).unwrap().object_id();
-    let right = store.create_scope([b]).unwrap().object_id();
+    let a = store.insert(Item, Provenance::Declared).unwrap();
+    let b = store.insert(Item, Provenance::Declared).unwrap();
+    let left = store
+        .create_scope([a], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let right = store
+        .create_scope([b], Provenance::Declared)
+        .unwrap()
+        .object_id();
     // The slot the store would issue next; any hidden write consumes it.
     let next_slot = ObjectId::from_raw(right.as_raw() + 1).unwrap();
 
@@ -377,7 +394,9 @@ fn chained_algebra_writes_nothing_until_materialized() {
     assert_eq!(members_of(&store, left), expected_a);
 
     // Materialization is explicit and lands exactly at the predicted slot.
-    let materialized = chained.materialize(&mut store).unwrap();
+    let materialized = chained
+        .materialize(&mut store, Provenance::Declared)
+        .unwrap();
     assert_eq!(materialized.object_id(), next_slot);
     assert!(store.is_scope(next_slot));
     let expected_b: BTreeSet<ObjectId> = [b].into_iter().collect();
@@ -430,12 +449,23 @@ fn probe_blockers(store: &mut Store, x: ObjectId) -> Vec<ObjectId> {
 fn membership_mutation_lockstep_with_index() {
     let mut store = Store::new();
     store.register_type::<Item>("laws.item").unwrap();
-    let objects: Vec<ObjectId> = (0..4).map(|_| store.insert(Item).unwrap()).collect();
+    let objects: Vec<ObjectId> = (0..4)
+        .map(|_| store.insert(Item, Provenance::Declared).unwrap())
+        .collect();
 
     // Three scopes to mutate, with an initial membership model.
-    let scope_a = store.create_scope([objects[0]]).unwrap().object_id();
-    let scope_b = store.create_scope([]).unwrap().object_id();
-    let scope_c = store.create_scope(objects.to_vec()).unwrap().object_id();
+    let scope_a = store
+        .create_scope([objects[0]], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let scope_b = store
+        .create_scope([], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let scope_c = store
+        .create_scope(objects.to_vec(), Provenance::Declared)
+        .unwrap()
+        .object_id();
     let scopes = [scope_a, scope_b, scope_c];
 
     let mut model: BTreeMap<u64, BTreeSet<ObjectId>> = scopes
@@ -496,9 +526,12 @@ fn membership_mutation_lockstep_with_index() {
 fn membership_idempotence_revision_and_blocker_unlock() {
     let mut store = Store::new();
     store.register_type::<Item>("laws.item").unwrap();
-    let a = store.insert(Item).unwrap();
-    let b = store.insert(Item).unwrap();
-    let scope = store.create_scope([a]).unwrap().object_id();
+    let a = store.insert(Item, Provenance::Declared).unwrap();
+    let b = store.insert(Item, Provenance::Declared).unwrap();
+    let scope = store
+        .create_scope([a], Provenance::Declared)
+        .unwrap()
+        .object_id();
 
     let revision_before = store.revision().as_u64();
 
