@@ -361,6 +361,16 @@ mod tests {
         ObjectId::from_raw((1u64 << 62) | rng.below(1_000_000)).unwrap()
     }
 
+    /// Single-step paths only: payload insert, relation bind, scope creation and
+    /// removal are checked against brute-force scans after every step. The
+    /// *transaction* paths of these same indexes (undo-log replay for
+    /// `member_added`/`member_removed`, `relation_inserted`/`relation_removed`,
+    /// and payload-slot restore) are covered by the transaction-aware fuzz in
+    /// `tests/state_machine.rs`, which drives random transactions through
+    /// `run_random_transaction` and re-asserts this same index/query identity
+    /// against an independent model after every commit, rollback and abort. That
+    /// test owns the multi-step composition; duplicating a brute framework here
+    /// would add maintenance surface without new invariant coverage.
     #[test]
     fn indexes_agree_with_brute_force_under_random_operations() {
         let mut store = Store::new();
