@@ -118,6 +118,31 @@ impl Indexes {
         }
     }
 
+    /// Record that `scope` now lists `member` as a direct member — the
+    /// single-member counterpart of [`scope_inserted`](Self::scope_inserted),
+    /// used by membership mutations to keep this index in lockstep.
+    pub(crate) fn member_added(&mut self, scope: ObjectId, member: ObjectId) {
+        self.scopes_by_member
+            .entry(member)
+            .or_default()
+            .insert(scope);
+    }
+
+    /// Record that `scope` no longer lists `member`, pruning the empty key as
+    /// everywhere else in this module.
+    pub(crate) fn member_removed(&mut self, scope: ObjectId, member: ObjectId) {
+        if let Some(scopes) = self.scopes_by_member.get_mut(&member) {
+            scopes.remove(&scope);
+        }
+        if self
+            .scopes_by_member
+            .get(&member)
+            .is_some_and(BTreeSet::is_empty)
+        {
+            self.scopes_by_member.remove(&member);
+        }
+    }
+
     // -- query accessors ------------------------------------------------------
 
     /// Instances of one schema, ascending id; empty when none exist.
