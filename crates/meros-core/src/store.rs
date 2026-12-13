@@ -1,12 +1,13 @@
 //! The in-memory store: identity issuance, registries, and object lifecycle.
 
 use std::any::{Any, type_name};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use crate::error::MerosError;
 use crate::id::{ObjectId, RelationId, SchemaId, ScopeId};
+use crate::index::Indexes;
 use crate::object::{ObjectData, Provenance};
 use crate::schema::{Multiplicity, RoleSpec, RoleTarget, SchemaDef};
 use crate::types::TypeRegistry;
@@ -25,6 +26,10 @@ pub struct Store {
     /// Ordered by id, so enumeration (and the blockers a removal reports) is
     /// deterministic across runs — no randomized hash iteration order.
     pub(crate) objects: BTreeMap<ObjectId, ObjectData>,
+    /// Secondary indexes over `objects`, updated in lockstep with every
+    /// mutation so participation queries and removal checks avoid full scans.
+    /// Derived state only: they never decide what exists, only where to look.
+    pub(crate) indexes: Indexes,
     pub(crate) types: TypeRegistry,
     pub(crate) schemas: BTreeMap<String, SchemaDef>,
 }
@@ -41,6 +46,7 @@ impl Store {
         Self {
             next_id: ObjectId::FIRST,
             objects: BTreeMap::new(),
+            indexes: Indexes::default(),
             types: TypeRegistry::new(),
             schemas: BTreeMap::new(),
         }
@@ -299,26 +305,28 @@ impl Store {
         if !self.objects.contains_key(&id) {
             return Err(MerosError::NotFound(id));
         }
-        let mut blockers = Vec::new();
-        for (other_id, data) in &self.objects {
-            let references = match data {
-                ObjectData::Scope(scope) => scope.members.contains(&id),
-                ObjectData::Relation(relation) => {
-                    relation.bindings.iter().any(|(_, bound)| *bound == id)
-                }
-                ObjectData::Payload(..) => false,
-            };
-            if references {
-                blockers.push(*other_id);
-            }
-        }
+        // Blockers come from the secondary indexes instead of a full scan. An
+        // object is a scope or a relation, never both, and Set semantics stop
+        // one instance binding `id` twice, so the union only needs set
+        // collapse; ids stay in ascending order as before.
+        let mut blockers: BTreeSet<ObjectId> = self.indexes.scopes_containing(id).collect();
+        blockers.extend(self.indexes.instances_binding(id));
         if !blockers.is_empty() {
             return Err(MerosError::Referenced {
                 object: id,
-                blockers,
+                blockers: blockers.into_iter().collect(),
             });
         }
-        self.objects.remove(&id);
+        // The contains_key check above guarantees the record exists; removing
+        // it feeds index maintenance for scopes and relations.
+        match self.objects.remove(&id) {
+            Some(ObjectData::Relation(relation)) => {
+                self.indexes
+                    .relation_removed(id, &relation.schema_key, &relation.bindings);
+            }
+            Some(ObjectData::Scope(scope)) => self.indexes.scope_removed(id, &scope.members),
+            Some(ObjectData::Payload(..)) | None => {}
+        }
         Ok(())
     }
 }

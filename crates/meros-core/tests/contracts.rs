@@ -363,7 +363,9 @@ fn ac07_type_validity_rejections() {
     let err = store
         .insert_relation("arb.atmost", &[("r", z), ("r", z)], Provenance::Declared)
         .unwrap_err();
-    assert!(matches!(&err, MerosError::DuplicateBinding { role, object } if role == "r" && *object == z));
+    assert!(
+        matches!(&err, MerosError::DuplicateBinding { role, object } if role == "r" && *object == z)
+    );
 
     // ExactlyOne violated by two bindings (excess, not missing).
     store

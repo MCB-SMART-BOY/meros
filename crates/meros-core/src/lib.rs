@@ -45,6 +45,7 @@
 
 mod error;
 mod id;
+mod index;
 mod object;
 mod relation;
 mod schema;

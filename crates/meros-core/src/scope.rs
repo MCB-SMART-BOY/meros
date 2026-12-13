@@ -118,6 +118,7 @@ impl Store {
             set.insert(member);
         }
         let id = self.allocate_id();
+        self.indexes.scope_inserted(id, &set);
         self.objects
             .insert(id, ObjectData::Scope(ScopeData { members: set }));
         Ok(ScopeId(id))
@@ -268,12 +269,18 @@ mod tests {
         let item = store.insert(Item).unwrap();
 
         fn force_members(store: &mut Store, id: ObjectId, members: Vec<ObjectId>) {
+            if let Some(ObjectData::Scope(scope)) = store.objects.get(&id) {
+                store.indexes.scope_removed(id, &scope.members);
+            }
             match store.objects.get_mut(&id).unwrap() {
                 ObjectData::Scope(scope) => {
                     scope.members.clear();
                     scope.members.extend(members);
                 }
                 _ => panic!("expected a scope record"),
+            }
+            if let Some(ObjectData::Scope(scope)) = store.objects.get(&id) {
+                store.indexes.scope_inserted(id, &scope.members);
             }
         }
 

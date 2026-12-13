@@ -41,6 +41,8 @@ impl Store {
                 .collect(),
             provenance,
         };
+        self.indexes
+            .relation_inserted(id, &stored.schema_key, &stored.bindings);
         self.objects.insert(id, ObjectData::Relation(stored));
         Ok(RelationId(id))
     }
@@ -62,14 +64,7 @@ impl Store {
         schema_key: &'a str,
     ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
         self.require_schema(schema_key)?;
-        Ok(self
-            .objects
-            .iter()
-            .filter(move |(_, data)| match data {
-                ObjectData::Relation(relation) => relation.schema_key.as_ref() == schema_key,
-                _ => false,
-            })
-            .map(|(id, _)| *id))
+        Ok(self.indexes.instances_of(schema_key))
     }
 
     /// The instances of a schema that bind `object` in any role — the basic
@@ -78,9 +73,9 @@ impl Store {
     /// and [`bindings_of`](Self::bindings_of); the core ships no traversal engine.
     ///
     /// Fails with [`MerosError::SchemaNotFound`] for unregistered keys and
-    /// [`MerosError::NotFound`] for unknown objects. Each candidate instance
-    /// is inspected exactly once: the scan reads the stored record directly,
-    /// with no second lookup per hit.
+    /// [`MerosError::NotFound`] for unknown objects. Candidates come from the
+    /// store's secondary index over relation bindings; each matching instance
+    /// is reported exactly once, in id order.
     pub fn involving<'a>(
         &'a self,
         schema_key: &'a str,
@@ -90,17 +85,14 @@ impl Store {
         if !self.objects.contains_key(&object) {
             return Err(MerosError::NotFound(object));
         }
-        Ok(self
-            .objects
-            .iter()
-            .filter(move |(_, data)| match data {
-                ObjectData::Relation(relation) => {
-                    relation.schema_key.as_ref() == schema_key
-                        && relation.bindings.iter().any(|(_, bound)| *bound == object)
-                }
-                _ => false,
-            })
-            .map(|(id, _)| *id))
+        // One instance may bind the object under several roles; collapse to
+        // distinct instances in id order (Set semantics).
+        let ids: BTreeSet<ObjectId> = self
+            .indexes
+            .participations(object, schema_key, None)
+            .map(|participation| participation.instance)
+            .collect();
+        Ok(ids.into_iter())
     }
 
     /// The instances of a schema that bind `object` in the given role. A
@@ -128,20 +120,12 @@ impl Store {
         if !self.objects.contains_key(&object) {
             return Err(MerosError::NotFound(object));
         }
+        // Under one role an instance binds each object at most once (Set
+        // semantics), so participations are already distinct and id-ordered.
         Ok(self
-            .objects
-            .iter()
-            .filter(move |(_, data)| match data {
-                ObjectData::Relation(relation) => {
-                    relation.schema_key.as_ref() == schema_key
-                        && relation
-                            .bindings
-                            .iter()
-                            .any(|(bound_role, bound)| &**bound_role == role && *bound == object)
-                }
-                _ => false,
-            })
-            .map(|(id, _)| *id))
+            .indexes
+            .participations(object, schema_key, Some(role))
+            .map(|participation| participation.instance))
     }
 
     /// The instances of a schema that bind any of `objects` in any role.
@@ -158,20 +142,15 @@ impl Store {
                 return Err(MerosError::NotFound(object));
             }
         }
-        Ok(self
-            .objects
-            .iter()
-            .filter(move |(_, data)| match data {
-                ObjectData::Relation(relation) => {
-                    relation.schema_key.as_ref() == schema_key
-                        && relation
-                            .bindings
-                            .iter()
-                            .any(|(_, bound)| objects.contains(bound))
-                }
-                _ => false,
-            })
-            .map(|(id, _)| *id))
+        let mut ids: BTreeSet<ObjectId> = BTreeSet::new();
+        for &object in objects {
+            ids.extend(
+                self.indexes
+                    .participations(object, schema_key, None)
+                    .map(|participation| participation.instance),
+            );
+        }
+        Ok(ids.into_iter())
     }
 
     /// The first instance of a schema whose bindings are content-equivalent to
@@ -208,16 +187,40 @@ impl Store {
             }
             query.entry(role).or_default().insert(object);
         }
+        // An equivalent instance binds every queried object under its role, so
+        // intersecting the per-pair participations keeps only candidates that
+        // can match; an empty query falls back to all instances of the schema.
+        let mut candidates: Option<BTreeSet<ObjectId>> = None;
+        for &(role, object) in bindings {
+            let hits: BTreeSet<ObjectId> = self
+                .indexes
+                .participations(object, schema_key, Some(role))
+                .map(|participation| participation.instance)
+                .collect();
+            candidates = Some(match candidates {
+                None => hits,
+                Some(previous) => previous.intersection(&hits).copied().collect(),
+            });
+        }
+        let candidates: BTreeSet<ObjectId> = match candidates {
+            Some(set) => set,
+            None => self.indexes.instances_of(schema_key).collect(),
+        };
         // The first match in deterministic id order wins.
-        Ok(self.objects.iter().find_map(|(id, data)| match data {
-            ObjectData::Relation(relation) if relation.schema_key.as_ref() == schema_key => {
-                let groups = group_bindings(
-                    relation.bindings.iter().map(|(role, object)| (role.as_ref(), *object)),
-                );
-                equivalent_groups(&groups, &query).then_some(*id)
-            }
-            _ => None,
-        }))
+        Ok(candidates
+            .into_iter()
+            .find(|id| match self.objects.get(id) {
+                Some(ObjectData::Relation(relation)) => {
+                    let groups = group_bindings(
+                        relation
+                            .bindings
+                            .iter()
+                            .map(|(role, object)| (role.as_ref(), *object)),
+                    );
+                    equivalent_groups(&groups, &query)
+                }
+                _ => false,
+            }))
     }
 
     /// Read an instance's bindings in insertion order.
@@ -407,9 +410,7 @@ mod tests {
 
         // Unregistered schema wins over every other defect.
         assert_eq!(
-            store
-                .find_equivalent("t.absent", &[("nope", ghost)])
-                .err(),
+            store.find_equivalent("t.absent", &[("nope", ghost)]).err(),
             Some(MerosError::SchemaNotFound("t.absent".to_owned()))
         );
         // Per item in query order: the role check precedes the object check.
@@ -455,10 +456,7 @@ mod tests {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
         store
-            .register_schema(
-                "t.set",
-                [("r", RoleTarget::Any, Multiplicity::ZeroOrMore)],
-            )
+            .register_schema("t.set", [("r", RoleTarget::Any, Multiplicity::ZeroOrMore)])
             .unwrap();
         let a = store.insert(Item).unwrap();
 
@@ -478,10 +476,7 @@ mod tests {
         // Duplicate detection precedes cardinality: ExactlyOne with the same
         // object twice reports the duplicate, not a multiplicity violation.
         store
-            .register_schema(
-                "t.one",
-                [("r", RoleTarget::Any, Multiplicity::ExactlyOne)],
-            )
+            .register_schema("t.one", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
             .unwrap();
         assert_eq!(
             store
