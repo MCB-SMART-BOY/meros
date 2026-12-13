@@ -11,9 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use meros_core::{
-    MerosError, Multiplicity, ObjectId, Provenance, RoleTarget, Store, Transaction,
-};
+use meros_core::{MerosError, Multiplicity, ObjectId, Provenance, RoleTarget, Store, Transaction};
 
 // -- payload types -----------------------------------------------------------
 
@@ -803,7 +801,9 @@ fn apply_txn_step(
             match insert_payload_txn(txn, key, value) {
                 Ok(id) => {
                     assert_eq!(id.as_raw(), expected_raw);
-                    model.objects.insert(expected_raw, ModelObj::Payload { key, value });
+                    model
+                        .objects
+                        .insert(expected_raw, ModelObj::Payload { key, value });
                     model.next_id += 1;
                     StepOutcome::Effective
                 }
@@ -945,7 +945,11 @@ fn run_random_transaction(
     let mut aborted: Option<MerosError> = None;
     let mut dirty = false;
     let step_count = 1 + rng.below(5) as usize;
-    let fail_at = if force_fail { rng.index(step_count) } else { usize::MAX };
+    let fail_at = if force_fail {
+        rng.index(step_count)
+    } else {
+        usize::MAX
+    };
 
     for i in 0..step_count {
         // Recompute the live set each step so intra-transaction writes are
@@ -982,7 +986,12 @@ fn run_random_transaction(
             assert_store_matches_model(store, model, models, rng);
         }
         assert_eq!(store.revision().as_u64(), revision_before);
-        return TxnReport { failed: true, rolled_back: false, dirty, steps: step_count };
+        return TxnReport {
+            failed: true,
+            rolled_back: false,
+            dirty,
+            steps: step_count,
+        };
     }
     if rng.chance(40) {
         // A clean transaction may still be rolled back explicitly; the restore
@@ -995,7 +1004,12 @@ fn run_random_transaction(
             assert_store_matches_model(store, model, models, rng);
         }
         assert_eq!(store.revision().as_u64(), revision_before);
-        return TxnReport { failed: false, rolled_back: true, dirty, steps: step_count };
+        return TxnReport {
+            failed: false,
+            rolled_back: true,
+            dirty,
+            steps: step_count,
+        };
     }
     let got = txn.commit();
     assert!(got.is_ok());
@@ -1005,8 +1019,16 @@ fn run_random_transaction(
     if verify {
         assert_store_matches_model(store, model, models, rng);
     }
-    assert_eq!(store.revision().as_u64(), revision_before + u64::from(dirty));
-    TxnReport { failed: false, rolled_back: false, dirty, steps: step_count }
+    assert_eq!(
+        store.revision().as_u64(),
+        revision_before + u64::from(dirty)
+    );
+    TxnReport {
+        failed: false,
+        rolled_back: false,
+        dirty,
+        steps: step_count,
+    }
 }
 
 // -- transaction-aware battery ------------------------------------------------
@@ -1048,7 +1070,11 @@ impl<'a> BruteIndex<'a> {
                 }
             }
         }
-        Self { instances, by_role, any_bind }
+        Self {
+            instances,
+            by_role,
+            any_bind,
+        }
     }
 }
 
@@ -1064,14 +1090,19 @@ fn model_find_equivalent(
         query.entry(role).or_default().insert(obj);
     }
     model.objects.iter().find_map(|(raw, record)| match record {
-        ModelObj::Relation { schema, bindings: b } if schema == schema_key => {
+        ModelObj::Relation {
+            schema,
+            bindings: b,
+        } if schema == schema_key => {
             let mut groups: BTreeMap<&str, BTreeSet<u64>> = BTreeMap::new();
             for (role, obj) in b {
                 groups.entry(role.as_str()).or_default().insert(*obj);
             }
             (groups.len() == query.len()
-                && query.iter().all(|(role, objs)| groups.get(*role) == Some(objs)))
-                .then_some(object(*raw))
+                && query
+                    .iter()
+                    .all(|(role, objs)| groups.get(*role) == Some(objs)))
+            .then_some(object(*raw))
         }
         _ => None,
     })
@@ -1098,12 +1129,7 @@ fn model_blockers(model: &Model, id: u64) -> Option<Vec<ObjectId>> {
 /// Assert the store's full observable state equals the reference model, and
 /// that every index-backed query equals a brute scan over the model. This is
 /// the per-tick identity gate and the post-rollback restoration check.
-fn assert_store_matches_model(
-    store: &Store,
-    model: &Model,
-    models: &[ModelSchema],
-    rng: &mut Rng,
-) {
+fn assert_store_matches_model(store: &Store, model: &Model, models: &[ModelSchema], rng: &mut Rng) {
     let brute = BruteIndex::build(model);
 
     // Object table: kind, payload value, member set, bindings — item by item.
@@ -1121,9 +1147,11 @@ fn assert_store_matches_model(
             }
             ModelObj::Scope { members } => {
                 assert!(store.is_scope(id) && !store.is_relation(id));
-                let expected: BTreeSet<ObjectId> =
-                    members.iter().copied().map(object).collect();
-                assert_eq!(store.members(id).unwrap().collect::<BTreeSet<_>>(), expected);
+                let expected: BTreeSet<ObjectId> = members.iter().copied().map(object).collect();
+                assert_eq!(
+                    store.members(id).unwrap().collect::<BTreeSet<_>>(),
+                    expected
+                );
             }
             ModelObj::Relation { schema, bindings } => {
                 assert!(store.is_relation(id) && !store.is_scope(id));
@@ -1144,7 +1172,10 @@ fn assert_store_matches_model(
         let key = model_schema.key;
         let expected_instances: Vec<ObjectId> =
             brute.instances.get(key).cloned().unwrap_or_default();
-        assert_eq!(store.relations_of(key).unwrap().collect::<Vec<_>>(), expected_instances);
+        assert_eq!(
+            store.relations_of(key).unwrap().collect::<Vec<_>>(),
+            expected_instances
+        );
         for role in &model_schema.roles {
             for &raw in &live_raws {
                 let expected: Vec<ObjectId> = brute
@@ -1154,7 +1185,10 @@ fn assert_store_matches_model(
                     .map(|set| set.iter().copied().collect())
                     .unwrap_or_default();
                 assert_eq!(
-                    store.involving_role(key, role.name, object(raw)).unwrap().collect::<Vec<_>>(),
+                    store
+                        .involving_role(key, role.name, object(raw))
+                        .unwrap()
+                        .collect::<Vec<_>>(),
                     expected
                 );
             }
@@ -1170,7 +1204,13 @@ fn assert_store_matches_model(
                 .and_then(|m| m.get(&raw))
                 .map(|set| set.iter().copied().collect())
                 .unwrap_or_default();
-            assert_eq!(store.involving(key, object(raw)).unwrap().collect::<Vec<_>>(), expected);
+            assert_eq!(
+                store
+                    .involving(key, object(raw))
+                    .unwrap()
+                    .collect::<Vec<_>>(),
+                expected
+            );
         }
     }
 
@@ -1187,8 +1227,7 @@ fn assert_store_matches_model(
             Some(ModelObj::Relation { schema, bindings }) => (schema.as_str(), bindings),
             _ => continue,
         };
-        let mut pairs: Vec<(&str, u64)> =
-            bindings.iter().map(|(r, b)| (r.as_str(), *b)).collect();
+        let mut pairs: Vec<(&str, u64)> = bindings.iter().map(|(r, b)| (r.as_str(), *b)).collect();
         for i in (1..pairs.len()).rev() {
             let j = rng.index(i + 1);
             pairs.swap(i, j);
@@ -1224,7 +1263,10 @@ fn blocker_probe(store: &mut Store, model: &Model, rng: &mut Rng) {
         (Err(MerosError::NotFound(id)), None) => assert_eq!(*id, object(target_raw)),
         (Ok(()), Some(blockers)) if blockers.is_empty() => {}
         (
-            Err(MerosError::Referenced { object: obj, blockers: reported }),
+            Err(MerosError::Referenced {
+                object: obj,
+                blockers: reported,
+            }),
             Some(want),
         ) if !want.is_empty() => {
             assert_eq!(*obj, object(target_raw));
@@ -1470,9 +1512,7 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
                         assert_eq!(e, w);
                         format!("upd #{target_raw} err {e:?}")
                     }
-                    _ => panic!(
-                        "update_payload outcome mismatch: got {got:?}, want {want:?}"
-                    ),
+                    _ => panic!("update_payload outcome mismatch: got {got:?}, want {want:?}"),
                 }
             }
             Op::Txn => {
@@ -1480,12 +1520,7 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
                 let force_fail = txn_index % 2 == 1;
                 txn_index += 1;
                 let report = run_random_transaction(
-                    &mut store,
-                    &mut model,
-                    &models,
-                    &mut rng,
-                    force_fail,
-                    per_tick,
+                    &mut store, &mut model, &models, &mut rng, force_fail, per_tick,
                 );
                 if report.failed {
                     txn_failed += 1;
@@ -1753,7 +1788,10 @@ fn different_seeds_diverge() {
     let a = simulate(0x0A1B_2C3D_4E5F_6071, 4_000, false);
     let b = simulate(0x7E8D_9CAB_DEF0_1234, 4_000, false);
     assert_eq!(a.trace.len(), b.trace.len());
-    assert_ne!(a.trace, b.trace, "different seeds must produce different traces");
+    assert_ne!(
+        a.trace, b.trace,
+        "different seeds must produce different traces"
+    );
 }
 
 /// Small-scale standing version of the per-tick gate: every one of 500 ticks
@@ -1836,7 +1874,8 @@ fn transaction_aware_fuzz_snapshot_vs_rollback() {
     for i in 0..txns {
         // Two of every three transactions carry a guaranteed-failing step.
         let force_fail = i % 3 != 0;
-        let report = run_random_transaction(&mut store, &mut model, &models, &mut rng, force_fail, true);
+        let report =
+            run_random_transaction(&mut store, &mut model, &models, &mut rng, force_fail, true);
         if report.failed {
             failed += 1;
         }
@@ -1846,7 +1885,10 @@ fn transaction_aware_fuzz_snapshot_vs_rollback() {
     }
 
     let ratio = failed as f64 / txns as f64;
-    assert!(ratio >= 0.30, "failing transaction ratio {ratio:.2} below 30%");
+    assert!(
+        ratio >= 0.30,
+        "failing transaction ratio {ratio:.2} below 30%"
+    );
     assert!(rolled_back > 0, "no clean transaction was rolled back");
 
     // After the whole sequence the store still equals the reference model.

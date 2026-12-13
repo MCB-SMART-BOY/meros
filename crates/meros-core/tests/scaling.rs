@@ -137,7 +137,11 @@ fn build(scale: u64) -> (Store, GroundTruth) {
         let members = [payloads[idx], payloads[idx + 1], payloads[idx + 2]];
         let scope = store.create_scope(members).unwrap().object_id();
         for &member in &members {
-            truth.blockers.entry(member.as_raw()).or_default().insert(scope);
+            truth
+                .blockers
+                .entry(member.as_raw())
+                .or_default()
+                .insert(scope);
         }
         truth.live.push(scope.as_raw());
         idx += 4;
@@ -156,7 +160,11 @@ fn build(scale: u64) -> (Store, GroundTruth) {
             .unwrap()
             .object_id();
         for &(_, bound) in &bindings {
-            truth.blockers.entry(bound.as_raw()).or_default().insert(rel);
+            truth
+                .blockers
+                .entry(bound.as_raw())
+                .or_default()
+                .insert(rel);
         }
         truth.record_relation("sc.link", rel, &bindings);
         truth.live.push(rel.as_raw());
@@ -195,7 +203,10 @@ fn query_battery(store: &mut Store, truth: &GroundTruth) {
         for raw in &truth.live {
             let expected: Vec<ObjectId> = by_obj.get(raw).cloned().unwrap_or_default();
             assert_eq!(
-                store.involving_role(schema, role, object(*raw)).unwrap().collect::<Vec<_>>(),
+                store
+                    .involving_role(schema, role, object(*raw))
+                    .unwrap()
+                    .collect::<Vec<_>>(),
                 expected,
                 "involving_role({schema}, {role}, #{raw}) diverges"
             );
@@ -205,7 +216,10 @@ fn query_battery(store: &mut Store, truth: &GroundTruth) {
         for raw in &truth.live {
             let expected: Vec<ObjectId> = by_obj.get(raw).cloned().unwrap_or_default();
             assert_eq!(
-                store.involving(schema, object(*raw)).unwrap().collect::<Vec<_>>(),
+                store
+                    .involving(schema, object(*raw))
+                    .unwrap()
+                    .collect::<Vec<_>>(),
                 expected,
                 "involving({schema}, #{raw}) diverges"
             );
@@ -218,8 +232,14 @@ fn query_battery(store: &mut Store, truth: &GroundTruth) {
     for instance in instances.iter().step_by(97) {
         let bindings = store.bindings_of(*instance).unwrap().collect::<Vec<_>>();
         let found = store.find_equivalent("sc.link", &bindings).unwrap();
-        assert!(found.is_some(), "find_equivalent missed an existing instance");
-        let found_bindings = store.bindings_of(found.unwrap()).unwrap().collect::<Vec<_>>();
+        assert!(
+            found.is_some(),
+            "find_equivalent missed an existing instance"
+        );
+        let found_bindings = store
+            .bindings_of(found.unwrap())
+            .unwrap()
+            .collect::<Vec<_>>();
         assert_eq!(
             group(&bindings),
             group(&found_bindings),
@@ -236,7 +256,10 @@ fn query_battery(store: &mut Store, truth: &GroundTruth) {
         let got = txn.remove(object(*raw));
         txn.rollback();
         match &got {
-            Err(MerosError::Referenced { object: obj, blockers }) => {
+            Err(MerosError::Referenced {
+                object: obj,
+                blockers,
+            }) => {
                 assert_eq!(*obj, object(*raw), "blocker probe named the wrong target");
                 assert_eq!(blockers, &want, "blocker probe list diverges for #{raw}");
             }
@@ -252,7 +275,10 @@ fn query_battery(store: &mut Store, truth: &GroundTruth) {
 fn txn_rollback_path(store: &mut Store, truth: &GroundTruth, rounds: usize) {
     let revision_before = store.revision().as_u64();
     let payloads: Vec<ObjectId> = store.objects_of_type("sc.item").collect();
-    assert!(!payloads.is_empty(), "scaling fixture produced no data objects");
+    assert!(
+        !payloads.is_empty(),
+        "scaling fixture produced no data objects"
+    );
     // Reuse an existing scope from the fixture for membership churn — no extra
     // object is created, so the ground truth stays exact.
     let scope = truth
@@ -272,7 +298,8 @@ fn txn_rollback_path(store: &mut Store, truth: &GroundTruth, rounds: usize) {
         txn.add_member(scope, member).unwrap();
         txn.remove_member(scope, member).ok();
         // An effective payload replacement, also undone by the rollback.
-        txn.update_payload(payloads[(round * 13) % payloads.len()], Item).ok();
+        txn.update_payload(payloads[(round * 13) % payloads.len()], Item)
+            .ok();
         txn.rollback();
         // End the exclusive borrow before reading the store back.
         drop(txn);
@@ -311,7 +338,12 @@ fn run_scale(scale: u64) -> ScaleEvidence {
     // No residue: the full identity battery still holds after the rollback path.
     query_battery(&mut store, &truth);
 
-    ScaleEvidence { scale, build, query, txn }
+    ScaleEvidence {
+        scale,
+        build,
+        query,
+        txn,
+    }
 }
 
 #[test]
