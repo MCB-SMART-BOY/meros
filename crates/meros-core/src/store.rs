@@ -1,10 +1,12 @@
 //! The in-memory store: identity issuance, registries, and object lifecycle.
 
 use std::any::{Any, type_name};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
+use crate::dynamic::ResolutionCache;
 use crate::error::MerosError;
 use crate::id::{ObjectId, RelationId, SchemaId, ScopeId};
 use crate::index::Indexes;
@@ -33,6 +35,19 @@ pub struct Store {
     pub(crate) indexes: Indexes,
     pub(crate) types: TypeRegistry,
     pub(crate) schemas: BTreeMap<String, SchemaDef>,
+    /// Memoized resolutions of predicate-defined scopes, keyed by scope id and
+    /// tagged with the revision that produced them (frozen contract: 重解析
+    /// 时机). Derived cache only — it never decides what exists. Every
+    /// effective change clears it wholesale in [`advance_revision`], so a
+    /// surviving entry always matches the live revision and dead ids cannot
+    /// accumulate; rollback paths never touch it (缓存失效边界).
+    pub(crate) dynamic_cache: RefCell<ResolutionCache>,
+    /// Dynamic scopes whose resolution is in flight. The cycle guard: a
+    /// predicate re-querying its own scope during evaluation is rejected with
+    /// [`MerosError::DynamicResolutionCycle`](crate::MerosError) instead of
+    /// recursing, so query termination holds unconditionally. Empty outside
+    /// an evaluation pass; never persisted state.
+    pub(crate) resolving: RefCell<BTreeSet<ObjectId>>,
     /// Monotonic version counter; only effective state changes advance it.
     revision: Revision,
 }
@@ -71,6 +86,8 @@ impl Store {
             indexes: Indexes::default(),
             types: TypeRegistry::new(),
             schemas: BTreeMap::new(),
+            dynamic_cache: RefCell::new(BTreeMap::new()),
+            resolving: RefCell::new(BTreeSet::new()),
             revision: Revision(0),
         }
     }
@@ -81,8 +98,16 @@ impl Store {
         self.revision
     }
 
-    /// Advance the revision by exactly one after an effective state change.
-    /// Overflow panics rather than wrapping (`specs/object-model.md`, 版本).
+    /// Advance the revision by exactly one after an effective state change,
+    /// and invalidate every cached dynamic-scope resolution with it. Overflow
+    /// panics rather than wrapping (`specs/object-model.md`, 版本).
+    ///
+    /// This is the single cache-invalidation boundary of the frozen contract
+    /// (scope-semantics.md, Dynamic Scope): every commit that advances the
+    /// revision invalidates all dynamic caches here; rollback, drop-without-
+    /// commit and failed operations never reach this method — structurally —
+    /// so they never invalidate. "State actually changed" is the only
+    /// invalidation trigger.
     pub(crate) fn advance_revision(&mut self) {
         self.revision = Revision(
             self.revision
@@ -90,6 +115,7 @@ impl Store {
                 .checked_add(1)
                 .expect("revision space exhausted"),
         );
+        self.dynamic_cache.borrow_mut().clear();
     }
 
     pub(crate) fn allocate_id(&mut self) -> ObjectId {
@@ -334,9 +360,13 @@ impl Store {
         self.objects.contains_key(&id)
     }
 
-    /// Whether the object is a scope. Unknown ids are not scopes.
+    /// Whether the object is a scope — explicit or predicate-defined
+    /// (dynamic). Unknown ids are not scopes.
     pub fn is_scope(&self, id: ObjectId) -> bool {
-        matches!(self.objects.get(&id), Some(ObjectData::Scope(_)))
+        matches!(
+            self.objects.get(&id),
+            Some(ObjectData::Scope(_) | ObjectData::Dynamic(_))
+        )
     }
 
     /// Whether the object is a relation instance. Unknown ids are not relations.
@@ -344,11 +374,12 @@ impl Store {
         matches!(self.objects.get(&id), Some(ObjectData::Relation(_)))
     }
 
-    /// A [`ScopeId`] handle for `id` if it exists and is a scope; `None`
-    /// otherwise. P0 object kinds are immutable, so the handle stays valid.
+    /// A [`ScopeId`] handle for `id` if it exists and is a scope (explicit or
+    /// predicate-defined); `None` otherwise. P0 object kinds are immutable, so
+    /// the handle stays valid.
     pub fn as_scope(&self, id: ObjectId) -> Option<ScopeId> {
         match self.objects.get(&id) {
-            Some(ObjectData::Scope(_)) => Some(ScopeId(id)),
+            Some(ObjectData::Scope(_) | ObjectData::Dynamic(_)) => Some(ScopeId(id)),
             _ => None,
         }
     }
@@ -390,10 +421,12 @@ impl Store {
 
     // -- query primitives ---------------------------------------------------
 
-    /// Whether `object` is a direct member of the scope `scope`. A single
-    /// ordered-set lookup, not a linear scan of the member list.
+    /// Whether `object` is a direct member of the scope `scope`. For an
+    /// explicit scope this is a single ordered-set lookup; for a
+    /// predicate-defined scope it consults the revision-keyed resolution cache
+    /// (evaluating at most once per revision). Not a linear scan either way.
     pub fn contains_member(&self, scope: ObjectId, object: ObjectId) -> Result<bool, MerosError> {
-        Ok(self.scope_members(scope)?.contains(&object))
+        Ok(self.resolve_scope_members(scope)?.contains(object))
     }
 
     /// Every data object whose registered type key equals `key`, in id order.
@@ -464,7 +497,10 @@ impl Store {
                     .relation_removed(id, &relation.schema_key, &relation.bindings);
             }
             Some(ObjectData::Scope(scope)) => self.indexes.scope_removed(id, &scope.members),
-            Some(ObjectData::Payload(..)) | None => {}
+            // A dynamic scope stores no members and carries no index footprint;
+            // its cache entries (if any) are dead ids that resolve nothing again
+            // and die at the next advance_revision. Payloads likewise leave no trace.
+            Some(ObjectData::Dynamic(_)) | Some(ObjectData::Payload(..)) | None => {}
         }
     }
 }

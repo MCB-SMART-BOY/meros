@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
+use crate::dynamic::DynamicPredicate;
 use crate::id::ObjectId;
 use crate::types::TypeKey;
 
@@ -46,12 +47,28 @@ pub(crate) struct RelationData {
     pub provenance: Provenance,
 }
 
-/// The three content forms of one identity space. Scopes and relations are
+/// The stored form of a predicate-defined ("dynamic") scope: the pure
+/// read-only predicate that computes its members. There is no member set —
+/// the predicate over the current store state is the single source of truth,
+/// evaluated at every query and memoized per revision (see `src/dynamic.rs`
+/// and `specs/scope-semantics.md`, Dynamic Scope 边界契约).
+#[derive(Clone)]
+pub(crate) struct DynamicScopeData {
+    pub predicate: Arc<DynamicPredicate>,
+}
+
+/// The content forms of one identity space. Scopes and relations are
 /// objects like any other: they carry an `ObjectId`, can be bound by other
-/// relations, and can be members of other scopes (AC-06).
+/// relations, and can be members of other scopes (AC-06). A dynamic scope is
+/// a scope whose membership is computed rather than stored.
 #[derive(Clone)]
 pub(crate) enum ObjectData {
     Payload(TypeKey, Arc<dyn Any + Send + Sync>),
     Scope(ScopeData),
+    /// A scope whose members are computed by a predicate at query time.
+    /// Counts as a scope for every kind check ([`Store::is_scope`](crate::Store::is_scope),
+    /// `RoleTarget::AnyScope`), but has no stored member set: direct-membership
+    /// mutation is rejected and removal carries no index footprint.
+    Dynamic(DynamicScopeData),
     Relation(RelationData),
 }

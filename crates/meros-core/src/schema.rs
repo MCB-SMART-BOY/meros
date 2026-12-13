@@ -93,7 +93,8 @@ impl RoleTarget {
         let ok = match (self, record) {
             (Self::Any, _) => true,
             (Self::Data(key), ObjectData::Payload(actual, _)) => actual == key,
-            (Self::AnyScope, ObjectData::Scope(_)) => true,
+            // A predicate-defined scope is a scope for role targeting.
+            (Self::AnyScope, ObjectData::Scope(_) | ObjectData::Dynamic(_)) => true,
             (Self::AnyRelation, ObjectData::Relation(_)) => true,
             (Self::RelationOf(target), ObjectData::Relation(relation)) => schemas
                 .get(target.as_str())
@@ -118,6 +119,7 @@ fn kind_description(record: &ObjectData) -> &'static str {
     match record {
         ObjectData::Payload(..) => "data object",
         ObjectData::Scope(_) => "scope",
+        ObjectData::Dynamic(_) => "dynamic scope",
         ObjectData::Relation(_) => "relation instance",
     }
 }
