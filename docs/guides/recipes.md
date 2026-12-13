@@ -17,11 +17,11 @@ poc: all six Phase 7 scenarios consistent
 **建模选择**：Scope 成员可以混装任意种类的对象（包括 Relation 实例和其他 Scope）；聚合不复制——两队引用的是同一个 `ObjectId`。
 
 ```rust
-let team_a = store.create_scope([exp_a, corpus, gpu])?.object_id();
-let team_b = store.create_scope([exp_b, gpu])?.object_id();
+let team_a = store.create_scope([exp_a, corpus, gpu], Provenance::Declared)?.object_id();
+let team_b = store.create_scope([exp_b, gpu], Provenance::Declared)?.object_id();
 let overlap = store.view(team_a)?.intersection(&store.view(team_b)?);  // → [gpu]
 
-let workspace = store.create_scope([team_a, team_b, req_a, req_b, constraint])?;
+let workspace = store.create_scope([team_a, team_b, req_a, req_b, constraint], Provenance::Declared)?;
 assert_eq!(store.reachable(workspace.object_id())?.len(), 9);  // workspace 之下全部对象
 ```
 
@@ -102,8 +102,8 @@ fn direct_prerequisites(store: &Store, step: ObjectId) -> Result<Vec<ObjectId>, 
 **建模选择**：`poc.has_context` 的 `context` 角色限定 `RoleTarget::AnyScope`——上下文就是普通 Scope，由普通关系挂到 Agent 上；Core 里没有专用上下文结构。
 
 ```rust
-let alice_ctx = store.create_scope([spec, api_doc])?.object_id();
-let bob_ctx   = store.create_scope([spec, runbook])?.object_id();
+let alice_ctx = store.create_scope([spec, api_doc], Provenance::Declared)?.object_id();
+let bob_ctx   = store.create_scope([spec, runbook], Provenance::Declared)?.object_id();
 store.insert_relation("poc.has_context", &[("agent", alice), ("context", alice_ctx)], Provenance::Declared)?;
 
 // 取某 Agent 的上下文：关系投影 + members 查询，两步。
@@ -117,7 +117,7 @@ assert_eq!(shared.iter().collect::<Vec<_>>(), vec![spec]);   // 同一身份，�
 
 **真实问题**：一篇论文支持假设 A；一个观察笔记本通过假设 A 引出结论 B；另一条记录 contradicting A。谁对谁错？
 
-**建模选择**：全部如实存储，Core **不裁决**。三个 Schema（`supports` / `contradicts` / `evidence_for`）并存；`evidence_for` 的可选角色 `via`（`AtMostOne` + `AnyRelation`）把证据指向另一条关系实例——又是「关系即对象」。每个实例带显式来源标记：假设是 `Declared`、观察是 `Observed`、结论是 `Derived`（由上层真实推导后写入；Core 内没有推导机制）。
+**建模选择**：全部如实存储，Core **不裁决**。三个 Schema（`supports` / `contradicts` / `evidence_for`）并存；`evidence_for` 的可选角色 `via`（`AtMostOne` + `AnyRelation`）把证据指向另一条关系实例——又是「关系即对象」。每个实例带显式来源标记：假设是 `Declared`、观察是 `Observed`、结论是 `Derived`（由上层真实推导后写入——手动 `Derived` 没有 Core 记录的谱系，`lineage_of` 返回 `None`）。
 
 ```rust
 // 假设先立：一条 supports 实例（来源标记 Declared）。
@@ -135,7 +135,7 @@ assert_eq!(store.involving("poc.supports", claim_a)?.count(), 1);
 assert_eq!(store.involving("poc.contradicts", claim_a)?.count(), 1);
 ```
 
-**关键模式**：n 元绑定按插入顺序往返；来源标记三值如实保留、永不混淆。**「实例的存在不代表其命题被验证为真」**——裁决真伪是上层（或人类）的事。**印证前提**：最小声明/Provenance 显式（3）、查询封闭世界不裁决（4）。
+**关键模式**：n 元绑定按插入顺序往返；来源标记如实保留、永不混淆。**「实例的存在不代表其命题被验证为真」**——裁决真伪是上层（或人类）的事。**印证前提**：最小声明/Provenance 显式（3）、查询封闭世界不裁决（4）。
 
 ## 组合模式速查
 

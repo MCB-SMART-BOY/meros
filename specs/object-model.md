@@ -16,11 +16,11 @@
 
 | 形态 | 内容 | 说明 |
 | --- | --- | --- |
-| Data | 注册类型键 + `Arc<dyn Any + Send + Sync>` 载荷 | 用户数据对象 |
-| Scope | 直接成员集合 | 见 [scope-semantics](scope-semantics.md) |
+| Data | 注册类型键 + `Arc<dyn Any + Send + Sync>` 载荷 + 来源标记 | 用户数据对象 |
+| Scope | 直接成员集合 + 来源标记 | 见 [scope-semantics](scope-semantics.md) |
 | Relation | 模式键 + 具名角色绑定 + 来源标记 | 见 [relation-semantics](relation-semantics.md) |
 
-Scope 与 Relation 本身也是对象：它们拥有 `ObjectId`，可被其他关系绑定、成为其他 Scope 的成员。Core 不硬编码任何业务种类枚举（AC-10、AC-12）。
+Scope 与 Relation 本身也是对象：它们拥有 `ObjectId`，可被其他关系绑定、成为其他 Scope 的成员。Core 不硬编码任何业务种类枚举（AC-10、AC-12）。P1-3 起全部存储对象记录都携带一个 `Provenance` 标记（写路径一律显式传入），统一经 `provenance_of(id)` 读取；正式契约见 [provenance-and-derivation](provenance-and-derivation.md) 裁决 2。
 
 ## 类型注册表
 
@@ -42,7 +42,7 @@ Scope 与 Relation 本身也是对象：它们拥有 `ObjectId`，可被其他�
 
 P1-1 在不可变创建之外提供三个受控变更入口，各自锁定不变量：
 
-- `update_payload(id, value)`：只允许替换**同类型 T** 的负载值。ObjectId、外部引用（成员关系、角色绑定）与 TypeKey 全部保持不变；严禁改变对象种类或 TypeKey（防止静默击穿已提交 Relation 的 `RoleTarget::Data(T)` 契约）。错误优先级固定：`NotFound` → `NotADataObject` → `UnregisteredType` → `TypeMismatch`。负载没有等值契约，Core 不比较新旧值，替换即按状态改变计：成功则 Revision+1。
+- `update_payload(id, value, provenance)`（P1-3 签名演进）：只允许替换**同类型 T** 的负载值；新的来源标记随负载一并替换——替换后新内容的来历由那次调用陈述，永不继承。ObjectId、外部引用（成员关系、角色绑定）与 TypeKey 全部保持不变；严禁改变对象种类或 TypeKey（防止静默击穿已提交 Relation 的 `RoleTarget::Data(T)` 契约）。错误优先级固定：`NotFound` → `NotADataObject` → `UnregisteredType` → `TypeMismatch`。负载没有等值契约，Core 不比较新旧值，替换即按状态改变计：成功则 Revision+1。
 - `add_member(scope, member)`：向 Scope 直接成员集合加入对象。scope 不存在 → `NotFound`、非 Scope → `NotAScope`；member 不存在 → `NotFound`（正向不变量）。ScopeId 在任何成员变更下保持稳定；已存在时为幂等无变化操作（Ok，不推进 Revision）。运行期允许构造环（见 [scope-semantics](scope-semantics.md)），可达性终止性不受影响。
 - `remove_member(scope, member)`：从直接成员集合移除对象。scope 不存在 → `NotFound`、非 Scope → `NotAScope`；member 不存在 → `NotFound`（不以无声 Ok 掩盖调用方错误）；member 存在但不在集合中时为幂等无变化操作（Ok，不推进 Revision——移除缺席成员不改变任何状态，且成员集合只含存在对象，移除不会产生悬空引用）。成功则 Revision+1，ScopeId 保持稳定。
 

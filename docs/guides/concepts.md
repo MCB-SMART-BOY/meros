@@ -46,9 +46,9 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 ### 3. 只声明无法可靠推导的信息（Minimal Declaration）
 
 - **问题**：系统一旦开始「帮你」推断事实——来源、等价合并、传递闭包——推断错误就无法追溯，而且用户永远不知道哪些是声明的、哪些是机器猜的。
-- **选择**：`Provenance::{Declared, Observed, Derived}` 必须显式传入，Core 不验证真伪、也没有任何推导机制；内容完全相同的两个关系实例**永不自动合并**（等价只能由 `find_equivalent` 显式查询表达）；集合定律是测试验证的数学性质，不是推理引擎的输出。同一角色重复绑定同一对象被显式拒绝（`DuplicateBinding`）而不是静默规范化——规范化会吞掉用户明确表达的冲突信息。
-- **代价与边界**：Core 不做自动去重、合并、推导；一切「聪明行为」必须由上层显式构建。`Derived` 标记为上层真实推导后的写入预留了落点，但 Core 内没有生产者。
-- **固化位置**：[relation-semantics](../../specs/relation-semantics.md)「身份与内容」「来源标记」节；动机原文见 Bootstrap §2.1。
+- **选择**：`Provenance` 的四变体（`Declared` / `Observed` / `Derived` / `Realized`）必须显式传入，且 P1-3 起覆盖全部存储对象；Core 不验证真伪，推导产物只能来自显式注记 + 显式触发（该执行入口尚未落地）；内容完全相同的两个关系实例**永不自动合并**（等价只能由 `find_equivalent` 显式查询表达）；集合定律是测试验证的数学性质，不是推理引擎的输出。同一角色重复绑定同一对象被显式拒绝（`DuplicateBinding`）而不是静默规范化——规范化会吞掉用户明确表达的冲突信息。
+- **代价与边界**：Core 不做自动去重、合并、推导；一切「聪明行为」必须由上层显式构建。代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系存储（`lineage_of`）已随 P1-3 落地，但推导执行入口（`derive()`）属后续批次——Core 目前仍不能自行产生任何派生产品；`Realized` 只是枚举槽位，Core 永不产生它。
+- **固化位置**：[relation-semantics](../../specs/relation-semantics.md)「身份与内容」「来源标记」节（后者的枚举句已转历史注记）；正式契约见 [provenance-and-derivation](../../specs/provenance-and-derivation.md) 裁决 1–4；动机原文见 Bootstrap §2.1。
 
 ### 4. 成员与关联不授予权限、不触发执行
 
@@ -112,6 +112,7 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 | 事务 `Transaction` / `delete_batch` | 多对象原子变更：独占借用、RYOW 读、增量 undo log；提交整批只推进一次 Revision，三种回滚触发都 100% 恢复原状 | [object-model](../../specs/object-model.md)「变更原子性」节 |
 | 时点快照 `StoreSnapshot` + 惰性组合 `RoleJoin` / `FromIterator` | 跨原语查询组合：快照锚 + std 迭代器适配器；角色间共绑连接；唯一的集合代数转换桥 | [snapshot-semantics](../../specs/snapshot-semantics.md)裁决 1–5 |
 | 动态 Scope `create_dynamic_scope` | 成员由纯只读谓词计算的存储身份：按 Revision 记忆化、提交统一失效、环守卫保证查询终止 | [scope-semantics](../../specs/scope-semantics.md)「Dynamic Scope 边界契约」节 |
+| 全域来源与受限推导 `Provenance::Realized`、写路径一律显式、`declare_algebra` / `lineage_of` | 全部存储对象携带来源标记（动态 Scope 结构固定 `Declared`）；Transitive 代数注记与 Schema 声明记录同址；谱系点查已落地——推导执行入口 `derive()` 属后续批次 | [provenance-and-derivation](../../specs/provenance-and-derivation.md) 裁决 1–5 |
 
 ## 阅读地图
 
@@ -119,6 +120,6 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 
 1. [Getting Started](getting-started.md)——从空 Store 到一个可运行程序，每个原语配真实问题；
 2. [配方集](recipes.md)——六个领域场景展示「只有原语、没有引擎」时组合查询长什么样；
-3. `specs/` 四份契约按依赖顺序读：[object-model](../../specs/object-model.md)（身份与种类）→ [scope-semantics](../../specs/scope-semantics.md)（包含）→ [relation-semantics](../../specs/relation-semantics.md)（关联）→ [query-and-invariants](../../specs/query-and-invariants.md)（查询组合与不变量），横切层加读 [snapshot-semantics](../../specs/snapshot-semantics.md)；
+3. `specs/` 核心契约按依赖顺序读：[object-model](../../specs/object-model.md)（身份与种类）→ [scope-semantics](../../specs/scope-semantics.md)（包含）→ [relation-semantics](../../specs/relation-semantics.md)（关联）→ [query-and-invariants](../../specs/query-and-invariants.md)（查询组合与不变量），横切层加读 [snapshot-semantics](../../specs/snapshot-semantics.md)（时点快照与惰性组合）与 [provenance-and-derivation](../../specs/provenance-and-derivation.md)（全域来源与受限推导）；
 4. 源码按公开面读：`src/lib.rs`（导出面）→ `id.rs`/`types.rs`/`object.rs` → `store.rs` → `scope.rs`/`schema.rs`/`relation.rs` → `dynamic.rs`/`transaction.rs`/`index.rs`；
 5. 动机与历史的原始出处：[Bootstrap 规范](../architecture/bootstrap.md)（历史设计文档，定位说明见其文首注记）。

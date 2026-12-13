@@ -1,6 +1,8 @@
 # 全域 Provenance 与受限声明式推导
 
-状态：**设计冻结文本（Stage A，只设计不实现）**。本文件冻结 P1-3 两项语义裁决：(1) 来源语义扩展至 Data/Scope/Relation 全对象并补全 `Realized` 第四变体；(2) 仅对显式声明代数性质的关系执行有限推导（Transitive 闭包）并记录推导谱系。代码与验收测试属 Stage B；落地前本文件是这两项语义的唯一权威。基线 `d7d4e44`（master），工作分支 `MCB-SMART-BOY/meros-p13-provenance`。冻结时点 P1-3 无任何实现载体；现有锚点为 `crates/meros-core/src/{object,relation,store}.rs` 与 [relation-semantics](relation-semantics.md)「来源标记」节。本文件不修改任何既有已冻结条款；冲突与陈旧观察集中记录于「与既有冻结文本的冲突及处理」，修订登记于「Stage B 缺口清单」第 10 项。
+> **导读**：全域来源标记与受限声明式推导的正式契约——触碰任何写路径、来源语义或代数注记之前先读这份；裁决 4 的 `derive()` 执行入口尚未落地，落地前本文件仍是该部分的唯一权威。设计动机见[《前提与计算思想》](../docs/guides/concepts.md)。
+
+状态：**语义裁决已冻结（Stage A）；Stage B 实现已部分落地**。本文件冻结 P1-3 两项语义裁决：(1) 来源语义扩展至 Data/Scope/Relation 全对象并补全 `Realized` 第四变体；(2) 仅对显式声明代数性质的关系执行有限推导（Transitive 闭包）并记录推导谱系。裁决 1–2 已有实现载体（写路径签名迁移见 `src/{store,transaction,scope,relation}.rs`），裁决 3 的声明机制已落地（`declare_algebra` / `AlgebraicAnnotation`，注记与 Schema 声明记录同址）；验收测试见 `tests/provenance.rs` 与 `tests/contracts.rs` 扩展。**裁决 4 的推导执行入口（`derive()`）尚未落地**——缺口清单第 5 项及对应验收映射属后续批次；第 10 项的文档登记轮已在 2026-12 文档轮完成（relation-semantics 枚举句与 Realized 句转历史注记，query-and-invariants 不变量行、查询面表与推导边界节更新，object-model 种类表与 `update_payload` 描述更新）。基线 `d7d4e44`（master），工作分支 `MCB-SMART-BOY/meros-p13-provenance`。冻结时点 P1-3 无任何实现载体；现有锚点为 `crates/meros-core/src/{object,relation,store}.rs` 与 [relation-semantics](relation-semantics.md)「来源标记」节。本文件不修改任何既有已冻结条款；冲突与陈旧观察集中记录于「与既有冻结文本的冲突及处理」，修订登记于「Stage B 缺口清单」第 10 项。
 
 ## 选型理由（新增文件而非扩展既有 spec）
 

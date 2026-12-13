@@ -4,6 +4,7 @@
 //! 一个真实问题（这周要做什么？想取消一份任务会发生什么？一批导入如何要么全成
 //! 要么全无？），再展示对应的 Core 原语。断言只依赖结构事实（数量、身份关系、
 //! 错误种类）；Core 对「课程」「任务」一无所知，这些领域完全活在本文件里。
+//! 写路径按 P1-3 全域 Provenance 契约显式传入来源标记——本例的计划都是 `Declared`。
 //!
 //! ```sh
 //! cargo run -p meros-core --example tour
@@ -58,23 +59,27 @@ fn main() -> Result<(), MerosError> {
 
     // ── 3. 插入与受控变更：「这份任务现在什么状态？」 ───────────────
     println!("── 3 插入与类型化读取");
-    let me = store.insert(Person { name: "我" })?;
+    let me = store.insert(Person { name: "我" }, Provenance::Declared)?;
     // 类型化读回：载荷按注册时的类型原样取回，字段含义由使用方解释。
     assert_eq!(store.get::<Person>(me)?.name, "我");
-    let report = store.insert(Task {
-        title: "数据结构实验报告",
-        priority: 2,
-    })?;
+    let report = store.insert(
+        Task {
+            title: "数据结构实验报告",
+            priority: 2,
+        },
+        Provenance::Declared, // 自己排的计划：来源显式声明，写路径一律必填
+    )?;
     assert_eq!(store.get::<Task>(report)?.title, "数据结构实验报告");
 
-    // update_payload：截止提前、优先级上调——只换同类型载荷。身份与全部外部
-    // 引用（批次成员、负责关系）保持不变。
+    // update_payload：截止提前、优先级上调——只换同类型载荷，来源标记随负载
+    // 一并替换（P1-3 裁决 2）。身份与全部外部引用（批次成员、负责关系）不变。
     store.update_payload(
         report,
         Task {
             title: "数据结构实验报告（截止提前）",
             priority: 4,
         },
+        Provenance::Declared,
     )?;
     let current = store.get::<Task>(report)?;
     println!(
@@ -87,17 +92,27 @@ fn main() -> Result<(), MerosError> {
 
     // ── 4. Scope：「哪些事属于哪一批？」 ────────────────────────────
     println!("── 4 Scope、成员变更与可达性");
-    let exam = store.insert(Task {
-        title: "期中考试复习",
-        priority: 3,
-    })?;
-    let cs101 = store.insert(Course { code: "CS101" })?;
+    let exam = store.insert(
+        Task {
+            title: "期中考试复习",
+            priority: 3,
+        },
+        Provenance::Declared,
+    )?;
+    let cs101 = store.insert(Course { code: "CS101" }, Provenance::Declared)?;
     assert_eq!(store.get::<Course>(cs101)?.code, "CS101");
 
-    // 嵌套的异构集合：课程、任务可以进同一个批次，批次本身也能当成员。
-    let course_scope = store.create_scope([cs101])?.object_id();
-    let week = store.create_scope([report, exam])?.object_id();
-    let plan = store.create_scope([course_scope, week])?.object_id();
+    // 嵌套的异构集合：课程、任务可以进同一个批次，批次本身也能当成员；
+    // 分组的成立方式（策略声明）同样显式带来源标记。
+    let course_scope = store
+        .create_scope([cs101], Provenance::Declared)?
+        .object_id();
+    let week = store
+        .create_scope([report, exam], Provenance::Declared)?
+        .object_id();
+    let plan = store
+        .create_scope([course_scope, week], Provenance::Declared)?
+        .object_id();
 
     // reachable 沿成员边做包含闭包（不含起始 Scope 自身，除非经环）：
     // plan → course_scope、week → cs101、report、exam，共 5 个。
@@ -107,10 +122,13 @@ fn main() -> Result<(), MerosError> {
     // 受控成员变更：新成员 +1 Revision；对已存在成员重复添加是幂等无变化
     // 操作（Ok，不推进）；移除生效成员同样 +1。注意「离开批次」不等于删除——
     // 对象本身还在（第 9 节的动态谓词仍会看见它）。
-    let errand = store.insert(Task {
-        title: "取快递",
-        priority: 5,
-    })?;
+    let errand = store.insert(
+        Task {
+            title: "取快递",
+            priority: 5,
+        },
+        Provenance::Declared,
+    )?;
     let rev = store.revision();
     store.add_member(week, errand)?;
     store.add_member(week, report)?; // 已在批次里：幂等无变化
@@ -119,11 +137,13 @@ fn main() -> Result<(), MerosError> {
     assert_eq!(store.revision().as_u64(), rev.as_u64() + 2);
 
     // 集合代数在只读视图上组合：不写 Store、不发身份；只有显式 materialize
-    // 才把结果物化为新 Scope（唯一身份出口）。
-    let urgent = store.create_scope([report])?.object_id();
+    // （同样要显式传入来源标记）才把结果物化为新 Scope（唯一身份出口）。
+    let urgent = store
+        .create_scope([report], Provenance::Declared)?
+        .object_id();
     let shared = store.view(urgent)?.intersection(&store.view(week)?);
     assert_eq!(shared.len(), 1); // 交集只有实验报告
-    let materialized = shared.materialize(&mut store)?;
+    let materialized = shared.materialize(&mut store, Provenance::Declared)?;
     assert!(store.same_members(materialized.object_id(), urgent)?);
 
     // filter 是按需查询：谓词经 &Store 观察当前状态，不落库、不缓存。
@@ -173,11 +193,16 @@ fn main() -> Result<(), MerosError> {
 
     // ── 6. 删除与引用完整性：「想取消一份任务会发生什么？」 ─────────
     println!("── 6 严格阻断删除");
-    let canceled = store.insert(Task {
-        title: "已放弃的选题",
-        priority: 0,
-    })?;
-    let draft_scope = store.create_scope([canceled])?.object_id();
+    let canceled = store.insert(
+        Task {
+            title: "已放弃的选题",
+            priority: 0,
+        },
+        Provenance::Declared,
+    )?;
+    let draft_scope = store
+        .create_scope([canceled], Provenance::Declared)?
+        .object_id();
     let draft_assignment = store
         .insert_relation(
             "campus.assigned_to",
@@ -204,11 +229,14 @@ fn main() -> Result<(), MerosError> {
     let rev_before = store.revision();
     let (next_report, next_scope) = store.transaction(|t| {
         // RYOW：事务内的读能看到本事务已写入的内容。
-        let r = t.insert(Task {
-            title: "下周组会材料",
-            priority: 1,
-        })?;
-        let s = t.create_scope([r])?;
+        let r = t.insert(
+            Task {
+                title: "下周组会材料",
+                priority: 1,
+            },
+            Provenance::Declared,
+        )?;
+        let s = t.create_scope([r], Provenance::Declared)?;
         Ok((r, s))
     })?;
     assert!(store.exists(next_report));
@@ -220,11 +248,14 @@ fn main() -> Result<(), MerosError> {
     let ghost = ObjectId::from_raw(999).unwrap();
     let count_before = store.objects_of_type("campus.task").count();
     let err = store.transaction(|t| {
-        t.insert(Task {
-            title: "不会落库的任务",
-            priority: 1,
-        })?;
-        t.create_scope([ghost]) // 成员不存在 → NotFound，整笔回滚
+        t.insert(
+            Task {
+                title: "不会落库的任务",
+                priority: 1,
+            },
+            Provenance::Declared,
+        )?;
+        t.create_scope([ghost], Provenance::Declared) // 成员不存在 → NotFound，整笔回滚
     });
     assert!(matches!(err, Err(MerosError::NotFound(_))));
     assert_eq!(store.revision().as_u64(), rev_before.as_u64() + 1);
@@ -256,7 +287,8 @@ fn main() -> Result<(), MerosError> {
     // ── 9. 动态 Scope：「所有高优先级任务」怎么表达？ ───────────────
     println!("── 9 动态 Scope");
     // 纯只读谓词：只能经 &Store 观察；对全 Store 的活对象求值（与任何批次无关），
-    // 每次查询按当前 Revision 记忆化，生效变更即整体失效。
+    // 每次查询按当前 Revision 记忆化，生效变更即整体失效。入口没有 provenance
+    // 参数——创建行为按定义就是显式声明（谓词是声明的代码），结构固定 Declared。
     let hot = store
         .create_dynamic_scope(|store, id| store.get::<Task>(id).is_ok_and(|t| t.priority >= 4));
     // 此刻 priority ≥ 4 的任务：report(4)、errand(5——对象仍在，只是离开了周批次)。
@@ -264,10 +296,13 @@ fn main() -> Result<(), MerosError> {
     assert_eq!(hot_before, 2);
 
     // 任何生效变更推进 Revision → 缓存失效，下次查询重新求值。
-    store.insert(Task {
-        title: "抢选课名额",
-        priority: 6,
-    })?;
+    store.insert(
+        Task {
+            title: "抢选课名额",
+            priority: 6,
+        },
+        Provenance::Declared,
+    )?;
     assert_eq!(store.members(hot.object_id())?.count(), hot_before + 1);
 
     // 谓词是唯一事实来源：直接成员变更被拒绝。

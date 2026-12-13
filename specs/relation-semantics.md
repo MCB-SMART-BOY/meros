@@ -43,6 +43,6 @@ P0 的绑定只指向对象，不内嵌字面量（如 `capacity: GiB(8)`）。�
 
 ## 来源标记
 
-- 每个实例携带 `Provenance::{Declared, Observed, Derived}` 之一，且必须显式传入：来源无法被系统可靠推导，属于"只声明不可推导信息"哲学（Bootstrap 2.1）要求显式表达的事实。
-- Core 不校验标记真伪，只保证它不被混淆：声明不等于经过验证的事实，观察不等于推导（Bootstrap §4）。`Realized` 属于执行层语义，明确不在 Core 内。
+- 每个实例携带来源标记且必须显式传入：来源无法被系统可靠推导，属于"只声明不可推导信息"哲学（Bootstrap 2.1）要求显式表达的事实。**（历史注记，2026-12 文档轮）**：原枚举句 `Provenance::{Declared, Observed, Derived}` 是 P1-2 期契约；P1-3 落地后来源标记覆盖全部存储对象（Data / Scope / Dynamic Scope / Relation），枚举扩为四变体（增 `Realized`），写路径（`insert`、`create_scope`、`materialize`、`update_payload`）一律显式传入——正式契约见 [provenance-and-derivation](provenance-and-derivation.md) 裁决 1–2，验收测试见 `tests/provenance.rs`。
+- Core 不校验标记真伪，只保证它不被混淆：声明不等于经过验证的事实，观察不等于推导（Bootstrap §4）。**（历史注记）**：原句「`Realized` 属于执行层语义，明确不在 Core 内」已被裁决 1 取代——`Realized` 现为枚举槽位（Display `"realized"`），条款意图全部保留：Core 永不产生该标记、不校验其真伪、推导产物恒为 `Derived`；唯一写入者是经既有显式写路径传入的上层执行方。
 - P0 没有推导机制，因此 `Derived` 实例只能由上层在真实推导后写入；该标记为 P1 的有限关系推导预留了不破坏现有数据的落点。

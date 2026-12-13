@@ -26,8 +26,8 @@ fn main() -> Result<(), meros_core::MerosError> {
         ("task", RoleTarget::Data("campus.task".into()), Multiplicity::ExactlyOne),
         ("owner", RoleTarget::Data("campus.person".into()), Multiplicity::ExactlyOne),
     ])?;
-    let me = store.insert(Person("我"))?;
-    let report = store.insert(Task("数据结构实验报告"))?;
+    let me = store.insert(Person("我"), Provenance::Declared)?;   // 写路径一律显式传入来源标记（P1-3）
+    let report = store.insert(Task("数据结构实验报告"), Provenance::Declared)?;
     store.insert_relation("campus.assigned_to", &[("task", report), ("owner", me)], Provenance::Declared)?;
     // 「我该做什么」：反查我以 owner 角色参与的全部实例。
     assert_eq!(store.involving_role("campus.assigned_to", "owner", me)?.count(), 1);
@@ -57,15 +57,15 @@ cargo run -p meros-core --example poc    # 六个领域场景：组合模式示�
 | 理解「为什么这样设计」与计算思想的前提 | [前提与计算思想](docs/guides/concepts.md) |
 | 学会使用：从空 Store 到可运行程序 | [Getting Started](docs/guides/getting-started.md)（与 `examples/tour.rs` 逐节对应，输出为实测结果） |
 | 看真实组合模式（工作流投影、上下文共享、证据图……） | [配方集](docs/guides/recipes.md)（与 `examples/poc.rs` 对应） |
-| 查精确语义契约与不变量 | [`specs/`](specs/)：object-model → scope-semantics → relation-semantics → query-and-invariants，横切层 snapshot-semantics |
+| 查精确语义契约与不变量 | [`specs/`](specs/)：object-model → scope-semantics → relation-semantics → query-and-invariants，横切层 snapshot-semantics 与 provenance-and-derivation |
 | 了解设计动机的历史出处与验收标准 | [Bootstrap 规范](docs/architecture/bootstrap.md)（历史设计文档）、[运行时与编译器架构](docs/architecture/runtime-and-compiler.md)（L2/L3 路线图） |
 | 参与开发 | [AGENTS.md](AGENTS.md) 与 [.agents/](.agents/README.md) Harness（上下文索引、规则、检查注册表） |
 
 ## 当前状态
 
-**已实现（P0 + 已落地扩展）**：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试。现状以代码、测试与 `specs/` 为准。
+**已实现（P0 + 已落地扩展）**：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试；P1-3 的全域来源标记（四变体 `Provenance`，写路径一律显式传入）、代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系点查（`lineage_of`）也已落地。现状以代码、测试与 `specs/` 为准。
 
-**规划中（P1 余项）**：持久化存储与数据交换格式；基于显式规则的有限关系推导（含 `Derived` 来源的生产者）；变更订阅；性能基准。边界与依据见 [Bootstrap 规范](docs/architecture/bootstrap.md) §13（历史文档）。
+**规划中（P1 余项）**：持久化存储与数据交换格式；受限声明式推导的执行入口 `derive()`（不动点计算——注记声明与谱系基建已随 P1-3 落地，执行属后续批次）；变更订阅；性能基准。边界与依据见 [Bootstrap 规范](docs/architecture/bootstrap.md) §13（历史文档）。
 
 ## 目录结构
 
@@ -84,7 +84,7 @@ meros/
 │   └── architecture/
 │       ├── bootstrap.md            # 历史设计文档（Bootstrap Prompt）：动机、验收标准、阶段规划
 │       └── runtime-and-compiler.md # L2/L3 演进架构与路线图
-├── specs/                 # 五份正式语义契约
+├── specs/                 # 六份正式语义契约
 └── .agents/               # 项目智能体 Harness
 ```
 
@@ -97,7 +97,7 @@ meros/
 | [concepts.md](docs/guides/concepts.md) | 前提与计算思想：八条设计前提（问题/选择/代价/固化位置）+「它不是什么」。想理解模型先读它 |
 | [getting-started.md](docs/guides/getting-started.md) | 教程：十节问题驱动导览，与 `examples/tour.rs` 逐节对应。第一次使用读它 |
 | [recipes.md](docs/guides/recipes.md) | 配方集：六个真实模式 + 组合模式速查，与 `examples/poc.rs` 对应。找「怎么用」的范本读它 |
-| [`specs/`](specs/) | 五份正式语义契约（宪法）：改语义、改公开 API、写验收测试之前读 |
+| [`specs/`](specs/) | 六份正式语义契约（宪法）：改语义、改公开 API、写验收测试之前读 |
 | [bootstrap.md](docs/architecture/bootstrap.md) | 历史设计文档（Bootstrap Prompt）：动机、数学基础、不变量记录、验收标准 AC-01…AC-14 |
 | [runtime-and-compiler.md](docs/architecture/runtime-and-compiler.md) | L2/L3 演进架构：语义平面、计划编译器、耐久运行时与 v0.1→v1.0 路线图 |
 | [AGENTS.md](AGENTS.md) / [.agents/](.agents/README.md) | 仓库工程指令与智能体 Harness 入口（上下文索引、规则、工作流、检查注册表） |
