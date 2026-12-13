@@ -200,6 +200,20 @@ impl Store {
     where
         T: Any + Send + Sync,
     {
+        let id = self.insert_inner(value)?;
+        self.advance_revision();
+        Ok(id)
+    }
+
+    /// Validate-and-apply half of [`insert`](Self::insert), minus the
+    /// revision step: transactions record their own undo entries and let
+    /// `commit` advance the revision once for the whole batch. The type-key
+    /// check runs before any id is issued, so a rejected insert never
+    /// consumes one.
+    pub(crate) fn insert_inner<T>(&mut self, value: T) -> Result<ObjectId, MerosError>
+    where
+        T: Any + Send + Sync,
+    {
         let key = self
             .types
             .key_of::<T>()
@@ -208,7 +222,6 @@ impl Store {
         let id = self.allocate_id();
         self.objects
             .insert(id, ObjectData::Payload(key, Arc::new(value)));
-        self.advance_revision();
         Ok(id)
     }
 
@@ -266,6 +279,24 @@ impl Store {
     where
         T: Any + Send + Sync,
     {
+        self.update_payload_inner(id, value)?;
+        self.advance_revision();
+        Ok(())
+    }
+
+    /// Validate-and-apply half of [`update_payload`](Self::update_payload),
+    /// minus the revision step (see [`insert_inner`](Self::insert_inner) for
+    /// why transactions use it). The old payload is *not* captured here; a
+    /// transaction clones the `Arc` handle itself before calling in, which is
+    /// an O(1) copy of the pointer — payload data is never duplicated.
+    pub(crate) fn update_payload_inner<T>(
+        &mut self,
+        id: ObjectId,
+        value: T,
+    ) -> Result<(), MerosError>
+    where
+        T: Any + Send + Sync,
+    {
         // Fixed priority order (specs/object-model.md, 受控变更): the record
         // checks come before the registry check, which comes before the key
         // comparison.
@@ -293,7 +324,6 @@ impl Store {
             Some(ObjectData::Payload(_, slot)) => *slot = Arc::new(value),
             _ => unreachable!("update_payload validated this record as a data object"),
         }
-        self.advance_revision();
         Ok(())
     }
 
@@ -391,6 +421,16 @@ impl Store {
     /// it, so no dangling reference state is representable (AC-08). Ids are
     /// never reused.
     pub fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
+        self.check_removable(id)?;
+        self.apply_remove(id);
+        self.advance_revision();
+        Ok(())
+    }
+
+    /// The full validation half of [`remove`](Self::remove): existence first,
+    /// then the strict-blocking reference check. Shared by the single-step
+    /// path and transactional removal so both enforce one contract.
+    pub(crate) fn check_removable(&self, id: ObjectId) -> Result<(), MerosError> {
         if !self.objects.contains_key(&id) {
             return Err(MerosError::NotFound(id));
         }
@@ -406,8 +446,18 @@ impl Store {
                 blockers: blockers.into_iter().collect(),
             });
         }
-        // The contains_key check above guarantees the record exists; removing
-        // it feeds index maintenance for scopes and relations.
+        Ok(())
+    }
+
+    /// The apply half of [`remove`](Self::remove), assuming validation has
+    /// passed: drop the record and unwind its index footprint. Removing a
+    /// scope or relation removes its internal memberships and bindings with
+    /// it, so no dangling reference state is representable (AC-08). Ids are
+    /// never reused. A missing record is a no-op — rollback replays can meet
+    /// one only after their own restore step already ran.
+    pub(crate) fn apply_remove(&mut self, id: ObjectId) {
+        // The caller's validation guarantees the record exists in the normal
+        // path; the `None` arm keeps this total for undo replay.
         match self.objects.remove(&id) {
             Some(ObjectData::Relation(relation)) => {
                 self.indexes
@@ -416,8 +466,6 @@ impl Store {
             Some(ObjectData::Scope(scope)) => self.indexes.scope_removed(id, &scope.members),
             Some(ObjectData::Payload(..)) | None => {}
         }
-        self.advance_revision();
-        Ok(())
     }
 }
 

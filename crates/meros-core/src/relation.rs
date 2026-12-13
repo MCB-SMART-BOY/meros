@@ -27,6 +27,21 @@ impl Store {
         bindings: &[(&str, ObjectId)],
         provenance: Provenance,
     ) -> Result<RelationId, MerosError> {
+        let id = self.insert_relation_inner(schema_key, bindings, provenance)?;
+        self.advance_revision();
+        Ok(RelationId(id))
+    }
+
+    /// Validate-and-apply half of [`insert_relation`](Self::insert_relation),
+    /// minus the revision step (transactions advance once per commit). Every
+    /// check runs before the id is issued, so a rejected instance never
+    /// consumes one and leaves the store unchanged (AC-07).
+    pub(crate) fn insert_relation_inner(
+        &mut self,
+        schema_key: &str,
+        bindings: &[(&str, ObjectId)],
+        provenance: Provenance,
+    ) -> Result<ObjectId, MerosError> {
         let definition = self
             .schemas
             .get(schema_key)
@@ -44,8 +59,7 @@ impl Store {
         self.indexes
             .relation_inserted(id, &stored.schema_key, &stored.bindings);
         self.objects.insert(id, ObjectData::Relation(stored));
-        self.advance_revision();
-        Ok(RelationId(id))
+        Ok(id)
     }
 
     fn require_schema(&self, schema_key: &str) -> Result<(), MerosError> {

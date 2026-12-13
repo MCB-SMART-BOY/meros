@@ -112,6 +112,19 @@ impl Store {
     where
         I: IntoIterator<Item = ObjectId>,
     {
+        let id = self.create_scope_inner(members)?;
+        self.advance_revision();
+        Ok(ScopeId(id))
+    }
+
+    /// Validate-and-apply half of [`create_scope`](Self::create_scope), minus
+    /// the revision step (transactions advance once per commit). Member
+    /// existence is validated before this scope's id is issued, so a rejected
+    /// creation never consumes one.
+    pub(crate) fn create_scope_inner<I>(&mut self, members: I) -> Result<ObjectId, MerosError>
+    where
+        I: IntoIterator<Item = ObjectId>,
+    {
         let mut set = BTreeSet::new();
         for member in members {
             if !self.objects.contains_key(&member) {
@@ -123,8 +136,7 @@ impl Store {
         self.indexes.scope_inserted(id, &set);
         self.objects
             .insert(id, ObjectData::Scope(ScopeData { members: set }));
-        self.advance_revision();
-        Ok(ScopeId(id))
+        Ok(id)
     }
 
     /// Add `member` to the direct member set of `scope`.
@@ -139,6 +151,21 @@ impl Store {
     /// maintenance for member → scopes happens in lockstep with the record.
     /// See `specs/object-model.md` (受控变更).
     pub fn add_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
+        if self.add_member_inner(scope, member)? {
+            self.advance_revision();
+        }
+        Ok(())
+    }
+
+    /// Validate-and-apply half of [`add_member`](Self::add_member), minus the
+    /// revision step. Returns whether membership actually changed: `false` is
+    /// the idempotent no-change case (member already present), which advances
+    /// nothing and records no undo entry.
+    pub(crate) fn add_member_inner(
+        &mut self,
+        scope: ObjectId,
+        member: ObjectId,
+    ) -> Result<bool, MerosError> {
         // Scope checks first, then the forward invariant on the member.
         match self.objects.get(&scope) {
             None => return Err(MerosError::NotFound(scope)),
@@ -158,9 +185,8 @@ impl Store {
         if added {
             // Lockstep index maintenance: member → scopes.
             self.indexes.member_added(scope, member);
-            self.advance_revision();
         }
-        Ok(())
+        Ok(added)
     }
 
     /// Remove `member` from the direct member set of `scope`.
@@ -174,6 +200,21 @@ impl Store {
     /// member → scopes happens in lockstep with the record. See
     /// `specs/object-model.md` (受控变更).
     pub fn remove_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
+        if self.remove_member_inner(scope, member)? {
+            self.advance_revision();
+        }
+        Ok(())
+    }
+
+    /// Validate-and-apply half of [`remove_member`](Self::remove_member),
+    /// minus the revision step. Returns whether membership actually changed:
+    /// `false` is the idempotent no-change case (member absent from an
+    /// existing scope's set).
+    pub(crate) fn remove_member_inner(
+        &mut self,
+        scope: ObjectId,
+        member: ObjectId,
+    ) -> Result<bool, MerosError> {
         match self.objects.get(&scope) {
             None => return Err(MerosError::NotFound(scope)),
             Some(ObjectData::Scope(_)) => {}
@@ -191,9 +232,8 @@ impl Store {
         if removed {
             // Lockstep index maintenance: member → scopes.
             self.indexes.member_removed(scope, member);
-            self.advance_revision();
         }
-        Ok(())
+        Ok(removed)
     }
 
     pub(crate) fn scope_members(&self, id: ObjectId) -> Result<&BTreeSet<ObjectId>, MerosError> {

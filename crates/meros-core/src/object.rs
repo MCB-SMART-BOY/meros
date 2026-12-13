@@ -34,10 +34,12 @@ impl fmt::Display for Provenance {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct ScopeData {
     pub members: BTreeSet<ObjectId>,
 }
 
+#[derive(Clone)]
 pub(crate) struct RelationData {
     pub schema_key: Arc<str>,
     pub bindings: Vec<(Arc<str>, ObjectId)>,
@@ -47,6 +49,7 @@ pub(crate) struct RelationData {
 /// The three content forms of one identity space. Scopes and relations are
 /// objects like any other: they carry an `ObjectId`, can be bound by other
 /// relations, and can be members of other scopes (AC-06).
+#[derive(Clone)]
 pub(crate) enum ObjectData {
     Payload(TypeKey, Arc<dyn Any + Send + Sync>),
     Scope(ScopeData),

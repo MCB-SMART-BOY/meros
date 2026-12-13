@@ -11,7 +11,7 @@ use crate::id::ObjectId;
 /// wildcard arm, so new failure modes are additive, not breaking. All payloads
 /// are plain data, so equality is decidable and tests can assert on exact
 /// errors.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MerosError {
     /// The referenced object does not exist in the store.
