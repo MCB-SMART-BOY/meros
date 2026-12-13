@@ -34,3 +34,9 @@ Meros 的核心定位是**异构执行部件之上的语义控制层**（覆盖 
 ## Dynamic Scope × Transaction 解析缓存污染（已复现，待裁决）
 
 基线 `6d36a60` 于 2026-12-14 实测复现（仓库外临时 crate，主库测试不受影响）。机制：动态解析按最后提交的 Revision 键控记忆化。事务内冷求值把 RYOW 未提交状态缓存到已提交 revision 下；回滚不推进 Revision、因而永不清缓存——其后的提交态查询返回已不存在的幽灵成员（`members()` 能报出 `exists()` 为 false 的 id）。镜像面：缓存热时事务内动态查询看不到自己的写入，而其他读取原语看得到——同一 revision 下两种读路径因缓存冷热给出不同答案。现有测试 `tests/dynamic_scopes.rs::uncommitted_writes_are_invisible_and_commit_invalidates_once` 只覆盖热路径；冷求值→回滚是未测盲区。最小反例、修复候选（事务内统一 RYOW + 隔离共享解析缓存）与验收矩阵见 SAD §12.1；修复须经 Stage A 裁决（SRS §10 第 3 项待维护者确认），不得按提案稿直接修改冻结契约。
+
+**规格冲突佐证（2026-12-14 核对）**：两份冻结条款对「事务内动态求值」给出相反要求——`specs/scope-semantics.md` 重解析时机条款规定「未提交事务的写入不属于 Store 状态，不进入动态 Scope 求值」（冷路径也应不可见），而 `specs/snapshot-semantics.md` 可见性规则 2 规定「冷求值见 RYOW 状态」。现实现两头各随一头：热缓存符合前者、冷求值符合后者但污染已提交缓存，回滚后两头俱违反。Stage A 裁决必须同时处置这两份条款的冲突，不能只修实现。
+
+## 注册表变更不失效动态解析缓存（A2-REGISTRY-CACHE，已复现，待裁决）
+
+基线 `ec5d3fa` 于 2026-12-14 实测复现（仓库外临时 crate；外部源码审查提出反例，本仓实测坐实）。机制：`register_type` / `register_schema` / `declare_algebra` 均不调用 `advance_revision()`（源码核对：三个函数体内零次调用；推进 Revision 的只有 insert / update_payload / remove 等数据写路径），而谓词可经公开的 `Store::schema()` 观察注册表。反例：谓词 =「schema `demo.relation` 已注册且对象载荷为 `Num`」→ 冷求值缓存空结果 → `register_schema`（Revision 不变）→ 再查询仍命中陈旧缓存，返回 `[]` 而非逻辑上应得的 `[obj]`。与 A1 互为镜像：A1 多报幽灵成员（回滚后），本缺陷漏报真实成员（注册表变更后）。性质判定：这不是单纯实现 bug——冻结契约「缓存以 Revision 为键、Revision 未变可复用」的键无法完整标识谓词可观察状态，属**契约不完备**。候选修复方向（须 Stage A 裁决，不得单方面改）：① 元数据变更也失效全部动态缓存；② 扩展 Revision 语义覆盖可观察元数据变化；③ 限制谓词不得观察注册表（但 `Store::schema()` 为公开只读 API，类型层面无法禁止）。复现测试在仓库外 `/tmp/opencode/dynamic-bug-check/tests/registry_repro.rs`。
