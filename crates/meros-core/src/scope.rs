@@ -8,17 +8,18 @@ use crate::id::{ObjectId, ScopeId};
 use crate::object::{ObjectData, ScopeData};
 use crate::store::Store;
 
-/// A read-only snapshot of a scope's direct members with lazy set operations.
+/// A read-only, point-in-time snapshot of a scope's direct members with eager
+/// set operations.
 ///
-/// Views allocate no object ids and write nothing: chaining `.union()`,
-/// `.intersection()`, `.difference()` or `.filter()` composes set algebra in
-/// `&Store` contexts and during iteration, so derived queries never leave
-/// permanent garbage scopes behind. A view becomes a stored scope only when
-/// the caller explicitly calls [`materialize`](Self::materialize) — the one
-/// operation that issues a fresh identity. Membership can change after a view
-/// is taken — via [`add_member`](Store::add_member) and
-/// [`remove_member`](Store::remove_member) — but a view is a point-in-time
-/// snapshot: a value, not a live borrow, so later mutations never affect it.
+/// Taking a view captures the member set as a value (a clone), so it is never a
+/// live borrow: later membership changes — via [`add_member`](Store::add_member)
+/// and [`remove_member`](Store::remove_member) — do not affect it. The `.union()`,
+/// `.intersection()`, `.difference()` and `.filter()` operations evaluate eagerly
+/// over that captured set and write nothing to the store, so derived queries
+/// leave no permanent garbage scopes behind and allocate no object ids. A view
+/// becomes a stored scope only when the caller explicitly calls
+/// [`materialize`](Self::materialize) — the one operation that issues a fresh
+/// identity.
 #[derive(Clone, Debug)]
 pub struct ScopeView {
     members: BTreeSet<ObjectId>,
@@ -245,8 +246,8 @@ impl Store {
     }
 
     /// A read-only [`ScopeView`] of the scope's direct members — the entry
-    /// point to lazy set algebra. Fails with [`MerosError::NotAScope`] or
-    /// [`MerosError::NotFound`] for non-scopes and unknown ids.
+    /// point to eager, write-free set algebra. Fails with [`MerosError::NotAScope`]
+    /// or [`MerosError::NotFound`] for non-scopes and unknown ids.
     pub fn view(&self, scope: ObjectId) -> Result<ScopeView, MerosError> {
         Ok(ScopeView {
             members: self.scope_members(scope)?.clone(),
