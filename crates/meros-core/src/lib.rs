@@ -43,6 +43,7 @@
 
 #![forbid(unsafe_code)]
 
+mod dynamic;
 mod error;
 mod id;
 mod index;
@@ -54,6 +55,7 @@ mod store;
 mod transaction;
 mod types;
 
+pub use crate::dynamic::DynamicPredicate;
 pub use crate::error::MerosError;
 pub use crate::id::{ObjectId, RelationId, SchemaId, ScopeId};
 pub use crate::object::Provenance;

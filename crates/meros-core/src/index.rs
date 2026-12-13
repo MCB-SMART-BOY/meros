@@ -255,6 +255,10 @@ mod tests {
     fn references(record: &ObjectData, id: ObjectId) -> bool {
         match record {
             ObjectData::Scope(scope) => scope.members.contains(&id),
+            // Predicate-defined membership is computed at query time and stored
+            // nowhere: it has no index footprint and never blocks removal, so
+            // the brute-force check mirrors exactly that (lockstep law intact).
+            ObjectData::Dynamic(_) => false,
             ObjectData::Relation(relation) => {
                 relation.bindings.iter().any(|(_, bound)| *bound == id)
             }

@@ -64,7 +64,10 @@ impl UndoRecord {
                             &relation.bindings,
                         );
                     }
-                    ObjectData::Payload(..) => {}
+                    // Neither form carries an index footprint to rebuild: a
+                    // dynamic scope stores no members (its resolution cache is
+                    // revision-keyed derived state, untouched by rollback).
+                    ObjectData::Dynamic(_) | ObjectData::Payload(..) => {}
                 }
                 store.objects.insert(id, data);
             }
@@ -215,6 +218,24 @@ impl<'a> Transaction<'a> {
             }
             Err(error) => Err(self.abort_with(error)),
         }
+    }
+
+    /// Transactional [`create_dynamic_scope`](Store::create_dynamic_scope):
+    /// the predicate is registered as-is — there is nothing to validate, so
+    /// the only failure mode is a rejected transaction replaying its first
+    /// error. The undo entry is the generic `Inserted` record: rolling back
+    /// drops the scope record and leaves no residue (its cache entries, if any
+    /// were made mid-transaction, are dead ids that never resolve again).
+    pub fn create_dynamic_scope<P>(&mut self, predicate: P) -> Result<ScopeId, MerosError>
+    where
+        P: Fn(&Store, ObjectId) -> bool + Send + Sync + 'static,
+    {
+        if let Some(error) = self.rejection() {
+            return Err(error);
+        }
+        let id = self.store.create_dynamic_scope_inner(predicate);
+        self.undo_log.push(UndoRecord::Inserted(id));
+        Ok(ScopeId(id))
     }
 
     /// Transactional [`add_member`](Store::add_member): only an effective

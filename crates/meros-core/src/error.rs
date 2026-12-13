@@ -20,6 +20,17 @@ pub enum MerosError {
     NotADataObject(ObjectId),
     /// A scope operation was requested for an object that is not a scope.
     NotAScope(ObjectId),
+    /// A direct-membership mutation (`add_member`/`remove_member`) was
+    /// requested for a predicate-defined (dynamic) scope. Its members are
+    /// computed by its predicate at every query; there is no stored member
+    /// set to edit, and the predicate stays the single source of truth.
+    PredicateDefinedMembership(ObjectId),
+    /// A dynamic scope was queried while it was already being resolved: a
+    /// predicate observed the members of the scope whose resolution is in
+    /// flight (directly or through other dynamic scopes). Resolution rejects
+    /// the cycle instead of recursing, so query termination holds
+    /// unconditionally (`specs/scope-semantics.md`, 递归可达性与运行期环).
+    DynamicResolutionCycle(ObjectId),
     /// Relation-instance access was requested for an object that is not a relation.
     NotARelation(ObjectId),
     /// The bound object's kind or registered type key differs from what the
@@ -85,6 +96,16 @@ impl fmt::Display for MerosError {
             Self::NotFound(id) => write!(f, "object {id} not found"),
             Self::NotADataObject(id) => write!(f, "object {id} is not a data object"),
             Self::NotAScope(id) => write!(f, "object {id} is not a scope"),
+            Self::PredicateDefinedMembership(id) => write!(
+                f,
+                "scope {id} has predicate-defined membership; its computed member \
+                 set cannot be edited directly"
+            ),
+            Self::DynamicResolutionCycle(id) => write!(
+                f,
+                "dynamic scope {id} was queried during its own resolution: a \
+                 predicate observed the members of the scope being resolved"
+            ),
             Self::NotARelation(id) => write!(f, "object {id} is not a relation instance"),
             Self::TypeMismatch {
                 object,

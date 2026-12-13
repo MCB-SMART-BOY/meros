@@ -1,7 +1,9 @@
 //! Scope operations: membership, read-only set algebra, and recursive
-//! reachability.
+//! reachability. Every query answers explicit scopes and predicate-defined
+//! (dynamic) scopes through one resolution path — see `src/dynamic.rs`.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use crate::error::MerosError;
 use crate::id::{ObjectId, ScopeId};
@@ -171,6 +173,13 @@ impl Store {
         match self.objects.get(&scope) {
             None => return Err(MerosError::NotFound(scope)),
             Some(ObjectData::Scope(_)) => {}
+            // Predicate-defined membership has no stored set to edit; the
+            // predicate is the single source of truth (frozen contract:
+            // 纯只读谓词边界 — membership changes belong to writes, never
+            // to evaluation).
+            Some(ObjectData::Dynamic(_)) => {
+                return Err(MerosError::PredicateDefinedMembership(scope));
+            }
             Some(_) => return Err(MerosError::NotAScope(scope)),
         }
         if !self.objects.contains_key(&member) {
@@ -219,6 +228,10 @@ impl Store {
         match self.objects.get(&scope) {
             None => return Err(MerosError::NotFound(scope)),
             Some(ObjectData::Scope(_)) => {}
+            // As in add_member_inner: computed membership is not editable.
+            Some(ObjectData::Dynamic(_)) => {
+                return Err(MerosError::PredicateDefinedMembership(scope));
+            }
             Some(_) => return Err(MerosError::NotAScope(scope)),
         }
         if !self.objects.contains_key(&member) {
@@ -237,48 +250,68 @@ impl Store {
         Ok(removed)
     }
 
-    pub(crate) fn scope_members(&self, id: ObjectId) -> Result<&BTreeSet<ObjectId>, MerosError> {
+    /// A scope's direct members behind one access abstraction: borrowed for
+    /// explicit scopes, resolved (and revision-keyed cached) for
+    /// predicate-defined ones. Resolution never copies an explicit member set;
+    /// a dynamic resolution is memoized per revision in the store's cache, so
+    /// repeated queries within one revision share a single evaluation.
+    pub(crate) fn resolve_scope_members(
+        &self,
+        id: ObjectId,
+    ) -> Result<ScopeMembers<'_>, MerosError> {
         match self.objects.get(&id) {
-            Some(ObjectData::Scope(scope)) => Ok(&scope.members),
+            Some(ObjectData::Scope(scope)) => Ok(ScopeMembers::Explicit(&scope.members)),
+            Some(ObjectData::Dynamic(_)) => Ok(ScopeMembers::Dynamic(self.resolve_dynamic(id)?)),
             Some(_) => Err(MerosError::NotAScope(id)),
             None => Err(MerosError::NotFound(id)),
         }
     }
 
     /// A read-only [`ScopeView`] of the scope's direct members — the entry
-    /// point to eager, write-free set algebra. Fails with [`MerosError::NotAScope`]
-    /// or [`MerosError::NotFound`] for non-scopes and unknown ids.
+    /// point to eager, write-free set algebra. For a predicate-defined scope
+    /// the view captures the resolution made at call time (it stays a
+    /// point-in-time snapshot like every view). Fails with
+    /// [`MerosError::NotAScope`] or [`MerosError::NotFound`] for non-scopes and
+    /// unknown ids.
     pub fn view(&self, scope: ObjectId) -> Result<ScopeView, MerosError> {
-        Ok(ScopeView {
-            members: self.scope_members(scope)?.clone(),
+        Ok(match self.resolve_scope_members(scope)? {
+            ScopeMembers::Explicit(members) => ScopeView {
+                members: members.clone(),
+            },
+            ScopeMembers::Dynamic(ids) => ScopeView {
+                members: ids.iter().copied().collect(),
+            },
         })
     }
 
     /// Iterate the direct members of a scope without copying the member set.
-    /// Iteration order is deterministic but carries no semantic meaning;
-    /// membership is unordered.
+    /// A predicate-defined scope iterates its cached resolution (evaluating at
+    /// most once per revision). Iteration order is deterministic but carries no
+    /// semantic meaning; membership is unordered.
     pub fn members(
         &self,
         scope: ObjectId,
     ) -> Result<impl Iterator<Item = ObjectId> + '_, MerosError> {
-        Ok(self.scope_members(scope)?.iter().copied())
+        Ok(self.resolve_scope_members(scope)?.iter_ids())
     }
 
     /// Whether every direct member of `candidate` is a direct member of `other`
     /// (membership subset, `⊆`). Distinct from membership (`∈`), which
-    /// [`members`](Self::members) expresses.
+    /// [`members`](Self::members) expresses. Operands may mix explicit and
+    /// predicate-defined scopes; dynamic resolutions come from the same
+    /// revision-keyed cache as every other query.
     pub fn is_subset(&self, candidate: ObjectId, other: ObjectId) -> Result<bool, MerosError> {
-        let candidate = self.scope_members(candidate)?;
-        let other = self.scope_members(other)?;
-        Ok(candidate.is_subset(other))
+        let candidate = self.resolve_scope_members(candidate)?;
+        let other = self.resolve_scope_members(other)?;
+        Ok(candidate.is_subset_of(&other))
     }
 
     /// Whether two scopes have equivalent membership. Membership equivalence
     /// never implies identity equality: distinct scopes may share all members.
     pub fn same_members(&self, a: ObjectId, b: ObjectId) -> Result<bool, MerosError> {
-        let a = self.scope_members(a)?;
-        let b = self.scope_members(b)?;
-        Ok(a == b)
+        let a = self.resolve_scope_members(a)?;
+        let b = self.resolve_scope_members(b)?;
+        Ok(a.same_as(&b))
     }
 
     /// Every object reachable from `scope` through one or more membership
@@ -288,21 +321,120 @@ impl Store {
     /// containment and association are orthogonal semantics. Membership can
     /// change after creation — [`add_member`](Self::add_member) admits runtime
     /// cycles such as S∈S — and the visited set guarantees termination on any
-    /// finite structure regardless (the reachability fixed point).
+    /// finite structure regardless (the reachability fixed point). Edges into
+    /// predicate-defined scopes resolve like any other query; a cycle formed
+    /// through dynamic members terminates by the same visited set, and a
+    /// resolution queried during its own in-flight evaluation surfaces
+    /// [`MerosError::DynamicResolutionCycle`] instead of recursing.
     pub fn reachable(&self, scope: ObjectId) -> Result<BTreeSet<ObjectId>, MerosError> {
         let mut reached = BTreeSet::new();
-        let mut queue: VecDeque<ObjectId> = self.scope_members(scope)?.iter().copied().collect();
+        let mut queue: VecDeque<ObjectId> = self.resolve_scope_members(scope)?.iter_ids().collect();
         while let Some(current) = queue.pop_front() {
             // `reached` doubles as the visited set: a node is enqueued for
             // expansion at most once, so no separate expanded set is needed.
             if !reached.insert(current) {
                 continue;
             }
-            if let Some(ObjectData::Scope(inner)) = self.objects.get(&current) {
-                queue.extend(inner.members.iter().copied());
+            match self.objects.get(&current) {
+                Some(ObjectData::Scope(inner)) => queue.extend(inner.members.iter().copied()),
+                // Dynamic edges expand through the shared resolution cache.
+                Some(ObjectData::Dynamic(_)) => {
+                    queue.extend(self.resolve_scope_members(current)?.iter_ids())
+                }
+                _ => {}
             }
         }
         Ok(reached)
+    }
+}
+
+/// A scope's direct members, borrowed for explicit scopes and resolved for
+/// predicate-defined ones. Both kinds present one surface to the query paths:
+/// ordered iteration, membership lookup, subset and equivalence — with no
+/// copy of an explicit set and no re-evaluation of a cached dynamic resolution
+/// within one revision.
+pub(crate) enum ScopeMembers<'a> {
+    /// The stored member set of an explicit scope, borrowed from the record.
+    Explicit(&'a BTreeSet<ObjectId>),
+    /// The resolved members of a predicate-defined scope: ascending ids, owned
+    /// by the shared revision-keyed cache entry (an `Arc` clone per access).
+    Dynamic(Arc<Vec<ObjectId>>),
+}
+
+impl<'a> ScopeMembers<'a> {
+    /// Whether `id` is among the members. An ordered-set lookup for explicit
+    /// scopes; a binary search of the sorted resolution for dynamic ones.
+    pub(crate) fn contains(&self, id: ObjectId) -> bool {
+        match self {
+            Self::Explicit(members) => members.contains(&id),
+            // Resolutions come from `BTreeMap` key order: sorted, unique.
+            Self::Dynamic(ids) => ids.binary_search(&id).is_ok(),
+        }
+    }
+
+    /// Iterate the member ids in ascending order — zero-allocation for both
+    /// kinds (a borrowed set iterator vs. a cursor over the shared `Arc`).
+    /// The explicit arm's lifetime is the record borrow `'a`, independent of
+    /// this method's `&self`, so callers may hold the result past any
+    /// temporary [`ScopeMembers`] value.
+    fn iter_ids(&self) -> MemberIds<'a> {
+        match self {
+            Self::Explicit(members) => MemberIds::Explicit((*members).iter().copied()),
+            // The Arc clone keeps the resolution alive independently of this
+            // borrow; refcount bump only, never a copy of the ids.
+            Self::Dynamic(ids) => MemberIds::Dynamic {
+                ids: Arc::clone(ids),
+                cursor: 0,
+            },
+        }
+    }
+
+    /// Whether every member of `self` is also a member of `other`. The
+    /// explicit/explicit case keeps the direct ordered-set check; mixed and
+    /// dynamic cases go element-wise through [`contains`](Self::contains).
+    fn is_subset_of(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Explicit(members), Self::Explicit(other)) => members.is_subset(other),
+            _ => self.iter_ids().all(|id| other.contains(id)),
+        }
+    }
+
+    /// Whether both kinds have equivalent membership: mutual subset is set
+    /// equality for finite sets with unique elements, exactly the stored-set
+    /// `==` semantics — equivalence never implies identity equality.
+    fn same_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Explicit(members), Self::Explicit(other)) => members == other,
+            _ => self.is_subset_of(other) && other.is_subset_of(self),
+        }
+    }
+}
+
+/// Unified member iterator behind [`Store::members`](crate::Store::members):
+/// borrowed for explicit scopes, a cursor over the shared resolution `Arc` for
+/// predicate-defined ones. Both arms are allocation-free per step.
+pub(crate) enum MemberIds<'a> {
+    /// Iterator over an explicit scope's stored set, copied to ids.
+    Explicit(std::iter::Copied<std::collections::btree_set::Iter<'a, ObjectId>>),
+    /// Cursor over a dynamic resolution's ascending ids.
+    Dynamic {
+        ids: Arc<Vec<ObjectId>>,
+        cursor: usize,
+    },
+}
+
+impl Iterator for MemberIds<'_> {
+    type Item = ObjectId;
+
+    fn next(&mut self) -> Option<ObjectId> {
+        match self {
+            Self::Explicit(ids) => ids.next(),
+            Self::Dynamic { ids, cursor } => {
+                let id = *ids.get(*cursor)?;
+                *cursor += 1;
+                Some(id)
+            }
+        }
     }
 }
 
