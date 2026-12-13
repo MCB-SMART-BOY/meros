@@ -286,14 +286,15 @@ impl Store {
 
     /// Validate-and-apply half of [`update_payload`](Self::update_payload),
     /// minus the revision step (see [`insert_inner`](Self::insert_inner) for
-    /// why transactions use it). The old payload is *not* captured here; a
-    /// transaction clones the `Arc` handle itself before calling in, which is
-    /// an O(1) copy of the pointer — payload data is never duplicated.
+    /// why transactions use it). Returns the replaced payload handle by move:
+    /// a transaction hands it straight to its undo log, so restoring an old
+    /// value copies the `Arc` pointer at most — payload data is never
+    /// duplicated. The single-step path drops it immediately.
     pub(crate) fn update_payload_inner<T>(
         &mut self,
         id: ObjectId,
         value: T,
-    ) -> Result<(), MerosError>
+    ) -> Result<Arc<dyn Any + Send + Sync>, MerosError>
     where
         T: Any + Send + Sync,
     {
@@ -321,10 +322,9 @@ impl Store {
         // key; the replacement keeps identity, TypeKey and every external
         // reference intact.
         match self.objects.get_mut(&id) {
-            Some(ObjectData::Payload(_, slot)) => *slot = Arc::new(value),
+            Some(ObjectData::Payload(_, slot)) => Ok(std::mem::replace(slot, Arc::new(value))),
             _ => unreachable!("update_payload validated this record as a data object"),
         }
-        Ok(())
     }
 
     // -- introspection ------------------------------------------------------

@@ -51,6 +51,7 @@ mod relation;
 mod schema;
 mod scope;
 mod store;
+mod transaction;
 mod types;
 
 pub use crate::error::MerosError;
@@ -59,4 +60,5 @@ pub use crate::object::Provenance;
 pub use crate::schema::{Multiplicity, RoleSpec, RoleTarget, SchemaDef};
 pub use crate::scope::ScopeView;
 pub use crate::store::{Revision, Store};
+pub use crate::transaction::Transaction;
 pub use crate::types::TypeKey;
