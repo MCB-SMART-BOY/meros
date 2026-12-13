@@ -4,7 +4,7 @@ scope:
   - 'docs/architecture/runtime-and-compiler.md'
   - 'docs/architecture/**'
   - '.agents/evals/fixtures/runtime-boundary-review.md'
-description: Meros v0.2+ 计划编译、上下文管线与耐久运行时演进设计及评审护栏。
+description: Meros v0.2+ 计划编译、上下文管线与耐久运行时演进设计及评审护栏；含动态关系计算与协作系统（SRS/SAD）提议稿的状态边界。
 ---
 
 # Runtime 演进规则
@@ -16,3 +16,4 @@ description: Meros v0.2+ 计划编译、上下文管线与耐久运行时演进�
 - **禁拿向量库替代结构化主存储**：系统主存储必须是结构化对象图、追加式事件日志与 Artifact Store；向量检索仅可作可选辅助召回，不得取代语义图、事件历史与血缘关系。
 - **分类重试、幂等键与补偿语义**：禁止无分类布尔 `retry = true`；重试必须按 8 类失败语义路由（`TransientFailure` / `RateLimitFailure` / `ToolFailure` / `ModelFailure` / `ConstraintFailure` / `HumanRejected` / `InvalidInput` / `PermanentFailure`），外部副作用须绑定 `IdempotencyKey` 并声明显式补偿动作。
 - **概念契约与分包门禁**：演进架构文档中的 Rust 签名与 YAML DSL 均为目标概念示意（非 `v0.1` 已冻结 API）；`v0.1` 语义核封版前不得预先创建空上层 crate。
+- **演进提案不构成要求，冻结契约优先**：[需求规格说明书](../../docs/architecture/meros-dynamic-requirements.md)与[工程设计说明书](../../docs/architecture/meros-dynamic-engineering.md)是提议稿（Stage A · 0.1-draft · 2026-12-14，基线 `6d36a60`）；其 MUST/FR/NFR、ADR 与 A–F 阶段划分须经维护者确认（待确认清单见 SRS §10）才构成要求，不得据此默默修改 `specs/` 冻结条款，冲突处理以 SAD §16 为准（`specs/` 仍是 Core 正式契约）。SAD §12.1 所述 Dynamic Scope × Transaction 缓存污染缺陷已实测复现（见[知识库](../knowledge/README.md)）；修复须经 Stage A 裁决登记后实施。

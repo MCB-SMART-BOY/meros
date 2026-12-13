@@ -20,3 +20,24 @@
 | 竞品机制吸收清单（ADK / LangGraph / Temporal / Inngest / Kestra / Dagster / n8n / Agent SDK）与六大反模式拒收边界 | 第 1、5–12、16 节 |
 
 核对当前 workspace 与库目标时，查 [开发与验证导航](development.md)；涉及 `v0.2+` 编译/运行时设计或评审时，并读 [Runtime 演进规则](../rules/runtime.md)。
+
+## 动态关系计算与协作系统提案（[需求规格说明书 SRS-001](../../docs/architecture/meros-dynamic-requirements.md) · [工程设计说明书 SAD-001](../../docs/architecture/meros-dynamic-engineering.md)）
+
+**状态**：提议稿（Stage A · 0.1-draft · 2026-12-14，基线 `6d36a60`），未冻结、不覆盖 `specs/` 任何条款；待维护者确认事项列于 SRS §10。引用时须注明提议状态，正式采纳走 Stage A 裁决登记。
+
+| 要判断的问题 | 权威章节 |
+| --- | --- |
+| 产品定位与边界、目标用户、八个真实场景（UC-01–08）、功能/非功能需求与验收映射 | SRS §0–§2、§4–§6 |
+| A–F 发展阶段与退出门禁；双首发场景（个人事务 + 现有 Harness） | SRS §8；SAD §15 |
+| 分层职责、三种运行路径（Fast / Reaction / Execution）、状态协调与并发边界 | SAD §2、§4 |
+| 命令信封、并发领取冲突、前置条件重查与 TOCTOU | SAD §5 |
+| Event / Observation / Command / Decision 分离、反应策略与反馈风暴防治 | SAD §6 |
+| 耐久提交、恢复、Codec 与 ID 契约、故障注入矩阵 | SAD §7 |
+| Task / Assignment / Attempt / Lease / Interaction 分离、Attempt 状态机、Provider 副作用分类 | SAD §8 |
+| 授权模型（Principal / Capability / Grant / Policy）、委托撤销与威胁边界 | SAD §9 |
+| 主体视图、Context 授权贯穿与信息隔离 | SAD §10 |
+| 分布式拓扑、资源租约与 fencing、网络分区语义 | SAD §11 |
+| 源码自我审查：Dynamic Scope × Transaction 缓存污染（已实测复现）、载荷/谓词纯度边界、推导代价 | SAD §12 |
+| 工程组织、测试分层与收益对照、里程碑决策门禁 | SAD §13–§15 |
+
+与[运行时与编译器架构](../../docs/architecture/runtime-and-compiler.md)的关系：提案把 Compiler 从所有操作的必经路径重定位为可选的局部分析机制，State Coordination 成为动态系统的关键机制；SAD §16 列出该文档待修订章节（§2、§3、§6、§12–§14、§17）。修订完成前两份演进文档并存：`specs/` 仍是 Core 正式契约，本节文档只是提案。

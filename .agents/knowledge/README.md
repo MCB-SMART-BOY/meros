@@ -29,3 +29,8 @@ Meros 的核心定位是**异构执行部件之上的语义控制层**（覆盖 
   - **OpenAI Agents SDK / MS Agent Framework / AutoGen**：统一 `Executor` 结构化输出、状态转换式 Handoff、Policy+Constraint+Evidence Guardrail。
 - **六条明确拒收的反模式**：
   1. 禁 Manager Agent 手工搬运全量上下文；2. 禁把 `Scope` 改造成执行 `Node`；3. 禁把聊天 `messages` 当作全局状态；4. 禁默认把一切塞进向量数据库替代图/事件日志/Artifact Store；5. 禁初期做插件市场和完整分布式系统；6. 禁锁死在单一模型厂商或 Agent 框架上。
+- **2026-12 演进提案（提议稿，待确认）**：[需求规格说明书](../../docs/architecture/meros-dynamic-requirements.md)与[工程设计说明书](../../docs/architecture/meros-dynamic-engineering.md)把运行中心从「计划编译」重定位为「状态协调 + 动态反馈闭环」，Compiler 降为可选的局部分析机制；阶段改排 A–F（字母与 P0/P1 编号区分，映射到版本发布由维护者决定），双首发场景为个人事务与现有 Harness。正式采纳前，上述 v0.1/v0.2/v1.0 三阶段表述仍是现行导航基线；待确认事项清单见 SRS §10。
+
+## Dynamic Scope × Transaction 解析缓存污染（已复现，待裁决）
+
+基线 `6d36a60` 于 2026-12-14 实测复现（仓库外临时 crate，主库测试不受影响）。机制：动态解析按最后提交的 Revision 键控记忆化。事务内冷求值把 RYOW 未提交状态缓存到已提交 revision 下；回滚不推进 Revision、因而永不清缓存——其后的提交态查询返回已不存在的幽灵成员（`members()` 能报出 `exists()` 为 false 的 id）。镜像面：缓存热时事务内动态查询看不到自己的写入，而其他读取原语看得到——同一 revision 下两种读路径因缓存冷热给出不同答案。现有测试 `tests/dynamic_scopes.rs::uncommitted_writes_are_invisible_and_commit_invalidates_once` 只覆盖热路径；冷求值→回滚是未测盲区。最小反例、修复候选（事务内统一 RYOW + 隔离共享解析缓存）与验收矩阵见 SAD §12.1；修复须经 Stage A 裁决（SRS §10 第 3 项待维护者确认），不得按提案稿直接修改冻结契约。

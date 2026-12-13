@@ -25,3 +25,10 @@ command = ["cargo", "fmt", "--manifest-path", ".agents/tools/uah/Cargo.toml", "-
 
 [checks.lint-harness]
 command = ["cargo", "clippy", "--locked", "--manifest-path", ".agents/tools/uah/Cargo.toml", "--all-targets", "--", "-D", "warnings"]
+
+[checks.example-tour]
+command = ["cargo", "run", "-p", "meros-core", "--example", "tour"]
+
+# 规模基准默认 #[ignore]，须 release 运行（tests/scaling.rs 文件头说明）。
+[checks.scaling-bench]
+command = ["cargo", "test", "--release", "-p", "meros-core", "--test", "scaling", "--", "--ignored", "--nocapture"]
