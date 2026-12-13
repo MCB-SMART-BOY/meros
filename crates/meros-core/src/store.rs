@@ -3,7 +3,9 @@
 use std::any::{Any, type_name};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::num::NonZeroU64;
+use std::ops::Deref;
 use std::sync::Arc;
 
 use crate::dynamic::ResolutionCache;
@@ -71,6 +73,76 @@ impl Revision {
     }
 }
 
+/// A point-in-time read-only view of a store, borrowed from it and tagged with
+/// the [`Revision`] captured at acquisition (specs/snapshot-semantics.md,
+/// 裁决 1–2).
+///
+/// The snapshot is **not** a historical reconstruction: `Store` keeps no
+/// history, and consistency comes from the type system — while an immutable
+/// borrow `&'a Store` lives, no mutation can occur, so the revision cannot
+/// advance either. "The state at revision R" is trivially consistent within a
+/// single borrow; the captured revision marks *which version the anchor was
+/// taken from* for cross-borrow observation, not freshness control inside one.
+///
+/// Every existing read primitive is directly available through [`Deref`] —
+/// zero new read logic — while mutating methods need `&mut Store` and are
+/// therefore inexpressible through this view (the same isolation mechanism as
+/// [`Transaction`](crate::Transaction)). There is no refresh or version
+/// selection entry: a snapshot either lives (the borrow is valid) or dies;
+/// taking another one yields a fresh anchor at the current revision, and no
+/// `snapshot_at(revision)`-style historical API exists by design. Inside a
+/// transaction, `tx.snapshot()` observes the RYOW state like every other read
+/// through the deref target (裁决 1 规则 1).
+///
+/// Deliberately **not** `PartialEq`/`Eq`: a revision is a per-store version
+/// counter, not a content fingerprint — equality across stores would be a
+/// coincidence of counters, and pointer identity has no language-level
+/// guarantee. Two snapshots alive on the same store necessarily observe the
+/// same content (the immutable borrow freezes state); when a "same version"
+/// check is needed, compare [`revision`](Self::revision) explicitly with that
+/// caveat in mind (裁决 5).
+///
+/// Automatic traits: `Store` contains `RefCell`s and is therefore `!Sync`, so
+/// a snapshot is neither `Send` nor `Sync` — consistent with the single-owner
+/// P0 model (object-model.md, P0 的 Store 仍是单所有者模型).
+#[derive(Clone, Copy)]
+pub struct StoreSnapshot<'a> {
+    store: &'a Store,
+    revision: Revision,
+}
+
+// Hand-written rather than derived (裁决 2 asks for Debug): `Store` carries no
+// Display contract — its records hold opaque payloads and predicates — so the
+// captured revision is the anchor's whole observable identity. Pointer values
+// would be run-dependent noise; printing them would violate this repo's
+// deterministic-output discipline.
+impl fmt::Debug for StoreSnapshot<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoreSnapshot")
+            .field("revision", &self.revision)
+            .finish()
+    }
+}
+
+impl<'a> StoreSnapshot<'a> {
+    /// The revision captured when this snapshot was taken. Within the single
+    /// borrow it is identical to [`Store::revision`] of the source store —
+    /// observation never advances it (裁决 1 规则 4).
+    pub fn revision(self) -> Revision {
+        self.revision
+    }
+}
+
+impl Deref for StoreSnapshot<'_> {
+    type Target = Store;
+
+    /// The borrowed store: every existing query primitive works unchanged on a
+    /// snapshot, and mutation is inexpressible (it needs `&mut Store`).
+    fn deref(&self) -> &Store {
+        self.store
+    }
+}
+
 impl Default for Store {
     fn default() -> Self {
         Self::new()
@@ -96,6 +168,21 @@ impl Store {
     /// far. Read-only observation — querying never advances it.
     pub fn revision(&self) -> Revision {
         self.revision
+    }
+
+    /// Take a point-in-time read-only snapshot of this store: an O(1) anchor
+    /// holding `&self` plus the current [`Revision`] captured at call time
+    /// (specs/snapshot-semantics.md, 裁决 2). Reads through the snapshot see
+    /// exactly the state as of acquisition — inside a transaction that includes
+    /// the transaction's own uncommitted writes (RYOW), like every other read
+    /// path. Observing never advances the revision and never invalidates any
+    /// cache; there is no refresh, version selection or historical API by
+    /// design (裁决 1 规则 3).
+    pub fn snapshot(&self) -> StoreSnapshot<'_> {
+        StoreSnapshot {
+            store: self,
+            revision: self.revision(),
+        }
     }
 
     /// Advance the revision by exactly one after an effective state change,
@@ -971,5 +1058,105 @@ mod tests {
         // Every failure left store and revision untouched.
         assert_eq!(store.revision().as_u64(), before);
         assert_eq!(store.get::<Registered>(id).unwrap().0, 1);
+    }
+
+    #[test]
+    fn snapshot_captures_revision_and_observation_never_advances_it() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        let item = store.insert(Item).unwrap();
+        let scope = store.create_scope([item]).unwrap().object_id();
+
+        // Capture-time equality with the source store, stable across repeated
+        // observation (裁决 2: 取得时刻相等 + 跨查询稳定).
+        let snap = store.snapshot();
+        assert_eq!(snap.revision(), store.revision());
+        // Reads through Deref observe without advancing anything (裁决 1 规则 4).
+        assert_eq!(snap.members(scope).unwrap().collect::<Vec<_>>(), vec![item]);
+        assert_eq!(snap.revision(), store.revision());
+        // Copy semantics: a second anchor reports the same captured revision.
+        let twin = snap;
+        assert_eq!(twin.revision(), snap.revision());
+    }
+
+    #[test]
+    fn snapshot_anchors_point_in_time_reads_and_fresh_anchors_see_latest() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        let a = store.insert(Item).unwrap();
+        let scope = store.create_scope([a]).unwrap().object_id();
+
+        // An owned artifact taken on the anchor is frozen: within one immutable
+        // borrow no change is possible (裁决 1), and the captured view outlives
+        // the anchor as a value — later changes cannot reach it.
+        let frozen = store.snapshot().view(scope).unwrap();
+        assert_eq!(frozen.iter().collect::<Vec<_>>(), vec![a]);
+
+        let b = store.insert(Item).unwrap();
+        store.add_member(scope, b).unwrap();
+        assert_eq!(frozen.iter().collect::<Vec<_>>(), vec![a]);
+
+        // A fresh anchor sees the latest revision and state.
+        let fresh = store.snapshot();
+        assert_eq!(fresh.revision(), store.revision());
+        assert_eq!(
+            fresh.view(scope).unwrap().iter().collect::<Vec<_>>(),
+            vec![a, b]
+        );
+
+        // Two anchors alive on one store necessarily observe identical content;
+        // "same version" is an explicit bare revision comparison — StoreSnapshot
+        // deliberately implements no Eq (裁决 5).
+        let other = store.snapshot();
+        assert_eq!(fresh.revision(), other.revision());
+        assert!(
+            fresh
+                .view(scope)
+                .unwrap()
+                .same_members(&other.view(scope).unwrap())
+        );
+    }
+
+    #[test]
+    fn snapshot_deref_forwards_existing_primitives_identically() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        store
+            .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+        let a = store.insert(Item).unwrap();
+        let b = store.insert(Item).unwrap();
+        let scope = store.create_scope([a, b]).unwrap().object_id();
+        let link = store
+            .insert_relation("t.link", &[("r", a)], Provenance::Declared)
+            .unwrap()
+            .object_id();
+
+        // Every existing read primitive answers through Deref with zero new
+        // read logic (裁决 2): results match the direct store queries.
+        let snap = store.snapshot();
+        assert_eq!(snap.members(scope).unwrap().collect::<Vec<_>>(), vec![a, b]);
+        assert_eq!(
+            snap.involving("t.link", a).unwrap().collect::<Vec<_>>(),
+            vec![link]
+        );
+        assert_eq!(
+            snap.involving_role("t.link", "r", a)
+                .unwrap()
+                .collect::<Vec<_>>(),
+            vec![link]
+        );
+        assert_eq!(
+            snap.relations_of("t.link").unwrap().collect::<Vec<_>>(),
+            vec![link]
+        );
+        assert_eq!(
+            snap.find_equivalent("t.link", &[("r", a)]).unwrap(),
+            Some(link)
+        );
+        assert_eq!(snap.view(scope).unwrap().len(), 2);
+        assert!(snap.contains_member(scope, b).unwrap());
+        assert!(snap.exists(a) && snap.is_scope(scope) && snap.is_relation(link));
+        assert!(snap.get::<Item>(a).is_ok());
     }
 }
