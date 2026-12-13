@@ -60,7 +60,7 @@ pub use crate::error::MerosError;
 pub use crate::id::{ObjectId, RelationId, SchemaId, ScopeId};
 pub use crate::object::Provenance;
 pub use crate::relation::{RoleJoin, RoleJoinExt};
-pub use crate::schema::{Multiplicity, RoleSpec, RoleTarget, SchemaDef};
+pub use crate::schema::{AlgebraicAnnotation, Multiplicity, RoleSpec, RoleTarget, SchemaDef};
 pub use crate::scope::ScopeView;
 pub use crate::store::{Revision, Store, StoreSnapshot};
 pub use crate::transaction::Transaction;

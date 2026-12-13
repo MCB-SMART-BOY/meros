@@ -149,6 +149,25 @@ impl RoleSpec {
     }
 }
 
+/// An algebraic property asserted about a schema's roles. The assertion is a
+/// semantic contract, not a proof: the core accepts it and never verifies
+/// instances against it (specs/relation-semantics.md, 模式声明不证明数学性质).
+/// The P1-3 closed set holds exactly one annotation; extensions arrive only by
+/// demand-driven addition with their own frozen round
+/// (specs/provenance-and-derivation.md, 裁决 3/5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AlgebraicAnnotation {
+    /// Transitivity over two distinct roles, named in order. Declaration
+    /// precondition: the target schema declares exactly these two roles and
+    /// `r_from` differs from `r_to`. Trigger semantics: an instance binding
+    /// `x@r_from` and `y@r_to`, together with one binding `y@r_from` and
+    /// `z@r_to` (the middle object is the same), yields a product binding
+    /// `x@r_from` and `z@r_to`. Only instances with exactly one binding per
+    /// annotated role participate; products always bind exactly one object
+    /// per role, and multi-valued instances neither trigger nor are produced.
+    Transitive { r_from: Arc<str>, r_to: Arc<str> },
+}
+
 /// A registered structural contract for relation instances. Declarations do
 /// not prove mathematical properties (symmetry, transitivity, …); those would
 /// require semantic definitions or verification mechanisms outside P0.
