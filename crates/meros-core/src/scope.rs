@@ -8,15 +8,18 @@ use crate::id::{ObjectId, ScopeId};
 use crate::object::{ObjectData, ScopeData};
 use crate::store::Store;
 
-/// A read-only snapshot of a scope's direct members with lazy set operations.
+/// A read-only, point-in-time snapshot of a scope's direct members with eager
+/// set operations.
 ///
-/// Views allocate no object ids and write nothing: chaining `.union()`,
-/// `.intersection()`, `.difference()` or `.filter()` composes set algebra in
-/// `&Store` contexts and during iteration, so derived queries never leave
-/// permanent garbage scopes behind. A view becomes a stored scope only when
-/// the caller explicitly calls [`materialize`](Self::materialize) — the one
-/// operation that issues a fresh identity. P0 membership is immutable, so a
-/// snapshot cannot go stale; it is a value, not a live borrow.
+/// Taking a view captures the member set as a value (a clone), so it is never a
+/// live borrow: later membership changes — via [`add_member`](Store::add_member)
+/// and [`remove_member`](Store::remove_member) — do not affect it. The `.union()`,
+/// `.intersection()`, `.difference()` and `.filter()` operations evaluate eagerly
+/// over that captured set and write nothing to the store, so derived queries
+/// leave no permanent garbage scopes behind and allocate no object ids. A view
+/// becomes a stored scope only when the caller explicitly calls
+/// [`materialize`](Self::materialize) — the one operation that issues a fresh
+/// identity.
 #[derive(Clone, Debug)]
 pub struct ScopeView {
     members: BTreeSet<ObjectId>,
@@ -99,14 +102,27 @@ impl Store {
     /// Create an explicit scope from an iterable of object ids.
     ///
     /// Every member must already exist — validated before this scope's id is
-    /// issued, so a scope can never be its own member; duplicates collapse
-    /// (membership is a set); the empty scope is valid. Membership is fixed at
-    /// creation and P0 has no post-creation mutation API, so cycles cannot
-    /// arise through the public interface. [`reachable`](Self::reachable)
-    /// still guarantees termination on any finite structure via its visited
-    /// set (the reachability fixed point), a guarantee that remains correct
-    /// if future APIs introduce member mutations.
+    /// issued, so a scope can never be its own member at creation; duplicates
+    /// collapse (membership is a set); the empty scope is valid. Membership
+    /// can later change through [`add_member`](Self::add_member) and
+    /// [`remove_member`](Self::remove_member), including runtime cycles such
+    /// as S∈S; [`reachable`](Self::reachable)'s visited set guarantees
+    /// termination on any finite structure regardless (the reachability fixed
+    /// point).
     pub fn create_scope<I>(&mut self, members: I) -> Result<ScopeId, MerosError>
+    where
+        I: IntoIterator<Item = ObjectId>,
+    {
+        let id = self.create_scope_inner(members)?;
+        self.advance_revision();
+        Ok(ScopeId(id))
+    }
+
+    /// Validate-and-apply half of [`create_scope`](Self::create_scope), minus
+    /// the revision step (transactions advance once per commit). Member
+    /// existence is validated before this scope's id is issued, so a rejected
+    /// creation never consumes one.
+    pub(crate) fn create_scope_inner<I>(&mut self, members: I) -> Result<ObjectId, MerosError>
     where
         I: IntoIterator<Item = ObjectId>,
     {
@@ -118,9 +134,107 @@ impl Store {
             set.insert(member);
         }
         let id = self.allocate_id();
+        self.indexes.scope_inserted(id, &set);
         self.objects
             .insert(id, ObjectData::Scope(ScopeData { members: set }));
-        Ok(ScopeId(id))
+        Ok(id)
+    }
+
+    /// Add `member` to the direct member set of `scope`.
+    ///
+    /// The scope must exist and be a scope; the member must exist — the
+    /// forward invariant: every membership points at an object that exists.
+    /// ScopeId stays stable under any membership change; no identity is issued
+    /// or reissued here. Adding an already-present member is an idempotent
+    /// no-change operation: `Ok`, revision untouched. Runtime cycles are
+    /// allowed (S∈S and mutual inclusion), and [`reachable`](Self::reachable)
+    /// still terminates because it visits each node at most once. Index
+    /// maintenance for member → scopes happens in lockstep with the record.
+    /// See `specs/object-model.md` (受控变更).
+    pub fn add_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
+        if self.add_member_inner(scope, member)? {
+            self.advance_revision();
+        }
+        Ok(())
+    }
+
+    /// Validate-and-apply half of [`add_member`](Self::add_member), minus the
+    /// revision step. Returns whether membership actually changed: `false` is
+    /// the idempotent no-change case (member already present), which advances
+    /// nothing and records no undo entry.
+    pub(crate) fn add_member_inner(
+        &mut self,
+        scope: ObjectId,
+        member: ObjectId,
+    ) -> Result<bool, MerosError> {
+        // Scope checks first, then the forward invariant on the member.
+        match self.objects.get(&scope) {
+            None => return Err(MerosError::NotFound(scope)),
+            Some(ObjectData::Scope(_)) => {}
+            Some(_) => return Err(MerosError::NotAScope(scope)),
+        }
+        if !self.objects.contains_key(&member) {
+            return Err(MerosError::NotFound(member));
+        }
+        // A set insert reports whether membership actually changed: an
+        // existing member is the idempotent no-change case. The record was
+        // proven a scope above, so the fallback arm cannot be reached.
+        let added = match self.objects.get_mut(&scope) {
+            Some(ObjectData::Scope(data)) => data.members.insert(member),
+            _ => unreachable!("add_member validated this record as a scope"),
+        };
+        if added {
+            // Lockstep index maintenance: member → scopes.
+            self.indexes.member_added(scope, member);
+        }
+        Ok(added)
+    }
+
+    /// Remove `member` from the direct member set of `scope`.
+    ///
+    /// The scope must exist and be a scope; the member must exist — a missing
+    /// member is a caller error, never a silent `Ok`. A member that exists but
+    /// is not in the set is an idempotent no-change operation: `Ok`, revision
+    /// untouched (removing an absent member changes nothing, and member sets
+    /// only contain existing objects, so removal cannot dangle). ScopeId stays
+    /// stable; success advances the revision by one. Index maintenance for
+    /// member → scopes happens in lockstep with the record. See
+    /// `specs/object-model.md` (受控变更).
+    pub fn remove_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
+        if self.remove_member_inner(scope, member)? {
+            self.advance_revision();
+        }
+        Ok(())
+    }
+
+    /// Validate-and-apply half of [`remove_member`](Self::remove_member),
+    /// minus the revision step. Returns whether membership actually changed:
+    /// `false` is the idempotent no-change case (member absent from an
+    /// existing scope's set).
+    pub(crate) fn remove_member_inner(
+        &mut self,
+        scope: ObjectId,
+        member: ObjectId,
+    ) -> Result<bool, MerosError> {
+        match self.objects.get(&scope) {
+            None => return Err(MerosError::NotFound(scope)),
+            Some(ObjectData::Scope(_)) => {}
+            Some(_) => return Err(MerosError::NotAScope(scope)),
+        }
+        if !self.objects.contains_key(&member) {
+            return Err(MerosError::NotFound(member));
+        }
+        // A set removal reports whether membership actually changed; the
+        // fallback arm cannot be reached (record proven a scope above).
+        let removed = match self.objects.get_mut(&scope) {
+            Some(ObjectData::Scope(data)) => data.members.remove(&member),
+            _ => unreachable!("remove_member validated this record as a scope"),
+        };
+        if removed {
+            // Lockstep index maintenance: member → scopes.
+            self.indexes.member_removed(scope, member);
+        }
+        Ok(removed)
     }
 
     pub(crate) fn scope_members(&self, id: ObjectId) -> Result<&BTreeSet<ObjectId>, MerosError> {
@@ -132,8 +246,8 @@ impl Store {
     }
 
     /// A read-only [`ScopeView`] of the scope's direct members — the entry
-    /// point to lazy set algebra. Fails with [`MerosError::NotAScope`] or
-    /// [`MerosError::NotFound`] for non-scopes and unknown ids.
+    /// point to eager, write-free set algebra. Fails with [`MerosError::NotAScope`]
+    /// or [`MerosError::NotFound`] for non-scopes and unknown ids.
     pub fn view(&self, scope: ObjectId) -> Result<ScopeView, MerosError> {
         Ok(ScopeView {
             members: self.scope_members(scope)?.clone(),
@@ -171,12 +285,10 @@ impl Store {
     /// edges, including intermediate scopes.
     ///
     /// Traversal follows membership edges only, never relation bindings:
-    /// containment and association are orthogonal semantics. Membership is
-    /// fixed at creation — existence-validated before the id is issued — and
-    /// P0 has no post-creation mutation API, so cycles cannot arise through
-    /// the public interface; the visited set nonetheless guarantees
-    /// termination on any finite structure (the reachability fixed point), a
-    /// guarantee that remains correct if future APIs introduce mutations.
+    /// containment and association are orthogonal semantics. Membership can
+    /// change after creation — [`add_member`](Self::add_member) admits runtime
+    /// cycles such as S∈S — and the visited set guarantees termination on any
+    /// finite structure regardless (the reachability fixed point).
     pub fn reachable(&self, scope: ObjectId) -> Result<BTreeSet<ObjectId>, MerosError> {
         let mut reached = BTreeSet::new();
         let mut queue: VecDeque<ObjectId> = self.scope_members(scope)?.iter().copied().collect();
@@ -260,20 +372,26 @@ mod tests {
 
     #[test]
     fn reachable_terminates_on_constructed_cycles() {
-        // Cycles cannot be built through the public API — membership is fixed
-        // at creation and validated against existing ids — so the traversal's
-        // termination guarantee is exercised by assembling records directly.
+        // Runtime cycles are also constructible through add_member (covered by
+        // its own test); this one assembles records directly, exercising
+        // termination on hand-built structures beyond any single API path.
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
         let item = store.insert(Item).unwrap();
 
         fn force_members(store: &mut Store, id: ObjectId, members: Vec<ObjectId>) {
+            if let Some(ObjectData::Scope(scope)) = store.objects.get(&id) {
+                store.indexes.scope_removed(id, &scope.members);
+            }
             match store.objects.get_mut(&id).unwrap() {
                 ObjectData::Scope(scope) => {
                     scope.members.clear();
                     scope.members.extend(members);
                 }
                 _ => panic!("expected a scope record"),
+            }
+            if let Some(ObjectData::Scope(scope)) = store.objects.get(&id) {
+                store.indexes.scope_inserted(id, &scope.members);
             }
         }
 
@@ -340,5 +458,164 @@ mod tests {
         let other = store.create_scope([]).unwrap().object_id();
         assert_ne!(other, materialized.object_id());
         assert!(store.same_members(empty, other).unwrap());
+    }
+
+    #[test]
+    fn add_member_errors_leave_store_and_revision_untouched() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        let item = store.insert(Item).unwrap();
+        let scope = store.create_scope([item]).unwrap().object_id();
+        let ghost = ObjectId::from_raw(99).unwrap();
+        let other_ghost = ObjectId::from_raw(98).unwrap();
+        let before = store.revision().as_u64();
+
+        // Unknown scope (checked first, even against another unknown member),
+        // non-scope target, then unknown member on a valid scope.
+        assert_eq!(
+            store.add_member(other_ghost, ghost),
+            Err(MerosError::NotFound(other_ghost))
+        );
+        assert_eq!(
+            store.add_member(ghost, item),
+            Err(MerosError::NotFound(ghost))
+        );
+        assert_eq!(
+            store.add_member(item, item),
+            Err(MerosError::NotAScope(item))
+        );
+        assert_eq!(
+            store.add_member(scope, ghost),
+            Err(MerosError::NotFound(ghost))
+        );
+
+        // No error changed anything: membership and revision are untouched.
+        assert_eq!(store.contains_member(scope, item), Ok(true));
+        assert_eq!(store.revision().as_u64(), before);
+    }
+
+    #[test]
+    fn add_member_advances_revision_and_is_idempotent() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        let a = store.insert(Item).unwrap();
+        let b = store.insert(Item).unwrap();
+        let scope_handle = store.create_scope([]).unwrap();
+        let scope = scope_handle.object_id();
+        let before = store.revision().as_u64();
+
+        // First addition changes state: revision +1, membership visible.
+        assert_eq!(store.add_member(scope, a), Ok(()));
+        assert_eq!(store.revision().as_u64(), before + 1);
+        assert_eq!(store.contains_member(scope, a), Ok(true));
+
+        // Re-adding is the idempotent no-change case: Ok, revision untouched.
+        assert_eq!(store.add_member(scope, a), Ok(()));
+        assert_eq!(store.revision().as_u64(), before + 1);
+
+        // Further additions advance again; scopes are valid members too.
+        // (The inner scope's own creation advanced the revision separately.)
+        let inner = store.create_scope([]).unwrap();
+        let before_more = store.revision().as_u64();
+        assert_eq!(store.add_member(scope, b), Ok(()));
+        assert_eq!(store.add_member(scope, inner.object_id()), Ok(()));
+        assert_eq!(store.revision().as_u64(), before_more + 2);
+
+        // ScopeId stays stable under every membership change.
+        assert_eq!(store.as_scope(scope), Some(scope_handle));
+        let view = store.view(scope).unwrap();
+        assert_eq!(
+            view.iter().collect::<Vec<_>>(),
+            vec![a, b, inner.object_id()]
+        );
+
+        // Index lockstep is observable through the removal check: while `a` is
+        // listed, the scope blocks its removal.
+        assert_eq!(
+            store.remove(a),
+            Err(MerosError::Referenced {
+                object: a,
+                blockers: vec![scope]
+            })
+        );
+    }
+
+    #[test]
+    fn remove_member_errors_and_idempotence() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        let a = store.insert(Item).unwrap();
+        let b = store.insert(Item).unwrap();
+        let scope = store.create_scope([a]).unwrap().object_id();
+        let ghost = ObjectId::from_raw(99).unwrap();
+        let before = store.revision().as_u64();
+
+        // Unknown scope, non-scope target.
+        assert_eq!(
+            store.remove_member(ghost, a),
+            Err(MerosError::NotFound(ghost))
+        );
+        assert_eq!(store.remove_member(a, a), Err(MerosError::NotAScope(a)));
+        // A missing member is a caller error, never a silent Ok.
+        assert_eq!(
+            store.remove_member(scope, ghost),
+            Err(MerosError::NotFound(ghost))
+        );
+
+        // Existing member outside the set: idempotent no-change, Ok.
+        assert_eq!(store.remove_member(scope, b), Ok(()));
+        assert_eq!(store.revision().as_u64(), before);
+        assert_eq!(store.contains_member(scope, a), Ok(true));
+    }
+
+    #[test]
+    fn remove_member_advances_revision_and_prunes_the_index() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        let a = store.insert(Item).unwrap();
+        let scope_handle = store.create_scope([a]).unwrap();
+        let scope = scope_handle.object_id();
+
+        // While `a` is listed, removal checks see the scope as blocker.
+        assert_eq!(
+            store.remove(a),
+            Err(MerosError::Referenced {
+                object: a,
+                blockers: vec![scope]
+            })
+        );
+
+        let before = store.revision().as_u64();
+        assert_eq!(store.remove_member(scope, a), Ok(()));
+        assert_eq!(store.revision().as_u64(), before + 1);
+        assert_eq!(store.contains_member(scope, a), Ok(false));
+
+        // Removing the same (now absent) member again is idempotent: Ok, no advance.
+        assert_eq!(store.remove_member(scope, a), Ok(()));
+        assert_eq!(store.revision().as_u64(), before + 1);
+
+        // The pruned index lets the object go: removal succeeds and advances once more.
+        assert!(store.remove(a).is_ok());
+        assert_eq!(store.revision().as_u64(), before + 2);
+
+        // ScopeId stayed stable throughout.
+        assert_eq!(store.as_scope(scope), Some(scope_handle));
+    }
+
+    #[test]
+    fn runtime_membership_cycles_terminate_reachable() {
+        let mut store = Store::new();
+        // Self-loop S∈S is constructible at runtime through add_member.
+        let s = store.create_scope([]).unwrap().object_id();
+        assert_eq!(store.add_member(s, s), Ok(()));
+        assert_eq!(store.reachable(s).unwrap(), [s].into_iter().collect());
+
+        // Mutual inclusion A↔B: each node is expanded exactly once.
+        let a = store.create_scope([]).unwrap().object_id();
+        let b = store.create_scope([]).unwrap().object_id();
+        assert_eq!(store.add_member(a, b), Ok(()));
+        assert_eq!(store.add_member(b, a), Ok(()));
+        assert_eq!(store.reachable(a).unwrap(), [a, b].into_iter().collect());
+        assert_eq!(store.reachable(b).unwrap(), [a, b].into_iter().collect());
     }
 }

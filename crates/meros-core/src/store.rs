@@ -1,12 +1,13 @@
 //! The in-memory store: identity issuance, registries, and object lifecycle.
 
 use std::any::{Any, type_name};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use crate::error::MerosError;
 use crate::id::{ObjectId, RelationId, SchemaId, ScopeId};
+use crate::index::Indexes;
 use crate::object::{ObjectData, Provenance};
 use crate::schema::{Multiplicity, RoleSpec, RoleTarget, SchemaDef};
 use crate::types::TypeRegistry;
@@ -17,16 +18,42 @@ use crate::types::TypeRegistry;
 /// All operations are synchronous "validate fully, then apply": a failed
 /// operation leaves the store unchanged. Queries take `&self`, so mutating
 /// during a query is unrepresentable — snapshot consistency comes from the
-/// borrow checker, not runtime machinery (AC-09). Concurrency, versioning and
-/// persistence are P1 concerns; P0 promises none of them. See
-/// `specs/object-model.md` and `specs/query-and-invariants.md`.
+/// borrow checker, not runtime machinery (AC-09). Concurrency and persistence
+/// remain P1 concerns; state changes are observable through the read-only
+/// [`revision`](Self::revision) counter. See `specs/object-model.md` and
+/// `specs/query-and-invariants.md`.
 pub struct Store {
     pub(crate) next_id: NonZeroU64,
     /// Ordered by id, so enumeration (and the blockers a removal reports) is
     /// deterministic across runs — no randomized hash iteration order.
     pub(crate) objects: BTreeMap<ObjectId, ObjectData>,
+    /// Secondary indexes over `objects`, updated in lockstep with every
+    /// mutation so participation queries and removal checks avoid full scans.
+    /// Derived state only: they never decide what exists, only where to look.
+    pub(crate) indexes: Indexes,
     pub(crate) types: TypeRegistry,
     pub(crate) schemas: BTreeMap<String, SchemaDef>,
+    /// Monotonic version counter; only effective state changes advance it.
+    revision: Revision,
+}
+
+/// The store-wide version counter: how many effective state changes have
+/// happened since the store was created.
+///
+/// Monotonic and orthogonal to object identity — identity is independent of
+/// content, while a revision only answers "when did the state last change".
+/// Observation is read-only and never advances it; every successful
+/// state-changing write advances it by exactly one (`checked_add`, overflow
+/// panics rather than wrapping). See `specs/object-model.md` (版本).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Revision(u64);
+
+impl Revision {
+    /// The raw count of effective changes so far. Read-only: observing never
+    /// advances the revision.
+    pub fn as_u64(self) -> u64 {
+        self.0
+    }
 }
 
 impl Default for Store {
@@ -41,9 +68,28 @@ impl Store {
         Self {
             next_id: ObjectId::FIRST,
             objects: BTreeMap::new(),
+            indexes: Indexes::default(),
             types: TypeRegistry::new(),
             schemas: BTreeMap::new(),
+            revision: Revision(0),
         }
+    }
+
+    /// The store's current revision: the count of effective state changes so
+    /// far. Read-only observation — querying never advances it.
+    pub fn revision(&self) -> Revision {
+        self.revision
+    }
+
+    /// Advance the revision by exactly one after an effective state change.
+    /// Overflow panics rather than wrapping (`specs/object-model.md`, 版本).
+    pub(crate) fn advance_revision(&mut self) {
+        self.revision = Revision(
+            self.revision
+                .as_u64()
+                .checked_add(1)
+                .expect("revision space exhausted"),
+        );
     }
 
     pub(crate) fn allocate_id(&mut self) -> ObjectId {
@@ -154,6 +200,20 @@ impl Store {
     where
         T: Any + Send + Sync,
     {
+        let id = self.insert_inner(value)?;
+        self.advance_revision();
+        Ok(id)
+    }
+
+    /// Validate-and-apply half of [`insert`](Self::insert), minus the
+    /// revision step: transactions record their own undo entries and let
+    /// `commit` advance the revision once for the whole batch. The type-key
+    /// check runs before any id is issued, so a rejected insert never
+    /// consumes one.
+    pub(crate) fn insert_inner<T>(&mut self, value: T) -> Result<ObjectId, MerosError>
+    where
+        T: Any + Send + Sync,
+    {
         let key = self
             .types
             .key_of::<T>()
@@ -200,6 +260,71 @@ impl Store {
             expected: expected.to_string(),
             actual: Some(key.to_string()),
         })
+    }
+
+    /// Replace a data object's payload with another value of the same type `T`.
+    ///
+    /// Only same-type replacement is allowed: ObjectId, external references
+    /// (memberships, role bindings) and the registered TypeKey all stay put —
+    /// an object's kind and type key are immutable here, so a committed
+    /// `RoleTarget::Data(T)` contract can never be silently undercut. Payloads
+    /// have no equivalence contract: Core does not compare old and new values,
+    /// and a successful replacement counts as a state change (revision +1).
+    ///
+    /// Error priority is fixed: [`MerosError::NotFound`] →
+    /// [`MerosError::NotADataObject`] → [`MerosError::UnregisteredType`] →
+    /// [`MerosError::TypeMismatch`]. Every error leaves the store and its
+    /// revision untouched. See `specs/object-model.md` (受控变更).
+    pub fn update_payload<T>(&mut self, id: ObjectId, value: T) -> Result<(), MerosError>
+    where
+        T: Any + Send + Sync,
+    {
+        self.update_payload_inner(id, value)?;
+        self.advance_revision();
+        Ok(())
+    }
+
+    /// Validate-and-apply half of [`update_payload`](Self::update_payload),
+    /// minus the revision step (see [`insert_inner`](Self::insert_inner) for
+    /// why transactions use it). Returns the replaced payload handle by move:
+    /// a transaction hands it straight to its undo log, so restoring an old
+    /// value copies the `Arc` pointer at most — payload data is never
+    /// duplicated. The single-step path drops it immediately.
+    pub(crate) fn update_payload_inner<T>(
+        &mut self,
+        id: ObjectId,
+        value: T,
+    ) -> Result<Arc<dyn Any + Send + Sync>, MerosError>
+    where
+        T: Any + Send + Sync,
+    {
+        // Fixed priority order (specs/object-model.md, 受控变更): the record
+        // checks come before the registry check, which comes before the key
+        // comparison.
+        let object_key = match self.objects.get(&id) {
+            None => return Err(MerosError::NotFound(id)),
+            Some(ObjectData::Payload(key, _)) => key,
+            Some(_) => return Err(MerosError::NotADataObject(id)),
+        };
+        let expected = self
+            .types
+            .key_of::<T>()
+            .ok_or_else(|| MerosError::UnregisteredType(type_name::<T>().to_owned()))?;
+        if object_key != expected {
+            return Err(MerosError::TypeMismatch {
+                object: id,
+                role: None,
+                expected: expected.to_string(),
+                actual: Some(object_key.to_string()),
+            });
+        }
+        // The checks above prove this record is a data object carrying T's
+        // key; the replacement keeps identity, TypeKey and every external
+        // reference intact.
+        match self.objects.get_mut(&id) {
+            Some(ObjectData::Payload(_, slot)) => Ok(std::mem::replace(slot, Arc::new(value))),
+            _ => unreachable!("update_payload validated this record as a data object"),
+        }
     }
 
     // -- introspection ------------------------------------------------------
@@ -296,30 +421,51 @@ impl Store {
     /// it, so no dangling reference state is representable (AC-08). Ids are
     /// never reused.
     pub fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
+        self.check_removable(id)?;
+        self.apply_remove(id);
+        self.advance_revision();
+        Ok(())
+    }
+
+    /// The full validation half of [`remove`](Self::remove): existence first,
+    /// then the strict-blocking reference check. Shared by the single-step
+    /// path and transactional removal so both enforce one contract.
+    pub(crate) fn check_removable(&self, id: ObjectId) -> Result<(), MerosError> {
         if !self.objects.contains_key(&id) {
             return Err(MerosError::NotFound(id));
         }
-        let mut blockers = Vec::new();
-        for (other_id, data) in &self.objects {
-            let references = match data {
-                ObjectData::Scope(scope) => scope.members.contains(&id),
-                ObjectData::Relation(relation) => {
-                    relation.bindings.iter().any(|(_, bound)| *bound == id)
-                }
-                ObjectData::Payload(..) => false,
-            };
-            if references {
-                blockers.push(*other_id);
-            }
-        }
+        // Blockers come from the secondary indexes instead of a full scan. An
+        // object is a scope or a relation, never both, and Set semantics stop
+        // one instance binding `id` twice, so the union only needs set
+        // collapse; ids stay in ascending order as before.
+        let mut blockers: BTreeSet<ObjectId> = self.indexes.scopes_containing(id).collect();
+        blockers.extend(self.indexes.instances_binding(id));
         if !blockers.is_empty() {
             return Err(MerosError::Referenced {
                 object: id,
-                blockers,
+                blockers: blockers.into_iter().collect(),
             });
         }
-        self.objects.remove(&id);
         Ok(())
+    }
+
+    /// The apply half of [`remove`](Self::remove), assuming validation has
+    /// passed: drop the record and unwind its index footprint. Removing a
+    /// scope or relation removes its internal memberships and bindings with
+    /// it, so no dangling reference state is representable (AC-08). Ids are
+    /// never reused. A missing record is a no-op — rollback replays can meet
+    /// one only after their own restore step already ran.
+    pub(crate) fn apply_remove(&mut self, id: ObjectId) {
+        // The caller's validation guarantees the record exists in the normal
+        // path; the `None` arm keeps this total for undo replay.
+        match self.objects.remove(&id) {
+            Some(ObjectData::Relation(relation)) => {
+                self.indexes
+                    .relation_removed(id, &relation.schema_key, &relation.bindings);
+            }
+            Some(ObjectData::Scope(scope)) => self.indexes.scope_removed(id, &scope.members),
+            Some(ObjectData::Payload(..)) | None => {}
+        }
     }
 }
 
@@ -622,5 +768,172 @@ mod tests {
         assert_eq!(d.as_raw(), 4);
         assert_ne!(d, b);
         assert!(!store.exists(b));
+    }
+
+    #[test]
+    fn revision_starts_at_zero_and_observation_never_advances() {
+        let store = Store::new();
+        assert_eq!(store.revision().as_u64(), 0);
+        // Read-only observation, repeated any number of times, changes nothing.
+        for _ in 0..3 {
+            assert_eq!(store.revision().as_u64(), 0);
+        }
+    }
+
+    #[test]
+    fn every_successful_write_advances_the_revision_by_one() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        store
+            .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+
+        // Id order: item=1, scope=2, link=3; each write changes state once.
+        let item = store.insert(Item).unwrap();
+        assert_eq!(store.revision().as_u64(), 1);
+        let scope = store.create_scope([item]).unwrap();
+        assert_eq!(store.revision().as_u64(), 2);
+        let link = store
+            .insert_relation("t.link", &[("r", item)], Provenance::Declared)
+            .unwrap();
+        assert_eq!(store.revision().as_u64(), 3);
+
+        // Removals are state changes too: link gone, scope unblocked, item free.
+        assert!(store.remove(link.object_id()).is_ok());
+        assert_eq!(store.revision().as_u64(), 4);
+        assert!(store.remove(scope.object_id()).is_ok());
+        assert_eq!(store.revision().as_u64(), 5);
+        assert!(store.remove(item).is_ok());
+        assert_eq!(store.revision().as_u64(), 6);
+    }
+
+    #[test]
+    fn failed_writes_never_advance_the_revision() {
+        let mut store = Store::new();
+        store.register_type::<Item>("t.item").unwrap();
+        store
+            .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+        let item = store.insert(Item).unwrap();
+        assert_eq!(store.revision().as_u64(), 1);
+
+        // Unregistered payload type: refused before anything is written.
+        struct Unregistered;
+        assert!(matches!(
+            store.insert(Unregistered),
+            Err(MerosError::UnregisteredType(_))
+        ));
+        // Unknown scope member, unknown relation binding, absent schema.
+        let ghost = ObjectId::from_raw(99).unwrap();
+        assert_eq!(
+            store.create_scope([ghost]),
+            Err(MerosError::NotFound(ghost))
+        );
+        assert_eq!(
+            store.insert_relation("t.link", &[("r", ghost)], Provenance::Declared),
+            Err(MerosError::NotFound(ghost))
+        );
+        assert!(matches!(
+            store.insert_relation("t.absent", &[], Provenance::Declared),
+            Err(MerosError::SchemaNotFound(_))
+        ));
+        // Unknown removal target, and a blocked removal.
+        assert_eq!(store.remove(ghost), Err(MerosError::NotFound(ghost)));
+        let holder = store.create_scope([item]).unwrap().object_id();
+        assert_eq!(
+            store.remove(item),
+            Err(MerosError::Referenced {
+                object: item,
+                blockers: vec![holder]
+            })
+        );
+
+        // Every failure above left the revision exactly where it was.
+        assert_eq!(store.revision().as_u64(), 2);
+    }
+
+    #[test]
+    fn update_payload_replaces_same_type_value_and_advances_revision() {
+        let mut store = Store::new();
+        struct Counter(u32);
+        store.register_type::<Counter>("t.counter").unwrap();
+        store
+            .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+
+        // External references: one membership and one role binding on the target.
+        let id = store.insert(Counter(1)).unwrap();
+        let scope = store.create_scope([id]).unwrap();
+        let link = store
+            .insert_relation("t.link", &[("r", id)], Provenance::Declared)
+            .unwrap();
+
+        let before = store.revision().as_u64();
+        // Payloads have no equivalence contract: even an equal value counts as
+        // a state change, and the replacement is observable through `get`.
+        assert_eq!(store.update_payload(id, Counter(2)), Ok(()));
+        assert_eq!(store.revision().as_u64(), before + 1);
+
+        // The payload was replaced; identity, kind and TypeKey are untouched.
+        assert_eq!(store.get::<Counter>(id).unwrap().0, 2);
+        assert!(store.exists(id));
+        assert_eq!(store.type_key(id), Some("t.counter"));
+        assert!(!store.is_scope(id) && !store.is_relation(id));
+
+        // External references survive: membership and binding both still resolve.
+        assert_eq!(store.contains_member(scope.object_id(), id), Ok(true));
+        assert_eq!(
+            store.remove(id),
+            Err(MerosError::Referenced {
+                object: id,
+                blockers: vec![scope.object_id(), link.object_id()],
+            })
+        );
+    }
+
+    #[test]
+    fn update_payload_error_priority_is_fixed_and_failures_change_nothing() {
+        let mut store = Store::new();
+        struct Registered(u32);
+        struct Unregistered;
+        store.register_type::<Registered>("t.reg").unwrap();
+        let id = store.insert(Registered(1)).unwrap();
+        let scope = store.create_scope([]).unwrap().object_id();
+        let ghost = ObjectId::from_raw(99).unwrap();
+        let before = store.revision().as_u64();
+
+        // 1. NotFound wins even when T is unregistered (priority over level 3).
+        assert_eq!(
+            store.update_payload(ghost, Unregistered),
+            Err(MerosError::NotFound(ghost))
+        );
+        // 2. NotADataObject for a scope, again ahead of the registry check.
+        assert_eq!(
+            store.update_payload(scope, Unregistered),
+            Err(MerosError::NotADataObject(scope))
+        );
+        // 3. UnregisteredType: existing data object, but T has no registered key.
+        assert_eq!(
+            store.update_payload(id, Unregistered),
+            Err(MerosError::UnregisteredType(
+                type_name::<Unregistered>().to_owned()
+            ))
+        );
+        // 4. TypeMismatch: both types registered, keys differ.
+        struct Other;
+        store.register_type::<Other>("t.other").unwrap();
+        assert_eq!(
+            store.update_payload(id, Other),
+            Err(MerosError::TypeMismatch {
+                object: id,
+                role: None,
+                expected: "t.other".to_owned(),
+                actual: Some("t.reg".to_owned()),
+            })
+        );
+
+        // Every failure left store and revision untouched.
+        assert_eq!(store.revision().as_u64(), before);
+        assert_eq!(store.get::<Registered>(id).unwrap().0, 1);
     }
 }

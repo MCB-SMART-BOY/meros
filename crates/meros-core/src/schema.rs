@@ -1,6 +1,6 @@
 //! Schema contracts for relation instances.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -183,6 +183,7 @@ impl SchemaDef {
         objects: &BTreeMap<ObjectId, ObjectData>,
         schemas: &BTreeMap<String, SchemaDef>,
     ) -> Result<(), MerosError> {
+        let mut seen: BTreeSet<(&str, ObjectId)> = BTreeSet::new();
         for &(role, object) in bindings {
             let spec = self
                 .roles
@@ -211,6 +212,15 @@ impl SchemaDef {
                     actual,
                 }
             })?;
+            // Set semantics: a (role, object) pair occurs at most once per
+            // instance; a repeat is rejected here rather than silently
+            // deduplicated (specs/relation-semantics.md).
+            if !seen.insert((role, object)) {
+                return Err(MerosError::DuplicateBinding {
+                    role: role.to_owned(),
+                    object,
+                });
+            }
         }
         for spec in &self.roles {
             let count = bindings

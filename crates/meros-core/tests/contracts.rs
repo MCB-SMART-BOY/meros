@@ -262,6 +262,7 @@ fn ac07_type_validity_rejections() {
         )
         .unwrap();
     let z = store.insert(Zibble(1)).unwrap();
+    let z2 = store.insert(Zibble(2)).unwrap();
     let o = store.insert(Zorble("o".into())).unwrap();
     let scope = store.create_scope([z]).unwrap().object_id();
 
@@ -353,9 +354,18 @@ fn ac07_type_validity_rejections() {
         )
         .unwrap();
     let err = store
-        .insert_relation("arb.atmost", &[("r", z), ("r", z)], Provenance::Declared)
+        .insert_relation("arb.atmost", &[("r", z), ("r", z2)], Provenance::Declared)
         .unwrap_err();
     assert!(matches!(&err, MerosError::MultiplicityViolation { actual, .. } if *actual == 2));
+
+    // The same object twice under one role is rejected as a duplicate pair
+    // before any multiplicity counting (Set semantics).
+    let err = store
+        .insert_relation("arb.atmost", &[("r", z), ("r", z)], Provenance::Declared)
+        .unwrap_err();
+    assert!(
+        matches!(&err, MerosError::DuplicateBinding { role, object } if role == "r" && *object == z)
+    );
 
     // ExactlyOne violated by two bindings (excess, not missing).
     store
@@ -369,7 +379,7 @@ fn ac07_type_validity_rejections() {
         )
         .unwrap();
     let err = store
-        .insert_relation("arb.exactly", &[("r", z), ("r", z)], Provenance::Declared)
+        .insert_relation("arb.exactly", &[("r", z), ("r", z2)], Provenance::Declared)
         .unwrap_err();
     assert!(matches!(&err, MerosError::MultiplicityViolation { actual, .. } if *actual == 2));
 
@@ -1094,4 +1104,133 @@ fn provenance_round_trips_for_all_tags() {
     // Non-relation records carry no provenance.
     let scope = store.create_scope([zibble]).unwrap().object_id();
     assert_eq!(store.provenance_of(scope), None);
+}
+
+// -- relation self-reference and index consistency ---------------------------
+
+/// A relation instance may bind another instance of its *own* schema through an
+/// `AnyRelation` role (关系互引). `RelationOf` cannot express this directly —
+/// its target schema must be registered before the referencing one, so a schema
+/// can never name itself — but `AnyRelation`/`Any` admit relation instances,
+/// including same-schema ones. This pins the index path for such bindings:
+/// `relations_of`, `involving`, `involving_role`, `find_equivalent` and removal
+/// blockers all agree with a hand-built reference over a self-referencing chain.
+#[test]
+fn relation_self_reference_bindings_are_index_consistent() {
+    let mut store = store_with_types();
+    store
+        .register_schema(
+            "rs.chain",
+            [
+                (
+                    "anchor",
+                    RoleTarget::Data("arb.zibble".into()),
+                    Multiplicity::ExactlyOne,
+                ),
+                ("peer", RoleTarget::AnyRelation, Multiplicity::ZeroOrMore),
+            ],
+        )
+        .unwrap();
+
+    // One payload per chain link, plus one spare that nothing references.
+    let anchors: Vec<ObjectId> = (0..5).map(|i| store.insert(Zibble(i)).unwrap()).collect();
+    let spare = store.insert(Zibble(99)).unwrap();
+
+    // A same-schema chain: link i anchors payload i and peers with link i-1, so
+    // every link after the first binds another instance of "rs.chain".
+    let mut links: Vec<ObjectId> = Vec::new();
+    for &anchor in anchors.iter() {
+        let mut bindings: Vec<(&str, ObjectId)> = vec![("anchor", anchor)];
+        if let Some(&prev) = links.last() {
+            bindings.push(("peer", prev));
+        }
+        let link = store
+            .insert_relation("rs.chain", &bindings, Provenance::Declared)
+            .unwrap()
+            .object_id();
+        links.push(link);
+    }
+
+    // relations_of enumerates every instance in ascending id order.
+    assert_eq!(
+        store.relations_of("rs.chain").unwrap().collect::<Vec<_>>(),
+        links
+    );
+
+    // The peer role: link k is bound as a peer by exactly link k+1 (the tail has
+    // no successor). Only the peer role binds relation instances, so `involving`
+    // (any role) agrees with the role-aware projection.
+    for (k, &link) in links.iter().enumerate() {
+        let expected: Vec<ObjectId> = if k + 1 < links.len() {
+            vec![links[k + 1]]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(
+            store
+                .involving_role("rs.chain", "peer", link)
+                .unwrap()
+                .collect::<Vec<_>>(),
+            expected,
+            "involving_role(peer, link #{k}) diverges"
+        );
+        assert_eq!(
+            store
+                .involving("rs.chain", link)
+                .unwrap()
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+
+    // The anchor role maps each payload back to its single linking instance.
+    for (i, &anchor) in anchors.iter().enumerate() {
+        assert_eq!(
+            store
+                .involving_role("rs.chain", "anchor", anchor)
+                .unwrap()
+                .collect::<Vec<_>>(),
+            vec![links[i]]
+        );
+    }
+
+    // find_equivalent: each link's bindings are unique (distinct anchors), so a
+    // content-equivalence query for a link returns that same link.
+    for &link in &links {
+        let bindings = store.bindings_of(link).unwrap().collect::<Vec<_>>();
+        assert_eq!(
+            store.find_equivalent("rs.chain", &bindings).unwrap(),
+            Some(link)
+        );
+    }
+
+    // Removal blockers name the crossing structure exactly. A blocked removal
+    // errors without side effects, so anchored payloads and interior links are
+    // safe to probe directly; the tail link and spare are checked residue-free.
+    for (i, &anchor) in anchors.iter().enumerate() {
+        let err = store.remove(anchor).unwrap_err();
+        assert!(
+            matches!(&err, MerosError::Referenced { object, blockers }
+                if *object == anchor && *blockers == vec![links[i]]),
+            "payload #{i} blocker mismatch: {err:?}"
+        );
+    }
+    for (k, &link) in links.iter().enumerate() {
+        if k + 1 < links.len() {
+            let err = store.remove(link).unwrap_err();
+            assert!(
+                matches!(&err, MerosError::Referenced { object, blockers }
+                    if *object == link && *blockers == vec![links[k + 1]]),
+                "link #{k} blocker mismatch: {err:?}"
+            );
+        }
+    }
+
+    // The tail link (no successor) and the spare payload are unblocked; verify
+    // removability through a rolled-back transaction so the fixture stays whole.
+    let mut txn = store.begin_transaction();
+    assert!(txn.remove(links[links.len() - 1]).is_ok());
+    txn.rollback();
+    assert!(txn.remove(spare).is_ok());
+    txn.rollback();
 }

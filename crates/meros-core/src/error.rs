@@ -11,7 +11,7 @@ use crate::id::ObjectId;
 /// wildcard arm, so new failure modes are additive, not breaking. All payloads
 /// are plain data, so equality is decidable and tests can assert on exact
 /// errors.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MerosError {
     /// The referenced object does not exist in the store.
@@ -55,6 +55,10 @@ pub enum MerosError {
     DuplicateRole { schema: String, role: String },
     /// A relation instance binds a role the schema does not declare.
     UnknownRole { schema: String, role: String },
+    /// The same `(role, object)` pair is bound twice in one instance; Set
+    /// semantics admit each pair at most once and reject repeats at write
+    /// time instead of silently deduplicating.
+    DuplicateBinding { role: String, object: ObjectId },
     /// A required role has no binding in the instance.
     MissingRole { schema: String, role: String },
     /// A role's binding count violates its multiplicity.
@@ -136,6 +140,9 @@ impl fmt::Display for MerosError {
             }
             Self::UnknownRole { schema, role } => {
                 write!(f, "schema '{schema}' does not declare role '{role}'")
+            }
+            Self::DuplicateBinding { role, object } => {
+                write!(f, "role '{role}' already binds object {object}")
             }
             Self::MissingRole { schema, role } => write!(
                 f,
@@ -279,6 +286,14 @@ mod tests {
             }
             .to_string(),
             "schema 't.s' does not declare role 'r'"
+        );
+        assert_eq!(
+            MerosError::DuplicateBinding {
+                role: "r".into(),
+                object: ObjectId::from_raw(7).unwrap()
+            }
+            .to_string(),
+            "role 'r' already binds object 7"
         );
         assert_eq!(
             MerosError::MissingRole {

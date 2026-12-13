@@ -7,9 +7,9 @@
 //! without materializing a single derived scope, so no permanent garbage
 //! identities are created.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use meros_core::{ObjectId, ScopeView, Store};
+use meros_core::{MerosError, ObjectId, ScopeView, Store};
 
 struct Item; // contentless marker: the laws are about identity, not content
 
@@ -382,4 +382,146 @@ fn chained_algebra_writes_nothing_until_materialized() {
     assert!(store.is_scope(next_slot));
     let expected_b: BTreeSet<ObjectId> = [b].into_iter().collect();
     assert_eq!(members_of(&store, next_slot), expected_b);
+}
+// -- membership mutation lockstep ---------------------------------------------
+
+/// A tiny dependency-free LCG for reproducible membership sequences.
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    fn chance(&mut self, percent: u64) -> bool {
+        self.below(100) < percent
+    }
+}
+
+/// Read an object's removal blockers without residue: a throwaway transaction
+/// removes it and rolls back, so the store is untouched while the member →
+/// scopes index is still observed through the public `Referenced` contract. An
+/// empty list means the object is currently removable.
+fn probe_blockers(store: &mut Store, x: ObjectId) -> Vec<ObjectId> {
+    let mut txn = store.begin_transaction();
+    let got = txn.remove(x);
+    txn.rollback();
+    match got {
+        Err(MerosError::Referenced { blockers, .. }) => blockers,
+        Ok(()) => Vec::new(),
+        Err(other) => panic!("unexpected blocker probe outcome: {other:?}"),
+    }
+}
+
+/// `add_member` / `remove_member` keep the member → scopes secondary index in
+/// lockstep with the record: after every mutation the store's removal blockers
+/// for each object equal a brute scan of the tracked member sets, the direct
+/// member set matches, and the revision advances by exactly one iff membership
+/// actually changed (idempotent no-ops advance nothing).
+#[test]
+fn membership_mutation_lockstep_with_index() {
+    let mut store = Store::new();
+    store.register_type::<Item>("laws.item").unwrap();
+    let objects: Vec<ObjectId> = (0..4).map(|_| store.insert(Item).unwrap()).collect();
+
+    // Three scopes to mutate, with an initial membership model.
+    let scope_a = store.create_scope([objects[0]]).unwrap().object_id();
+    let scope_b = store.create_scope([]).unwrap().object_id();
+    let scope_c = store.create_scope(objects.to_vec()).unwrap().object_id();
+    let scopes = [scope_a, scope_b, scope_c];
+
+    let mut model: BTreeMap<u64, BTreeSet<ObjectId>> = scopes
+        .iter()
+        .map(|&s| (s.as_raw(), members_of(&store, s)))
+        .collect();
+
+    let mut rng = Lcg(0x4D45_524F_5321_0001);
+    for _step in 0..2_000 {
+        let scope = scopes[rng.below(scopes.len() as u64) as usize];
+        let member = objects[rng.below(objects.len() as u64) as usize];
+        let adding = rng.chance(50);
+
+        let revision_before = store.revision().as_u64();
+        let got = if adding {
+            store.add_member(scope, member)
+        } else {
+            store.remove_member(scope, member)
+        };
+        assert!(got.is_ok(), "valid membership mutation rejected: {got:?}");
+
+        // Update the reference model and derive whether anything changed.
+        let set = model.get_mut(&scope.as_raw()).unwrap();
+        let changed = if adding {
+            set.insert(member)
+        } else {
+            set.remove(&member)
+        };
+        assert_eq!(
+            store.revision().as_u64(),
+            revision_before + u64::from(changed),
+            "revision delta mismatch for membership change"
+        );
+
+        // Direct member set agrees with the model.
+        assert_eq!(members_of(&store, scope), *set);
+
+        // Index lockstep: removal blockers for every object equal a brute scan
+        // of the tracked member sets (ascending, set-collapsed).
+        for &x in &objects {
+            let brute: BTreeSet<ObjectId> = scopes
+                .iter()
+                .copied()
+                .filter(|&s| model[&s.as_raw()].contains(&x))
+                .collect();
+            assert_eq!(
+                probe_blockers(&mut store, x),
+                brute.into_iter().collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+/// Membership laws that the index must honor: idempotent no-ops leave the
+/// revision untouched, an effective change advances it by one, and removing the
+/// last member unblocks the object's removal (the blocker list empties).
+#[test]
+fn membership_idempotence_revision_and_blocker_unlock() {
+    let mut store = Store::new();
+    store.register_type::<Item>("laws.item").unwrap();
+    let a = store.insert(Item).unwrap();
+    let b = store.insert(Item).unwrap();
+    let scope = store.create_scope([a]).unwrap().object_id();
+
+    let revision_before = store.revision().as_u64();
+
+    // Adding an already-present member is an idempotent no-change.
+    store.add_member(scope, a).unwrap();
+    assert_eq!(store.revision().as_u64(), revision_before);
+
+    // Removing an absent (but existing) member is also a no-change.
+    store.remove_member(scope, b).unwrap();
+    assert_eq!(store.revision().as_u64(), revision_before);
+
+    // `a` is blocked while it is a direct member of the scope.
+    assert_eq!(probe_blockers(&mut store, a), vec![scope]);
+
+    // An effective add advances the revision by exactly one.
+    store.add_member(scope, b).unwrap();
+    assert_eq!(store.revision().as_u64(), revision_before + 1);
+
+    // Removing `a` from the scope empties its blocker list: it unblocks.
+    store.remove_member(scope, a).unwrap();
+    assert!(probe_blockers(&mut store, a).is_empty());
+
+    // The member set reflects both changes; ScopeId stayed stable throughout.
+    let expected: BTreeSet<ObjectId> = [b].into_iter().collect();
+    assert_eq!(members_of(&store, scope), expected);
 }
