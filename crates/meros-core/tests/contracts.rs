@@ -3,7 +3,11 @@
 //! by `set_laws.rs`; AC-10/AC-14 are structural facts of a dependency-free,
 //! domain-free core, reinforced here by the extensibility tests.
 
-use meros_core::{MerosError, Multiplicity, ObjectId, Provenance, RoleTarget, Store};
+use std::sync::Arc;
+
+use meros_core::{
+    AlgebraicAnnotation, MerosError, Multiplicity, ObjectId, Provenance, RoleTarget, Store,
+};
 
 // Deliberately arbitrary, non-domain names: the core must not know any
 // business vocabulary (AC-10), and these types prove registration is open.
@@ -1349,4 +1353,215 @@ fn relation_self_reference_bindings_are_index_consistent() {
     txn.rollback();
     assert!(txn.remove(spare).is_ok());
     txn.rollback();
+}
+
+// -- P1-3 Stage B2: algebraic annotation declaration (裁决 3) ----------------
+
+fn transitive(r_from: &str, r_to: &str) -> AlgebraicAnnotation {
+    AlgebraicAnnotation::Transitive {
+        r_from: Arc::from(r_from),
+        r_to: Arc::from(r_to),
+    }
+}
+
+#[test]
+fn declare_algebra_stores_annotation_on_schema_record() {
+    let mut store = store_with_types();
+    store
+        .register_schema(
+            "arb.chain",
+            [
+                ("from", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("to", RoleTarget::Any, Multiplicity::ExactlyOne),
+            ],
+        )
+        .unwrap();
+    let annotation = transitive("from", "to");
+    store
+        .declare_algebra("arb.chain", annotation.clone())
+        .unwrap();
+
+    // Observable on the schema's own declaration record — no side registry.
+    assert_eq!(
+        store.schema("arb.chain").unwrap().algebra(),
+        Some(&annotation)
+    );
+
+    // An unannotated schema reports None (the default-off surface).
+    store
+        .register_schema(
+            "arb.plain",
+            [("r", RoleTarget::Any, Multiplicity::ExactlyOne)],
+        )
+        .unwrap();
+    assert_eq!(store.schema("arb.plain").unwrap().algebra(), None);
+}
+
+#[test]
+fn declare_algebra_unknown_schema_is_exact() {
+    let mut store = store_with_types();
+    let err = store
+        .declare_algebra("arb.nope", transitive("from", "to"))
+        .unwrap_err();
+    assert_eq!(err, MerosError::SchemaNotFound("arb.nope".to_owned()));
+}
+
+#[test]
+fn declare_algebra_unknown_role_beats_structural_checks() {
+    // One-role schema: 'to' is undeclared AND the role count violates the
+    // two-role structure — UnknownRole wins (frozen priority).
+    let mut store = store_with_types();
+    store
+        .register_schema(
+            "arb.one",
+            [("from", RoleTarget::Any, Multiplicity::ExactlyOne)],
+        )
+        .unwrap();
+    let err = store
+        .declare_algebra("arb.one", transitive("from", "to"))
+        .unwrap_err();
+    assert_eq!(
+        err,
+        MerosError::UnknownRole {
+            schema: "arb.one".to_owned(),
+            role: "to".to_owned()
+        }
+    );
+
+    // r_from is checked before r_to.
+    let err = store
+        .declare_algebra("arb.one", transitive("x", "y"))
+        .unwrap_err();
+    assert_eq!(
+        err,
+        MerosError::UnknownRole {
+            schema: "arb.one".to_owned(),
+            role: "x".to_owned()
+        }
+    );
+}
+
+#[test]
+fn declare_algebra_structural_incompatibility_four_paths() {
+    let mut store = store_with_types();
+
+    // Path 1 — single-role schema. The fixture also names one role twice; the
+    // frozen enumeration order reports same-role before count mismatch.
+    store
+        .register_schema(
+            "arb.single",
+            [("from", RoleTarget::Any, Multiplicity::ExactlyOne)],
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .declare_algebra("arb.single", transitive("from", "from"))
+            .unwrap_err(),
+        MerosError::IncompatibleAnnotation {
+            schema: "arb.single".to_owned(),
+            r_from: "from".to_owned(),
+            r_to: "from".to_owned(),
+            reason: "annotation names the same role twice; the two roles must be distinct"
+        }
+    );
+
+    // Path 2 — three-role schema, both annotation roles declared.
+    store
+        .register_schema(
+            "arb.triple",
+            [
+                ("a", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("b", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("c", RoleTarget::Any, Multiplicity::ExactlyOne),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .declare_algebra("arb.triple", transitive("a", "b"))
+            .unwrap_err(),
+        MerosError::IncompatibleAnnotation {
+            schema: "arb.triple".to_owned(),
+            r_from: "a".to_owned(),
+            r_to: "b".to_owned(),
+            reason: "Transitive requires a schema declaring exactly two distinct roles"
+        }
+    );
+
+    // Path 3 — two-role schema, same role named twice.
+    store
+        .register_schema(
+            "arb.pair",
+            [
+                ("from", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("to", RoleTarget::Any, Multiplicity::ExactlyOne),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .declare_algebra("arb.pair", transitive("from", "from"))
+            .unwrap_err(),
+        MerosError::IncompatibleAnnotation {
+            schema: "arb.pair".to_owned(),
+            r_from: "from".to_owned(),
+            r_to: "from".to_owned(),
+            reason: "annotation names the same role twice; the two roles must be distinct"
+        }
+    );
+
+    // Path 4 — re-declaration on an already-annotated schema, even with a
+    // structurally valid (swapped) annotation.
+    store
+        .declare_algebra("arb.pair", transitive("from", "to"))
+        .unwrap();
+    assert_eq!(
+        store
+            .declare_algebra("arb.pair", transitive("to", "from"))
+            .unwrap_err(),
+        MerosError::IncompatibleAnnotation {
+            schema: "arb.pair".to_owned(),
+            r_from: "to".to_owned(),
+            r_to: "from".to_owned(),
+            reason: "schema already carries an algebraic annotation"
+        }
+    );
+}
+
+#[test]
+fn declare_algebra_priority_boundaries() {
+    let mut store = store_with_types();
+
+    // Unknown key outranks everything: the roles are undeclared and the schema
+    // is absent — SchemaNotFound fires first.
+    assert_eq!(
+        store
+            .declare_algebra("arb.absent", transitive("x", "y"))
+            .unwrap_err(),
+        MerosError::SchemaNotFound("arb.absent".to_owned())
+    );
+
+    // An annotated schema with an undeclared role reports UnknownRole, not the
+    // already-annotated structural error.
+    store
+        .register_schema(
+            "arb.done",
+            [
+                ("from", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("to", RoleTarget::Any, Multiplicity::ExactlyOne),
+            ],
+        )
+        .unwrap();
+    store
+        .declare_algebra("arb.done", transitive("from", "to"))
+        .unwrap();
+    assert_eq!(
+        store
+            .declare_algebra("arb.done", transitive("from", "ghost"))
+            .unwrap_err(),
+        MerosError::UnknownRole {
+            schema: "arb.done".to_owned(),
+            role: "ghost".to_owned()
+        }
+    );
 }
