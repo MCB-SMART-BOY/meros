@@ -64,7 +64,7 @@
 | R05 失败路径 / A2-3 | `a2_03_failed_registrations_never_advance`、`src/store.rs::failed_writes_never_advance_the_revision`（迁移后） |
 | A2-4 只读观察 | `a2_04_read_only_observation_never_advances` |
 | A2-5 快照锚点 / C06 | `a2_05_snapshot_anchors_differ_across_registry_change` |
-| 标记生命周期（B04(ii)） | `marker_explicit_rollback_keeps_handle_and_marker_until_drop`、`marker_commit_failed_commit_and_closure_err_release_it`、`marker_panic_unwind_releases_marker_and_restores_state`、`marker_forgotten_transaction_blocks_new_transactions_store_stays_readable`（forget 违约后新事务被硬拒绝；违约状态不作正确性承诺） |
+| 标记生命周期（B04(ii)） | `marker_explicit_rollback_keeps_handle_and_marker_until_drop`、`marker_commit_failed_commit_and_closure_err_release_it`、`marker_panic_unwind_releases_marker_and_restores_state`、`marker_forgotten_transaction_blocks_new_transactions_store_stays_readable`（forget 违约后新事务被硬拒绝且拒绝不消耗标记；违约状态的具体残留结果属边界证据——裁决稿 §4 #5，按维护者审查 2026-12-14 §3.1 不由契约测试固定） |
 | B03 / A1-10 边界移植 | `boundary_mutual_recursion_terminates_committed_and_in_transaction`（只断言终止性与冻结契约行为，不断言循环求值的具体答案） |
 | §4 #6 删除阻断复核 | `boundary_relation_instance_blocks_removal_of_bound_object`（Core 符合既有严格阻断契约；历史/当前分配区分属 L2 协作 PoC 验证项） |
 

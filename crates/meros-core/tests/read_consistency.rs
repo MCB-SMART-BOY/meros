@@ -65,6 +65,12 @@ fn counting_above(
     }
 }
 
+/// A plain "is a live Tag" predicate — for tests that only need resolution to
+/// work, without the hit-counting observable.
+fn tag_predicate() -> impl Fn(&Store, ObjectId) -> bool + Send + Sync + 'static {
+    |store, id| store.get::<Tag>(id).is_ok()
+}
+
 /// Store with `t.tag` registered and tags a=Tag(1), b=Tag(2), c=Tag(3) inserted.
 fn fixture() -> (Store, Vec<ObjectId>) {
     let mut store = Store::new();
@@ -82,15 +88,15 @@ fn unchanged(store: &Store, rev: Revision) {
     assert_eq!(store.revision(), rev);
 }
 
-/// Runs `f`, silencing the panic output, and reports whether it panicked.
-/// Only the *fact* of a panic is asserted anywhere (review 2.3): messages and
-/// unwind payloads are not contract.
+/// Runs `f` and reports whether it panicked. Only the *fact* of a panic is
+/// asserted anywhere (review 2.3): messages and unwind payloads are not
+/// contract. Plain [`catch_unwind`] on purpose — panic hooks are process-wide
+/// state and the harness runs tests in parallel threads, so swapping the hook
+/// per test could silence or restore the wrong hook for a concurrent test;
+/// libtest captures default output for passing tests anyway (maintainer
+/// review 2026-12-14 §3.2).
 fn panics<F: FnOnce()>(f: F) -> bool {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let outcome = catch_unwind(AssertUnwindSafe(f));
-    std::panic::set_hook(previous);
-    outcome.is_err()
+    catch_unwind(AssertUnwindSafe(f)).is_err()
 }
 
 // -- A1 group: C01–C06, transaction RYOW & shared-cache isolation -------------
@@ -932,52 +938,45 @@ fn marker_panic_unwind_releases_marker_and_restores_state() {
 /// contract violation — the store loses commit consistency and must be discarded
 /// or recovered from a trusted state. A new transaction must not silently
 /// overwrite the leftover marker: it is rejected with a hard check that holds
-/// in release builds too (not a `debug_assert!`). The residue assertions below
-/// describe the violated state as measured boundary evidence (adjudication §4
-/// #5); per review 2.3 they are not frozen long-term guarantees — what *is*
-/// contract is the rejection and the store's continued read-only usability.
+/// in release builds too (not a `debug_assert!`), and the rejection does not
+/// consume the marker. The store stays read-only usable — reads keep answering
+/// and queries terminate. Per review 2.3 (maintainer, 2026-12-14 §3.1) this
+/// test pins *only* that contract: what the violated state looks like to
+/// queries is measured boundary evidence recorded in the adjudication document
+/// (§4 #5), deliberately not asserted here so a future recovery behaviour
+/// cannot be blocked by a frozen-contract test.
 #[test]
 fn marker_forgotten_transaction_blocks_new_transactions_store_stays_readable() {
     let (mut store, tags) = fixture();
-    let hits = Arc::new(AtomicUsize::new(0));
-    let dynamic = store
-        .create_dynamic_scope(counting_tags(Arc::clone(&hits)))
-        .object_id();
-    assert_eq!(resolved(&store, dynamic), tags); // warm at revision R
-    let rev = store.revision();
+    let dynamic = store.create_dynamic_scope(tag_predicate()).object_id();
+    assert_eq!(resolved(&store, dynamic), tags); // sane before the violation
 
-    let leftover;
     {
         let mut t = store.begin_transaction();
-        leftover = t.insert(Tag(4), Provenance::Declared).unwrap();
+        t.insert(Tag(4), Provenance::Declared).unwrap();
         std::mem::forget(t); // B04 violation: skips Drop — the undo log never runs
     }
 
-    // Boundary evidence (measured, adjudication §4 #5): the write persists and
-    // the revision does not advance — commit consistency is already broken.
-    assert!(store.exists(leftover));
-    unchanged(&store, rev);
+    // Contract: every new transaction is rejected while the marker is stuck —
+    // twice in a row, so a rejected attempt can neither silently overwrite nor
+    // consume it. The panic itself is the observable; its message and payload
+    // are not contract (review 2.3).
+    for _ in 0..2 {
+        assert!(
+            panics(|| {
+                let _t = store.begin_transaction();
+                // Only reachable if a broken implementation skipped the check.
+            }),
+            "begin_transaction must reject a store carrying a forgotten transaction"
+        );
+    }
 
-    // Contract: begin_transaction rejects the violated store instead of
-    // silently overwriting the leftover marker. The panic itself is the
-    // observable; its message is not contract (review 2.3).
-    let panicked = panics(|| {
-        let _t = store.begin_transaction();
-        // Only reachable if a broken implementation skipped the check.
-    });
-    assert!(
-        panicked,
-        "begin_transaction must reject a store carrying a forgotten transaction"
-    );
-
-    // The store stays read-only usable (B04: discard or recover — reads do not
-    // fabricate consistency). Under the stuck marker every resolution takes the
-    // fresh path and observes the violated state as it is: the leftover write
-    // shows up in the membership answer.
-    let mut expected = vec![tags[0], tags[1], tags[2], leftover];
-    expected.sort();
-    assert_eq!(resolved(&store, dynamic), expected);
-    unchanged(&store, rev);
+    // The violated store stays read-only usable (B04: discard or recover —
+    // reads do not fabricate consistency): pre-violation state still answers
+    // and resolution terminates. The *answers* are unconstrained here by
+    // design — no correctness promise covers the violated state.
+    assert!(tags.iter().all(|id| store.exists(*id)));
+    let _ = resolved(&store, dynamic);
 }
 
 // -- Boundary group: §4 evidence rows (review 2.3 — not frozen public behaviour)
