@@ -9,7 +9,7 @@ Meros 是可组合的关系计算框架。长期设计指导原则见 [设计哲
 - [`specs/`](specs/) 是唯一冻结的 Core 语义契约；语义变更走 Stage A 裁决 → Stage B 实现与测试登记。
 - [docs/philosophy.md](docs/philosophy.md) 是项目级长期设计指导原则，用于解释设计取舍与边界；不得覆盖 `specs/` 或新增 API。
 - `docs/architecture/`（Bootstrap、运行时与编译器架构、SRS/SAD 等）是历史文档与演进提案；只有经维护者确认或裁决的部分才构成要求。
-- `docs/engineering/` 是工程体系架构的权威入口：[MEAS-001](docs/engineering/architecture.md) 冻结工程职责、目录分类、任务权威、工具边界与 E0–E5 阶段门禁，[build-system.md](docs/engineering/build-system.md) 记录 Xtask/任务体系设计。工程体系裁决不覆盖 `specs/`、`docs/philosophy.md` 或应用行为；在相应阶段落地前，当前可执行入口以仓库实际任务清单、UAH 和 Cargo 清单为准。
+- `docs/engineering/` 是工程体系架构的权威入口：[MEAS-001](docs/engineering/architecture.md) 冻结工程职责、目录分类、任务权威、工具边界与 E0–E5 阶段门禁，[build-system.md](docs/engineering/build-system.md) 记录 Xtask/任务体系设计。工程体系裁决不覆盖 `specs/`、`docs/philosophy.md` 或应用行为；E0–E5 已完成，当前入口为 `cargo xtask`/`xtask/tasks.toml`、`tools/meros-uah`、Cargo 与 CI 工作流，最终验证记录见 [release.md](docs/engineering/release.md)。
 - 代码、测试与引导文档随契约同步；`.agents/` Harness 规则只在各自声明的 `scope` 内适用。
 
 ## Architecture and invariants

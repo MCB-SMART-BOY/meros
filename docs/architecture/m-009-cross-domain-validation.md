@@ -20,7 +20,7 @@ Meros 的 Core 原语是否足以独立承载多个彼此不相干的领域，�
 
 ### 1.1 成功标准（全部满足）
 
-1. **真实数据与真实操作**：三个 PoC 运行时从仓库真实文件读取并解析（标准库 `std::fs`，不依赖 cwd，不引入外部解析 crate），经历修改 → 查询 → 重组 → 历史/当前区分；不再使用固定嵌入数据或 `&'static str`/静态切片 payload。PoC B 读取 `.agents/` 实际 task/result/evidence/handoff/负例/registry/knowledge 文件；PoC C 读取实际源码模块/规范/测试/检查/Cargo/示例文件；PoC A 读取实际 `specs/*.md` 与 `crates/meros-core/tests/*.rs`。
+1. **真实数据与真实操作**：三个 PoC 运行时从仓库真实文件读取并解析（标准库 `std::fs`，不依赖 cwd，不引入外部解析 crate），经历修改 → 查询 → 重组 → 历史/当前区分；不再使用固定嵌入数据或 `&'static str`/静态切片 payload。PoC B 读取 `.agents/` 实际 task/result/evidence/handoff/负例/tasks/knowledge 文件；PoC C 读取实际源码模块/规范/测试/检查/Cargo/示例文件；PoC A 读取实际 `specs/*.md` 与 `crates/meros-core/tests/*.rs`。
 2. **领域原语边界**：领域对象只使用 Core 原语；领域类型是调用方 L2 owned 类型，不向 Core 添加领域枚举或固定 Task/Actor 模型。
 3. **独立可运行**：三个示例零外部 Rust 依赖、不依赖外部服务/AI/模型；支持默认/`--demo`、`--save <path>`、`--load <path>`（新进程从 CSR 文件恢复并重读真实文件核对状态）。
 4. **诚实区分历史与当前**：所有 PoC 均不把 `Derived` 或历史记录当作当前有效授权/事实；当前有效性由领域显式事实/指针/查询规则判定。

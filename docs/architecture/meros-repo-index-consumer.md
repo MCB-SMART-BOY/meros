@@ -19,33 +19,33 @@ cargo run --locked -q -p meros-repo-index -- query --state .meros/repo-index.csr
 cargo run --locked -q -p meros-repo-index -- export-json --state .meros/repo-index.csr --out /tmp/opencode/repo-index.json
 ```
 
-首次更新与幂等重复更新（2026-12-14 实测）：
+首次更新与幂等重复更新（2026-12-14 实测；E3 Workspace 重组及任务清单迁移后刷新至 revision=10）：
 
 ```text
-updated state=.meros/repo-index.csr store=meros-repo-index-v1 revision=8 changed=true entities=125 facts=11 relations=68 [+125 ~0 -0 entities; +11 ~0 -0 facts; +68 -0 relations; derived=0]
-updated state=.meros/repo-index.csr store=meros-repo-index-v1 revision=8 changed=false entities=125 facts=11 relations=68 [+0 ~0 -0 entities; +0 ~0 -0 facts; +0 -0 relations; derived=0]
+updated state=.meros/repo-index.csr store=meros-repo-index-v1 revision=10 changed=true entities=153 facts=12 relations=93 [+9 ~4 -9 entities; +0 ~0 -0 facts; +9 -9 relations; derived=0]
+updated state=.meros/repo-index.csr store=meros-repo-index-v1 revision=10 changed=false entities=153 facts=12 relations=93 [+0 ~0 -0 entities; +0 ~0 -0 facts; +0 -0 relations; derived=0]
 ```
 
 `check`（CI 持续运行项）与 `query summary`：
 
 ```text
-ok store=meros-repo-index-v1 revision=8 entities=125 facts=11 relations=68
+ok store=meros-repo-index-v1 revision=10 entities=153 facts=12 relations=93
 store_id: meros-repo-index-v1
-revision: 8
-entities: 125
-  agent_file: 51
-  check: 15
-  module: 23
-  package: 3
+revision: 10
+entities: 153
+  agent_file: 47
+  check: 28
+  module: 35
+  package: 4
   spec: 8
-  target.bin: 2
+  target.bin: 3
   target.example: 6
-  target.lib: 1
-  target.test: 16
-facts: 11
-relations: 68
-  index.checked_by: 5
-  index.contains: 48
+  target.lib: 2
+  target.test: 20
+facts: 12
+relations: 93
+  index.checked_by: 12
+  index.contains: 66
   index.depends_on: 2
   index.validates: 13
 ```

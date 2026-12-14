@@ -1,6 +1,6 @@
 # Meros Build System Design
 
-> **定位**：MEAS-001 的配套工程文档，记录 Xtask、`xtask/tasks.toml`、任务/Profile 执行模型与本地/CI/性能/发布入口的设计。**状态**：Stage E0 设计冻结；E1 实现 Xtask 基础与任务迁移，E2–E4 完成工具分离、目录调整与统一 CI，E5 验收 Engineering System v1。本文不改变 Core 语义、冻结 `specs/` 或应用行为；在 E1 落地前，仓库实际入口仍以现有 Cargo 清单、检查注册表和 UAH 为准。
+> **定位**：MEAS-001 的配套工程文档，记录 Xtask、`xtask/tasks.toml`、任务/Profile 执行模型与本地/CI/性能/发布入口的设计与最终状态。**状态**：Stage E0–E5 已完成，Engineering System v1 已确立（验证记录见 [release.md](release.md)）；E1 实现 Xtask Foundation，E2 完成工具分离，E3 完成 Workspace 重组，E4 统一 CI，E5 完成发布前验证。本文不改变 Core 语义、冻结 `specs/` 或应用行为。
 
 ## 1. 职责边界
 
@@ -18,10 +18,10 @@
 E1–E3 逐步形成以下结构：
 
 ```text
-.cargo/config.toml          # [alias] xtask = "run --locked --package xtask --"
+.cargo/config.toml          # [alias] xtask = "run --package xtask --"
 Cargo.toml                  # 根 workspace 元数据/共享依赖/共享 lints
 Cargo.lock                  # 根 workspace 锁文件，纳入版本控制
-rust-toolchain.toml         # stable + rustfmt + clippy（E3 引入）
+rust-toolchain.toml         # stable + rustfmt + clippy；MSRV rust-version = 1.88
 xtask/
 ├── Cargo.toml              # publish = false；不依赖 meros-core
 ├── tasks.toml              # 工程任务/Profile/effect 唯一权威
@@ -34,7 +34,7 @@ xtask/
 │   └── commands/
 │       ├── doctor.rs       # 环境/清单诊断（只读）
 │       ├── check.rs        # 任务/Profile/便利入口
-│       ├── docs.rs         # 全仓库 Markdown 链接/文档检查（E2 从 UAH 迁入）
+│       ├── docs.rs         # 全仓库 Markdown 链接/文档检查（已从 UAH 迁入）
 │       ├── benchmark.rs    # 性能/基准 Profile 入口
 │       ├── repository.rs   # 仓库索引任务入口（check/update 分离）
 │       └── release.rs      # release-check 只读组合与证据输出
@@ -55,7 +55,7 @@ xtask/
 
 - `rust-toolchain.toml` 声明 `channel = "stable"` 及 `components = ["rustfmt", "clippy"]`，与仓库根 `AGENTS.md` 的 rustup stable 约定一致。
 - CI 与本地都从该文件和 `Cargo.lock` 出发；任务使用 `--locked`，避免解析漂移。
-- **MSRV 必须经过真实构建/测试验证后再声明**，不得直接把 Edition 2024 的最低编译器版本当作项目 MSRV。在 E3 决定并记录具体数字前，不写未经验证的 MSRV。
+- **MSRV 必须经过真实构建/测试验证后再声明**，不得直接把 Edition 2024 的最低编译器版本当作项目 MSRV。E3 使用 Rust 1.88.0 实际 `cargo check --locked --workspace --all-targets` 与 UAH 独立检查通过后声明 `rust-version = "1.88"`；Cargo 1.87.0 会按 `rust-version` 拒绝该工作区。
 
 ## 3. CLI 契约
 
@@ -74,7 +74,7 @@ xtask/
 | `cargo xtask repo-index check [--dry-run]` | 执行任务 `repo-index-check` | 只读 |
 | `cargo xtask repo-index update [--dry-run]` | 执行任务 `repo-index-update` | `repository-write`，只能显式调用 |
 | `cargo xtask release-check [--dry-run]` | 执行 Profile `release` | 只读/产物任务；不发布、不打 tag |
-| `cargo xtask run <task-id> [--dry-run]` | 执行单个任务（校验后） | 按任务 effect；写任务也需显式调用 |
+| `cargo xtask run <task-id>... [--dry-run]` | 执行一个或多个任务（全部校验后按序执行） | 按任务 effect；写任务也需显式调用 |
 | `cargo xtask profile <name> [--dry-run]` | 执行任意已定义 Profile（`quick`/`ci`/`performance`/`release`） | 按 Profile 的 effect 约束校验 |
 
 规则：
@@ -158,19 +158,19 @@ Xtask 在启动任何子进程前必须完成并报告全部校验错误：
 
 ## 5. 初始任务目录与 Profile 组合
 
-以下为 E0 冻结的目标任务分类与初始组合；E1 落地时 `xtask/tasks.toml` 是完整命令参数的唯一权威，本文不再复制完整 argv 以防止漂移。迁移现有检查注册表时须为旧 ID 提供显式文档映射（例如 `repo-index` → `repo-index-check`，`equivalent-control` → `equivalent-control-test` / `equivalent-control-bench`；`test-core`、`lint-core`、`check-core`、`harness*`、示例/基准任务 ID 保持语义对应），并同步所有引用和文档。
+以下为冻结并已落地的任务分类与 Profile 组合；`xtask/tasks.toml` 是完整命令参数的唯一权威（当前 28 个任务、4 个 Profile），本文不再复制完整 argv 以防止漂移。迁移时已为旧 ID 提供显式文档映射（例如 `repo-index` → `repo-index-check`，`equivalent-control` → `equivalent-control-test` / `equivalent-control-bench`；`test-core`、`lint-core`、`check-core`、`harness*`、示例/基准任务 ID 保持语义对应），并同步所有引用和文档。
 
 ### 5.1 任务清单（按职责）
 
 | 任务 ID | effect | 职责/对应行为 |
 | --- | --- | --- |
 | `format` | `read-only` | `cargo fmt --all -- --check` |
-| `fmt-harness` | `read-only` | 独立 workspace 的 `tools/meros-uah` 格式检查（E2 后路径更新，ID 保持用于迁移） |
+| `fmt-harness` | `read-only` | 独立 workspace 的 `tools/meros-uah` 格式检查（已更新至新路径，ID 保持用于迁移） |
 | `check-core` | `read-only` | `cargo check -p meros-core`（供定向验证使用） |
 | `lint-core` | `read-only` | `cargo clippy -p meros-core --all-targets -- -D warnings` |
 | `lint-workspace` | `read-only` | 根 workspace 全 targets clippy `-D warnings` |
 | `lint-harness` | `read-only` | UAH 独立 workspace clippy `-D warnings` |
-| `test-core` | `read-only` | `cargo test --locked -p meros-core`（定向使用） |
+| `test-core` | `read-only` | `cargo test -p meros-core`（定向使用） |
 | `test-workspace` | `read-only` | 根 workspace 全部测试（含 Core、消费者、等价对照、xtask） |
 | `harness-tests` | `read-only` | UAH 独立 workspace 测试 |
 | `core-dependency-boundary` | `read-only` | 验证 `LICENSE` 存在且 `meros-core` 普通/开发依赖表均为空；由 xtask 的 `boundaries` 检查目标经显式 `cargo` argv 实现，替代 CI 中 Python 内联检查 |
@@ -210,7 +210,7 @@ Xtask 在启动任何子进程前必须完成并报告全部校验错误：
 
 ## 6. CI 与 Profile 映射
 
-### 6.1 `.github/workflows/ci.yml`（E4 目标）
+### 6.1 `.github/workflows/ci.yml`（E4 已落地，当前配置）
 
 ```yaml
 name: CI
@@ -238,7 +238,7 @@ jobs:
 - 不再出现 Python heredoc、`for` 示例循环、直接 `cargo test/clippy/fmt` 命令或性能基准命令。
 - 权限最小化（`contents: read`）。
 
-### 6.2 `.github/workflows/performance.yml`（E4 目标）
+### 6.2 `.github/workflows/performance.yml`（E4 已落地，当前配置）
 
 - 触发：`workflow_dispatch` 与定期 `schedule`（例如每周一次）；不绑定每次 push/PR。
 - 步骤同样准备工具链/环境后调用 `cargo xtask benchmark`；输出/保存基准记录可作为工作流 artifact，但不得修改仓库状态或触发发布。
@@ -247,11 +247,11 @@ jobs:
 
 - 本地 `cargo xtask ci` 与 CI 调用的 `cargo xtask ci` 读取同一 `xtask/tasks.toml`、同一锁文件、同一工作目录；CI 不设置改变任务选择的额外环境变量。
 - `cargo xtask doctor` 在本地诊断工具链/清单/锁文件；CI 失败仍以实际 `cargo xtask ci` 退出码为准。
-- 发布前检查由维护者在本地或手动工作流执行 `cargo xtask release-check`（Profile `release`）；即使通过，也不自动执行 tag/publish/release。远端 CI 绿色证据是 E4/E5 门禁的一部分；GitHub Actions 账户/计费条件恢复前，只能记录本地实测证据并明确标注远端未验证。
+- 发布前检查由维护者在本地或手动工作流执行 `cargo xtask release-check`（Profile `release`）；即使通过，也不自动执行 tag/publish/release。`package-check` 使用 `cargo package --list`，按 Cargo 语义要求包内容无未提交改动（影响包的清单/源码 dirty 时按预期失败，干净工作树通过）。远端 CI 绿色证据是 E4/E5 门禁的一部分；GitHub Actions 账户/计费条件恢复前，只能记录本地实测证据并明确标注远端未验证。
 
-## 7. Xtask 测试与验收要点（E1 起）
+## 7. Xtask 测试与验收要点（已实现并验证）
 
 - **清单解析/校验单测**：合法最小清单；缺失/未知字段；重复任务/Profile ID；空 argv；非 `cargo` 可执行文件；shell 元字符；绝对路径/`..` 路径；未知 Profile 引用；重复/空 Profile 任务；写任务混入 `quick`/`ci`；`external` 任务被任何内置 Profile 引用。
 - **执行器单测/集成测试**：成功任务顺序执行；失败立即停止且后续任务未启动（用临时 fixture 和可观察文件/退出码）；`--dry-run` 只打印、零副作用；`doctor`/`list`/`help` 只读；错误在副作用前返回非零。
 - **迁移回归**：现有全部检查任务可通过 Xtask 运行且结果与迁移前一致；UAH 的 `check`/`validate` 测试仍通过；`docs` 检查移植自 UAH 的 Markdown 正反 fixture；`repo-index-check` 对提交状态返回 `ok`，`repo-index-update` 只在显式调用时更新状态；`equivalent-control-test` 保持等价断言数，`equivalent-control-bench` 只在 `performance` Profile。
-- **工程体系自身**：`cargo fmt --all -- --check`、workspace clippy `-D warnings`、workspace tests、UAH 独立 tests 均通过；CI YAML 解析合法；文档链接检查通过。
+- **工程体系自身**：`cargo fmt --all -- --check`、workspace clippy `-D warnings`、workspace tests（234 passed / 3 ignored）、UAH 独立 tests 均通过；CI/Performance YAML 解析合法；文档链接检查通过；`cargo xtask release-check` 在干净工作树通过。实际记录见 [release.md](release.md)。

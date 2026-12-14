@@ -97,7 +97,7 @@ meros/
 ├── xtask/                 # 工程任务编排器（tasks.toml 唯一任务权威）
 ├── docs/
 │   ├── philosophy.md      # 根本设计哲学：九条原则、三类标准、当前工程约束与宣言（不是冻结契约）
-│   ├── engineering/       # 工程体系架构（MEAS-001：Xtask/UAH 职责、目录分类、任务与 CI 治理；实施记录）
+│   ├── engineering/       # 工程体系架构（MEAS-001、build-system、release 验证记录）
 │   ├── guides/
 │   │   ├── concepts.md         # 前提与计算思想：为什么这样设计
 │   │   ├── getting-started.md  # 教程：问题驱动导览（对应 examples/tour.rs）
@@ -129,7 +129,8 @@ meros/
 | --- | --- |
 | [philosophy.md](docs/philosophy.md) | 根本设计哲学：关系优先、身份独立、递归可组合、正交性、最小声明、行为涌现、主体自治、机制与策略分离、构造式正确性；区分三类标准与当前工程约束，并给出新抽象准入检查与宣言。做设计取舍或判断某份文档是否有约束力时先读；不是冻结契约、不引入新 API |
 | [engineering/architecture.md](docs/engineering/architecture.md) | MEAS-001 工程体系架构（Stage E0–E5 实施与验证）：八条工程哲学、Core/Applications/Benchmarks/Tools/Xtask/UAH/CI 分层、目录与 Workspace 分类、任务权威、本地/CI/性能/发布共用机制与阶段门禁。设计或评审工程体系时先读 |
-| [engineering/build-system.md](docs/engineering/build-system.md) | MEAS-001 配套构建体系设计：Xtask CLI、`xtask/tasks.toml` 协议、effect 与安全校验、初始任务/Profile 组合及 CI/性能映射；E1 起按阶段实现 |
+| [engineering/build-system.md](docs/engineering/build-system.md) | MEAS-001 配套构建体系说明：Xtask CLI、`xtask/tasks.toml` 协议、effect 与安全校验、任务/Profile 组合及 CI/性能映射（已实现） |
+| [engineering/release.md](docs/engineering/release.md) | Engineering System v1 验证记录：E0–E5 提交、最终命令链实测、MSRV 1.88 验证、发布边界与 GitHub Actions 外部阻塞 |
 | [concepts.md](docs/guides/concepts.md) | 前提与计算思想：八条设计前提（问题/选择/代价/固化位置）+「它不是什么」。想理解模型先读它 |
 | [getting-started.md](docs/guides/getting-started.md) | 教程：十节问题驱动导览，与 `examples/tour.rs` 逐节对应。第一次使用读它 |
 | [recipes.md](docs/guides/recipes.md) | 配方集：六个真实模式 + 组合模式速查，与 `examples/poc.rs` 对应。找「怎么用」的范本读它 |
