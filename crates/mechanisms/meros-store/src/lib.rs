@@ -29,6 +29,21 @@ pub struct StoreCapabilities {
     pub profiles: Vec<String>,
 }
 
+/// Backend-owned storage transaction session primitive.
+///
+/// A Store backend is responsible for the lifetime and read view of a
+/// transaction session (for example an undo-log handle or snapshot clone).
+/// `meros-transaction` layers the mutation, commit/rollback and coordination
+/// contracts on top of this primitive.
+pub trait StoreTransaction: StoreRead {
+    /// Backend-specific transaction session type.
+    type Session<'a>: StoreRead + 'a
+    where
+        Self: 'a;
+    /// Begin a storage transaction session.
+    fn begin_session(&mut self) -> Self::Session<'_>;
+}
+
 /// Mutation contract for stores, including validation-before-apply write paths.
 pub trait StoreWrite: StoreRead {
     /// Register a Rust type under a stable type key.

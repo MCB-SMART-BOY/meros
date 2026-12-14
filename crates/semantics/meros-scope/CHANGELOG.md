@@ -3,6 +3,7 @@
 ## 0.4.0
 
 - Add `ScopeRead`, `ScopeRecord`, `DynamicScopeWrite` and reusable validation helpers.
+- Add `ScopePredicate` trait contract and use it in `DynamicScopeWrite`.
 
 
 ## 0.3.0

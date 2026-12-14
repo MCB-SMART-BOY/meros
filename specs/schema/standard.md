@@ -38,3 +38,8 @@
 ## Conformance
 - `meros-conformance::run_schema_conformance` and Store suite: duplicate role rejection, unknown role rejection, missing required role, validation zero-revision, annotation declaration/readback, RelationOf target validation.
 - Frozen mapping: [`relation-semantics.md`](../relation-semantics.md) Schema contract; [`provenance-and-derivation.md`](../provenance-and-derivation.md) 裁决 3.
+
+### Clause-level mapping to original specifications
+- [`relation-semantics.md`](../relation-semantics.md)「Schema 契约」→ immutable schema key, roles/targets/multiplicity, no re-registration; 「提交时验证（AC-07）」→ validation ordering, targets, multiplicities, duplicate binding rejection; 「字面值边界」→ RoleTarget enum closed set.
+- [`provenance-and-derivation.md`](../provenance-and-derivation.md) 裁决 3 → AlgebraicAnnotation stored in Schema declaration, default-off, exactly-two-distinct-roles structure; 「错误变体裁决（A6 之一）」→ IncompatibleAnnotation; 裁决 5 → schema remains declarative without proof/truth maintenance.
+- [`object-model.md`](../object-model.md)「类型注册表」→ Data target requires registered TypeKey; [`codec-and-identity.md`](../codec-and-identity.md) §5 C04 → persisted schema/role/algebra order.

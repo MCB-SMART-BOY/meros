@@ -5,7 +5,7 @@
 ## Data Model
 - Scope identity in the shared Object space; explicit scope stores a deduplicated direct member set `BTreeSet<ObjectId>`.
 - Dynamic scope stores a pure predicate capability and declares `scope.dynamic`; `ScopeRecord { members, provenance, dynamic }`.
-- `ScopeView` is an immutable captured member set with lazy-stream conversion; `ScopeRead` reads members, marker, view, record, contains, reachable; `DynamicScopeWrite` is the optional write contract.
+- `ScopeView` is an immutable captured member set with lazy-stream conversion; `ScopeRead` reads members, marker, view, record, contains, reachable; `ScopePredicate` is the pure read-only dynamic predicate contract; `ScopeMaterializer` and optional `DynamicScopeWrite` are the backend write contracts.
 
 ## Operations
 - Create explicit scope from an iterable of existing IDs; add/remove direct member; read members/view/record; union/intersection/difference/filter/subset/same-members/contains; recursive reachable; optional create/resolve dynamic scope.
@@ -33,8 +33,12 @@
 
 ## Interoperability
 - Scope crate depends on Types/Object/Provenance; Query exposes scope reads; Store implements `ScopeRead`/`ScopeMaterializer` and optional `DynamicScopeWrite`; Codec persists only static scopes and rejects dynamic scopes.
-- Profile `scope.dynamic` is optional for third-party stores and required only by implementations claiming dynamic capability.
+- Profile `scope.dynamic` is optional for a standalone third-party store but required by the official default composition (`REQUIRED_PROFILES` includes it per MMAS-001 §9.3); unsupported stores reject dynamic operations explicitly.
 
 ## Conformance
 - `meros-conformance::run_scope_conformance`, `run_dynamic_scope_conformance` and Store suite: dedup membership, view algebra, idempotence/revision, nested cycles/reachability, missing member rejection, dynamic marker/predicate/mutation rejection.
 - Frozen mapping: [`scope-semantics.md`](../scope-semantics.md); [`snapshot-semantics.md`](../snapshot-semantics.md).
+
+### Clause-level mapping to original specifications
+- [`scope-semantics.md`](../scope-semantics.md)「成员资格」→ direct membership set dedup/existence; 「∈ 与 ⊆ 的区分」→ contains_member vs subset/view; 「集合运算」→ union/intersection/difference/filter laws; 「Explicit / Derived / Predicate 的统一」→ ScopeRead/view across forms; 「Dynamic Scope 边界契约」→ pure read-only predicate, revision-keyed cache/invalidation, RYOW in transactions, cycle guard; 「递归可达性与运行期环」→ visited-set reachable following only membership edges.
+- [`snapshot-semantics.md`](../snapshot-semantics.md) 裁决 3/4 → lazy stream conversion boundary and eager ScopeView coexistence; 裁决 5 → cache invalidation at revision boundary; [`provenance-and-derivation.md`](../provenance-and-derivation.md) 裁决 2 → scope provenance explicit/not re-tagged, dynamic scope structurally Declared; [`codec-and-identity.md`](../codec-and-identity.md) §6 C05 → static persisted, dynamic rejected.

@@ -10,10 +10,10 @@ use meros_conformance::{
 };
 use meros_core::{
     AlgebraicAnnotation, Capability, CapabilityProvider, CodecError, CodecRegistry, CodecState,
-    CsrCodec, DecodedCodecState, DerivationInput, DerivationPlan, DerivationProduct,
+    ComponentKind, CsrCodec, DecodedCodecState, DerivationInput, DerivationPlan, DerivationProduct,
     DerivationRead, Deriver, MerosCore, ModularBoundStore, Multiplicity, ObjectId, ObjectRead,
-    Provenance, QueryEngine, RoleTarget, ScopeId, ScopeRead, StateCodec, Store, StoreId, StoreRead,
-    StoreWrite, TransactionWrite, TypeKey,
+    Provenance, QueryEngine, RelationRead, RoleTarget, SchemaRead, ScopeId, ScopeRead, StateCodec,
+    Store, StoreId, StoreRead, StoreWrite, TransactionWrite, TypeKey,
 };
 use meros_types::MerosError;
 
@@ -531,6 +531,14 @@ fn custom_store_query_deriver_and_codec_replace_defaults() {
     let recovered =
         ModularBoundStore::<Store, CustomCodec>::recover(&bytes, bound.store_id(), &registry);
     assert!(recovered.is_ok());
+    let decoder = CustomCodec {
+        inner: CsrCodec,
+        encodes: Arc::clone(&encodes),
+        decodes: Arc::clone(&decodes),
+    };
+    let decoded = StateCodec::decode(&decoder, &bytes, &registry).unwrap();
+    assert_eq!(decoded.store_id, *bound.store_id());
+    assert_eq!(decodes.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -562,7 +570,202 @@ fn builder_validates_component_standards_and_profiles() {
     let codec_err = MerosCore::builder().codec(CustomCodec::default()).build();
     assert!(codec_err.is_ok());
     assert!(meros_core::REQUIRED_PROFILES.contains(&"store.transactional"));
+    assert!(meros_core::REQUIRED_PROFILES.contains(&"scope.dynamic"));
     assert!(meros_core::REQUIRED_PROFILES.contains(&"derivation.transitive"));
+
+    // Component-kind validation rejects wrong standard/profile ownership for
+    // every kind, including Transaction Standard.
+    let cases: &[(ComponentKind, &'static str, &'static [&'static str])] = &[
+        (
+            ComponentKind::Store,
+            "Meros Store Standard",
+            &["store.base"],
+        ),
+        (
+            ComponentKind::Query,
+            "Meros Query Standard",
+            &["query.base"],
+        ),
+        (
+            ComponentKind::Transaction,
+            "Meros Transaction Standard",
+            &["transaction.base"],
+        ),
+        (
+            ComponentKind::Derivation,
+            "Meros Derivation Standard",
+            &["derivation.base"],
+        ),
+        (
+            ComponentKind::Codec,
+            "Meros Codec Standard",
+            &["codec.base"],
+        ),
+    ];
+    for &(kind, standard, profiles) in cases {
+        let valid = meros_core::validate_capability(
+            kind,
+            Capability {
+                standard,
+                version: "1.0",
+                profiles,
+            },
+        );
+        assert!(valid.is_ok(), "{kind:?}: {valid:?}");
+        let wrong_std = meros_core::validate_capability(
+            kind,
+            Capability {
+                standard: "Meros Store Standard",
+                version: "1.0",
+                profiles,
+            },
+        );
+        if standard == "Meros Store Standard" {
+            assert!(wrong_std.is_ok());
+        } else {
+            assert!(matches!(
+                wrong_std,
+                Err(meros_core::BuildError::WrongStandard { .. })
+            ));
+        }
+        let foreign = meros_core::validate_capability(
+            kind,
+            Capability {
+                standard,
+                version: "1.0",
+                profiles: &["other.profile"],
+            },
+        );
+        assert!(matches!(
+            foreign,
+            Err(meros_core::BuildError::UnknownProfile { .. })
+        ));
+    }
+    let version_err = MerosCore::builder()
+        .query(WrongVersionQuery)
+        .build()
+        .err()
+        .unwrap();
+    assert!(matches!(
+        version_err,
+        meros_core::BuildError::UnsupportedStandard { .. }
+    ));
+    assert!(matches!(
+        MerosCore::builder()
+            .derivation(WrongStandardDeriver)
+            .build(),
+        Err(meros_core::BuildError::WrongStandard { .. })
+    ));
+    assert!(matches!(
+        MerosCore::builder().query(WrongStandardQuery).build(),
+        Err(meros_core::BuildError::WrongStandard { .. })
+    ));
+}
+
+struct WrongVersionQuery;
+impl<S: StoreRead + ?Sized> QueryEngine<S> for WrongVersionQuery {
+    fn relations_of(&self, s: &S, k: &str) -> Result<Vec<ObjectId>, MerosError> {
+        s.relations_of(k)
+    }
+    fn involving(&self, _: &S, _: &str, _: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
+        Ok(Vec::new())
+    }
+    fn involving_role(
+        &self,
+        _: &S,
+        _: &str,
+        _: &str,
+        _: ObjectId,
+    ) -> Result<Vec<ObjectId>, MerosError> {
+        Ok(Vec::new())
+    }
+    fn involving_any(&self, _: &S, _: &str, _: &[ObjectId]) -> Result<Vec<ObjectId>, MerosError> {
+        Ok(Vec::new())
+    }
+    fn find_equivalent(
+        &self,
+        _: &S,
+        _: &str,
+        _: &[(&str, ObjectId)],
+    ) -> Result<Option<ObjectId>, MerosError> {
+        Ok(None)
+    }
+    fn bindings_of(&self, _: &S, _: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+        Ok(Vec::new())
+    }
+    fn objects_of_type(&self, _: &S, _: &str) -> Vec<ObjectId> {
+        Vec::new()
+    }
+}
+impl CapabilityProvider for WrongVersionQuery {
+    fn capability() -> Capability {
+        Capability {
+            standard: "Meros Query Standard",
+            version: "2.0",
+            profiles: &["query.base"],
+        }
+    }
+}
+
+struct WrongStandardDeriver;
+impl Deriver for WrongStandardDeriver {
+    fn plan<R: DerivationRead + ?Sized>(&self, _: &R) -> Result<DerivationPlan, MerosError> {
+        Ok(DerivationPlan::default())
+    }
+}
+impl CapabilityProvider for WrongStandardDeriver {
+    fn capability() -> Capability {
+        Capability {
+            standard: "Meros Query Standard",
+            version: "1.0",
+            profiles: &["derivation.base"],
+        }
+    }
+}
+
+struct WrongStandardQuery;
+impl<S: StoreRead + ?Sized> QueryEngine<S> for WrongStandardQuery {
+    fn relations_of(&self, s: &S, k: &str) -> Result<Vec<ObjectId>, MerosError> {
+        s.relations_of(k)
+    }
+    fn involving(&self, _: &S, _: &str, _: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
+        Ok(Vec::new())
+    }
+    fn involving_role(
+        &self,
+        _: &S,
+        _: &str,
+        _: &str,
+        _: ObjectId,
+    ) -> Result<Vec<ObjectId>, MerosError> {
+        Ok(Vec::new())
+    }
+    fn involving_any(&self, _: &S, _: &str, _: &[ObjectId]) -> Result<Vec<ObjectId>, MerosError> {
+        Ok(Vec::new())
+    }
+    fn find_equivalent(
+        &self,
+        _: &S,
+        _: &str,
+        _: &[(&str, ObjectId)],
+    ) -> Result<Option<ObjectId>, MerosError> {
+        Ok(None)
+    }
+    fn bindings_of(&self, _: &S, _: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+        Ok(Vec::new())
+    }
+    fn objects_of_type(&self, _: &S, _: &str) -> Vec<ObjectId> {
+        Vec::new()
+    }
+}
+impl CapabilityProvider for WrongStandardQuery {
+    fn capability() -> Capability {
+        Capability {
+            standard: "Meros Store Standard",
+            version: "1.0",
+            profiles: &["query.base"],
+        }
+    }
 }
 
 #[test]
@@ -596,7 +799,196 @@ fn memory_and_snapshot_stores_share_the_same_conformance_suite() {
         run_transaction_conformance::<SnapshotStore>(),
         run_query_conformance::<SnapshotStore, CustomQuery>(),
         run_derivation_conformance::<SnapshotStore, CustomDeriver>(),
+        run_dynamic_scope_conformance::<SnapshotStore>(),
     ] {
         assert!(report.is_success(), "{report:?}");
     }
+}
+
+// A wrapper that intentionally omits the optional scope.dynamic capability,
+// proving composition validation rejects the missing required profile.
+struct NoDynamicStore(SnapshotStore);
+
+impl CapabilityProvider for NoDynamicStore {
+    fn capability() -> Capability {
+        Capability {
+            standard: "Meros Store Standard",
+            version: "1.0",
+            profiles: &["store.base", "store.transactional"],
+        }
+    }
+}
+impl ObjectRead for NoDynamicStore {
+    fn exists(&self, id: ObjectId) -> bool {
+        self.0.exists(id)
+    }
+    fn object_ids(&self) -> Vec<ObjectId> {
+        self.0.object_ids()
+    }
+    fn kind_of(&self, id: ObjectId) -> Option<meros_core::ObjectKind> {
+        self.0.kind_of(id)
+    }
+    fn type_key_of(&self, id: ObjectId) -> Option<&str> {
+        self.0.type_key_of(id)
+    }
+    fn relation_schema_of(&self, id: ObjectId) -> Option<&str> {
+        self.0.relation_schema_of(id)
+    }
+    fn provenance_of(&self, id: ObjectId) -> Option<Provenance> {
+        self.0.provenance_of(id)
+    }
+    fn get<T: std::any::Any + 'static>(&self, id: ObjectId) -> Result<&T, MerosError> {
+        self.0.get::<T>(id)
+    }
+}
+impl SchemaRead for NoDynamicStore {
+    fn schema(&self, key: &str) -> Option<&meros_core::SchemaDef> {
+        self.0.schema(key)
+    }
+    fn schema_keys(&self) -> Vec<String> {
+        self.0.schema_keys()
+    }
+}
+impl ScopeRead for NoDynamicStore {
+    fn scope_members(&self, scope: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
+        self.0.scope_members(scope)
+    }
+    fn is_dynamic_scope(&self, scope: ObjectId) -> Result<bool, MerosError> {
+        self.0.is_dynamic_scope(scope)
+    }
+}
+impl RelationRead for NoDynamicStore {
+    fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
+        self.0.relations_of(schema_key)
+    }
+    fn involving_role(
+        &self,
+        schema_key: &str,
+        role: &str,
+        object: ObjectId,
+    ) -> Result<Vec<ObjectId>, MerosError> {
+        self.0.involving_role(schema_key, role, object)
+    }
+    fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+        self.0.bindings_of(id)
+    }
+}
+impl meros_core::LineageRead for NoDynamicStore {
+    fn lineage_of(&self, id: ObjectId) -> Option<meros_core::Lineage> {
+        self.0.lineage_of(id)
+    }
+}
+impl DerivationRead for NoDynamicStore {
+    fn derivation_schema_names(&self) -> Vec<String> {
+        self.0.derivation_schema_names()
+    }
+    fn derivation_schema(&self, key: &str) -> Option<&meros_core::SchemaDef> {
+        self.0.derivation_schema(key)
+    }
+    fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
+        self.0.derivation_relations_of(schema_key)
+    }
+    fn derivation_bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+        self.0.derivation_bindings_of(id)
+    }
+}
+impl StoreRead for NoDynamicStore {
+    fn revision(&self) -> meros_types::Revision {
+        self.0.revision()
+    }
+}
+impl StoreWrite for NoDynamicStore {
+    fn register_type<T: std::any::Any + Send + Sync>(
+        &mut self,
+        key: &str,
+    ) -> Result<(), MerosError> {
+        self.0.register_type::<T>(key)
+    }
+    fn register_schema<'a, I>(
+        &mut self,
+        key: &str,
+        roles: I,
+    ) -> Result<meros_core::SchemaId, MerosError>
+    where
+        I: IntoIterator<Item = (&'a str, RoleTarget, Multiplicity)>,
+    {
+        self.0.register_schema(key, roles)
+    }
+    fn declare_algebra(
+        &mut self,
+        key: &str,
+        annotation: AlgebraicAnnotation,
+    ) -> Result<(), MerosError> {
+        self.0.declare_algebra(key, annotation)
+    }
+    fn insert<T: std::any::Any + Send + Sync>(
+        &mut self,
+        value: T,
+        provenance: Provenance,
+    ) -> Result<ObjectId, MerosError> {
+        self.0.insert(value, provenance)
+    }
+    fn update_payload<T: std::any::Any + Send + Sync>(
+        &mut self,
+        id: ObjectId,
+        value: T,
+        provenance: Provenance,
+    ) -> Result<(), MerosError> {
+        self.0.update_payload(id, value, provenance)
+    }
+    fn insert_relation(
+        &mut self,
+        schema_key: &str,
+        bindings: &[(&str, ObjectId)],
+        provenance: Provenance,
+    ) -> Result<meros_core::RelationId, MerosError> {
+        self.0.insert_relation(schema_key, bindings, provenance)
+    }
+    fn create_scope<I: IntoIterator<Item = ObjectId>>(
+        &mut self,
+        members: I,
+        provenance: Provenance,
+    ) -> Result<ScopeId, MerosError> {
+        self.0.create_scope(members, provenance)
+    }
+    fn add_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
+        self.0.add_member(scope, member)
+    }
+    fn remove_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
+        self.0.remove_member(scope, member)
+    }
+    fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
+        self.0.remove(id)
+    }
+}
+impl meros_core::StoreTransaction for NoDynamicStore {
+    type Session<'a>
+        = meros_conformance::SnapshotTx<'a>
+    where
+        Self: 'a;
+    fn begin_session(&mut self) -> Self::Session<'_> {
+        meros_core::StoreTransaction::begin_session(&mut self.0)
+    }
+}
+impl meros_core::TransactionalStore for NoDynamicStore {
+    type Tx<'a>
+        = meros_conformance::SnapshotTx<'a>
+    where
+        Self: 'a;
+    fn begin(&mut self) -> Self::Tx<'_> {
+        meros_core::TransactionalStore::begin(&mut self.0)
+    }
+}
+
+#[test]
+fn builder_rejects_missing_scope_dynamic_profile() {
+    let err = MerosCore::builder()
+        .store(NoDynamicStore(SnapshotStore::default()))
+        .build()
+        .err()
+        .expect("missing scope.dynamic must fail");
+    assert!(matches!(
+        err,
+        meros_core::BuildError::MissingCapability("scope.dynamic")
+    ));
 }

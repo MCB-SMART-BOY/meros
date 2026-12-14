@@ -38,3 +38,7 @@
 ## Conformance
 - `meros-conformance::run_relation_conformance` and Store suite: binding order preservation, record readback, role target rejection, reference blocking, duplicate/missing role validation, content-equivalence queries.
 - Frozen mapping: [`relation-semantics.md`](../relation-semantics.md); [`query-and-invariants.md`](../query-and-invariants.md).
+
+### Clause-level mapping to original specifications
+- [`relation-semantics.md`](../relation-semantics.md)「关系实例」→ schema key + named bindings + provenance; 「身份与内容」→ identity independent of content, content equivalence set semantics; 「Schema 契约」→ role declarations and targets; 「提交时验证（AC-07）」→ full validation before apply/ID issue, error ordering; 「字面值边界」→ closed target/annotation vocabulary; 「来源标记」→ explicit relation provenance.
+- [`object-model.md`](../object-model.md)「删除与引用完整性」→ bound objects blocked until relation removed; 「变更原子性」→ relation insert/remove participate transactions; [`provenance-and-derivation.md`](../provenance-and-derivation.md) 裁决 2/4 → provenance tags and lineaged derived products; [`query-and-invariants.md`](../query-and-invariants.md)「查询面」→ participation/bindings query expectations.

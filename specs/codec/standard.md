@@ -44,3 +44,7 @@
 ## Conformance
 - `meros-conformance::run_codec_conformance` (with SnapshotStore fixture) and repository Codec tests: deterministic round-trip, StoreId binding, identity/import isolation, corruption/version/counter rejection, unknown key/trailing/truncation, lineage persistence, dynamic/transaction export guards, type binding and payload version errors.
 - Frozen mapping: [`codec-and-identity.md`](../codec-and-identity.md) 全部.
+
+### Clause-level mapping to original specifications
+- [`codec-and-identity.md`](../codec-and-identity.md) §1 分层与范围→contract vs format separation and BoundStore boundary; §2 C01→StoreId/BoundStore immutable binding; §3 C02→ObjectId/ObjectRef local vs namespace identity; §4 C03→TypeKey registry/payload codec versioning; §5 C04→schema/algebra persistence; §6 C05→static scopes persisted/dynamic rejected; §7 C06→revision/id high-water exhaustion; §8 C07→provenance/lineage validation; §9 C08→corruption/unknown type/atomic restore; §10 C09→format version rejection; §11 C10→recover/import/clone identity isolation; §12 公开边界→minimal public API; §13 验收映射→codec tests; §14 与既有契约关系→frozen semantics unchanged; §15 信任边界→caller obligations and in-process registry checks.
+- [`object-model.md`](../object-model.md)「身份」「版本（Revision）」→ persisted identity/counter semantics; [`foundation/standard.md`](../foundation/standard.md) decision: CodecError resides in Foundation binding layer for shared StoreId/ObjectRef validation, while Codec Standard owns error categories and format implementations map them.

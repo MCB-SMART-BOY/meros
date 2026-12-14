@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::sync::Arc;
@@ -350,6 +351,12 @@ fn transaction_cross_module<S: StoreWrite + TransactionalStore + Default>() -> R
         )
         .map_err(|e| e.to_string())?;
     let before_revision = store.revision();
+    {
+        let session = store.begin_session();
+        if session.revision() != before_revision {
+            return Err("StoreTransaction session must observe committed revision".into());
+        }
+    }
     let before_next = store
         .insert(Item(7), Provenance::Declared)
         .map_err(|e| e.to_string())?;
@@ -610,7 +617,7 @@ where
     let other = store
         .insert(Other, Provenance::Observed)
         .map_err(|e| e.to_string())?;
-    let dynamic = store.create_dynamic_scope(move |store, id| {
+    let dynamic = store.create_dynamic_scope(move |store: &S, id| {
         id == item || (store.exists(id) && store.kind_of(id) == Some(ObjectKind::Relation))
     });
     if !store
@@ -1017,6 +1024,9 @@ where
 // Used by the replacement experiment and examples; not an official default.
 // ---------------------------------------------------------------------------
 
+type SnapshotPredicate = dyn Fn(&SnapshotStore, ObjectId) -> bool + Send + Sync;
+type SnapshotCache = BTreeMap<ObjectId, (u64, Arc<Vec<ObjectId>>)>;
+
 #[derive(Clone)]
 enum EntryKind {
     Data {
@@ -1032,6 +1042,9 @@ enum EntryKind {
         schema_key: String,
         bindings: Vec<(String, ObjectId)>,
         provenance: Provenance,
+    },
+    Dynamic {
+        predicate: Arc<SnapshotPredicate>,
     },
 }
 
@@ -1084,6 +1097,9 @@ impl SnapshotState {
 #[derive(Clone, Default)]
 pub struct SnapshotStore {
     state: SnapshotState,
+    cache: RefCell<SnapshotCache>,
+    evaluating: RefCell<BTreeSet<ObjectId>>,
+    transaction_active: bool,
 }
 
 fn find_entry(objects: &[Entry], id: ObjectId) -> Option<&Entry> {
@@ -1097,6 +1113,7 @@ fn entry_provenance(entry: &Entry) -> Option<Provenance> {
         EntryKind::Data { provenance, .. }
         | EntryKind::Scope { provenance, .. }
         | EntryKind::Relation { provenance, .. } => Some(*provenance),
+        EntryKind::Dynamic { .. } => Some(Provenance::Declared),
     }
 }
 
@@ -1104,7 +1121,7 @@ impl ObjectLookup for SnapshotStore {
     fn object_kind(&self, id: ObjectId) -> Option<ObjectKind> {
         find_entry(&self.state.objects, id).map(|entry| match &entry.kind {
             EntryKind::Data { .. } => ObjectKind::Data,
-            EntryKind::Scope { .. } => ObjectKind::Scope,
+            EntryKind::Scope { .. } | EntryKind::Dynamic { .. } => ObjectKind::Scope,
             EntryKind::Relation { .. } => ObjectKind::Relation,
         })
     }
@@ -1173,6 +1190,40 @@ impl meros_scope::ScopeRead for SnapshotStore {
         let entry = find_entry(&self.state.objects, scope).ok_or(MerosError::NotFound(scope))?;
         match &entry.kind {
             EntryKind::Scope { members, .. } => Ok(members.iter().copied().collect()),
+            EntryKind::Dynamic { predicate } => {
+                if !self.transaction_active {
+                    let cache = self.cache.borrow();
+                    if let Some((rev, cached)) = cache.get(&scope)
+                        && *rev == self.state.revision
+                    {
+                        return Ok((**cached).clone());
+                    }
+                }
+                if !self.evaluating.borrow_mut().insert(scope) {
+                    return Err(MerosError::DynamicResolutionCycle(scope));
+                }
+                let predicate = Arc::clone(predicate);
+                let ids: Vec<ObjectId> = self
+                    .object_ids()
+                    .into_iter()
+                    .filter(|id| predicate(self, *id))
+                    .collect();
+                self.evaluating.borrow_mut().remove(&scope);
+                if !self.transaction_active {
+                    self.cache
+                        .borrow_mut()
+                        .insert(scope, (self.state.revision, Arc::new(ids.clone())));
+                }
+                Ok(ids)
+            }
+            _ => Err(MerosError::NotAScope(scope)),
+        }
+    }
+    fn is_dynamic_scope(&self, scope: ObjectId) -> Result<bool, MerosError> {
+        let entry = find_entry(&self.state.objects, scope).ok_or(MerosError::NotFound(scope))?;
+        match &entry.kind {
+            EntryKind::Dynamic { .. } => Ok(true),
+            EntryKind::Scope { .. } => Ok(false),
             _ => Err(MerosError::NotAScope(scope)),
         }
     }
@@ -1492,6 +1543,7 @@ impl StoreWrite for SnapshotStore {
                 }
                 Ok(())
             }
+            EntryKind::Dynamic { .. } => Err(MerosError::PredicateDefinedMembership(scope)),
             _ => Err(MerosError::NotAScope(scope)),
         }
     }
@@ -1509,6 +1561,7 @@ impl StoreWrite for SnapshotStore {
                 }
                 Ok(())
             }
+            EntryKind::Dynamic { .. } => Err(MerosError::PredicateDefinedMembership(scope)),
             _ => Err(MerosError::NotAScope(scope)),
         }
     }
@@ -1554,6 +1607,10 @@ pub struct SnapshotTx<'a> {
 
 impl SnapshotStore {
     fn begin_snapshot(&mut self) -> SnapshotTx<'_> {
+        if self.transaction_active {
+            panic!("store carries an unfinished transaction");
+        }
+        self.transaction_active = true;
         let original = self.state.clone();
         SnapshotTx {
             store: self,
@@ -1625,6 +1682,9 @@ impl meros_schema::SchemaRead for SnapshotTx<'_> {
 impl meros_scope::ScopeRead for SnapshotTx<'_> {
     fn scope_members(&self, scope: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
         self.store.scope_members(scope)
+    }
+    fn is_dynamic_scope(&self, scope: ObjectId) -> Result<bool, MerosError> {
+        self.store.is_dynamic_scope(scope)
     }
 }
 
@@ -1784,6 +1844,7 @@ impl TransactionWrite for SnapshotTx<'_> {
                 }
                 Ok(())
             }
+            EntryKind::Dynamic { .. } => Err(MerosError::PredicateDefinedMembership(scope)),
             _ => Err(MerosError::NotAScope(scope)),
         }
     }
@@ -1800,6 +1861,7 @@ impl TransactionWrite for SnapshotTx<'_> {
                 }
                 Ok(())
             }
+            EntryKind::Dynamic { .. } => Err(MerosError::PredicateDefinedMembership(scope)),
             _ => Err(MerosError::NotAScope(scope)),
         }
     }
@@ -1899,6 +1961,7 @@ impl TransactionControl for SnapshotTx<'_> {
         if self.effective {
             self.store.state.bump();
         }
+        self.store.transaction_active = false;
         self.committed = true;
         Ok(())
     }
@@ -1915,7 +1978,19 @@ impl Drop for SnapshotTx<'_> {
     fn drop(&mut self) {
         if !self.committed {
             self.rollback();
+            self.store.transaction_active = false;
         }
+    }
+}
+
+impl meros_store::StoreTransaction for SnapshotStore {
+    type Session<'a>
+        = SnapshotTx<'a>
+    where
+        Self: 'a;
+
+    fn begin_session(&mut self) -> Self::Session<'_> {
+        self.begin_snapshot()
     }
 }
 
@@ -1976,6 +2051,7 @@ impl CodecState for SnapshotStore {
                         bindings: bindings.clone(),
                         provenance: *provenance,
                     },
+                    EntryKind::Dynamic { .. } => CodecObject::Dynamic,
                 };
                 (entry.id, object)
             })
@@ -2032,6 +2108,9 @@ impl CodecState for SnapshotStore {
                 objects,
                 lineages: data.lineages,
             },
+            cache: RefCell::new(BTreeMap::new()),
+            evaluating: RefCell::new(BTreeSet::new()),
+            transaction_active: false,
         })
     }
 }
@@ -2041,7 +2120,35 @@ impl CapabilityProvider for SnapshotStore {
         Capability {
             standard: "Meros Store Standard",
             version: "1.0",
-            profiles: &["store.base", "store.transactional"],
+            profiles: &["store.base", "store.transactional", "scope.dynamic"],
         }
+    }
+}
+
+impl meros_scope::ScopeMaterializer for SnapshotStore {
+    fn materialize_scope(
+        &mut self,
+        members: BTreeSet<ObjectId>,
+        provenance: Provenance,
+    ) -> Result<ScopeId, MerosError> {
+        StoreWrite::create_scope(self, members, provenance)
+    }
+}
+
+impl meros_scope::DynamicScopeWrite for SnapshotStore {
+    fn create_dynamic_scope<P>(&mut self, predicate: P) -> ScopeId
+    where
+        P: meros_scope::ScopePredicate<Self> + 'static,
+    {
+        let predicate =
+            Arc::new(move |store: &SnapshotStore, id: ObjectId| predicate.matches(store, id))
+                as Arc<dyn Fn(&SnapshotStore, ObjectId) -> bool + Send + Sync>;
+        let id = self.state.allocate().expect("object id space");
+        self.state.objects.push(Entry {
+            id,
+            kind: EntryKind::Dynamic { predicate },
+        });
+        self.state.bump();
+        ScopeId::from_object_id(id)
     }
 }

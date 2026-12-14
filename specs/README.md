@@ -20,3 +20,5 @@ The eight original frozen Core specifications at the repository root (`object-mo
 | Conformance | [conformance/standard.md](conformance/standard.md) | `meros-conformance` |
 
 Rust contract implementations declare standard versions and capability profiles through `meros_types::CapabilityProvider` and package metadata; third-party implementations depend only on contract crates and run the public conformance suites.
+
+All 12 module standards include clause-level mappings to the eight preserved frozen specifications; these mappings are normative traceability links and do not modify the frozen texts.

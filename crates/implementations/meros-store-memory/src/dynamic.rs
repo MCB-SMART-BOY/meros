@@ -74,7 +74,7 @@ use std::sync::Arc;
 
 use crate::object::{DynamicScopeData, ObjectData};
 use crate::store::Store;
-use meros_scope::DynamicScopeWrite;
+use meros_scope::{DynamicScopeWrite, ScopePredicate};
 use meros_types::{MerosError, ObjectId, Revision, ScopeId};
 
 /// One memoized dynamic-scope resolution: the revision that produced it and
@@ -263,9 +263,9 @@ impl Drop for ResolutionGuard<'_> {
 impl DynamicScopeWrite for Store {
     fn create_dynamic_scope<P>(&mut self, predicate: P) -> ScopeId
     where
-        P: Fn(&Self, ObjectId) -> bool + Send + Sync + 'static,
+        P: ScopePredicate<Self> + 'static,
     {
-        Store::create_dynamic_scope(self, predicate)
+        Store::create_dynamic_scope(self, move |store, id| predicate.matches(store, id))
     }
 }
 

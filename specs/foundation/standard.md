@@ -42,3 +42,8 @@
 
 ## Conformance
 - Foundation conformance is exercised transitively by Object, Store, Codec and composition suites: monotonic ids, non-reuse after rollback, revision discipline, identity/ref validation and capability declaration checks.
+
+### Clause-level mapping to original specifications
+- [`object-model.md`](../object-model.md)「身份」→ positive monotonic never-reused ObjectId; 「类型注册表」→ stable TypeKey bijection and conflict errors; 「版本（Revision）」→ monotonic revision increments only on effective state changes.
+- [`codec-and-identity.md`](../codec-and-identity.md) §2 C01/C02 → non-empty StoreId, immutable BoundStore identity and ObjectRef namespace pairing; §4 C03 → TypeKey stable identity vs in-process TypeId; §7 C06 → revision/next_id high-water exhaustion boundary.
+- [`relation-semantics.md`](../relation-semantics.md)「身份与内容」→ identity independence from content; all semantic failures map to `MerosError`/`CodecError` categories.

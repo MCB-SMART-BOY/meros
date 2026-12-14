@@ -3,6 +3,7 @@
 ## 0.2.0
 
 - Add per-module public conformance suites, CodecState fixture and replacement tests.
+- Add `SnapshotStore` dynamic scope support and `StoreTransaction` session conformance check.
 
 
 ## 0.1.0

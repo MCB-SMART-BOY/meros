@@ -35,3 +35,7 @@
 ## Conformance
 - `meros-conformance::run_provenance_conformance` and Store suite: tag round-trip for Data/Scope/Relation, update replaces tag, manual Derived has no recorded Lineage, Realized preserved.
 - Frozen mapping: [`provenance-and-derivation.md`](../provenance-and-derivation.md) 裁决 1–2; [`codec-and-identity.md`](../codec-and-identity.md).
+
+### Clause-level mapping to original specifications
+- [`provenance-and-derivation.md`](../provenance-and-derivation.md) 裁决 1 → Realized slot exists, engine never auto-produces it; 裁决 2 → every object kind carries explicit provenance on writes, update_payload replaces tag with content, dynamic scope structurally Declared, membership changes do not re-tag; 裁决 4 → manual Derived has no recorded Lineage.
+- [`object-model.md`](../object-model.md)「种类」→ provenance applies to all content kinds; [`relation-semantics.md`](../relation-semantics.md)「来源标记」→ explicit relation provenance; [`transaction-read-consistency.md`](../transaction-read-consistency.md) A1 → provenance changes roll back atomically; [`codec-and-identity.md`](../codec-and-identity.md) §8 C07 → provenance and lineage persistence.

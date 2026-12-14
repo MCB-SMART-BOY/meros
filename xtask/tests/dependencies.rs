@@ -311,4 +311,32 @@ fn workspace_members_and_dependency_dag_are_frozen_and_acyclic() {
     for node in graph.keys() {
         visit(node, &graph, &mut visiting, &mut done);
     }
+
+    // Test/example dev-dependencies are outside the library DAG; only the
+    // explicit fixtures below may use them, and build scripts are forbidden.
+    for (name, member) in &names {
+        let manifest = member_manifest(root, member);
+        assert!(
+            manifest.get("build-dependencies").is_none(),
+            "package {name} must not declare build-dependencies"
+        );
+        let mut dev: BTreeSet<&str> = BTreeSet::new();
+        if let Some(table) = manifest
+            .get("dev-dependencies")
+            .and_then(toml::Value::as_table)
+        {
+            for key in table.keys() {
+                dev.insert(key.as_str());
+            }
+        }
+        let allowed_dev: BTreeSet<&str> = match name.as_str() {
+            "meros-conformance" => ["meros-core", "meros-store-memory"].into_iter().collect(),
+            "meros" => ["meros-conformance"].into_iter().collect(),
+            _ => BTreeSet::new(),
+        };
+        assert_eq!(
+            dev, allowed_dev,
+            "dev-dependencies must stay limited to replacement/example fixtures for {name}"
+        );
+    }
 }

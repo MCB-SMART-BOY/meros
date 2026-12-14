@@ -30,7 +30,7 @@
 | --- | --- |
 | `cargo fmt --all -- --check` | pass |
 | `cargo clippy --locked --workspace --all-targets -- -D warnings` | pass |
-| `cargo test --locked --workspace` | **216 passed / 0 failed / 3 ignored** |
+| `cargo test --locked --workspace` | **218 passed / 0 failed / 3 ignored** |
 | `cargo doc --locked --workspace --no-deps` | pass (18 publishable crates + xtask documented; non-blocking rustdoc warnings remain in historical comments) |
 | `cargo xtask check` / `verify` / `ci` / `docs` / `release-check` / `run docs-build` | all pass; read-only paths do not mutate repository state |
 | `cargo xtask benchmark` | pass; independent equivalent-control benchmark 6 tests + baseline output |
@@ -45,5 +45,6 @@
 | Compatibility / metadata | every formal crate has independent SemVer (M6 minor bumps applied), README, CHANGELOG, `[package.metadata.meros]` standard/version/profiles and workspace lints |
 | Legacy component disposition | external `meros-repo-index` moved out; `benchmarks/meros-equivalent-control` independent workspace; `tools/meros-uah` independent; PoCs + plain baseline archived under `docs/archive/pocs/`; concise examples retained; engineering docs slimmed to current architecture + `CONTRIBUTING.md`; historical engineering records archived |
 
-| M6 conformance / replacement | public per-module suites (object/schema/scope/dynamic/relation/provenance/transaction/query/derivation/codec) run against MemoryStore, SnapshotStore, independent QueryEngine, Deriver and StateCodec; Builder rejects wrong standard/foreign profile; StoreWrite owns no derivation algorithm |
-| Source cleanup | no uncompiled legacy source files; legacy scope/relation/derivation copies removed |
+| M6 conformance / replacement | public per-module suites (object/schema/scope/dynamic/relation/provenance/transaction/query/derivation/codec) run against MemoryStore, SnapshotStore (including `scope.dynamic` and `CodecState`), independent QueryEngine, Deriver and StateCodec; Builder rejects wrong standard/foreign profile/missing `scope.dynamic`; StoreWrite owns no derivation algorithm |
+| Source cleanup | no uncompiled legacy source files; legacy scope/relation/derivation/bound_store copies removed; boundary tests assert absence |
+| Transaction/scope contracts | `StoreTransaction` backend session primitive + `TransactionCoordinator`; `ScopePredicate`/`ScopeMaterializer`/`ScopeRead`/`ScopeRecord`; `validate_capability(ComponentKind, Capability)` covers Store/Query/Transaction/Derivation/Codec |

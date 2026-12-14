@@ -174,6 +174,11 @@ fn release_metadata_and_documentation_are_consistent() {
                 path.display()
             );
         }
+        assert!(
+            text.contains("### Clause-level mapping to original specifications"),
+            "{} missing clause-level mapping to the frozen specifications",
+            path.display()
+        );
     }
     for spec in [
         "object-model.md",

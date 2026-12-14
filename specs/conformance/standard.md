@@ -37,3 +37,8 @@
 ## Conformance
 - Self-check: repository tests run all suites against `meros-store-memory`, `SnapshotStore`, custom QueryEngine/Deriver/StateCodec, and verify capability/profile validation and replacement.
 - Frozen mapping: [`query-and-invariants.md`](../query-and-invariants.md) verification matrix; MMAS-001 §10.
+
+### Clause-level mapping to original specifications
+- [`query-and-invariants.md`](../query-and-invariants.md)「核心不变量清单」→ every cross-module invariant maps to a named suite check; 「验收标准映射」→ deterministic/negative/property coverage retained in suites and tests.
+- [`object-model.md`](../object-model.md) identity/kind/type/revision/atomicity → object + store suites; [`scope-semantics.md`](../scope-semantics.md) membership/set algebra/cycles/dynamic → scope suites; [`relation-semantics.md`](../relation-semantics.md) bindings/validation/equivalence → relation suite; [`provenance-and-derivation.md`](../provenance-and-derivation.md) provenance/derivation/lineage → provenance + derivation suites; [`transaction-read-consistency.md`](../transaction-read-consistency.md) transaction boundary → transaction suite; [`codec-and-identity.md`](../codec-and-identity.md) codec boundaries → codec suite; [`snapshot-semantics.md`](../snapshot-semantics.md) read/snapshot/query behavior → query + store suites.
+- MMAS-001 §10 conformance architecture → public per-module suites plus `run_store_conformance` and independent `SnapshotStore` replacement fixture.

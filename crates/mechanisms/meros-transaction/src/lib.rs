@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use meros_derivation::{DerivationInput, DerivationPlan};
 use meros_provenance::Provenance;
 use meros_schema::AlgebraicAnnotation;
-use meros_store::{StoreRead, StoreWrite};
+use meros_store::{StoreRead, StoreTransaction, StoreWrite};
 use meros_types::{MerosError, ObjectId, RelationId, ScopeId};
 
 /// Transactional mutation operations available inside a transaction handle.
@@ -70,7 +70,7 @@ pub trait TransactionControl {
 }
 
 /// A store that supports atomic multi-object transactions.
-pub trait TransactionalStore: StoreWrite {
+pub trait TransactionalStore: StoreWrite + StoreTransaction {
     /// Backend-specific transaction handle.
     type Tx<'a>: StoreRead + TransactionWrite + TransactionControl + 'a
     where
@@ -97,6 +97,23 @@ pub trait TransactionalStore: StoreWrite {
         }
     }
 }
+
+/// Transaction coordination contract layered on top of backend session primitives.
+///
+/// Backends provide the session and write primitives; this coordinator owns
+/// the closure lifecycle (commit on Ok, rollback on Err) and cross-module
+/// consistency boundary.
+pub trait TransactionCoordinator: TransactionalStore {
+    /// Run a closure transaction through the coordinator boundary.
+    fn coordinate<R>(
+        &mut self,
+        body: impl FnOnce(&mut Self::Tx<'_>) -> Result<R, MerosError>,
+    ) -> Result<R, MerosError> {
+        self.transaction(body)
+    }
+}
+
+impl<T: TransactionalStore + ?Sized> TransactionCoordinator for T {}
 
 /// Apply a computed derivation plan inside an open transaction.
 ///

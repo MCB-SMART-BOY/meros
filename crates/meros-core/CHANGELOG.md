@@ -3,6 +3,7 @@
 ## 0.3.0
 
 - Component-bound capability/standard/profile validation; StateCodec builder bound; generic BoundStore default alias; derive plan application.
+- Add `DefaultBoundStore`/`DefaultMerosCore` aliases, component-bound `validate_capability`/`ComponentKind`, `scope.dynamic` in `REQUIRED_PROFILES`, transactional coordinator integration.
 
 
 ## 0.2.0

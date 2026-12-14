@@ -9,7 +9,7 @@ use meros_object::{ObjectKind, ObjectRead};
 use meros_provenance::Provenance;
 use meros_schema::{AlgebraicAnnotation, Multiplicity, RoleTarget, SchemaDef};
 use meros_scope::{DynamicScopeWrite, ScopeMaterializer, ScopeView};
-use meros_store::{StoreRead, StoreWrite};
+use meros_store::{StoreRead, StoreTransaction as StoreTransactionPrimitive, StoreWrite};
 use meros_transaction::TransactionalStore;
 use meros_types::{
     CodecError, MerosError, ObjectId, ObjectRef, RelationId, Revision, SchemaId, ScopeId, StoreId,
@@ -428,6 +428,18 @@ impl<S: StoreWrite, C> StoreWrite for BoundStore<S, C> {
     }
     fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
         self.store.remove(id)
+    }
+}
+
+impl<S: StoreTransactionPrimitive, C> StoreTransactionPrimitive for BoundStore<S, C> {
+    type Session<'a>
+        = S::Session<'a>
+    where
+        Self: 'a,
+        S: 'a;
+
+    fn begin_session(&mut self) -> Self::Session<'_> {
+        self.store.begin_session()
     }
 }
 

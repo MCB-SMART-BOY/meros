@@ -9,10 +9,13 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TARGET_DIR: ${{ vars.CARGO_TARGET_DIR || 'target' }}
+
 jobs:
   modules:
     name: module ${{ matrix.package }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
     strategy:
@@ -48,7 +51,7 @@ jobs:
 
   workspace:
     name: workspace verification
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:

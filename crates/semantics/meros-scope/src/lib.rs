@@ -17,12 +17,31 @@ pub trait ScopeMaterializer {
     ) -> Result<ScopeId, MerosError>;
 }
 
+/// Pure read-only predicate contract evaluated by dynamic scopes.
+///
+/// Implementations must not mutate state, issue identities or depend on
+/// evaluation order. A closure `Fn(&S, ObjectId) -> bool` automatically
+/// implements this contract for store view type `S`.
+pub trait ScopePredicate<S: ?Sized>: Send + Sync {
+    /// Whether `candidate` satisfies the predicate under `store`.
+    fn matches(&self, store: &S, candidate: ObjectId) -> bool;
+}
+
+impl<S: ?Sized, F> ScopePredicate<S> for F
+where
+    F: Fn(&S, ObjectId) -> bool + Send + Sync,
+{
+    fn matches(&self, store: &S, candidate: ObjectId) -> bool {
+        self(store, candidate)
+    }
+}
+
 /// Optional write contract for predicate-defined dynamic scopes (`scope.dynamic`).
 pub trait DynamicScopeWrite: ScopeMaterializer {
     /// Register a pure predicate-defined scope and return its identity.
     fn create_dynamic_scope<P>(&mut self, predicate: P) -> ScopeId
     where
-        P: Fn(&Self, ObjectId) -> bool + Send + Sync + 'static;
+        P: ScopePredicate<Self> + 'static;
 }
 
 /// Persisted/observed representation of one scope.

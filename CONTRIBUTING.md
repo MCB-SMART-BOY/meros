@@ -42,8 +42,9 @@ The external benchmark workspace can be run with `cargo test --locked --manifest
 
 - Depend on public contract crates (`meros-store`, `meros-query`, `meros-transaction`, `meros-derivation`, `meros-codec` and semantic crates), never on official default implementation internals.
 - Dependencies must remain acyclic and obey [`docs/architecture/compatibility.md`](docs/architecture/compatibility.md) and MMAS-001. `cargo xtask run dependency-graph` validates the graph.
-- Third-party implementations can run the public `meros-conformance` suites (see `crates/meros-conformance`) without depending on `meros-core`.
-- Official default modules pass the same conformance suites; `SnapshotStore` in `meros-conformance` is an independent replacement fixture used by the dual-store test.
+- Third-party implementations can run the public `meros-conformance` suites (see `crates/meros-conformance`) without depending on `meros-core`: per-module object/schema/scope/dynamic-scope/relation/provenance/transaction/query/derivation/codec suites plus `run_store_conformance`.
+- Official default modules pass the same conformance suites; `SnapshotStore` in `meros-conformance` is an independent replacement fixture used by the dual-store test (Vec storage, snapshot rollback, `scope.dynamic`, `CodecState`).
+- Derivation engines compute read-only `DerivationPlan`s and apply them through `meros-transaction`; StoreWrite owns no derivation algorithm. Codec replacement uses generic `meros-codec::BoundStore<S, C>` with `C: StateCodec`; `meros-core` provides `DefaultBoundStore = BoundStore<Store, CsrCodec>`.
 
 ## Metadata and standards
 

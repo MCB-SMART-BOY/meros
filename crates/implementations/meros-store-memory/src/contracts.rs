@@ -7,7 +7,7 @@ use meros_derivation::{DerivationRead, Lineage};
 use meros_object::{ObjectKind, TypeRegistry};
 use meros_provenance::Provenance;
 use meros_schema::{AlgebraicAnnotation, Multiplicity, RoleTarget, SchemaDef};
-use meros_store::{StoreRead, StoreWrite};
+use meros_store::{StoreRead, StoreTransaction, StoreWrite};
 use meros_transaction::{TransactionControl, TransactionWrite, TransactionalStore};
 use meros_types::{MerosError, ObjectId, RelationId, Revision, SchemaId, ScopeId};
 
@@ -287,6 +287,17 @@ impl StoreWrite for Store {
     }
     fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
         Store::remove(self, id)
+    }
+}
+
+impl StoreTransaction for Store {
+    type Session<'a>
+        = Transaction<'a>
+    where
+        Self: 'a;
+
+    fn begin_session(&mut self) -> Self::Session<'_> {
+        Store::begin_transaction(self)
     }
 }
 

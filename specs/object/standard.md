@@ -40,3 +40,7 @@
 ## Conformance
 - `meros-conformance::run_object_conformance` (and the Store suite): kind/type/provenance metadata, typed get mismatch, update + revision, monotonic ids, deterministic enumeration, delete residual checks.
 - Frozen mapping: [`object-model.md`](../object-model.md).
+
+### Clause-level mapping to original specifications
+- [`object-model.md`](../object-model.md)「身份」→ shared ObjectId for all kinds; 「种类」→ Data/Scope/Relation exhaustive classification; 「类型注册表」→ TypeRegistry bijection; 「版本（Revision）」→ writes advance revision; 「受控变更」→ update_payload fixes kind/type/provenance; 「删除与引用完整性」→ removal blocking and lineage/index cleanup; 「变更原子性」→ object writes participate transaction rollback.
+- [`codec-and-identity.md`](../codec-and-identity.md) §3 C02/§4 C03 → ObjectRef and persisted TypeKey round-trip requirements owned by Codec and consumed through ObjectRead.

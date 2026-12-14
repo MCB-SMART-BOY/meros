@@ -3,6 +3,7 @@
 ## 0.3.0
 
 - StoreRead composes module-owned capability traits; remove derivation algorithm method from StoreWrite.
+- Add `StoreTransaction` backend transaction session primitive.
 
 
 ## 0.2.0

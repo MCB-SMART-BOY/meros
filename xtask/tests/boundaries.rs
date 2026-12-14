@@ -16,6 +16,17 @@ fn license_and_dependency_boundaries_hold() {
     );
     let license = fs::read_to_string(root.join("LICENSE")).unwrap();
     assert!(license.contains("MIT License"));
+    for legacy in [
+        "crates/meros-core/src/bound_store.rs",
+        "crates/semantics/meros-scope/src/scope.rs",
+        "crates/semantics/meros-relation/src/relation.rs",
+        "crates/implementations/meros-store-memory/src/derivation.rs",
+    ] {
+        assert!(
+            !root.join(legacy).exists(),
+            "legacy/uncompiled source file must be removed: {legacy}"
+        );
+    }
 
     // meros-core is the default composition crate: it may depend only on
     // Meros contract/default crates, never external crates, and keeps no

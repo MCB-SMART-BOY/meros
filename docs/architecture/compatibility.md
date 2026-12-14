@@ -51,7 +51,7 @@ Independent external workspaces: `benchmarks/meros-equivalent-control` (research
 | `run_object_conformance` | `ObjectRead`/`StoreWrite` | MemoryStore, SnapshotStore |
 | `run_schema_conformance` | Schema declarations + StoreWrite | MemoryStore, SnapshotStore |
 | `run_scope_conformance` | ScopeRead + set/cycle laws | MemoryStore, SnapshotStore |
-| `run_dynamic_scope_conformance` | `DynamicScopeWrite` + `scope.dynamic` | MemoryStore |
+| `run_dynamic_scope_conformance` | `DynamicScopeWrite` + `scope.dynamic` | MemoryStore, SnapshotStore |
 | `run_relation_conformance` | `RelationRead` + binding validation | MemoryStore, SnapshotStore |
 | `run_provenance_conformance` | Provenance tags on all object kinds | MemoryStore, SnapshotStore |
 | `run_transaction_conformance` | `TransactionalStore`/`TransactionWrite` | MemoryStore undo log, SnapshotStore snapshot |
@@ -70,9 +70,13 @@ Independent external workspaces: `benchmarks/meros-equivalent-control` (research
   - Query component: standard `Meros Query Standard`, allowed profiles `query.base`, `query.indexed`.
   - Derivation component: standard `Meros Derivation Standard`, allowed profiles `derivation.base`, `derivation.transitive`.
   - Codec component: standard `Meros Codec Standard`, allowed profiles `codec.base`, `codec.clone-import`.
-  - Required composition profiles: `store.base`, `store.transactional`, `query.base`, `derivation.base`, `derivation.transitive`, `codec.base`. `scope.dynamic` is optional (default MemoryStore provides it); stores without it reject dynamic scope operations through the optional `DynamicScopeWrite` contract.
+  - Required composition profiles: `store.base`, `store.transactional`, `scope.dynamic`, `query.base`, `derivation.base`, `derivation.transitive`, `codec.base` (aligned with MMAS-001 §9.3). `scope.dynamic` remains optional for a standalone third-party backend, but composition validation requires it; the `SnapshotStore` fixture implements dynamic scopes and passes the dynamic suite. Components declare only profiles owned by their standard (`ComponentKind::Store/Query/Transaction/Derivation/Codec`); cross-standard profile claims are rejected.
   - Wrong standard, foreign profile, missing capability or unsupported standard version fail with explicit `BuildError` variants.
 - Compile-time Trait bounds bind each component to its contract (`StoreRead+StoreWrite+TransactionalStore`, `QueryEngine`, `Deriver`, `StateCodec`); assembly-time descriptors are not trusted alone.
-- Codec format versions are independent from Codec Standard and crate versions; CSR v1 is the current default format. `BoundStore<S, C>` is generic over Store and Codec, with `meros-core::BoundStore` as the default alias.
+- Codec format versions are independent from Codec Standard and crate versions; CSR v1 is the current default format. `meros-codec::BoundStore<S, C>` is generic over Store and Codec (`S` satisfies Store read/write/transaction + `CodecState` where applicable; `C: StateCodec`), with `meros-core::DefaultBoundStore = BoundStore<Store, CsrCodec>` (and compatibility alias `BoundStore`).
+- CodecError is owned semantically by the Codec Standard categories but the type is defined in `meros-types` Foundation so shared `StoreId`/`ObjectRef` constructors can return it without a dependency cycle; format implementations map their failures into it.
 - Derivation engines compute read-only `DerivationPlan`s from `DerivationRead`; products and Lineage are applied atomically through `meros-transaction::apply_derivation_plan` and `TransactionWrite::insert_derived_relation`. StoreWrite owns no derivation algorithm.
+- Transaction boundary: backends implement `meros-store::StoreTransaction` session primitives; `meros-transaction` owns `TransactionalStore`/`TransactionCoordinator`, RYOW mutation contract and cross-module plan application.
+- Query responsibility: Store owns derived indexes and indexed read primitives; QueryEngine owns query algorithms; `query.indexed` is declared only by QueryEngine implementations using indexed StoreRead primitives.
+- Scope contracts: `ScopeRead`, `ScopeRecord`, `ScopePredicate`, `ScopeMaterializer`, and optional `DynamicScopeWrite`; dynamic predicate resolution is read-only with revision-keyed cache invalidation and transaction RYOW bypass.
 - Third-party implementations need only depend on public contract crates, declare their capability profile, and pass the corresponding `meros-conformance` suite(s).

@@ -40,3 +40,7 @@
 ## Conformance
 - `meros-conformance::run_derivation_conformance` and reference-closure tests in repository: plan read-only, closure/fixed-point/dedup, Lineage structure, transaction commit/rollback, produced_at boundary, idempotence; run against default and custom Deriver implementations.
 - Frozen mapping: [`provenance-and-derivation.md`](../provenance-and-derivation.md) 裁决 3–5; [`codec-and-identity.md`](../codec-and-identity.md) Lineage validation.
+
+### Clause-level mapping to original specifications
+- [`provenance-and-derivation.md`](../provenance-and-derivation.md) 裁决 3 → declaration-time validation/default-off/annotated two-role schema; 裁决 4 → read-only fixed-point plan then atomic batch apply, deterministic order/dedup, lineage rule/inputs/produced_at, manual Derived no lineage; 裁决 5 → restricted boundaries/no retraction/no TMS/authority separation; 「错误变体裁决」→ annotation incompatibility; 「条款→验收映射」→ tests/derivation.rs and derivation_reference.rs.
+- [`query-and-invariants.md`](../query-and-invariants.md)「推导边界」→ explicit declared rules only, no rule engine; [`codec-and-identity.md`](../codec-and-identity.md) §8 C07/§9 C08 → lineage persistence/validation and dangling/structural bounds; [`object-model.md`](../object-model.md)「变更原子性」→ transaction rollback of products and lineage.
