@@ -31,7 +31,7 @@ Core 是领域无关库；协作服务、CLI/TUI、自动化、Agent Harness、�
 | Data、Scope、Relation 共享单 Store 身份 | 同一任务可在多个项目中引用 | 稳定跨进程引用与多设备状态归属 |
 | `ScopeView`、`StoreSnapshot`、`RoleJoin`、Dynamic Scope 已有实现 | 任务视图、关系投影、派生查询 | 事务一致性、访问控制、拥有值视图及变更通知 |
 | Transaction 使用独占借用和增量 Undo Log | 短时原子操作 | 并发命令冲突、崩溃耐久性、外部副作用恢复 |
-| 全域 Provenance、代数注记及 Lineage 基建 | 声明/观察/推导/实现的分类 | 操作身份、审计、证据有效性；`derive()` 尚未落地 |
+| 全域 Provenance、代数注记、Lineage 基建与 `derive()` 执行入口（M-007 已落地） | 声明/观察/推导/实现的分类；显式触发的单调闭包 | 操作身份、审计、证据有效性；增量闭包维护与撤回语义（现契约为无 TMS，属后续裁决区域） |
 | `tour.rs` 的 Person 与 `poc.rs` 的 Agent | Actor 可以作为普通注册 Data 类型 | 统一协作协议、授权与交互 |
 | `runtime-and-compiler.md` 已规划 L2/L3、联合计划、耐久运行时 | 保留有价值的计划与上下文机制 | 由静态计划中心转为动态状态与行为中心 |
 | `.agents/` 已具备任务/交接/证据协议 | 可以作为真实首批应用 | 逐步对接运行时；不能把项目开发 Harness 视为已完成的产品运行时 |

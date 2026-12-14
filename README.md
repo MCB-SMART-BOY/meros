@@ -64,9 +64,9 @@ cargo run -p meros-core --example poc    # 六个领域场景：组合模式示�
 
 ## 当前状态
 
-**已实现（P0 + 已落地扩展）**：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试；P1-3 的全域来源标记（四变体 `Provenance`，写路径一律显式传入）、代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系点查（`lineage_of`）也已落地。现状以代码、测试与 `specs/` 为准。
+**已实现（P0 + 已落地扩展）**：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试；P1-3 的全域来源标记（四变体 `Provenance`，写路径一律显式传入）、代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系点查（`lineage_of`）也已落地；受限声明式推导的执行入口（`Store::derive()` / `Transaction::derive()`——两阶段不动点计算、产品带谱系、单调闭包无撤回）随 M-007 落地。现状以代码、测试与 `specs/` 为准。
 
-**规划中（P1 余项）**：持久化存储与数据交换格式；受限声明式推导的执行入口 `derive()`（不动点计算——注记声明与谱系基建已随 P1-3 落地，执行属后续批次）；变更订阅；性能基准。边界与依据见 [Bootstrap 规范](docs/architecture/bootstrap.md) §13（历史文档）。下一阶段方向已按两份演进提案重排——个人事务与现有 Harness 双首发场景、A–F 阶段门禁（[需求规格说明书](docs/architecture/meros-dynamic-requirements.md) §8、[工程设计说明书](docs/architecture/meros-dynamic-engineering.md) §15）；提案为提议稿，正式采纳待维护者裁决。
+**规划中（P1 余项）**：持久化存储与数据交换格式；变更订阅；性能基准。边界与依据见 [Bootstrap 规范](docs/architecture/bootstrap.md) §13（历史文档）。下一阶段方向已按两份演进提案重排——个人事务与现有 Harness 双首发场景、A–F 阶段门禁（[需求规格说明书](docs/architecture/meros-dynamic-requirements.md) §8、[工程设计说明书](docs/architecture/meros-dynamic-engineering.md) §15）；提案为提议稿，正式采纳待维护者裁决。
 
 ## 目录结构
 

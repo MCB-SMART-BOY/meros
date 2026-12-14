@@ -1,8 +1,8 @@
 # 全域 Provenance 与受限声明式推导
 
-> **导读**：全域来源标记与受限声明式推导的正式契约——触碰任何写路径、来源语义或代数注记之前先读这份；裁决 4 的 `derive()` 执行入口尚未落地，落地前本文件仍是该部分的唯一权威。设计动机见[《前提与计算思想》](../docs/guides/concepts.md)。
+> **导读**：全域来源标记与受限声明式推导的正式契约——触碰任何写路径、来源语义或代数注记之前先读这份；裁决 4 的 `derive()` 执行入口已于 M-007（2026-12）落地（`src/derivation.rs`），验收测试见 `tests/derivation.rs`。设计动机见[《前提与计算思想》](../docs/guides/concepts.md)。
 
-状态：**语义裁决已冻结（Stage A）；Stage B 实现已部分落地**。本文件冻结 P1-3 两项语义裁决：(1) 来源语义扩展至 Data/Scope/Relation 全对象并补全 `Realized` 第四变体；(2) 仅对显式声明代数性质的关系执行有限推导（Transitive 闭包）并记录推导谱系。裁决 1–2 已有实现载体（写路径签名迁移见 `src/{store,transaction,scope,relation}.rs`），裁决 3 的声明机制已落地（`declare_algebra` / `AlgebraicAnnotation`，注记与 Schema 声明记录同址）；验收测试见 `tests/provenance.rs` 与 `tests/contracts.rs` 扩展。**裁决 4 的推导执行入口（`derive()`）尚未落地**——缺口清单第 5 项及对应验收映射属后续批次；第 10 项的文档登记轮已在 2026-12 文档轮完成（relation-semantics 枚举句与 Realized 句转历史注记，query-and-invariants 不变量行、查询面表与推导边界节更新，object-model 种类表与 `update_payload` 描述更新）。基线 `d7d4e44`（master），工作分支 `MCB-SMART-BOY/meros-p13-provenance`。冻结时点 P1-3 无任何实现载体；现有锚点为 `crates/meros-core/src/{object,relation,store}.rs` 与 [relation-semantics](relation-semantics.md)「来源标记」节。本文件不修改任何既有已冻结条款；冲突与陈旧观察集中记录于「与既有冻结文本的冲突及处理」，修订登记于「Stage B 缺口清单」第 10 项。
+状态：**语义裁决已冻结（Stage A）；Stage B 实现已全部落地**。本文件冻结 P1-3 两项语义裁决：(1) 来源语义扩展至 Data/Scope/Relation 全对象并补全 `Realized` 第四变体；(2) 仅对显式声明代数性质的关系执行有限推导（Transitive 闭包）并记录推导谱系。裁决 1–2 已有实现载体（写路径签名迁移见 `src/{store,transaction,scope,relation}.rs`），裁决 3 的声明机制已落地（`declare_algebra` / `AlgebraicAnnotation`，注记与 Schema 声明记录同址）；验收测试见 `tests/provenance.rs` 与 `tests/contracts.rs` 扩展。**裁决 4 的推导执行入口已于 M-007（2026-12）落地**——`Store::derive()` / `Transaction::derive()` 按冻结的两阶段模型实现于 `src/derivation.rs`（只读不动点计算 → 批量应用，谱系随产品记录，`produced_at` = 产物所属提交边界），缺口清单第 5 项完成；验收测试按下方映射预览落地为独立文件 `tests/derivation.rs`（第 9 项完成）；第 10 项的文档登记轮已在 2026-12 文档轮完成（relation-semantics 枚举句与 Realized 句转历史注记，query-and-invariants 不变量行、查询面表与推导边界节更新，object-model 种类表与 `update_payload` 描述更新）。基线 `d7d4e44`（master），工作分支 `MCB-SMART-BOY/meros-p13-provenance`。冻结时点 P1-3 无任何实现载体；现有锚点为 `crates/meros-core/src/{object,relation,store}.rs` 与 [relation-semantics](relation-semantics.md)「来源标记」节。本文件不修改任何既有已冻结条款；冲突与陈旧观察集中记录于「与既有冻结文本的冲突及处理」，修订登记于「Stage B 缺口清单」第 10 项。
 
 ## 选型理由（新增文件而非扩展既有 spec）
 
@@ -134,6 +134,8 @@
 
 ## 条款 → Stage B 验收测试映射预览
 
+裁决 3/4/5 各行已由 M-007 落地为 `tests/derivation.rs`（15 项集成测试，测试函数与行义一一对应；含维护者 M-007 三要点：produced_at 对应实际提交边界、单调闭包无撤回立场、先算后批量应用经 undo log）。裁决 1/2 各行维持 `tests/provenance.rs` 与 `tests/contracts.rs`。
+
 | 冻结条款 | 建议验收测试（位置） |
 | --- | --- |
 | 裁决 1：Realized 变体存在且往返 | `insert_relation(..., Provenance::Realized)` → `provenance_of == Some(Realized)`；Display `"realized"`（contracts.rs 或新文件） |
@@ -159,11 +161,11 @@
 2. 全域标记存储形态：Payload/ScopeData/DynamicScopeData 增加 provenance 字段（或等价重构）；内部形状 Stage B 定夺，语义要求 = `provenance_of` 全对象域覆盖、Dynamic Scope 结构加盖 Declared。
 3. 写路径签名迁移：`insert<T>(value, provenance)`、`create_scope(members, provenance)`、`materialize(store, provenance)`、`update_payload(id, value, provenance)` 及 Transaction 镜像（`tx.insert`/`tx.create_scope`/`tx.update_payload`）；`create_dynamic_scope` 不加参数。
 4. 代数注记类型 + 声明入口（冻结形状：注册后对不可变 schema key 的显式调用，调用时校验角色结构；命名 Stage B 微调）；注记存储于 Schema 声明记录（同址，无独立 registry）。
-5. `Store::derive() -> Result<usize, MerosError>` + `Transaction::derive()` 守卫步骤；两阶段执行；undo log 覆盖产品与谱系。
+5. ~~`Store::derive() -> Result<usize, MerosError>` + `Transaction::derive()` 守卫步骤；两阶段执行；undo log 覆盖产品与谱系。~~（已完成：M-007，2026-12——`src/derivation.rs`；工作队列半朴素传播实现裁决 4 的轮次迭代语义，`produced_at` 经 `Revision::after_one_advance` 捕获产物所属提交边界。）
 6. 谱系记录类型 + Store 侧存储 + `lineage_of(id) -> Option<Lineage>` 点查；produced_at 捕获点在确定性约束下由 Stage B 定夺。
 7. 一个新 `MerosError` 变体（注记与 Schema 角色结构不兼容）+ Display + contracts 测试。
 8. 迁移调用点：`examples/poc.rs`、`tests/{contracts,dynamic_scopes,scaling,snapshot_composition,state_machine,transaction}.rs`、`lib.rs` doctest——为 insert/create_scope/update_payload/materialize 补传标记（机械变更；现有断言语义不变）。
-9. 验收测试：按上表映射预览落地；新测试文件命名与归属（独立 `tests/provenance_derivation.rs` vs 并入 contracts.rs）由 Stage B 按规模定夺。
+9. ~~验收测试：按上表映射预览落地；新测试文件命名与归属（独立 `tests/provenance_derivation.rs` vs 并入 contracts.rs）由 Stage B 按规模定夺。~~（已完成：M-007，2026-12——定为独立 `tests/derivation.rs`，15 项。）
 10. 文档登记轮（实现落地后，本期不动旧文）：query-and-invariants.md 查询面表增补行（provenance_of 移入对象访问类并改全域语义、declare_algebra/derive/lineage_of 新行）与不变量清单 Provenance 行修订；relation-semantics.md「来源标记」节枚举与 Realized 条款转历史注记；object-model.md 种类表 Data/Scope 行内容形态描述更新。
 
 ## 与既有冻结文本的冲突及处理

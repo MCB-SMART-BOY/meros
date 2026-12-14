@@ -12,10 +12,10 @@ P0 的全部查询能力（均为 `Store` 上的方法，无独立 Query 类型�
 | Scope | `members`、`view`、`is_subset`、`same_members`、`reachable`、`contains_member` | 见 [scope-semantics](scope-semantics.md)；集合代数走只读视图 |
 | Relation | `relations_of(schema)`、`involving(schema, obj)`、`involving_role(schema, role, obj)`、`involving_any(schema, objs)`、`find_equivalent(schema, bindings)`、`bindings_of(id)` | 模式内实例枚举、涉及某对象的实例（含角色感知）、内容等价查询、绑定读取 |
 | 注册表 | `objects_of_type(key)`、`schemas()` | 类型对象与模式键的确定性枚举 |
-| 全域来源与推导基建 | `declare_algebra(key, annotation)`、`lineage_of(id)` | 代数注记声明（当前仅 `Transitive`，默认关闭）与谱系点查。P1-3 已落地；推导执行入口 `derive()` 属后续批次，见 [provenance-and-derivation](provenance-and-derivation.md) 裁决 3–4 |
+| 全域来源与推导基建 | `declare_algebra(key, annotation)`、`lineage_of(id)`、`derive()` | 代数注记声明（当前仅 `Transitive`，默认关闭）、谱系点查与受限推导执行入口。P1-3 已落地声明机制；`Store::derive()` / `Transaction::derive()` 已于 M-007 落地（两阶段：只读不动点计算 → 批量应用），见 [provenance-and-derivation](provenance-and-derivation.md) 裁决 3–5 |
 | 状态视图与惰性组合 | `Store::snapshot()`、`RoleJoin`（经 `role_join` 扩展 trait）、`FromIterator<ObjectId>` for `ScopeView` | 时点只读锚；role-to-role 共绑连接；惰性流进入集合代数的唯一转换桥。P1-2 已实现，见 [snapshot-semantics](snapshot-semantics.md) 裁决 2–3、6 |
 
-Traversal 与 Join 是这些原子的组合，由调用方用迭代器完成；Core 不提供遍历引擎、规则引擎或逻辑编程机制（Bootstrap 3.5：初期不需要）。聚合与派生同样推迟到有真实用例。上表「状态视图与惰性组合」行按 [snapshot-semantics](snapshot-semantics.md) 裁决 4 的 Stage B 后续条款登记（实现已落地，验收见 `tests/snapshot_composition.rs`）；「由调用方组合」仍然成立——`RoleJoin` 是组合面上的迭代器适配器，不是查询引擎。「全域来源与推导基建」行按 [provenance-and-derivation](provenance-and-derivation.md) 缺口清单第 10 项登记：`provenance_of` 移入对象访问类并改为全域语义；「聚合与派生推迟到有真实用例」有了精确落点——受限声明式推导的注记声明机制已落地（默认关闭），执行入口待后续批次。
+Traversal 与 Join 是这些原子的组合，由调用方用迭代器完成；Core 不提供遍历引擎、规则引擎或逻辑编程机制（Bootstrap 3.5：初期不需要）。聚合与派生同样推迟到有真实用例。上表「状态视图与惰性组合」行按 [snapshot-semantics](snapshot-semantics.md) 裁决 4 的 Stage B 后续条款登记（实现已落地，验收见 `tests/snapshot_composition.rs`）；「由调用方组合」仍然成立——`RoleJoin` 是组合面上的迭代器适配器，不是查询引擎。「全域来源与推导基建」行按 [provenance-and-derivation](provenance-and-derivation.md) 缺口清单第 10 项登记：`provenance_of` 移入对象访问类并改为全域语义；「聚合与派生推迟到有真实用例」有了精确落点——受限声明式推导的注记声明机制已落地（默认关闭），执行入口 `derive()` 已于 M-007 落地，且仍严格限于显式注记的规则（不是一般性派生引擎）。
 
 关系查询对未注册模式键返回 `SchemaNotFound`、对不存在对象返回 `NotFound`，与 Scope 查询的错误契约一致——静默空迭代器不再是契约的一部分。
 
@@ -30,7 +30,7 @@ P0 全部查询是**封闭世界**的：对 Store 当前内容求值，未找到
 
 ## 推导边界
 
-子集传递性 `A⊆B ∧ B⊆C ⟹ A⊆C` 是集合运算的定律，由测试验证，不是推理引擎的输出。P0 不做一般性派生；"有限关系推导"属 P1（Bootstrap 13），且必须建立在显式规则之上，不对所有关系擅自应用传递性。P1-3 已把该边界的声明机制落地（[provenance-and-derivation](provenance-and-derivation.md) 裁决 3–5）：仅对显式注记 `Transitive` 的关系推导、默认关闭；执行入口 `derive()`（不动点计算 + 谱系记录）属后续批次。
+子集传递性 `A⊆B ∧ B⊆C ⟹ A⊆C` 是集合运算的定律，由测试验证，不是推理引擎的输出。P0 不做一般性派生；"有限关系推导"属 P1（Bootstrap 13），且必须建立在显式规则之上，不对所有关系擅自应用传递性。P1-3 已把该边界的声明机制落地，M-007 又落地了执行入口（[provenance-and-derivation](provenance-and-derivation.md) 裁决 3–5）：仅对显式注记 `Transitive` 的关系推导、默认关闭；`derive()` = 不动点计算 + 谱系记录，单调闭包、无撤回、无声值维护——「现在闭合」而非「持续维护」。
 
 ## 核心不变量清单
 

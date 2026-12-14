@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Meros 是可组合的关系计算框架。Core 语义核（P0 及其扩展，至 P1-3 全域来源标记）已实现并通过契约测试；现状以代码、测试与 `specs/` 为准。下一阶段演进方向见两份提议稿——[动态系统需求规格说明书](docs/architecture/meros-dynamic-requirements.md)（MEROS-SRS-001：产品定位、八个场景、A–F 阶段门禁）与[软件工程与架构设计说明书](docs/architecture/meros-dynamic-engineering.md)（MEROS-SAD-001：架构决策、不变量、源码自我审查）；提案待维护者确认，不覆盖 `specs/` 冻结契约，正式采纳走 Stage A 裁决。历史动机与验收标准见 [Bootstrap 规范](docs/architecture/bootstrap.md)，L2/L3 演进架构与竞品机制取舍见 [运行时与编译器架构](docs/architecture/runtime-and-compiler.md)。
+Meros 是可组合的关系计算框架。Core 语义核（P0 及其扩展，至可观察状态与事务读一致性契约、受限推导执行入口 `derive()`）已实现并通过契约测试；现状以代码、测试与 `specs/` 为准。下一阶段演进方向见两份提议稿——[动态系统需求规格说明书](docs/architecture/meros-dynamic-requirements.md)（MEROS-SRS-001：产品定位、八个场景、A–F 阶段门禁）与[软件工程与架构设计说明书](docs/architecture/meros-dynamic-engineering.md)（MEROS-SAD-001：架构决策、不变量、源码自我审查）；提案待维护者确认，不覆盖 `specs/` 冻结契约，正式采纳走 Stage A 裁决。历史动机与验收标准见 [Bootstrap 规范](docs/architecture/bootstrap.md)，L2/L3 演进架构与竞品机制取舍见 [运行时与编译器架构](docs/architecture/runtime-and-compiler.md)。
 
 ## Architecture and invariants
 
