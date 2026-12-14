@@ -32,6 +32,7 @@ Meros 是可组合的关系计算框架。长期设计指导原则见 [设计哲
 | `docs/architecture/` | Bootstrap 规范（历史）、运行时与编译器架构（可选 L2/L3 演进提案）、SRS/SAD 参考应用方向提案（提议稿待确认） |
 | `specs/` | 八份冻结 Core 语义契约（七份既有契约 + 新增 `codec-and-identity.md`；语义变更走 Stage A 裁决 → Stage B 实现与测试登记） |
 | `.agents/` | 项目智能体的上下文、规则、能力、协作协议及验证入口 |
+| `.github/workflows/` | 最小持续集成（fmt/clippy/tests/Harness check/examples） |
 
 ## Development and verification
 

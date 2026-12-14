@@ -36,3 +36,7 @@ command = ["cargo", "test", "--release", "-p", "meros-core", "--test", "scaling"
 # 机制级 release 基线（Dynamic Scope / derive / Codec）；默认 #[ignore]。
 [checks.scaling-mechanisms]
 command = ["cargo", "test", "--release", "-p", "meros-core", "--test", "scaling_mechanisms", "--", "--ignored", "--nocapture"]
+
+# M-009 三个 PoC 的独立进程保存/加载验收（临时 CSR 文件）。
+[checks.poc-codec-acceptance]
+command = ["cargo", "test", "-p", "meros-core", "--test", "poc_codec_acceptance"]
