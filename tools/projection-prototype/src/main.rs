@@ -15,37 +15,112 @@ use projection_prototype::contract;
 use projection_prototype::{ImportOptions, ImportOutcome, ProjectionConsumer};
 use serde_json::{Value, json};
 
+const USAGE: &str = "usage:
+  projection-prototype check <snapshot-dir>
+  projection-prototype import [--fail-after N] <snapshot-dir>...
+  projection-prototype help";
+
+struct ImportJob {
+    dir: PathBuf,
+    fail_after: Option<usize>,
+}
+
+enum CommandKind {
+    Check(PathBuf),
+    Import(Vec<ImportJob>),
+    Help,
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(command) = args.first() else {
-        eprintln!("usage: projection-prototype <check|import> ...");
-        return ExitCode::from(2);
+    let command = match parse_args(&args) {
+        Ok(command) => command,
+        Err(message) => {
+            eprintln!("error: {message}\n{USAGE}");
+            return ExitCode::from(2);
+        }
     };
-    match command.as_str() {
-        "check" => {
-            let Some(dir) = args.get(1) else {
-                eprintln!("usage: projection-prototype check <snapshot-dir>");
-                return ExitCode::from(2);
-            };
-            match check(PathBuf::from(dir)) {
-                Ok(value) => {
-                    println!("{value}");
-                    ExitCode::SUCCESS
-                }
-                Err(error) => {
-                    println!(
-                        "{}",
-                        json!({"outcome": "error", "code": error.code, "message": error.message})
-                    );
-                    ExitCode::from(1)
-                }
+    match command {
+        CommandKind::Help => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        CommandKind::Check(dir) => match check(dir) {
+            Ok(value) => {
+                println!("{value}");
+                ExitCode::SUCCESS
             }
+            Err(error) => {
+                println!(
+                    "{}",
+                    json!({"outcome": "error", "code": error.code, "message": error.message})
+                );
+                ExitCode::from(1)
+            }
+        },
+        CommandKind::Import(jobs) => import(jobs),
+    }
+}
+
+fn parse_args(args: &[String]) -> Result<CommandKind, String> {
+    let Some(first) = args.first() else {
+        return Err("missing command".to_owned());
+    };
+    match first.as_str() {
+        "help" | "--help" | "-h" => Ok(CommandKind::Help),
+        "check" => {
+            if args.len() == 2 && matches!(args[1].as_str(), "--help" | "-h") {
+                return Ok(CommandKind::Help);
+            }
+            if args.len() != 2 {
+                return Err("check requires exactly one <snapshot-dir>".to_owned());
+            }
+            Ok(CommandKind::Check(PathBuf::from(&args[1])))
         }
-        "import" => import(&args[1..]),
-        other => {
-            eprintln!("unknown command {other:?}");
-            ExitCode::from(2)
+        "import" => {
+            if args.len() == 2 && matches!(args[1].as_str(), "--help" | "-h") {
+                return Ok(CommandKind::Help);
+            }
+            let mut jobs = Vec::new();
+            let mut pending_failure: Option<usize> = None;
+            let mut index = 1;
+            while index < args.len() {
+                let arg = &args[index];
+                if arg == "--fail-after" {
+                    if pending_failure.is_some() {
+                        return Err(
+                            "--fail-after must be immediately followed by a snapshot directory"
+                                .to_owned(),
+                        );
+                    }
+                    let Some(value) = args.get(index + 1) else {
+                        return Err("--fail-after requires a non-negative integer".to_owned());
+                    };
+                    let limit = value
+                        .parse::<usize>()
+                        .map_err(|_| "--fail-after requires a non-negative integer".to_owned())?;
+                    pending_failure = Some(limit);
+                    index += 2;
+                    continue;
+                }
+                if arg.starts_with("--") {
+                    return Err(format!("unknown option {arg:?}"));
+                }
+                jobs.push(ImportJob {
+                    dir: PathBuf::from(arg),
+                    fail_after: pending_failure.take(),
+                });
+                index += 1;
+            }
+            if jobs.is_empty() {
+                return Err("import requires at least one <snapshot-dir>".to_owned());
+            }
+            if pending_failure.is_some() {
+                return Err("--fail-after must be followed by a snapshot directory".to_owned());
+            }
+            Ok(CommandKind::Import(jobs))
         }
+        other => Err(format!("unknown command {other:?}")),
     }
 }
 
@@ -71,41 +146,14 @@ fn check(dir: PathBuf) -> projection_prototype::Result<Value> {
     }))
 }
 
-fn import(args: &[String]) -> ExitCode {
-    if args.is_empty() {
-        eprintln!("usage: projection-prototype import [--fail-after N] <snapshot-dir>...");
-        return ExitCode::from(2);
-    }
+fn import(jobs: Vec<ImportJob>) -> ExitCode {
     let mut consumer = ProjectionConsumer::new();
     let mut failed = false;
-    let mut index = 0;
-    let mut pending_failure: Option<usize> = None;
-    while index < args.len() {
-        let arg = &args[index];
-        if arg == "--fail-after" {
-            let Some(value) = args.get(index + 1) else {
-                eprintln!("--fail-after requires a number");
-                return ExitCode::from(2);
-            };
-            match value.parse::<usize>() {
-                Ok(limit) => pending_failure = Some(limit),
-                Err(_) => {
-                    eprintln!("--fail-after expects a non-negative integer");
-                    return ExitCode::from(2);
-                }
-            }
-            index += 2;
-            continue;
-        }
-        if arg.starts_with("--") {
-            eprintln!("unknown option {arg:?}");
-            return ExitCode::from(2);
-        }
+    for job in jobs {
         let options = ImportOptions {
-            inject_failure_after_inserts: pending_failure.take(),
+            inject_failure_after_inserts: job.fail_after,
         };
-        let dir = PathBuf::from(arg);
-        match consumer.import_snapshot_dir_with_options(&dir, &options) {
+        match consumer.import_snapshot_dir_with_options(&job.dir, &options) {
             Ok(outcome) => {
                 let label = match &outcome {
                     ImportOutcome::Published(_) => "published",
@@ -136,7 +184,6 @@ fn import(args: &[String]) -> ExitCode {
                 );
             }
         }
-        index += 1;
     }
     if failed {
         ExitCode::from(1)

@@ -1111,3 +1111,115 @@ fn chronological_time_spans_are_validated_and_equal_spans_allowed() {
         );
     }
 }
+
+#[test]
+fn cli_rejects_missing_snapshot_dirs_and_invalid_options() {
+    use std::process::Command;
+
+    let bin = env!("CARGO_BIN_EXE_projection-prototype");
+    let complete = fixture_dir("complete-snapshot");
+    let complete_str = complete.to_str().unwrap();
+    let source_before = sorted_payload_and_source_hashes(&complete);
+    let temp = TempDir::new("cli-args");
+
+    let invalid_cases: Vec<(Vec<&str>, &str)> = vec![
+        (vec![], "missing command"),
+        (vec!["import"], "import requires at least one"),
+        (
+            vec!["import", "--fail-after", "3"],
+            "import requires at least one",
+        ),
+        (vec!["import", "--fail-after"], "--fail-after"),
+        (
+            vec!["import", "--fail-after", "not-a-number"],
+            "non-negative integer",
+        ),
+        (vec!["import", "--fail-after", "-1"], "non-negative integer"),
+        (vec!["import", "--unknown"], "unknown option"),
+        (vec!["check"], "check requires exactly one"),
+        (
+            vec!["check", complete_str, "extra"],
+            "check requires exactly one",
+        ),
+        (
+            vec!["import", complete_str, "--fail-after", "3"],
+            "--fail-after must be followed",
+        ),
+    ];
+    for (args, expected) in invalid_cases {
+        let output = Command::new(bin)
+            .args(&args)
+            .current_dir(temp.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "args {args:?}: stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(expected),
+            "args {args:?}: stderr {stderr:?} does not contain {expected:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).is_empty(),
+            "args {args:?}: usage errors must not emit JSON results"
+        );
+    }
+
+    // Invalid invocations do not create files in the working directory and
+    // do not touch the source snapshot.
+    assert!(fs::read_dir(temp.path()).unwrap().next().is_none());
+    assert_eq!(source_before, sorted_payload_and_source_hashes(&complete));
+
+    for args in [
+        vec!["help"],
+        vec!["--help"],
+        vec!["-h"],
+        vec!["import", "--help"],
+        vec!["check", "--help"],
+    ] {
+        let output = Command::new(bin).args(&args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "help args {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("usage:"));
+    }
+
+    // Normal CLI usages still succeed; repeated import in one process stays
+    // published then replayed.
+    let check_output = Command::new(bin)
+        .args(["check", complete_str])
+        .output()
+        .unwrap();
+    assert!(check_output.status.success());
+    assert!(String::from_utf8_lossy(&check_output.stdout).contains("\"outcome\":\"valid\""));
+
+    let import_output = Command::new(bin)
+        .args(["import", complete_str, complete_str])
+        .output()
+        .unwrap();
+    assert!(
+        import_output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&import_output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&import_output.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].contains("\"outcome\":\"published\""));
+    assert!(lines[1].contains("\"outcome\":\"replayed\""));
+
+    // Injected build failure remains a non-zero import result.
+    let failed_output = Command::new(bin)
+        .args(["import", "--fail-after", "2", complete_str])
+        .output()
+        .unwrap();
+    assert_eq!(failed_output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&failed_output.stdout).contains("injected_build_failure"));
+}
