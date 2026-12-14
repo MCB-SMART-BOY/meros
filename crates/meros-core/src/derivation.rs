@@ -19,9 +19,49 @@
 //! (lineage lives in the store's independent lineage table; products are plain
 //! relation instances).
 
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
+
 use crate::error::MerosError;
 use crate::id::ObjectId;
+use crate::object::{ObjectData, Provenance};
+use crate::relation::Lineage;
+use crate::schema::AlgebraicAnnotation;
 use crate::store::Store;
+
+/// A trigger edge reference: an existing base instance, or another product of
+/// the same run. Creation order is topological w.r.t. triggers — a fact only
+/// composes with edges that already exist when it is created — so a
+/// `Derived` index always points at an earlier entry of the same schema's
+/// product vector and application in creation order resolves every reference
+/// to an already-issued id.
+#[derive(Clone, Copy)]
+enum TriggerRef {
+    Base(ObjectId),
+    Derived(usize),
+}
+
+/// One derived product awaiting application: the pair to bind plus its
+/// first-produced trigger group (frozen lineage input set for Transitive).
+struct ProductPlan {
+    /// Bound under `r_from`.
+    x: ObjectId,
+    /// Bound under `r_to`.
+    z: ObjectId,
+    /// The edge `(x, mid)` that triggered — popped fact when the pair was created.
+    trig1: TriggerRef,
+    /// The edge `(mid, z)` scanned from the adjacency of the shared middle object.
+    trig2: TriggerRef,
+}
+
+/// One annotated schema's computation result, ready for batch application.
+struct SchemaBatch {
+    key: String,
+    annotation: AlgebraicAnnotation,
+    r_from: Arc<str>,
+    r_to: Arc<str>,
+    plans: Vec<ProductPlan>,
+}
 
 impl Store {
     /// Explicitly derive products of annotated relations across the whole
@@ -125,12 +165,188 @@ impl Store {
     /// recording its lineage. Returns the product ids in production order; the
     /// revision is untouched here (callers own that step).
     pub(crate) fn derive_apply(&mut self) -> Result<Vec<ObjectId>, MerosError> {
-        // Stage B placeholder for the red-first commit: the frozen contract
-        // tests in tests/derivation.rs define the behaviour; the engine body
-        // (read-only fixed-point computation + batch application with lineage)
-        // lands in the next commit of this round. An empty product list is the
-        // honest "nothing implemented yet" answer — every behavioural test row
-        // fails against it until the real engine arrives.
-        Ok(Vec::new())
+        // Phase 1 — read-only fixed-point computation per annotated schema, in
+        // key lexicographic order (BTreeMap iteration). No writes, no id
+        // issuance: the plans below are pure descriptions of what phase 2 will
+        // apply. Schemas without an annotation are skipped entirely — 默认关闭.
+        let mut batches: Vec<SchemaBatch> = Vec::new();
+        for (key, def) in &self.schemas {
+            if let Some(AlgebraicAnnotation::Transitive { r_from, r_to }) = &def.algebra {
+                let plans = self.compute_transitive_products(key, r_from, r_to);
+                if !plans.is_empty() {
+                    batches.push(SchemaBatch {
+                        key: key.clone(),
+                        annotation: def.algebra.clone().expect("matched the variant above"),
+                        r_from: Arc::clone(r_from),
+                        r_to: Arc::clone(r_to),
+                        plans,
+                    });
+                }
+            }
+        }
+
+        // Phase 2 — batch application in production order. Each product goes
+        // through the same validate-and-apply path as insert_relation (minus
+        // its revision step — callers own that: standalone derive advances once
+        // afterwards, a transaction folds the products into its undo log and
+        // commit's whole-batch +1). An application failure is unreachable by
+        // construction (裁决 4 应用期构造性不可达: live bound objects, registered
+        // annotated schema, structurally valid cardinalities); should one ever
+        // surface it is a Core defect, propagated as-is — inside a transaction
+        // the whole batch rolls back.
+        let produced_at = self.revision().after_one_advance();
+        let mut all_ids: Vec<ObjectId> = Vec::new();
+        for batch in batches {
+            let SchemaBatch {
+                key,
+                annotation,
+                r_from,
+                r_to,
+                plans,
+            } = batch;
+            let mut ids: Vec<ObjectId> = Vec::with_capacity(plans.len());
+            for plan in &plans {
+                let bindings = [(r_from.as_ref(), plan.x), (r_to.as_ref(), plan.z)];
+                let id = self.insert_relation_inner(&key, &bindings, Provenance::Derived)?;
+                // Trigger resolution: base references are instance ids already;
+                // derived ones index this schema's product vector — strictly
+                // earlier entries by construction (TriggerRef docs), applied in
+                // the same order here.
+                let resolve = |trig: TriggerRef| match trig {
+                    TriggerRef::Base(instance) => instance,
+                    TriggerRef::Derived(index) => ids[index],
+                };
+                let (i1, i2) = (resolve(plan.trig1), resolve(plan.trig2));
+                // The lineage record rides along with the product: independent
+                // storage (裁决 4 rejected方案 (c)), cleared by apply_remove on
+                // every deletion path — undo replays included.
+                self.lineages.insert(
+                    id,
+                    Lineage::new(
+                        annotation.clone(),
+                        [i1, i2].into_iter().collect(),
+                        produced_at,
+                    ),
+                );
+                ids.push(id);
+            }
+            all_ids.extend(ids);
+        }
+        Ok(all_ids)
+    }
+
+    /// Read-only fixed-point computation for one annotated schema (裁决 4):
+    /// the product plans whose application closes the rule over the current
+    /// store state. Deterministic by construction — schemas are processed in
+    /// key order upstream, instances enumerate by ascending id here, adjacency
+    /// scans hit `to` nodes in ascending order, and a pair is created exactly
+    /// once with the trigger group available at its first proposal, so the same
+    /// operation sequence always yields the same plans.
+    ///
+    /// Shape: base edges are the single-valued instances (exactly one binding
+    /// per annotated role — 裁决 3's frozen trigger precondition; multi-valued
+    /// instances neither trigger nor are produced). A worklist then propagates
+    /// every fact exactly once through the *current full* out-adjacency: when
+    /// edge `(a,b)` is popped, each scanned `(b,c)` proposes pair `(a,c)`. This
+    /// is the semi-naive form of 裁决 4's round iteration — products created
+    /// mid-run join both the fact set and the adjacency, so they become trigger
+    /// inputs for later production within the same run (闭包语义要求), and the
+    /// queue empties exactly when a round would produce zero new products. No
+    /// round bound exists or is needed: pairs are drawn from objects appearing
+    /// in existing instances (finite), each pair enters the fact set at most
+    /// once, so termination is unconditional for any finite store — and by
+    /// monotonicity of the rule what this reaches is *the* least fixed point,
+    /// unique independent of application order. Cycles need no special case: a
+    /// product whose composition closes back on its source (a reflexive pair)
+    /// is just another proposal the worklist makes and settles.
+    fn compute_transitive_products(
+        &self,
+        key: &str,
+        r_from: &Arc<str>,
+        r_to: &Arc<str>,
+    ) -> Vec<ProductPlan> {
+        // Out-adjacency of the fact graph: from → (to → trigger reference).
+        let mut out: BTreeMap<ObjectId, BTreeMap<ObjectId, TriggerRef>> = BTreeMap::new();
+        // Every pair that is a fact — base edge or product created this run.
+        let mut facts: BTreeSet<(ObjectId, ObjectId)> = BTreeSet::new();
+        let mut worklist: VecDeque<(ObjectId, ObjectId, TriggerRef)> = VecDeque::new();
+
+        // Base edges, ascending instance id; the first instance of a pair is
+        // its canonical trigger reference (duplicate facts are content-
+        // equivalent — Set semantics — so any deterministic choice suffices).
+        let instances: BTreeSet<ObjectId> = self.indexes.instances_of(key).collect();
+        for inst in instances {
+            let Some(ObjectData::Relation(rel)) = self.objects.get(&inst) else {
+                continue;
+            };
+            // Count actual bindings per annotated role: exactly one each, or
+            // the instance does not participate (multi-valued exclusion).
+            let mut src = None;
+            let mut dst = None;
+            let mut multi_valued = false;
+            for (role, object) in &rel.bindings {
+                let seen = if role.as_ref() == r_from.as_ref() {
+                    src.replace(*object)
+                } else if role.as_ref() == r_to.as_ref() {
+                    dst.replace(*object)
+                } else {
+                    continue; // a third role cannot participate in the pair
+                };
+                if seen.is_some() {
+                    multi_valued = true;
+                }
+            }
+            let (Some(x), Some(y)) = (src, dst) else {
+                continue; // a missing binding cannot trigger either
+            };
+            if multi_valued {
+                continue;
+            }
+            if facts.insert((x, y)) {
+                out.entry(x).or_default().insert(y, TriggerRef::Base(inst));
+                worklist.push_back((x, y, TriggerRef::Base(inst)));
+            }
+        }
+
+        // Worklist propagation — each fact popped exactly once, scanning the
+        // adjacency as it stands (base edges plus everything created so far).
+        let mut products: Vec<ProductPlan> = Vec::new();
+        while let Some((a, b, trig1)) = worklist.pop_front() {
+            // Snapshot the scan list: the loop below grows `out` itself.
+            let nexts: Vec<(ObjectId, TriggerRef)> = out
+                .get(&b)
+                .map(|m| m.iter().map(|(to, trig)| (*to, *trig)).collect())
+                .unwrap_or_default();
+            for (c, trig2) in nexts {
+                let pair = (a, c);
+                if facts.contains(&pair) {
+                    continue; // base edge or already produced this run
+                }
+                // The frozen dedup key: content equivalence against existing
+                // instances — declared, observed or previously derived alike.
+                // Err is unreachable here (registered schema, annotation roles
+                // declared on it, live bound objects); anything but a definitive
+                // Ok(None) conservatively produces nothing rather than guessing.
+                if !matches!(
+                    self.find_equivalent(key, &[(r_from.as_ref(), a), (r_to.as_ref(), c)]),
+                    Ok(None)
+                ) {
+                    continue;
+                }
+                facts.insert(pair);
+                let index = products.len();
+                out.entry(a)
+                    .or_default()
+                    .insert(c, TriggerRef::Derived(index));
+                products.push(ProductPlan {
+                    x: a,
+                    z: c,
+                    trig1,
+                    trig2,
+                });
+                worklist.push_back((a, c, TriggerRef::Derived(index)));
+            }
+        }
+        products
     }
 }

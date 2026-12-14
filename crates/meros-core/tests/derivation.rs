@@ -21,8 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use meros_core::{
-    AlgebraicAnnotation, Lineage, MerosError, Multiplicity, ObjectId, Provenance, RoleTarget,
-    Store,
+    AlgebraicAnnotation, Lineage, MerosError, Multiplicity, ObjectId, Provenance, RoleTarget, Store,
 };
 
 #[derive(Debug)]
@@ -105,6 +104,34 @@ fn endpoints(store: &Store, id: ObjectId) -> (u32, u32) {
     (node_value(store, s), node_value(store, d))
 }
 
+/// Lineage completeness check for one product: its two trigger instances must
+/// compose through exactly one shared middle object — under one (and only one
+/// needed) reading, I₁ binds the product's src and some mid under dst while
+/// I₂ binds that same mid under src and the product's dst. Order-independent:
+/// `inputs()` is a BTreeSet ordered by ObjectId, which does not preserve the
+/// (I₁, I₂) trigger order — when a later-created product re-triggers an earlier
+/// base edge the set can hand back [I₂, I₁].
+fn assert_lineage_composes(store: &Store, p: ObjectId) {
+    let lineage = store.lineage_of(p).expect("product carries lineage");
+    assert_eq!(
+        lineage.inputs().len(),
+        2,
+        "Transitive lineage has exactly two inputs"
+    );
+    let inputs: Vec<ObjectId> = lineage.inputs().iter().copied().collect();
+    let (s_a, d_a) = bound_objects(store, inputs[0]);
+    let (s_b, d_b) = bound_objects(store, inputs[1]);
+    let (x, z) = endpoints(store, p);
+    let forward = d_a == s_b && node_value(store, s_a) == x && node_value(store, d_b) == z;
+    let backward = d_b == s_a && node_value(store, s_b) == x && node_value(store, d_a) == z;
+    assert!(
+        forward || backward,
+        "the trigger instances compose through one shared middle object \
+         (product {p:?}: inputs {inputs:?} bind ({s_a:?}->{d_a:?}) and ({s_b:?}->{d_b:?}), \
+         product endpoints ({x}, {z}))"
+    );
+}
+
 /// The Derived instances of the schema, ascending.
 fn derived_ids(store: &Store) -> Vec<ObjectId> {
     store
@@ -174,15 +201,7 @@ fn five_node_chain_closes_in_one_pass_with_composing_lineage() {
     assert_eq!(products(&store), expected);
 
     for p in derived_ids(&store) {
-        let lineage = store.lineage_of(p).expect("product carries lineage");
-        assert_eq!(lineage.inputs().len(), 2, "Transitive lineage has exactly two inputs");
-        let inputs: Vec<ObjectId> = lineage.inputs().iter().copied().collect();
-        let (s1, d1) = bound_objects(&store, inputs[0]);
-        let (s2, d2) = bound_objects(&store, inputs[1]);
-        assert_eq!(d1, s2, "the trigger instances compose through one middle object");
-        let (x, z) = endpoints(&store, p);
-        assert_eq!(node_value(&store, s1), x);
-        assert_eq!(node_value(&store, d2), z);
+        assert_lineage_composes(&store, p);
     }
 }
 
@@ -502,14 +521,7 @@ fn a_two_cycle_closes_to_reflexive_products() {
     assert_eq!(store.derive().unwrap(), 2);
     assert_eq!(products(&store), [(1, 1), (2, 2)].into_iter().collect());
     for id in derived_ids(&store) {
-        let lineage = store.lineage_of(id).unwrap();
-        let inputs: Vec<ObjectId> = lineage.inputs().iter().copied().collect();
-        let (s1, d1) = bound_objects(&store, inputs[0]);
-        let (s2, d2) = bound_objects(&store, inputs[1]);
-        assert_eq!(d1, s2, "composition through one shared middle object");
-        let (x, z) = endpoints(&store, id);
-        assert_eq!(node_value(&store, s1), x);
-        assert_eq!(node_value(&store, d2), z);
+        assert_lineage_composes(&store, id);
     }
 }
 

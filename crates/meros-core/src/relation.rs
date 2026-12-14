@@ -278,6 +278,22 @@ pub struct Lineage {
 }
 
 impl Lineage {
+    /// Crate-internal construction, used by the derivation engine when it
+    /// records a product's lineage at application time (specs/
+    /// provenance-and-derivation.md, 裁决 4). Not part of the public surface:
+    /// lineages are Core-recorded facts, never caller-supplied.
+    pub(crate) fn new(
+        rule: AlgebraicAnnotation,
+        inputs: BTreeSet<ObjectId>,
+        produced_at: Revision,
+    ) -> Self {
+        Self {
+            rule,
+            inputs,
+            produced_at,
+        }
+    }
+
     /// The triggering annotation itself: property plus ordered role pair.
     pub fn rule(&self) -> &AlgebraicAnnotation {
         &self.rule

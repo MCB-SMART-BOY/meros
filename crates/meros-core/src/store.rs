@@ -100,6 +100,23 @@ impl Revision {
     pub fn as_u64(self) -> u64 {
         self.0
     }
+
+    /// The value this revision takes after exactly one advance — the boundary
+    /// a write in progress will land at if its batch commits. Used by the
+    /// derivation engine to stamp `produced_at` with the *actual commit
+    /// boundary* before application (M-007 point 5.1): mid-transaction the
+    /// products' lineages already name this value, and once the commit's
+    /// whole-batch +1 lands it equals the live revision. Mirrors
+    /// [`Store::advance_revision`]'s `checked_add` panic semantics rather
+    /// than wrapping; does not touch the store or its caches (the caller owns
+    /// the advance itself).
+    pub(crate) fn after_one_advance(self) -> Self {
+        Revision(
+            self.as_u64()
+                .checked_add(1)
+                .expect("revision space exhausted"),
+        )
+    }
 }
 
 /// A point-in-time read-only view of a store, borrowed from it and tagged with
