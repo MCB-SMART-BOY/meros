@@ -28,6 +28,10 @@ product workspace.
   `snapshot_id` mismatch before touching current state. Source paths must be
   normalized relative POSIX paths; records must be strictly sorted by
   `(kind, id)` byte order (with duplicate-ID diagnostics taking precedence).
+  Date/date-time spans, time blocks, and recurring reminder ranges must not
+  have `start` later than `end`/`through` (actual instants are compared for
+  RFC 3339 timestamps, including differing offsets; equal endpoints are
+  accepted).
 - **Adapter registration**: six adapter-owned payload types are registered
   under the contract kind strings as Meros type keys; five relation schemas
   (`project`, `parent_task`, `depends_on`, `template`, `target`) model `refs`.

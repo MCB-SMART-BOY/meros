@@ -4,6 +4,7 @@
 //! depends on mcbtodo code, reads only the two snapshot files, and reports
 //! the contract's diagnostic codes.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
@@ -820,6 +821,7 @@ fn parse_work_unit(attrs: &Map<String, Value>, ctx: &str) -> Result<WorkUnitPayl
                 format!("{block_ctx}.when.timezone must be non-empty"),
             ));
         }
+        ensure_timestamp_order(&start, &end, &format!("{block_ctx}.when"), "start", "end")?;
         let availability_text = expect_str(map, "availability", INVALID_RECORD, &block_ctx)?;
         let availability = match availability_text {
             "busy" => Availability::Busy,
@@ -967,6 +969,9 @@ fn parse_reminder(attrs: &Map<String, Value>, ctx: &str) -> Result<ReminderPaylo
                     ));
                 }
             };
+            if let Some(through) = &through {
+                ensure_date_order(&start, through, &rule_ctx, "start", "through")?;
+            }
             let time = expect_str(rule_map, "time", INVALID_RECORD, &rule_ctx)?.to_owned();
             if !is_clock_time(&time) {
                 return Err(Error::new(
@@ -1077,6 +1082,7 @@ fn parse_span(value: &Value, ctx: &str) -> Result<Span> {
                     format!("{ctx}: date_span start/through must be YYYY-MM-DD"),
                 ));
             }
+            ensure_date_order(&start, &through, ctx, "start", "through")?;
             Ok(Span::Date(DateSpan { start, through }))
         }
         "date_time_span" => {
@@ -1101,6 +1107,7 @@ fn parse_span(value: &Value, ctx: &str) -> Result<Span> {
                     format!("{ctx}.timezone must be non-empty"),
                 ));
             }
+            ensure_timestamp_order(&start, &end, ctx, "start", "end")?;
             Ok(Span::DateTime(DateTimeSpan {
                 start,
                 end,
@@ -1409,6 +1416,125 @@ fn is_timestamp(s: &str) -> bool {
     // RFC 3339 numeric offsets use a two-digit hour and minute; reject
     // out-of-range values such as +24:00, +99:99 or -25:00.
     offset_hour <= 23 && offset_minute <= 59
+}
+
+fn ensure_date_order(
+    start: &str,
+    end: &str,
+    ctx: &str,
+    start_name: &str,
+    end_name: &str,
+) -> Result<()> {
+    if start.as_bytes() > end.as_bytes() {
+        return Err(Error::new(
+            INVALID_RECORD,
+            format!("{ctx}: {start_name} must not be later than {end_name}: {start:?} > {end:?}"),
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_timestamp_order(
+    start: &str,
+    end: &str,
+    ctx: &str,
+    start_name: &str,
+    end_name: &str,
+) -> Result<()> {
+    match timestamp_is_after(start, end) {
+        Some(true) => Err(Error::new(
+            INVALID_RECORD,
+            format!("{ctx}: {start_name} must not be later than {end_name}: {start:?} > {end:?}"),
+        )),
+        Some(false) => Ok(()),
+        None => Err(Error::new(
+            INVALID_RECORD,
+            format!("{ctx}: {start_name}/{end_name} must be valid RFC 3339 timestamps"),
+        )),
+    }
+}
+
+struct TimestampValue {
+    utc_seconds: i64,
+    fraction: String,
+}
+
+fn parse_timestamp_value(value: &str) -> Option<TimestampValue> {
+    if !is_timestamp(value) {
+        return None;
+    }
+    let bytes = value.as_bytes();
+    let year = i64::from(parse_digits(bytes, 0, 4)?);
+    let month = parse_digits(bytes, 5, 2)?;
+    let day = parse_digits(bytes, 8, 2)?;
+    let hour = i64::from(parse_digits(bytes, 11, 2)?);
+    let minute = i64::from(parse_digits(bytes, 14, 2)?);
+    let second = i64::from(parse_digits(bytes, 17, 2)?);
+
+    let mut pos = 19;
+    let fraction = if bytes.get(pos) == Some(&b'.') {
+        pos += 1;
+        let start = pos;
+        while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+            pos += 1;
+        }
+        &value[start..pos]
+    } else {
+        ""
+    };
+    let rest = &value[pos..];
+    let offset_seconds = if rest == "Z" {
+        0i64
+    } else {
+        let sign = match bytes[pos] {
+            b'+' => 1i64,
+            b'-' => -1i64,
+            _ => return None,
+        };
+        let offset_hour = i64::from(parse_digits(bytes, pos + 1, 2)?);
+        let offset_minute = i64::from(parse_digits(bytes, pos + 4, 2)?);
+        sign * (offset_hour * 3600 + offset_minute * 60)
+    };
+    let local_seconds =
+        days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second;
+    Some(TimestampValue {
+        // RFC 3339 numeric offset is local time minus UTC.
+        utc_seconds: local_seconds - offset_seconds,
+        fraction: fraction.to_owned(),
+    })
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn compare_fraction(left: &str, right: &str) -> Ordering {
+    let max_len = left.len().max(right.len());
+    for index in 0..max_len {
+        let left_digit = left.as_bytes().get(index).copied().unwrap_or(b'0');
+        let right_digit = right.as_bytes().get(index).copied().unwrap_or(b'0');
+        match left_digit.cmp(&right_digit) {
+            Ordering::Equal => {}
+            other => return other,
+        }
+    }
+    Ordering::Equal
+}
+
+fn timestamp_is_after(start: &str, end: &str) -> Option<bool> {
+    let start = parse_timestamp_value(start)?;
+    let end = parse_timestamp_value(end)?;
+    Some(match start.utc_seconds.cmp(&end.utc_seconds) {
+        Ordering::Greater => true,
+        Ordering::Less => false,
+        Ordering::Equal => compare_fraction(&start.fraction, &end.fraction) == Ordering::Greater,
+    })
 }
 
 fn is_utc_timestamp(s: &str) -> bool {

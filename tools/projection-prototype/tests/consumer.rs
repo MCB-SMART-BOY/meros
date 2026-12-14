@@ -913,3 +913,201 @@ fn attributes_are_validated_before_refs() {
     let error = contract::read_snapshot_dir(&dir).unwrap_err();
     assert_eq!(error.code, "invalid_record", "{error}");
 }
+
+#[test]
+fn chronological_time_spans_are_validated_and_equal_spans_allowed() {
+    let base_dir = fixture_dir("complete-snapshot");
+    let base_manifest = fixture_manifest(&base_dir);
+    let base_records = fixture_records(&base_dir);
+    let temp = TempDir::new("span-order");
+    let once_schedule = r#"{"kind":"once","at":{"value":"2026-11-21T09:00:00Z","timezone":"UTC"}}"#;
+    let recurring = |start: &str, through: Option<&str>| -> String {
+        let through = through
+            .map(|date| format!("\"{date}\""))
+            .unwrap_or_else(|| "null".to_owned());
+        format!(
+            r#"{{"kind":"recurring","rule":{{"start":"{start}","through":{through},"time":"09:00:00","timezone":"UTC","frequency":"weekly","interval":1,"dst":{{"gap":"skip","fold":"earlier"}}}}}}"#
+        )
+    };
+    let mutate = |replacements: &[(&str, &str)]| -> String {
+        let mut records = base_records.clone();
+        for (from, to) in replacements {
+            let next = records.replacen(from, to, 1);
+            assert_ne!(next, records, "replacement source {from:?} not found");
+            records = next;
+        }
+        records
+    };
+
+    let cross_day_inverted_records = mutate(&[
+        (
+            "\"start\":\"2026-11-21T09:00:00Z\"",
+            "\"start\":\"2026-11-22T00:30:00Z\"",
+        ),
+        (
+            "\"end\":\"2026-11-21T10:00:00Z\"",
+            "\"end\":\"2026-11-21T23:59:59Z\"",
+        ),
+    ]);
+    let invalid_recurring_date = recurring("2026-12-02", Some("2026-12-01"));
+    let invalid_recurring_date_records = mutate(&[(once_schedule, &invalid_recurring_date)]);
+    let cross_offset_inverted_records = mutate(&[
+        (
+            "\"start\":\"2026-11-21T09:00:00Z\"",
+            "\"start\":\"2026-11-21T10:00:00+08:00\"",
+        ),
+        (
+            "\"end\":\"2026-11-21T10:00:00Z\"",
+            "\"end\":\"2026-11-21T01:00:00Z\"",
+        ),
+    ]);
+    let fraction_inverted_records = mutate(&[
+        (
+            "\"start\":\"2026-11-21T09:00:00Z\"",
+            "\"start\":\"2026-11-21T09:00:00.501Z\"",
+        ),
+        (
+            "\"end\":\"2026-11-21T10:00:00Z\"",
+            "\"end\":\"2026-11-21T09:00:00.5Z\"",
+        ),
+    ]);
+
+    let invalid_cases: Vec<(&str, String)> = vec![
+        (
+            "calendar-date-span-inverted",
+            mutate(&[("\"start\":\"2026-11-25\"", "\"start\":\"2026-11-28\"")]),
+        ),
+        (
+            "project-active-period-inverted",
+            mutate(&[("\"start\":\"2026-11-01\"", "\"start\":\"2027-01-01\"")]),
+        ),
+        (
+            "task-date-time-same-offset-inverted",
+            mutate(&[(
+                "\"start\":\"2026-11-21T09:00:00Z\"",
+                "\"start\":\"2026-11-21T11:00:00Z\"",
+            )]),
+        ),
+        (
+            "task-date-time-cross-offset-inverted",
+            cross_offset_inverted_records,
+        ),
+        (
+            "task-date-time-fraction-inverted",
+            fraction_inverted_records,
+        ),
+        (
+            "task-date-time-cross-day-inverted",
+            cross_day_inverted_records,
+        ),
+        (
+            "work-unit-time-block-inverted",
+            mutate(&[(
+                "\"start\":\"2026-11-20T09:00:00+08:00\"",
+                "\"start\":\"2026-11-20T12:00:00+08:00\"",
+            )]),
+        ),
+        (
+            "reminder-recurring-date-inverted",
+            invalid_recurring_date_records,
+        ),
+    ];
+    for (name, records) in invalid_cases {
+        let dir = temp.path().join(name);
+        write_snapshot(&dir, &base_manifest, &records);
+        let error = contract::read_snapshot_dir(&dir).unwrap_err();
+        assert_eq!(error.code, "invalid_record", "{name}: {error}");
+        let mut consumer = ProjectionConsumer::new();
+        let error = consumer.import_snapshot_dir(&dir).unwrap_err();
+        assert_eq!(error.code, "invalid_record", "import {name}: {error}");
+        assert_eq!(consumer.generation(), None);
+    }
+
+    let cross_day_ordered_records = mutate(&[
+        (
+            "\"start\":\"2026-11-21T09:00:00Z\"",
+            "\"start\":\"2026-11-21T23:00:00Z\"",
+        ),
+        (
+            "\"end\":\"2026-11-21T10:00:00Z\"",
+            "\"end\":\"2026-11-22T01:00:00Z\"",
+        ),
+    ]);
+    let valid_recurring_equal = recurring("2026-11-20", Some("2026-11-20"));
+    let valid_recurring_open = recurring("2026-11-20", None);
+    let valid_recurring_equal_records = mutate(&[(once_schedule, &valid_recurring_equal)]);
+    let valid_recurring_open_records = mutate(&[(once_schedule, &valid_recurring_open)]);
+    let cross_offset_ordered_records = mutate(&[
+        (
+            "\"start\":\"2026-11-21T09:00:00Z\"",
+            "\"start\":\"2026-11-21T10:00:00+08:00\"",
+        ),
+        (
+            "\"end\":\"2026-11-21T10:00:00Z\"",
+            "\"end\":\"2026-11-21T03:00:00Z\"",
+        ),
+    ]);
+    let cross_offset_equal_records = mutate(&[
+        (
+            "\"start\":\"2026-11-21T09:00:00Z\"",
+            "\"start\":\"2026-11-21T10:00:00+08:00\"",
+        ),
+        (
+            "\"end\":\"2026-11-21T10:00:00Z\"",
+            "\"end\":\"2026-11-21T02:00:00Z\"",
+        ),
+    ]);
+    let fraction_equal_records = mutate(&[
+        (
+            "\"start\":\"2026-11-21T09:00:00Z\"",
+            "\"start\":\"2026-11-21T09:00:00.500Z\"",
+        ),
+        (
+            "\"end\":\"2026-11-21T10:00:00Z\"",
+            "\"end\":\"2026-11-21T09:00:00.5Z\"",
+        ),
+    ]);
+
+    let valid_cases: Vec<(&str, String)> = vec![
+        (
+            "calendar-date-span-equal",
+            mutate(&[("\"start\":\"2026-11-25\"", "\"start\":\"2026-11-27\"")]),
+        ),
+        (
+            "date-time-cross-offset-ordered",
+            cross_offset_ordered_records,
+        ),
+        ("date-time-cross-offset-equal", cross_offset_equal_records),
+        ("date-time-fraction-equal", fraction_equal_records),
+        ("date-time-cross-day-ordered", cross_day_ordered_records),
+        (
+            "work-unit-time-block-equal",
+            mutate(&[(
+                "\"start\":\"2026-11-20T09:00:00+08:00\"",
+                "\"start\":\"2026-11-20T11:00:00+08:00\"",
+            )]),
+        ),
+        (
+            "reminder-recurring-date-equal",
+            valid_recurring_equal_records,
+        ),
+        (
+            "reminder-recurring-open-through",
+            valid_recurring_open_records,
+        ),
+    ];
+    for (name, records) in valid_cases {
+        let dir = temp.path().join(name);
+        write_snapshot(&dir, &base_manifest, &records);
+        let snapshot = contract::read_snapshot_dir(&dir).unwrap();
+        assert_eq!(snapshot.records.len(), 8, "{name}");
+        let mut consumer = ProjectionConsumer::new();
+        assert!(
+            matches!(
+                consumer.import_snapshot_dir(&dir).unwrap(),
+                ImportOutcome::Published(ref summary) if summary.entity_count == 8
+            ),
+            "{name}"
+        );
+    }
+}
