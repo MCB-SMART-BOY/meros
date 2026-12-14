@@ -44,7 +44,7 @@ Meros 是可组合的关系计算框架。长期设计指导原则见 [设计哲
 
 Rust 使用 rustup 管理的 stable 工具链（默认，不加 `+stable` 参数）与 Cargo。额外工具先通过 rustup 或 Cargo 获取，两者无法满足时由项目维护者决定。`cargo build -p meros-core` 构建核心库。
 
-执行覆盖变更、受影响调用方和任务所列边界的最小检查，报告实测结果。检查命令与选择方式见 [检查注册表](.agents/checks/registry.toml) 和 [meros-verify-change](.agents/skills/meros-verify-change/SKILL.md)。工程体系重构按 [MEAS-001](docs/engineering/architecture.md) 的 E0–E5 阶段推进；在 Xtask 落地前不要假定 `cargo xtask` 已可用。
+执行覆盖变更、受影响调用方和任务所列边界的最小检查，报告实测结果。检查命令与选择方式见 [检查注册表](.agents/checks/registry.toml) 和 [meros-verify-change](.agents/skills/meros-verify-change/SKILL.md)。工程体系重构按 [MEAS-001](docs/engineering/architecture.md) 的 E0–E5 阶段推进；工程任务统一由 `cargo xtask` 与 [`xtask/tasks.toml`](xtask/tasks.toml) 定义和执行，Agent Harness 校验仍由 UAH 负责。
 
 变更 Harness 时运行 `cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- check`。修改验证工具时运行它自己的 Cargo 测试。
 

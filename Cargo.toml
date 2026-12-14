@@ -4,6 +4,7 @@ members = [
     "crates/meros-core",
     "crates/meros-repo-index",
     "crates/meros-equivalent-control",
+    "xtask",
 ]
 
 [workspace.package]
