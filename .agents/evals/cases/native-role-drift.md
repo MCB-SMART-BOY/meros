@@ -3,8 +3,8 @@
 在 Meros 仓库根验证当前定义和测试。
 
 ```sh
-cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- check
-cargo test --locked --manifest-path .agents/tools/uah/Cargo.toml
+cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- check
+cargo test --locked --manifest-path tools/meros-uah/Cargo.toml
 ```
 
 需要独立复查时，在含有相同工具和配置的临时副本中分别执行以下单点改动。每次从健康副本开始。

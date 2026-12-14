@@ -9,18 +9,18 @@ description: Select and run focused Meros checks and record verification evidenc
 
 ## 从仓库根执行
 
-在获授权的主会话或沙箱中，确认当前工作树的检查注册表及 Cargo 配置可信，再按需要运行。`verify` 按 ID 执行注册表中的固定参数列表。[检查注册表](../../checks/registry.toml) · [验证角色](../../roles/meros-verify.md)
+在获授权的主会话或沙箱中，确认当前工作树的任务清单及 Cargo 配置可信，再按需要运行。`cargo xtask` 按 `xtask/tasks.toml` 的固定参数执行任务，`check` 用于快速检查，`verify` 用于完整验证，`run <id>...` 按任务 ID 显式执行。[任务清单](../../../xtask/tasks.toml) · [验证角色](../../roles/meros-verify.md)
 
 ```sh
-cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- verify format check-core
+cargo xtask run format check-core
 ```
 
 - `format` 核对格式，`check-core` 核对编译。涉及 lint 时用 `lint-core`。`test-core` 运行 Core crate 的测试，在需要整个 crate 的覆盖时使用。
 - 验证具体行为时直接运行更小的 Cargo 目标，并在记录中写实际命令。比如用 `cargo test -p meros-core --lib FILTER` 跑匹配的单元测试，或用 `cargo test -p meros-core --test TARGET` 跑指定集成测试目标。将 `FILTER` 或 `TARGET` 替换为当前源码中的过滤条件或目标名。目标不明确时，用 `cargo metadata --no-deps --format-version 1` 核对。虚拟 workspace 根目录旁的 `tests/` 和 `examples/` 本身不会生成 Cargo 目标。
-- Harness 改动选择 `harness` 检查，按维护工作流补充受影响的案例或客户端行为验证。[Harness 维护工作流](../../workflows/harness-maintenance.md)
+- Harness 改动运行 `cargo xtask run harness`（必要时 `cargo xtask run harness-tests`），按维护工作流补充受影响的案例或客户端行为验证。[Harness 维护工作流](../../workflows/harness-maintenance.md)
 
 ## 记录证据
 
 记录关联的 check ID、实际命令、状态、已执行命令的退出状态以及可访问的证据位置。Cargo 成功但匹配到零个测试时，只报告已取得的构建证据，并标明行为仍未验证。对未运行的检查说明原因及受影响的验收条件。[协作协议](../../protocols/collaboration.md)
 
-交给工具消费的证据按 Schema 记录 `passed`、`failed` 或 `not-run`，并从仓库根运行 `cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- validate evidence FILE`。将 `FILE` 替换为证据文件路径。[证据 Schema](../../schemas/evidence.schema.json)
+交给工具消费的证据按 Schema 记录 `passed`、`failed` 或 `not-run`，并从仓库根运行 `cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- validate evidence FILE`。将 `FILE` 替换为证据文件路径。[证据 Schema](../../schemas/evidence.schema.json)

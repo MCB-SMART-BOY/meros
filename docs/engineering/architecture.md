@@ -11,10 +11,10 @@
 Meros 已有完整的工程工具，但工程行为的权威来源分散在三处：
 
 - Cargo 定义包、目标、依赖图与编译/测试参数；
-- `.agents/checks/registry.toml` 定义本地检查 ID 与命令；
+- `xtask/tasks.toml` 定义本地检查 ID 与命令；
 - `.github/workflows/ci.yml` 再次定义完整的 CI 执行过程。
 
-同时，`.agents/tools/uah`（1608 行）混合了四类职责：Agent Harness 校验、全仓库 Markdown 链接检查、工程任务执行与 JSON Schema 校验；`.agents/` 因此不再只是声明式智能体环境。根 workspace 的 `crates/` 也同时容纳正式库、应用和工程成本对照，`[workspace.dependencies]` 为空，且尚无统一工具链、Cargo 别名或任务目录。
+同时，`tools/meros-uah`（1608 行）混合了四类职责：Agent Harness 校验、全仓库 Markdown 链接检查、工程任务执行与 JSON Schema 校验；`.agents/` 因此不再只是声明式智能体环境。根 workspace 的 `crates/` 也同时容纳正式库、应用和工程成本对照，`[workspace.dependencies]` 为空，且尚无统一工具链、Cargo 别名或任务目录。
 
 本次重构的目标不是“增加一个 `xtask` 脚本”，而是建立与计算语义正交、可组合、可重复执行的工程基础设施：
 
@@ -26,7 +26,7 @@ Meros 已有完整的工程工具，但工程行为的权威来源分散在三�
 
 ### 基线事实
 
-- 当前根 workspace 成员为 `crates/meros-core`、`crates/meros-repo-index`、`crates/meros-equivalent-control`；UAH 是 `.agents/tools/uah` 下的独立 Cargo workspace。
+- 当前根 workspace 成员为 `crates/meros-core`、`crates/meros-repo-index`、`crates/meros-equivalent-control`；UAH 是 `tools/meros-uah` 下的独立 Cargo workspace。
 - 当前 CI 运行 `49317489145`（提交 `c73b8ac`）在步骤开始前失败；check-run 注解指向 GitHub 账户计费/额度条件，不是仓库检查失败，因此该运行没有可用的代码失败日志。E4/E5 的远端 CI 绿色门禁必须在 GitHub Actions 可正常启动作业后实测，不得用本地运行替代远端证据。
 
 ## 2. Meros 工程哲学
@@ -96,7 +96,7 @@ Meros 已有完整的工程工具，但工程行为的权威来源分散在三�
 - `crates/` 只放可复用库；`apps/` 放真实应用；`benchmarks/` 放研究/等价/性能项目；`tools/` 放专用维护工具；`xtask/` 放工程任务编排入口。
 - **UAH 保持独立 Cargo workspace**：它验证 Agent Harness，不属于计算产品，依赖树（`jsonschema`）与产品/应用/编排器不同。独立锁文件是有意识的依赖隔离，不为了目录整齐强行合并。根 workspace 不包含 UAH；其清单保留 `[workspace]`，根清单可显式 `exclude` 以表达边界。
 - `docs/engineering/` 只放工程体系设计文档；`.agents/` 只保留声明式 Harness 内容，详见 Q2。
-- 当前 `crates/meros-repo-index`、`crates/meros-equivalent-control`、`.agents/tools/uah` 的移动分别在 E2/E3 执行，不在 E0 改动代码。
+- 当前 `crates/meros-repo-index`、`crates/meros-equivalent-control`、`tools/meros-uah` 的移动分别在 E2/E3 执行，不在 E0 改动代码。
 
 ### Q2. Xtask 与 UAH 的最终职责边界是什么？
 
@@ -108,7 +108,7 @@ Meros 已有完整的工程工具，但工程行为的权威来源分散在三�
 | `uah validate task\|result\|handoff\|evidence` | **UAH** | JSON Schema、`$id`、Draft 2020-12 与 `$ref` 解析、协议输出保持兼容 |
 | `uah verify` / 从注册表读取 Cargo 命令并执行 | **Xtask** | UAH 不再拥有任务执行职责；E1 后 `xtask` 按任务 ID 执行，UAH 的 `verify` 在迁移中移除或直接报错指向 `cargo xtask` |
 | 全仓库 Markdown 链接与文档检查 | **Xtask** | 实现于 `xtask/src/commands/docs.rs`（作为 xtask 包内检查目标）；UAH 不再遍历仓库 Markdown |
-| 工程任务注册与命令参数 | **Xtask** | 唯一权威为 `xtask/tasks.toml`；`.agents/checks/registry.toml` 退役 |
+| 工程任务注册与命令参数 | **Xtask** | 唯一权威为 `xtask/tasks.toml`；`xtask/tasks.toml` 退役 |
 | 角色/技能/权限/适配配置验证 | **UAH** | 保留 `.agents/` 声明式权威与原生客户端一致性检查 |
 | Cargo 构建/测试/缓存 | **Cargo** | Xtask 只调用 Cargo，不重写构建机制 |
 
@@ -230,12 +230,12 @@ meros/
 ### Stage E1 · Xtask Foundation
 
 - **范围**：新增 `xtask/` 包与 `.cargo/config.toml` 别名；建立 `xtask/tasks.toml`，将现有检查注册表与 CI 中的命令迁移为任务/Profile/effect；实现清单校验、任务/Profile 执行、失败即停止、`--dry-run`、`doctor`/`list`/`help`；建立 xtask 自身的清单/执行器测试。
-- **边界**：不改变任何检查的语义与参数结果；不重排应用/工具目录；`.agents/checks/registry.toml` 不再作为第二权威（迁移时删除或退化为非权威兼容入口，同时更新调用方）；UAH 的 `verify` 移除或改为明确的迁移提示，不再执行任务。
+- **边界**：不改变任何检查的语义与参数结果；不重排应用/工具目录；`xtask/tasks.toml` 不再作为第二权威（迁移时删除或退化为非权威兼容入口，同时更新调用方）；UAH 的 `verify` 移除或改为明确的迁移提示，不再执行任务。
 - **退出条件**：`cargo xtask list` 覆盖迁移前所有可用检查；`cargo xtask` 执行结果与迁移前相同；非法任务 ID、重复 ID、未知 Profile、shell 元字符、路径逃逸和写任务混入验证 Profile 在执行前被拒绝；`--dry-run` 不产生副作用；`cargo fmt --check`/clippy/workspace tests 通过，现有检查证据一致。
 
 ### Stage E2 · Tool Separation
 
-- **范围**：将 `.agents/tools/uah` 迁至 `tools/meros-uah`，保留独立 Cargo workspace 与独立锁文件；UAH 移除任务执行与 Markdown 全仓库检查，保留 `check` 与 `validate`，按模块拆分源码；将 Markdown/文档检查迁入 `xtask/src/commands/docs.rs` 并在 `tasks.toml` 注册 `docs` 任务；从 `.agents/harness.toml` 移除 `checks`/`tool` 工程路径；同步 `.agents` 规则、技能、角色与策略引用；更新 `.gitignore`。
+- **范围**：将 `tools/meros-uah` 迁至 `tools/meros-uah`，保留独立 Cargo workspace 与独立锁文件；UAH 移除任务执行与 Markdown 全仓库检查，保留 `check` 与 `validate`，按模块拆分源码；将 Markdown/文档检查迁入 `xtask/src/commands/docs.rs` 并在 `tasks.toml` 注册 `docs` 任务；从 `.agents/harness.toml` 移除 `checks`/`tool` 工程路径；同步 `.agents` 规则、技能、角色与策略引用；更新 `.gitignore`。
 - **边界**：不改变 Harness JSON Schema `$id`、角色/技能/权限/适配验证语义；不改变 `validate` 输出契约；不改变应用行为；UAH 不再依赖任务注册表。
 - **退出条件**：`.agents/` 下无 Rust 源码、无 Cargo 清单或构建产物；UAH 的 `check`、`validate` 及全部单元/集成测试通过；相同 Markdown fixture 在新 `docs` 检查下给出等价接受/拒绝结果；`.agents` 验证与 Xtask 文档检查互不依赖；文档链接检查通过。
 

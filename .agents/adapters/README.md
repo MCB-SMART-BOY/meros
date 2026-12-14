@@ -15,7 +15,7 @@
 
 ## 接入检查
 
-维护时运行 [检查注册表](../checks/registry.toml) 中的 `harness`，核对角色 ID、描述、权限及角色和技能的正文指针。每个技能在 [共享技能目录](../skills/) 只定义一次。升级客户端或改变权限时，从仓库根复查实际发现结果、来源和工具权限，确认同名定义没有覆盖项目入口。静态检查仅覆盖仓库配置。
+维护时运行 `cargo xtask run harness`（任务见 [任务清单](../../xtask/tasks.toml)），核对角色 ID、描述、权限及角色和技能的正文指针。每个技能在 [共享技能目录](../skills/) 只定义一次。升级客户端或改变权限时，从仓库根复查实际发现结果、来源和工具权限，确认同名定义没有覆盖项目入口。静态检查仅覆盖仓库配置。
 
 - **OMP**。用 `omp render-system --tool task --no-project --no-skills --no-rules` 核对五个角色各出现一次，并用 `omp render-system` 核对项目指令与技能。需要单独的只读调派会话时，可用 `omp --no-tools --tools=read,grep,glob,task` 启动，再核查实际子会话工具。参见 [OMP 角色发现](https://github.com/can1357/oh-my-pi/blob/v19.4.10/docs/task-agent-discovery.md)。
 - **Claude Code**。在启用项目指令的会话中用 `/context all` 核对 `AGENTS.md` 的来源。在 `/` 补全中核对每个 `meros-*` 技能别名。请主会话调派 `meros-review`，让它仅从根 `Cargo.toml` 引用一项 workspace 配置。检查调用的角色、实际工具范围和返回的引用位置。参见 [Claude Code 子智能体](https://code.claude.com/docs/en/sub-agents) 和 [项目指令](https://code.claude.com/docs/en/memory#agents-md)。

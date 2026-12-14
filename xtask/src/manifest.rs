@@ -168,19 +168,17 @@ impl Manifest {
     }
 
     pub fn resolve_task(&self, id: &str) -> Result<Vec<ResolvedTask>, String> {
-        self.resolve_ids(&[id.to_string()])
+        self.resolve_tasks(&[id.to_string()])
     }
 
-    pub fn resolve_profile(&self, name: &str) -> Result<Vec<ResolvedTask>, String> {
-        let profile = self
-            .profiles
-            .get(name)
-            .ok_or_else(|| format!("unknown profile before side effects: {name}"))?;
-        self.resolve_ids(&profile.tasks)
-    }
-
-    fn resolve_ids(&self, ids: &[String]) -> Result<Vec<ResolvedTask>, String> {
+    pub fn resolve_tasks(&self, ids: &[String]) -> Result<Vec<ResolvedTask>, String> {
+        let mut seen = BTreeSet::new();
         let mut errors = Vec::new();
+        for id in ids {
+            if !seen.insert(id) {
+                errors.push(format!("duplicate task id before side effects: {id}"));
+            }
+        }
         let mut resolved = Vec::with_capacity(ids.len());
         for id in ids {
             let Some(task) = self.tasks.get(id) else {
@@ -198,8 +196,18 @@ impl Manifest {
         if errors.is_empty() {
             Ok(resolved)
         } else {
+            errors.sort();
+            errors.dedup();
             Err(errors.join("\n"))
         }
+    }
+
+    pub fn resolve_profile(&self, name: &str) -> Result<Vec<ResolvedTask>, String> {
+        let profile = self
+            .profiles
+            .get(name)
+            .ok_or_else(|| format!("unknown profile before side effects: {name}"))?;
+        self.resolve_tasks(&profile.tasks)
     }
 }
 

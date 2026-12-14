@@ -6,7 +6,7 @@
 
 `meros-repo-index` 是首个持续使用的 Meros 消费者（CI `check` + 开发者 `update/query/export-json`）：
 
-- 真实运行：读取 `cargo metadata --no-deps --format-version 1`（外部计算）、`git ls-files`/文件系统、`toml` 解析 `.agents/checks/registry.toml`、读取 `specs/*.md` 与测试源码；
+- 真实运行：读取 `cargo metadata --no-deps --format-version 1`（外部计算）、`git ls-files`/文件系统、`toml` 解析 `xtask/tasks.toml`、读取 `specs/*.md` 与测试源码；
 - 将 packages/targets/specs/checks/modules/agent files 作为 owned L2 数据存入 `BoundStore`（固定 `StoreId`），用事务内 diff 增量更新，经 M-008 Codec 保存/恢复 CSR；
 - 通过 Core 关系查询（`objects_of_type`、`relations_of`、`involving_role`、`bindings_of`、`provenance_of`、`lineage_of`）提供 `summary/coverage/checks/entities/relations` 查询，并导出确定性 JSON 与其他工具交换；
 - 当前效果：仓库实际规模下 state 约 revision=8、123 entities、11 facts、68 relations；重复 `update` 为幂等 no-op；`check` 能在真实仓库漂移时失败；无 push 订阅、无常驻服务、无跨语言消费者。

@@ -455,20 +455,20 @@ pub fn scan_repo(repo: &Path) -> AppResult<Expected> {
         }
     }
 
-    let registry_rel = ".agents/checks/registry.toml";
+    let registry_rel = "xtask/tasks.toml";
     let registry_path = repo.join(registry_rel);
     let registry_text = fs::read_to_string(&registry_path).map_err(|error| {
         io_error(format!(
-            "cannot read check registry '{}': {error}",
+            "cannot read task registry '{}': {error}",
             registry_path.display()
         ))
     })?;
     let registry: toml::Value = toml::from_str(&registry_text)
         .map_err(|error| io_error(format!("invalid TOML in '{registry_rel}': {error}")))?;
     let checks = registry
-        .get("checks")
+        .get("tasks")
         .and_then(|value| value.as_table())
-        .ok_or_else(|| io_error(format!("'{registry_rel}' has no [checks] table")))?;
+        .ok_or_else(|| io_error(format!("'{registry_rel}' has no [tasks] table")))?;
     let mut check_names: Vec<&String> = checks.keys().collect();
     check_names.sort();
     for name in check_names {
@@ -476,13 +476,13 @@ pub fn scan_repo(repo: &Path) -> AppResult<Expected> {
             .get(name)
             .ok_or_else(|| io_error("missing check entry"))?;
         let array = entry
-            .get("command")
+            .get("argv")
             .and_then(|value| value.as_array())
-            .ok_or_else(|| io_error(format!("check '{name}' has no command array")))?;
+            .ok_or_else(|| io_error(format!("check '{name}' has no argv array")))?;
         let mut command = Vec::new();
         for item in array {
             let arg = item.as_str().ok_or_else(|| {
-                io_error(format!("check '{name}' command contains a non-string item"))
+                io_error(format!("check '{name}' argv contains a non-string item"))
             })?;
             command.push(arg.to_owned());
         }

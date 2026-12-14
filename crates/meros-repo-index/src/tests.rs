@@ -91,11 +91,11 @@ fn make_fixture(name: &str) -> TempDir {
     write_file(&root.join("specs/beta.md"), "# Beta Spec\n\nBody.\n");
     write_file(&root.join(".agents/context/note.md"), "# Note\n");
     write_file(
-        &root.join(".agents/checks/registry.toml"),
-        "[checks.test-a]\ncommand = [\"cargo\", \"test\", \"-p\", \"a\", \"--test\", \"spec_a\"]\n\n\
-         [checks.lib-c]\ncommand = [\"cargo\", \"test\", \"-p\", \"c\", \"--lib\"]\n\n\
-         [checks.example-a]\ncommand = [\"cargo\", \"run\", \"-p\", \"a\", \"--example\", \"ex_a\"]\n\n\
-         [checks.noop]\ncommand = [\"cargo\", \"fmt\", \"--all\", \"--\", \"--check\"]\n",
+        &root.join("xtask/tasks.toml"),
+        "version = 1\n\n[tasks.test-a]\ndescription = \"test\"\nargv = [\"cargo\", \"test\", \"-p\", \"a\", \"--test\", \"spec_a\"]\neffect = \"read-only\"\n\n\
+         [tasks.lib-c]\ndescription = \"lib\"\nargv = [\"cargo\", \"test\", \"-p\", \"c\", \"--lib\"]\neffect = \"read-only\"\n\n\
+         [tasks.example-a]\ndescription = \"example\"\nargv = [\"cargo\", \"run\", \"-p\", \"a\", \"--example\", \"ex_a\"]\neffect = \"read-only\"\n\n\
+         [tasks.noop]\ndescription = \"noop\"\nargv = [\"cargo\", \"fmt\", \"--all\", \"--\", \"--check\"]\neffect = \"read-only\"\n",
     );
     dir
 }

@@ -7,7 +7,7 @@
 | 定位 Meros 语义和项目规则 | [上下文索引](context/index.md)、[Core 规则](rules/core.md)、[Runtime 演进规则](rules/runtime.md)、[Harness 规则](rules/harness.md) |
 | 选择功能、修复、重构、审查或研究流程 | [工作流索引](workflows/index.md) |
 | 调查或委派具体职责 | [角色](roles/)、[并行研究](workflows/research.md) |
-| 设计、审查和验证 Core 变更 | [项目技能](skills/)、[检查注册表](checks/registry.toml) |
+| 设计、审查和验证 Core 变更 | [项目技能](skills/)、[任务清单](../xtask/tasks.toml) |
 | 委派、保存结果或恢复任务 | [协作协议](protocols/collaboration.md)、[JSON Schema](schemas/) |
 | 接入客户端或判断有效权限 | [原生适配](adapters/README.md)、[权限声明](policies/permissions.toml) |
 | 维护、回归检查和保存长期经验 | [Harness 维护](workflows/harness-maintenance.md)、[评估](evals/README.md)、[知识](knowledge/README.md) |
@@ -17,12 +17,14 @@
 ## 从仓库根验证
 
 ```sh
-cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- check
-cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- verify format check-core
-cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- validate handoff .agents/protocols/examples/handoff.json
+cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- check
+cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- validate handoff .agents/protocols/examples/handoff.json
+cargo xtask check
+cargo xtask verify
+cargo xtask run format check-core
 ```
 
-`check` 检查清单、相对引用、技能和原生角色权限。`verify` 按 ID 调用本仓库检查注册表中的参数列表。`validate` 使用本地 Schema 检查任务、结果、交接或证据记录。使用 `verify` 前确认当前工作树的检查注册表及 Cargo 配置是可信的。
+UAH `check` 只检查 Harness 清单、相对引用、技能和原生角色权限；UAH `validate` 使用本地 Schema 检查任务、结果、交接或证据记录。工程任务由 `cargo xtask` 按 [`xtask/tasks.toml`](../xtask/tasks.toml) 的固定参数执行：`check` 是快速开发检查，`verify` 是完整验证，`run <id>...` 显式运行任务；`cargo xtask docs` 检查仓库文档。使用任务前确认当前工作树的任务清单及 Cargo 配置是可信的。
 
 ## 维护
 

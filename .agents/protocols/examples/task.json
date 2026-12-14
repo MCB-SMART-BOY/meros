@@ -2,7 +2,7 @@
   "version": 1,
   "task_id": "scope-direct-members",
   "goal": "为 P0 Scope 实现直接成员的插入和查询。",
-  "read_paths": ["docs/architecture/bootstrap.md", "crates/meros-core", ".agents/checks/registry.toml"],
+  "read_paths": ["docs/architecture/bootstrap.md", "crates/meros-core", "xtask/tasks.toml"],
   "write_paths": ["crates/meros-core/src/lib.rs", "crates/meros-core/src/scope.rs"],
   "constraints": ["使用 Safe Rust。递归可达性留在独立查询中。"],
   "depends_on": [

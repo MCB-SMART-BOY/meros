@@ -7,8 +7,8 @@
 对象是三个已改为**运行时读取真实仓库文件 + 拥有型载荷 + Codec 保存/新进程恢复**的 PoC：
 
 - [poc_knowledge.rs](../../crates/meros-core/examples/poc_knowledge.rs)：读取 `specs/*.md` 与 `crates/meros-core/tests/*.rs`，真实文档链接/章节/测试证据；`cites` 直接引用与 `citation_reachable` 传递可达分离；Codec `--save/--load`。
-- [poc_collab.rs](../../crates/meros-core/examples/poc_collab.rs)：解析 `.agents/protocols/examples/*.json`、`.agents/checks/registry.toml`、`.agents/knowledge/README.md`；人类/Agent 对等协作、历史分配/当前责任、离线恢复；Codec `--save/--load`。
-- [poc_analysis.rs](../../crates/meros-core/examples/poc_analysis.rs)：解析 `crates/meros-core/src/*.rs`、`specs/*.md`、`crates/meros-core/tests/*.rs`、`.agents/checks/registry.toml`、`crates/meros-core/Cargo.toml`、`examples/*.rs`；依赖闭包、显式有效性、双 Store 确定性；Codec `--save/--load`。
+- [poc_collab.rs](../../crates/meros-core/examples/poc_collab.rs)：解析 `.agents/protocols/examples/*.json`、`xtask/tasks.toml`、`.agents/knowledge/README.md`；人类/Agent 对等协作、历史分配/当前责任、离线恢复；Codec `--save/--load`。
+- [poc_analysis.rs](../../crates/meros-core/examples/poc_analysis.rs)：解析 `crates/meros-core/src/*.rs`、`specs/*.md`、`crates/meros-core/tests/*.rs`、`xtask/tasks.toml`、`crates/meros-core/Cargo.toml`、`examples/*.rs`；依赖闭包、显式有效性、双 Store 确定性；Codec `--save/--load`。
 - 对照：[plain_baseline.rs](../../crates/meros-core/examples/plain_baseline.rs)（普通 std Rust，409 行，读取同类真实文件，仅做等价当前状态计算）。
 
 测量方式（可重复的静态/运行检查，不使用主观估算）：

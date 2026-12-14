@@ -11,13 +11,11 @@ skills = "skills/"
 workflows = "workflows/"
 collaboration = "protocols/collaboration.md"
 schemas = "schemas/"
-checks = "checks/registry.toml"
 adapters = "adapters/README.md"
 adapter_registry = "adapters/registry.toml"
 policies = "policies/permissions.toml"
 knowledge = "knowledge/README.md"
 evals = "evals/README.md"
-tool = "tools/uah/Cargo.toml"
 
 [state]
 directory = "state/"

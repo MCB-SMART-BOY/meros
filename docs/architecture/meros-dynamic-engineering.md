@@ -749,7 +749,7 @@ cargo test -p meros-core
 cargo run -p meros-core --example tour
 cargo run -p meros-core --example poc
 cargo test --release -p meros-core --test scaling -- --ignored --nocapture
-cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- check
+cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- check
 ```
 
 新增最小缓存回归后可按测试名称运行：
@@ -758,7 +758,7 @@ cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- check
 cargo test -p meros-core --test dynamic_scopes cold_dynamic_cache_does_not_leak_rolled_back_ids
 ```
 
-上述命令仅是验证方案，不能视为已有测试通过的证据。仓库最新提交信息报告其自身已有测试通过，但不替代新增反例的独立运行。修改 Harness 时按 `.agents/checks/registry.toml` 及现有验证流程选择最小相关检查。
+上述命令仅是验证方案，不能视为已有测试通过的证据。仓库最新提交信息报告其自身已有测试通过，但不替代新增反例的独立运行。修改 Harness 时按 `xtask/tasks.toml` 及现有验证流程选择最小相关检查。
 
 ### 14.3 并发与动态运行验收用例
 

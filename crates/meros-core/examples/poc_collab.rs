@@ -48,7 +48,7 @@ mod poc {
     const FILE_HANDOFF: &str = ".agents/protocols/examples/handoff.json";
     const FILE_INVALID_EVIDENCE: &str = ".agents/protocols/examples/invalid-evidence.json";
     const FILE_INVALID_NOT_RUN: &str = ".agents/protocols/examples/invalid-not-run-evidence.json";
-    const FILE_REGISTRY: &str = ".agents/checks/registry.toml";
+    const FILE_REGISTRY: &str = "xtask/tasks.toml";
     const FILE_KNOWLEDGE: &str = ".agents/knowledge/README.md";
     #[derive(Debug)]
     struct AppError(String);
@@ -640,16 +640,16 @@ mod poc {
             }
             if line.starts_with('[') {
                 if !line.ends_with(']') {
-                    return Err(format!("registry.toml line {line_no}: malformed section").into());
+                    return Err(format!("tasks.toml line {line_no}: malformed section").into());
                 }
                 let inner = line[1..line.len() - 1].trim();
-                if let Some(name) = inner.strip_prefix("checks.") {
+                if let Some(name) = inner.strip_prefix("tasks.") {
                     let name = name.trim();
                     if name.is_empty() {
-                        return Err(format!("registry.toml line {line_no}: empty check id").into());
+                        return Err(format!("tasks.toml line {line_no}: empty check id").into());
                     }
                     if sections.contains_key(name) {
-                        return Err(format!("registry.toml: duplicate check '{name}'").into());
+                        return Err(format!("tasks.toml: duplicate check '{name}'").into());
                     }
                     sections.insert(name.to_owned(), None);
                     current = Some(name.to_owned());
@@ -658,24 +658,22 @@ mod poc {
                 }
                 continue;
             }
-            let section = current.as_ref().ok_or_else(|| {
-                AppError::from(format!("registry.toml line {line_no}: outside section"))
-            })?;
+            let Some(section) = current.as_ref() else {
+                continue;
+            };
             let (key, value) = line.split_once('=').ok_or_else(|| {
-                AppError::from(format!(
-                    "registry.toml line {line_no}: expected key = value"
-                ))
+                AppError::from(format!("tasks.toml line {line_no}: expected key = value"))
             })?;
-            if key.trim() == "command" {
+            if key.trim() == "argv" {
                 let parsed = JsonParser::parse(value.trim())
-                    .map_err(|error| AppError::from(format!("registry.toml: {error}")))?;
+                    .map_err(|error| AppError::from(format!("tasks.toml: {error}")))?;
                 let command = string_array(&parsed)?;
                 if command.is_empty() {
-                    return Err(format!("check '{section}' has an empty command").into());
+                    return Err(format!("check '{section}' has an empty argv").into());
                 }
                 let slot = sections.get_mut(section).expect("current section exists");
                 if slot.is_some() {
-                    return Err(format!("check '{section}' declares command twice").into());
+                    return Err(format!("check '{section}' declares argv twice").into());
                 }
                 *slot = Some(command);
             }
@@ -684,12 +682,12 @@ mod poc {
             .into_iter()
             .map(|(name, command)| {
                 let command = command
-                    .ok_or_else(|| AppError::from(format!("check '{name}' missing command")))?;
+                    .ok_or_else(|| AppError::from(format!("check '{name}' missing argv")))?;
                 Ok((name, command))
             })
             .collect::<Result<_, AppError>>()?;
         if checks.is_empty() {
-            return Err("registry.toml declares no checks".into());
+            return Err("tasks.toml declares no checks".into());
         }
         Ok(checks)
     }
@@ -737,7 +735,7 @@ mod poc {
         for check_id in &task.check_ids {
             if !registry.contains_key(check_id) {
                 return Err(
-                    format!("task.json check_id '{check_id}' absent from registry.toml").into(),
+                    format!("task.json check_id '{check_id}' absent from tasks.toml").into(),
                 );
             }
         }
@@ -748,7 +746,7 @@ mod poc {
         {
             if !registry.contains_key(&evidence.check_id) {
                 return Err(format!(
-                    "evidence check_id '{}' absent from registry.toml",
+                    "evidence check_id '{}' absent from tasks.toml",
                     evidence.check_id
                 )
                 .into());
@@ -1662,7 +1660,7 @@ mod poc {
             &[("actor", worker), ("state", online)],
             OBS,
         )?;
-        // 3. CheckSpec 来自 registry.toml 的真实 check id 与 command argv。
+        // 3. CheckSpec 来自 tasks.toml 的真实 check id 与 command argv。
         let mut check_specs = BTreeMap::new();
         for (check_id, command) in &data.registry {
             let id = store.insert(check_spec(check_id, command), DECL)?;
@@ -3081,7 +3079,7 @@ mod poc {
             actors.len()
         );
         println!(
-            "   真实文件重读比对：Task goal、Handoff workspace/pending、evidence argv 与 registry.toml 一致；2 个非法负例仍被拒"
+            "   真实文件重读比对：Task goal、Handoff workspace/pending、evidence argv 与 tasks.toml 一致；2 个非法负例仍被拒"
         );
         println!(
             "   历史/当前：当前责任链 {} 级；Declared supersedes {} + Derived {}（produced_at={}）；derive()=0",

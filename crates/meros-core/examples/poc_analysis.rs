@@ -10,7 +10,7 @@
 //!    `use crate::...` / `use crate::{...}`（含 `pub use`）模块直接依赖；
 //! 2. `specs/*.md` 中的真实 `.../src/...` 或 `src/{...}` 实现路径；
 //! 3. `crates/meros-core/tests/*.rs` 文件内容中的 `specs/<name>.md` 引用；
-//! 4. `.agents/checks/registry.toml` 的 `[checks.*]` 与 `command = [...]`，
+//! 4. `xtask/tasks.toml` 的 `[tasks.*]` 与 `argv = [...]`，
 //!    以及命令中的 `--test <target>` / `--example <target>`；
 //! 5. `crates/meros-core/examples/*.rs` 的 `use meros_core::{...}` 与
 //!    `src/lib.rs` 的 `pub use crate::<module>::...` 重导出映射；
@@ -282,7 +282,7 @@ fn find_repo_root() -> Result<PathBuf, Box<dyn Error>> {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     for ancestor in manifest_dir.ancestors() {
         if ancestor.join("specs").is_dir()
-            && ancestor.join(".agents/checks/registry.toml").is_file()
+            && ancestor.join("xtask/tasks.toml").is_file()
             && ancestor.join("crates/meros-core/src").is_dir()
         {
             return Ok(ancestor.to_path_buf());
@@ -677,12 +677,12 @@ fn parse_checks(text: &str) -> BTreeMap<String, CheckInfo> {
         let line = lines[i].trim();
         if line.starts_with('[') && line.ends_with(']') && !line.starts_with("[[") {
             let inner = line[1..line.len() - 1].trim();
-            if let Some(name) = inner.strip_prefix("checks.") {
+            if let Some(name) = inner.strip_prefix("tasks.") {
                 checks.insert(
                     name.to_owned(),
                     CheckInfo {
                         name: name.to_owned(),
-                        location: format!(".agents/checks/registry.toml#checks.{name}"),
+                        location: format!("xtask/tasks.toml#tasks.{name}"),
                         command: Vec::new(),
                         test_targets: BTreeSet::new(),
                         example_targets: BTreeSet::new(),
@@ -697,7 +697,7 @@ fn parse_checks(text: &str) -> BTreeMap<String, CheckInfo> {
         }
         if let Some(name) = current
             .as_deref()
-            .filter(|_| line.starts_with("command") && line.contains('='))
+            .filter(|_| line.starts_with("argv") && line.contains('='))
         {
             let mut combined = line.to_owned();
             while !array_is_closed(&combined) && i + 1 < lines.len() {
@@ -881,7 +881,7 @@ fn parse_repo() -> Result<ParsedRepo, Box<dyn Error>> {
         );
     }
 
-    let registry_text = fs::read_to_string(root.join(".agents/checks/registry.toml"))?;
+    let registry_text = fs::read_to_string(root.join("xtask/tasks.toml"))?;
     let checks = parse_checks(&registry_text);
     let cargo_text = fs::read_to_string(root.join("crates/meros-core/Cargo.toml"))?;
     let (dependencies, dev_dependencies) = parse_dependencies(&cargo_text);
@@ -3124,7 +3124,7 @@ fn run_demo(parsed: &ParsedRepo) -> Result<(), Box<dyn Error>> {
     let o = &outcome_a;
     println!("── PoC C Semantic Analysis（运行时仓库解析 + Codec 持久化原型）");
     println!(
-        "   仓库解析：{} 个源码模块 / {} 条直接依赖（闭包 {} 对）/ {} 份 specs（implements {} 条）/ {} 个测试文件（validated_by {} 条）/ {} 个注册检查（checked_by {} 条）/ {} 个示例（uses_api {} 条）",
+        "   仓库解析：{} 个源码模块 / {} 条直接依赖（闭包 {} 对）/ {} 份 specs（implements {} 条）/ {} 个测试文件（validated_by {} 条）/ {} 个注册任务（checked_by {} 条）/ {} 个示例（uses_api {} 条）",
         o.module_count,
         o.initial_direct_count,
         o.initial_closure_count,

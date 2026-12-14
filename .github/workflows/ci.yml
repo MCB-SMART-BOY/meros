@@ -31,7 +31,7 @@ jobs:
       - name: Tests
         run: cargo test --workspace
       - name: Harness check
-        run: cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- check
+        run: cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- check
       - name: Repo index consumer check
         run: |
           cargo run --locked -q -p meros-repo-index -- check --state .meros/repo-index.csr --repo .

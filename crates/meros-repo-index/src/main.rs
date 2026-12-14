@@ -1,5 +1,5 @@
 //! meros-repo-index: a durable Meros consumer indexing the repository's real
-//! Cargo metadata, check registry, specs and test sources into a Core store
+//! Cargo metadata, engineering task registry, specs and test sources into a Core store
 //! persisted as CSR and queried through Core's relation primitives.
 
 mod model;

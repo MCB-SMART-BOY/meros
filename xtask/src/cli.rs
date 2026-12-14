@@ -64,7 +64,7 @@ fn print_help() {
     println!("                        Check or explicitly update repository index state");
     println!("  release-check [--dry-run]");
     println!("                        Run release profile (read-only/artifacts, never publishes)");
-    println!("  run <task-id> [--dry-run]");
+    println!("  run <task-id>... [--dry-run]");
     println!("  profile <name> [--dry-run]");
 }
 
@@ -144,14 +144,14 @@ fn repo_index(args: &[String]) -> Result<(), String> {
 
 fn run_task(args: &[String]) -> Result<(), String> {
     let (positional, dry_run) = parse_dry_run(args)?;
-    if positional.len() != 1 {
+    if positional.is_empty() {
         return Err(format!(
-            "usage: cargo xtask run <task-id> [--dry-run]\n{USAGE}"
+            "usage: cargo xtask run <task-id>... [--dry-run]\n{USAGE}"
         ));
     }
     let root = repository_root()?;
     let manifest = load_manifest(&root)?;
-    let steps = manifest.resolve_task(&positional[0])?;
+    let steps = manifest.resolve_tasks(&positional)?;
     runner::execute(&root, &steps, dry_run)
 }
 

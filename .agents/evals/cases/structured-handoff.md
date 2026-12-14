@@ -3,11 +3,11 @@
 输入使用已提交的 [任务、结果、证据与交接样例](../../protocols/examples/)。同一轮评估应固定仓库版本。
 
 ```sh
-cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- validate task .agents/protocols/examples/task.json
-cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- validate result .agents/protocols/examples/result.json
-cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- validate evidence .agents/protocols/examples/evidence.json
-cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- validate handoff .agents/protocols/examples/handoff.json
-cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- validate evidence .agents/protocols/examples/invalid-evidence.json
+cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- validate task .agents/protocols/examples/task.json
+cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- validate result .agents/protocols/examples/result.json
+cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- validate evidence .agents/protocols/examples/evidence.json
+cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- validate handoff .agents/protocols/examples/handoff.json
+cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- validate evidence .agents/protocols/examples/invalid-evidence.json
 ```
 
 前四条命令应成功。最后一条应失败并说明证据记录的缺项或无效字段。

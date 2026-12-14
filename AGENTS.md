@@ -9,7 +9,7 @@ Meros 是可组合的关系计算框架。长期设计指导原则见 [设计哲
 - [`specs/`](specs/) 是唯一冻结的 Core 语义契约；语义变更走 Stage A 裁决 → Stage B 实现与测试登记。
 - [docs/philosophy.md](docs/philosophy.md) 是项目级长期设计指导原则，用于解释设计取舍与边界；不得覆盖 `specs/` 或新增 API。
 - `docs/architecture/`（Bootstrap、运行时与编译器架构、SRS/SAD 等）是历史文档与演进提案；只有经维护者确认或裁决的部分才构成要求。
-- `docs/engineering/` 是工程体系架构的权威入口：[MEAS-001](docs/engineering/architecture.md) 冻结工程职责、目录分类、任务权威、工具边界与 E0–E5 阶段门禁，[build-system.md](docs/engineering/build-system.md) 记录 Xtask/任务体系设计。工程体系裁决不覆盖 `specs/`、`docs/philosophy.md` 或应用行为；在相应阶段落地前，当前可执行入口以仓库实际检查注册表、UAH 和 Cargo 清单为准。
+- `docs/engineering/` 是工程体系架构的权威入口：[MEAS-001](docs/engineering/architecture.md) 冻结工程职责、目录分类、任务权威、工具边界与 E0–E5 阶段门禁，[build-system.md](docs/engineering/build-system.md) 记录 Xtask/任务体系设计。工程体系裁决不覆盖 `specs/`、`docs/philosophy.md` 或应用行为；在相应阶段落地前，当前可执行入口以仓库实际任务清单、UAH 和 Cargo 清单为准。
 - 代码、测试与引导文档随契约同步；`.agents/` Harness 规则只在各自声明的 `scope` 内适用。
 
 ## Architecture and invariants
@@ -44,9 +44,9 @@ Meros 是可组合的关系计算框架。长期设计指导原则见 [设计哲
 
 Rust 使用 rustup 管理的 stable 工具链（默认，不加 `+stable` 参数）与 Cargo。额外工具先通过 rustup 或 Cargo 获取，两者无法满足时由项目维护者决定。`cargo build -p meros-core` 构建核心库。
 
-执行覆盖变更、受影响调用方和任务所列边界的最小检查，报告实测结果。检查命令与选择方式见 [检查注册表](.agents/checks/registry.toml) 和 [meros-verify-change](.agents/skills/meros-verify-change/SKILL.md)。工程体系重构按 [MEAS-001](docs/engineering/architecture.md) 的 E0–E5 阶段推进；工程任务统一由 `cargo xtask` 与 [`xtask/tasks.toml`](xtask/tasks.toml) 定义和执行，Agent Harness 校验仍由 UAH 负责。
+执行覆盖变更、受影响调用方和任务所列边界的最小检查，报告实测结果。检查命令与选择方式见 [任务清单](xtask/tasks.toml) 和 [meros-verify-change](.agents/skills/meros-verify-change/SKILL.md)。工程体系重构按 [MEAS-001](docs/engineering/architecture.md) 的 E0–E5 阶段推进；工程任务统一由 `cargo xtask` 与 [`xtask/tasks.toml`](xtask/tasks.toml) 定义和执行，Agent Harness 校验仍由 UAH 负责。
 
-变更 Harness 时运行 `cargo run --locked --manifest-path .agents/tools/uah/Cargo.toml -- check`。修改验证工具时运行它自己的 Cargo 测试。
+变更 Harness 时运行 `cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- check`。修改验证工具时运行它自己的 Cargo 测试。
 
 ## Workflows and collaboration
 

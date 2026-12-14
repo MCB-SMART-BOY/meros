@@ -1,6 +1,6 @@
-# Cargo build artifacts (root workspace). The uah tool workspace's target and
-# state directories are ignored by .agents/.gitignore.
+# Cargo build artifacts (root workspace and independent tool workspaces).
 /target
+/tools/meros-uah/target/
 
 # OS and editor temporary files.
 .DS_Store
