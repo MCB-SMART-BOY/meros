@@ -4,7 +4,7 @@
 
 ## 项目定位
 
-Meros 把数据、集合、具名关系放进同一个对象身份空间，让「有什么、由什么组成、谁和谁怎么关联」都能用同一套 API 表达与查询。它只提供组织与查询原语：不执行工作流、不调度资源、不调用模型——领域类型完全活在你的代码里，核心对它们一无所知。长期设计原则与文档权威关系见[设计哲学](docs/philosophy.md)。
+Meros 把数据、集合、具名关系放进同一个对象身份空间，让「有什么、由什么组成、谁和谁怎么关联」都能用同一套 API 表达与查询。以统一身份、逻辑范围、显式关系及可组合的计算机制，为异构计算环境提供共同的语义基础，同时保持计算主体、执行机制与应用领域的独立性。它只提供组织与查询原语：不执行工作流、不调度资源、不调用模型——领域类型完全活在你的代码里，核心对它们一无所知。长期设计原则、三类标准与当前工程约束的区分见[设计哲学](docs/philosophy.md)。
 
 ## 30 秒看全貌
 
@@ -56,11 +56,11 @@ cargo run -p meros-core --example poc    # 六个领域场景：组合模式示�
 
 | 你想…… | 去这里 |
 | --- | --- |
-| 理解项目的长期设计原则、边界取舍与文档权威关系 | [设计哲学](docs/philosophy.md)（长期设计指导；不是冻结契约，不引入新 API） |
+| 理解项目的长期设计哲学、三类标准与当前工程约束、新抽象准入检查 | [设计哲学](docs/philosophy.md)（长期指导未来代码；不是冻结契约，不引入新 API） |
 | 理解「为什么这样设计」与计算思想的前提 | [前提与计算思想](docs/guides/concepts.md) |
 | 学会使用：从空 Store 到可运行程序 | [Getting Started](docs/guides/getting-started.md)（与 `examples/tour.rs` 逐节对应，输出为实测结果） |
 | 看真实组合模式（工作流投影、上下文共享、证据图……） | [配方集](docs/guides/recipes.md)（与 `examples/poc.rs` 对应） |
-| 查精确语义契约与不变量 | [`specs/`](specs/)（七份冻结 Core 契约）：object-model、scope-semantics、relation-semantics、query-and-invariants，以及横切层 snapshot-semantics、provenance-and-derivation、transaction-read-consistency |
+| 查精确语义契约与不变量 | [`specs/`](specs/)（八份冻结 Core 契约）：object-model、scope-semantics、relation-semantics、query-and-invariants，以及横切层 snapshot-semantics、provenance-and-derivation、transaction-read-consistency、codec-and-identity |
 | 了解设计动机的历史出处与验收标准 | [Bootstrap 规范](docs/architecture/bootstrap.md)（历史设计文档，不是现行要求） |
 | 了解可选的 L2/L3 演进方向 | [运行时与编译器架构](docs/architecture/runtime-and-compiler.md)（历史演进提案：语义平面、计划编译器、耐久运行时与上下文管线是可选机制，不是 Meros 普遍必选架构或 `v0.1` 封版前提） |
 | 了解参考应用方向：动态关系计算与协作系统（提议稿，待审查） | [需求规格说明书](docs/architecture/meros-dynamic-requirements.md)、[工程设计说明书](docs/architecture/meros-dynamic-engineering.md)（协作系统是参考应用之一与小范围验证方向，不是项目全部；A–F 阶段与退出门禁见 SRS §8；待确认事项见 SRS §10） |
@@ -68,11 +68,11 @@ cargo run -p meros-core --example poc    # 六个领域场景：组合模式示�
 
 ## 当前实现
 
-**已实现（P0 + 已落地扩展）**：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试；P1-3 的全域来源标记（四变体 `Provenance`，写路径一律显式传入）、代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系点查（`lineage_of`）也已落地；受限声明式推导的执行入口（`Store::derive()` / `Transaction::derive()`——两阶段不动点计算、产品带谱系、单调闭包无撤回）随 M-007 落地（实现 `src/derivation.rs`，验收 `tests/derivation.rs`）；可观察状态与事务读一致性（C01–C06 / R01–R06 / B01–B04）已由 P1-R1 裁决并落地（契约见 [`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md)，验收 `tests/read_consistency.rs`）。现状以代码、测试与 `specs/` 为准。
+**已实现（P0 + 已落地扩展）**：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试；P1-3 的全域来源标记（四变体 `Provenance`，写路径一律显式传入）、代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系点查（`lineage_of`）也已落地；受限声明式推导的执行入口（`Store::derive()` / `Transaction::derive()`——两阶段不动点计算、产品带谱系、单调闭包无撤回）随 M-007 落地（实现 `src/derivation.rs`，验收 `tests/derivation.rs`）；可观察状态与事务读一致性（C01–C06 / R01–R06 / B01–B04）已由 P1-R1 裁决并落地（契约见 [`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md)，验收 `tests/read_consistency.rs`）；M-008 Codec 与持久化身份已由 Stage A r2 登记并完成最小实现（`StoreId`/`BoundStore`/`ObjectRef`/`CodecRegistry`、确定性 CSR 导出与全有或全无恢复、恢复/复制/导入边界、Lineage 结构校验；契约见 [`specs/codec-and-identity.md`](specs/codec-and-identity.md)，验收 `tests/codec.rs` 与 `src/codec.rs` 单元测试）。现状以代码、测试与 `specs/` 为准。
 
 ## 远期方向与参考应用
 
-**规划中（P1 余项）**：持久化存储与数据交换格式；变更订阅；性能基准。边界与依据见 [Bootstrap 规范](docs/architecture/bootstrap.md) §13（历史文档）。
+**规划中（P1 余项）**：具体持久化后端、耐久日志/原子写与崩溃故障注入；M-009 真实记录接入与跨进程恢复验收；变更订阅范围裁决；性能基线。边界与依据见 [Bootstrap 规范](docs/architecture/bootstrap.md) §13（历史文档）。
 
 近期演进可以把协作系统作为**参考应用**与小范围验证目标开展（个人事务、现有 Harness 等跨领域消费者；M-009 建议扩展为知识/证据、协作世界与语义分析等跨领域验证），但协作系统只是参考应用之一，不是项目的唯一形态；L2/L3 的运行时与计划编译路线也是可选的演进提案，不是 Meros 普遍必选架构或 `v0.1` 封版前提。相关提案均为提议稿，正式采纳与方向裁决仍以维护者确认为准（[需求规格说明书](docs/architecture/meros-dynamic-requirements.md) §8、§10；[工程设计说明书](docs/architecture/meros-dynamic-engineering.md) §15）。
 
@@ -86,7 +86,7 @@ meros/
 ├── crates/
 │   └── meros-core/        # 核心库（src/、tests/、examples/{tour,poc,poc_knowledge,poc_collab,poc_analysis}.rs）
 ├── docs/
-│   ├── philosophy.md      # 长期设计指导原则（九条；不是冻结契约）
+│   ├── philosophy.md      # 根本设计哲学：九条原则、三类标准、当前工程约束与宣言（不是冻结契约）
 │   ├── guides/
 │   │   ├── concepts.md         # 前提与计算思想：为什么这样设计
 │   │   ├── getting-started.md  # 教程：问题驱动导览（对应 examples/tour.rs）
@@ -95,11 +95,11 @@ meros/
 │       ├── bootstrap.md                   # 历史设计文档（Bootstrap Prompt）：动机、验收标准、阶段规划
 │       ├── runtime-and-compiler.md        # 可选 L2/L3 演进提案（历史）：语义平面、计划编译与耐久运行时
 │       ├── stage-a-observable-state-read-consistency.md  # 已批准裁决稿：过程与证据（语义以 specs 契约为准）
-│       ├── stage-a-codec-and-identity.md # M-008 Stage A 提议稿：Codec 与持久化身份（待维护者裁决）
+│       ├── stage-a-codec-and-identity.md # M-008 Stage A r2 裁决稿：五项审查条件与实现记录（契约见 specs/codec-and-identity.md）
 │       ├── m-009-cross-domain-validation.md # M-009 验证计划（提议稿）：跨领域 PoC A/B/C 与反向验收
 │       ├── meros-dynamic-requirements.md  # 参考应用方向提案：需求规格说明书 SRS-001（提议稿）
 │       └── meros-dynamic-engineering.md   # 参考应用方向提案：工程设计说明书 SAD-001（提议稿）
-├── specs/                 # 七份冻结 Core 语义契约
+├── specs/                 # 八份冻结 Core 语义契约
 └── .agents/               # 项目智能体 Harness
 ```
 
@@ -109,15 +109,15 @@ meros/
 
 | 文档 | 定位（谁在什么时候读） |
 | --- | --- |
-| [philosophy.md](docs/philosophy.md) | 长期设计指导：九条原则、精确边界与非目标、文档权威层级。做设计取舍或判断某份文档是否有约束力时先读；不是冻结契约、不引入新 API |
+| [philosophy.md](docs/philosophy.md) | 根本设计哲学：关系优先、身份独立、递归可组合、正交性、最小声明、行为涌现、主体自治、机制与策略分离、构造式正确性；区分三类标准与当前工程约束，并给出新抽象准入检查与宣言。做设计取舍或判断某份文档是否有约束力时先读；不是冻结契约、不引入新 API |
 | [concepts.md](docs/guides/concepts.md) | 前提与计算思想：八条设计前提（问题/选择/代价/固化位置）+「它不是什么」。想理解模型先读它 |
 | [getting-started.md](docs/guides/getting-started.md) | 教程：十节问题驱动导览，与 `examples/tour.rs` 逐节对应。第一次使用读它 |
 | [recipes.md](docs/guides/recipes.md) | 配方集：六个真实模式 + 组合模式速查，与 `examples/poc.rs` 对应。找「怎么用」的范本读它 |
-| [`specs/`](specs/) | 七份冻结的 Core 正式语义契约（宪法）：改语义、改公开 API、写验收测试之前读 |
+| [`specs/`](specs/) | 八份冻结的 Core 正式语义契约（宪法）：改语义、改公开 API、写验收测试之前读。新增 [`codec-and-identity.md`](specs/codec-and-identity.md)（M-008：`BoundStore`/`StoreId`/CSR 恢复与复制边界） |
 | [bootstrap.md](docs/architecture/bootstrap.md) | 历史设计文档（Bootstrap Prompt）：动机、数学基础、不变量记录、验收标准 AC-01…AC-14；保留历史记录，不构成现行要求 |
 | [runtime-and-compiler.md](docs/architecture/runtime-and-compiler.md) | 可选 L2/L3 演进提案（历史）：语义平面、计划编译器、耐久运行时与历史 `v0.1→v1.0` 路线图；是可选机制之一，不是 Meros 普遍必选架构或 `v0.1` 封版前提；文首有定位注记与修订索引 |
 | [stage-a-observable-state-read-consistency.md](docs/architecture/stage-a-observable-state-read-consistency.md) | 已批准并落地的 Stage A 裁决稿：过程、证据与治理记录；语义唯一权威是 [`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md) |
-| [stage-a-codec-and-identity.md](docs/architecture/stage-a-codec-and-identity.md) | M-008 Stage A 提议稿（**待维护者裁决**）：Codec 与持久化身份 C01–C10、受控状态表示与后端分离、恢复/复制/导入语义、10 项退出门禁与复制清单；未获批前不产生契约效力 |
+| [stage-a-codec-and-identity.md](docs/architecture/stage-a-codec-and-identity.md) | M-008 Stage A r2 裁决稿：C01–C10、受控状态表示与后端分离、恢复/复制/导入语义、五项审查条件关闭记录与 Stage B 最小实现记录；正式契约见 [`specs/codec-and-identity.md`](specs/codec-and-identity.md) |
 | [m-009-cross-domain-validation.md](docs/architecture/m-009-cross-domain-validation.md) | M-009 跨领域语义验证计划（提议稿，待确认）：PoC A Knowledge & Evidence、PoC B Collaborative World（基于 `.agents/` 现有记录）、PoC C Semantic Analysis，含反向验收与 Codec 衔接矩阵；附三个已实测的内存版示例 `examples/poc_{knowledge,collab,analysis}.rs` |
 | [meros-dynamic-requirements.md](docs/architecture/meros-dynamic-requirements.md) | 参考应用方向提案（MEROS-SRS-001，提议稿·待审查）：动态协作系统方向的产品定位、UC-01–08 场景、功能/非功能需求、A–F 阶段门禁；协作系统是参考应用之一与小范围验证目标，不是项目全部。待确认事项见 §10 |
 | [meros-dynamic-engineering.md](docs/architecture/meros-dynamic-engineering.md) | 参考应用方向提案（MEROS-SAD-001，提议稿·待审查）：架构决策与不变量、并发/持久化/执行状态机/授权设计；§12.1 的 Dynamic Scope × Transaction 缓存污染缺陷已由 P1-R1 裁决并落地（[`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md) C01–C06 / R01–R06 / B01–B04，验收 `tests/read_consistency.rs`），文档保留历史成因记录 |

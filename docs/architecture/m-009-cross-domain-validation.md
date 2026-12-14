@@ -1,8 +1,8 @@
 # M-009：跨领域语义验证（提议 / 验证计划）
 
-> **状态**：**提议 / 验证计划，待维护者确认**。本文不是冻结契约，不修改、不覆盖 [`specs/`](../../specs/) 的七份 Core 语义契约；任何 Core 语义或公开 API 变更仍须走 Stage A 裁决 → Stage B 实现与测试登记。本文与 [设计哲学](../philosophy.md) 原则 1、3、6、7 一致：Meros Core 领域无关，不把单一协作服务形态当作项目终局。
+> **状态**：**提议 / 验证计划，待维护者确认**。本文不是冻结契约，不修改、不覆盖 [`specs/`](../../specs/) 的冻结 Core 语义契约（既有七份 + 新增 `codec-and-identity.md`）；任何 Core 语义或公开 API 变更仍须走 Stage A 裁决 → Stage B 实现与测试登记。本文与 [设计哲学](../philosophy.md) 原则 1、3、6、7 一致：Meros Core 领域无关，不把单一协作服务形态当作项目终局。
 >
-> **范围基线**：`9ebe36c`（2026-12-14，`derive()` 契约与实现已落地，M-007 完成；M-008 Codec 已起草 Stage A 提议稿 [`stage-a-codec-and-identity.md`](stage-a-codec-and-identity.md)，尚未裁决/落地）。本轮交付本文与三个内存版 PoC 示例：PoC A [`poc_knowledge.rs`](../../crates/meros-core/examples/poc_knowledge.rs)、PoC B [`poc_collab.rs`](../../crates/meros-core/examples/poc_collab.rs)、PoC C [`poc_analysis.rs`](../../crates/meros-core/examples/poc_analysis.rs)；不改 Core、现有测试、其他示例、Harness、Cargo 清单或 `specs/`。涉及跨进程保存/恢复的最终验收仍待 M-008 Codec 落地。
+> **范围基线**：`9ebe36c`（2026-12-14，`derive()` 契约与实现已落地，M-007 完成；M-008 Codec 已于 r2 修订后登记 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md) 并完成 Stage B 最小实现 [`src/codec.rs`](../../crates/meros-core/src/codec.rs) / [`tests/codec.rs`](../../crates/meros-core/tests/codec.rs)，PoC 的真实数据接入与保存恢复验收仍待下一步补全）。PoC 交付为本文与三个内存版示例：PoC A [`poc_knowledge.rs`](../../crates/meros-core/examples/poc_knowledge.rs)、PoC B [`poc_collab.rs`](../../crates/meros-core/examples/poc_collab.rs)、PoC C [`poc_analysis.rs`](../../crates/meros-core/examples/poc_analysis.rs)；PoC 本身不改 Core、现有测试、其他示例、Harness、Cargo 清单或 `specs/`。涉及跨进程保存/恢复的最终验收须在后续阶段接入已落地 Codec 后补全。
 
 ## 1. 定位与目标：从「协作 PoC」到「跨领域语义验证」
 
@@ -49,7 +49,7 @@ M-009 包含三个 PoC：
 
 ### 2.2 当前明确缺口（PoC 不得假装已具备）
 
-- **无 Codec / 持久化**：当前公开 API 不能导出全部记录、指定 ID 重建、恢复注册表/代数注记/Revision/谱系，也无跨进程稳定 ID 或崩溃恢复；M-008 Codec 尚在裁决前。`StoreSnapshot` 是借自当前 Store 的只读时点视图，**不是**持久化或历史重建。
+- **无 Codec / 持久化（PoC 内存版范围）**：PoC 内存版不使用持久化；最小 Codec 已作为 M-008 独立工作包落地（[`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)、`src/codec.rs`、`tests/codec.rs`，支持对象/Scope/Schema/Provenance/谱系/Revision/注册表/ID 高水位的导出与恢复），但 PoC 尚未接入真实 `.agents/` 记录与跨进程保存恢复验收，也无完整崩溃耐久提交/日志。`StoreSnapshot` 是借自当前 Store 的只读时点视图，**不是**持久化或历史重建。
 - **无对象版本历史**：`update_payload` 原地替换，只保留当前载荷；要保留内容历史须由 L2 显式建模为版本对象或不可变记录，不能依赖 `Revision` 回溯旧内容。
 - **无「当前有效」内建语义**：`derive()` 是「现在闭合」而非「持续维护」；删除输入不会撤回 Derived 产品；`lineage_of` 是历史点查元数据，输入实例被删后仍可能存在而 `bindings_of(已删输入)` 返回 `NotFound`。当前有效性必须由领域显式事实/关系与调用方查询规则判定。
 - **无通用规则/跨 Schema 推导/真值维护**：仅同 Schema 的 `Transitive`；无否定、跨 Schema 连接、时效/失效传播、授权或执行语义。
@@ -68,20 +68,21 @@ M-009 包含三个 PoC：
 | 观点 `Claim { text, version }` | Data 对象（`knowledge.claim`） | 观点文本可经 `update_payload` 修订 |
 | 证据 `Evidence { label }` | Data 对象（`knowledge.evidence`） | 观察数据，示例以 `Observed` 写入 |
 | 主题 / 项目 | 显式 Scope，可嵌套、交集、可达查询 | 只表达逻辑包含，不表达权限/顺序 |
-| `knowledge.cites`（`citing`, `cited`） | Relation Schema，两角色各 ExactlyOne | 显式 `Transitive(citing, cited)` 注记后由 `derive()` 产引用闭包 |
+| `knowledge.cites`（`citing`, `cited`） | Relation Schema，两角色各 ExactlyOne | **直接引用**关系，不加 `Transitive` 注记、不推导 |
+| `knowledge.citation_reachable`（`from`, `to`） | Relation Schema，两角色各 ExactlyOne | 传递可达/祖先关系；每条直接引用同时写入其 Declared 基础边，显式 `Transitive(from, to)` 注记后由 `derive()` 产间接可达闭包 |
 | `knowledge.asserts`（`paper`, `claim`） | Relation Schema | 论文提出/断言观点，不推导 |
 | `knowledge.supports` / `knowledge.rebuts`（`evidence`, `claim`） | Relation Schema | 同一证据可支持一个观点并反驳另一个；Core 不裁决真伪 |
 
-无 Workflow、Task、Actor、Scheduler、Agent Loop 依赖；没有 Core 枚举改动。
+说明：论文 A 直接引用 B、B 直接引用 C 并不意味着 A 直接引用 C，因此直接引用事实与传递可达闭包必须分属两个 Schema；Derived 可达产品不称为直接引用。无 Workflow、Task、Actor、Scheduler、Agent Loop 依赖；没有 Core 枚举改动。
 
 ### 3.2 真实场景步骤
 
-1. **建模与录入**：5 篇论文（2018–2022 的引用链）、4 个观点、4 份证据，建立引用链、断言、支持与反驳关系；建立主题 Scope 与项目 Scope。
+1. **建模与录入**：5 篇论文（2018–2022 的直接引用链）、4 个观点、4 份证据，建立直接引用与对应可达基础边、断言、支持与反驳关系；建立主题 Scope 与项目 Scope。
 2. **查询组合**：递归 `reachable`；主题交集；按类型筛选 + `RoleJoin` 连接论文与断言观点；按角色反查断言与证据关系；按 `bindings_of` 读取端点。
 3. **版本更新**：`update_payload` 修订观点（v1→v2，来源标记随载荷替换为 `Observed`），断言验证对象身份、外部关系与类型键不变，Revision 恰好 +1。
-4. **显式推导**：`declare_algebra` 仅对 `knowledge.cites` 注记 `Transitive { r_from: "citing", r_to: "cited" }`；`derive()` 产 6 条 Derived 引用，逐条断言 `provenance=Derived`、`lineage_of` 规则/输入数/谱系复合/`produced_at`；`ASSERTS`/`SUPPORTS`/`REBUTS` 未注记，不产生产品。
-5. **事务多对象原子变更**：一个事务内新增论文/观点/证据、更新既有观点、插入引用/断言/支持/反驳关系、加入 Scope 成员，并在事务内 `derive()`（4 条新产品）——验证 RYOW、提交前 Revision 不变、提交整笔只 +1；另演示失败事务因引用不存在对象整笔回滚、零残留、Revision 与 Derived 数量不变。
-6. **历史/当前区分**：删除基础引用 `alice → bob`。断言：当前 Declared 基础引用查询只剩 4 条且 `find_equivalent` 找不到该边；历史 Derived 产品仍 10 条、依赖已删边的产品与谱系仍在（谱系输入可包含已不存在的实例 id）；仅沿当前 Declared 引用计算的调用方闭包从 `alice` 出发为空、`carol` 仅到 `alice`；在含历史 Derived 的当前存储事实上重跑 `derive()` 返回 0（无撤回/已闭合）。明确：**历史 Derived 不是当前有效事实**，当前有效性须由显式当前事实/规则判定。
+4. **显式推导**：`declare_algebra` 仅对 `knowledge.citation_reachable` 注记 `Transitive { r_from: "from", r_to: "to" }`；`knowledge.cites` 保持为直接引用、不加注记。每条直接引用同时写入 `cites` 事实与 `citation_reachable` 的 Declared 基础边；`derive()` 仅产 6 条 Derived 可达产品，逐条断言 `provenance=Derived`、`lineage_of` 规则/输入数/谱系复合/`produced_at`；`cites` 的 4 条 Declared 直接引用不因推导增加（Derived 为 0），`ASSERTS`/`SUPPORTS`/`REBUTS` 也未注记、不产生产品。
+5. **事务多对象原子变更**：一个事务内新增论文/观点/证据、更新既有观点、插入直接引用及其可达基础边/断言/支持/反驳关系、加入 Scope 成员，并在事务内 `derive()`（4 条新产品）——验证 RYOW、提交前 Revision 不变、提交整笔只 +1；另演示失败事务因引用不存在对象整笔回滚、零残留、Revision 与 Derived 数量不变。
+6. **历史/当前区分**：用一次 Transaction 删除 `alice → bob` 的两条基础事实：`cites` 直接引用与 `citation_reachable` Declared 基础边（保持 Revision 单次 +1）。断言：当前 Declared 直接引用只剩 4 条、当前 Declared 可达基础边也只剩 4 条，且 `find_equivalent` 在两者中都找不到该边；历史 Derived 可达产品仍 10 条（`citation_reachable` 总 14 条）、依赖已删边的产品与谱系仍在，且 `carol → bob` 产品的谱系输入包含被删的 `citation_reachable` 基础边 id（已不存在的实例 id）；仅沿当前 Declared 可达基础边计算的调用方闭包从 `alice` 出发为空、`carol` 仅到 `alice`（按当前数据 `bob` 仅到 `eve`、`dave` 到 `carol` 与 `alice`）；在含历史 Derived 的当前存储事实上重跑 `derive()` 返回 0（无撤回/已闭合）。明确：**历史 Derived 可达不是当前有效直接引用或当前有效事实**，当前有效性须由显式当前事实/规则判定。
 
 ### 3.3 已落地内存版原型与实测证据
 
@@ -97,24 +98,24 @@ cargo run --locked -q -p meros-core --example poc_knowledge
 
 ```text
 ── PoC A Knowledge & Evidence（内存版）
-   初始：5 篇论文 / 4 个观点 / 4 份证据；项目可达 15 个对象，主题交集 3 个对象
+   初始：5 篇论文 / 4 个观点 / 4 份证据；4 条直接引用（cites）并同步为 4 条 citation_reachable Declared 基础边；项目可达 15 个对象，主题交集 3 个对象
    版本更新：c_closure v1→v2，provenance=observed，论文 Bounded Transitive Closure for Evidence Graphs 的断言关系保持
-   derive：新增 6 条 Derived 引用，provenance=derived，lineage 输入 2 条，规则 Transitive(citing→cited)，produced_at=39
+   derive：cites 仍 4 条 Declared 直接引用（不推导）；citation_reachable 新增 6 条 Derived 可达，provenance=derived，lineage 输入 2 条，规则 Transitive(from→to)，produced_at=44
    事务提交：新增 1 篇论文/1 个观点/1 份证据 + 更新 + 成员 + derive 4 条；整笔 Revision +1，项目可达 18 个对象
-   回滚：失败事务零残留（论文数 6，Derived 仍 10 条）
-   历史/当前：删除 alice→bob 后，当前 Declared 引用 4 条，历史 Derived 仍 10 条；当前 base 可达 alice=0、carol=1；重跑 derive=0；历史 Derived ≠ 当前有效
+   回滚：失败事务零残留（论文数 6，citation_reachable Derived 仍 10 条）
+   历史/当前：同一事务删除 alice→bob 的 cites 直接引用与 citation_reachable Declared 基础边；当前 Declared 直接引用 4 条、当前 Declared 可达基础边 4 条，历史 Derived 可达仍 10 条（citation_reachable 总 14）；当前 base 可达 alice=0、carol=1；重跑 derive=0；历史 Derived ≠ 当前有效
 poc_knowledge: all assertions passed
 ```
 
 ### 3.4 验收断言清单
 
 - [x] 只用公开 API；零外部依赖；不触碰 `src/`；无领域类型进入 Core。
-- [x] 论文/观点/证据/引用/支持/反驳 Schema 与 Scope 组织、查询组合。
+- [x] 论文/观点/证据/直接引用/可达/支持/反驳 Schema 与 Scope 组织、查询组合。
 - [x] `update_payload` 版本更新：身份/引用保持、来源标记替换、Revision +1。
-- [x] 显式 `Transitive` 注记 + `derive()` 跨文献引用闭包；每产品 `Derived`、谱系与 `produced_at`；非注记 Schema 不推导。
+- [x] 直接引用 `knowledge.cites` 保持 Declared 直接事实、不注记 `Transitive`、不因 `derive()` 增加；传递可达 `knowledge.citation_reachable` 显式 `Transitive(from, to)` 注记 + `derive()` 产间接可达闭包；每产品 `Derived`、谱系与 `produced_at`；非注记 Schema 不推导。
 - [x] 事务内多对象写入 + `derive()` + 提交单次 Revision 推进；失败事务回滚零残留。
-- [x] 删除基础边后历史 Derived 仍在、当前 Declared 查询不含已删边、当前 base 闭包与历史 Derived 明确分离、重跑 `derive()=0`。
-- [ ] 保存/恢复到新进程（对象、关系、Scope、Provenance、谱系、Revision、注册表、ID 高水位）——**待 M-008 Codec 落地后验收**。
+- [x] 同一事务删除 `cites` 直接引用与 `citation_reachable` Declared 基础边后，历史 Derived 可达仍在、谱系输入保留已删可达基础边 id、当前 Declared 查询不含已删边、当前 base 闭包与历史 Derived 明确分离、重跑 `derive()=0`。
+- [ ] 保存/恢复到新进程（对象、关系、Scope、Provenance、谱系、Revision、注册表、ID 高水位）——**待接入已落地 M-008 Codec 后验收**（阶段 5）。
 
 ### 3.5 能力覆盖与缺口
 
@@ -192,12 +193,12 @@ cargo run --locked -q -p meros-core --example poc_collab
 ```text
 ── PoC B Collaborative World（内存版）
    真实记录：.agents 示例快照（基线 9ebe36c）→ 2 个任务（含 1 个依赖引用）/ 1 个结果 / 1 个审查 / 4 条检查证据；2 个非法证据负例被 L2 校验拒绝
-   对等 Actor：Human maintainer 与 Agent worker 同型；请求 4 条、响应 4 条（双方各发起/响应 2 次）
+   对等 Actor：Human maintainer 与 Agent worker 同型；请求 4 条、响应 4 条（双方各发起/响应 2 条）
    Scope：read 3 / write 2 路径；pending 2 路径与 write 范围成员一致；项目可达 34 个对象
    离线/恢复：worker 离线期间 human 接管并提交请求/证据/交接，maintainer 离线期间 worker 接管；当前责任 worker→maintainer→worker，历史链 3 级完整
    历史/当前：Declared supersedes 2 条 + Derived 传递 1 条（produced_at=80）；删除旧 Assignment A0 返回 Referenced（3 个阻断者，Core 正确契约）；当前责任由显式关系指向最新 Assignment
    回滚：失败事务零残留（Actor 2，Assignment 2，CurrentAssignment 1）
-   边界：内存版仅验证进程内逻辑；跨进程保存/恢复与稳定 ID 待 M-008 Codec 落地后验收
+   边界：内存版仅验证进程内逻辑；跨进程保存/恢复与稳定 ID 待接入 M-008 Codec 后验收
 poc_collab: all assertions passed
 ```
 
@@ -262,7 +263,7 @@ poc_analysis: all assertions passed
 
 ## 6. 与 M-008 Codec 的衔接
 
-M-009 的**内存版原型可以与 M-008 Codec 设计并行**；当前 Codec 尚未实现，PoC 不得假设或自行发明 Codec API。内存版原型只验证进程内语义表达、修改/查询/重组/历史当前区分与事务/推导行为；所有涉及保存/恢复的最终验收须使用落地 Codec 后在独立阶段完成。
+M-009 的**内存版原型可以与 M-008 Codec 设计并行**；M-008 最小 Codec 现已落地（`BoundStore`/`StoreId`/`CodecRegistry`，契约见 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)），但三个 PoC 仍以内存版交付，尚未接入真实 `.agents/` 运行时记录与跨进程保存恢复验收。内存版原型只验证进程内语义表达、修改/查询/重组/历史当前区分与事务/推导行为；所有涉及保存/恢复的最终验收须使用落地 Codec 在独立阶段接入并完成。
 
 ### 6.1 验收矩阵
 
@@ -311,7 +312,7 @@ M-009 的**内存版原型可以与 M-008 Codec 设计并行**；当前 Codec �
 | 0（本轮） | 本文（M-009 提议与验证计划）+ PoC A 内存版示例 | `poc_knowledge.rs` 可运行、实测输出与计数断言；不改其他文件 | 当前 Core（`9ebe36c`） |
 | 1（本轮） | PoC B 内存版原型（固定 `.agents/` 记录快照/手工映射） | `poc_collab.rs` 覆盖真实 task/result/evidence/handoff 映射、人类/Agent 双向请求、交接与离线恢复、历史/当前责任断言；不改 Harness、不引入 JSON 依赖 | 当前 Core（可与 M-008 设计并行） |
 | 2（本轮） | PoC C 内存版原型（确定性仓库事实） | `poc_analysis.rs` 覆盖依赖图、语义事实、`derive` 谱系、重组、显式有效性判断、确定性双 Store 回归断言 | 当前 Core（可与前两项并行） |
-| 3 | M-008 Codec 裁决与实现 | [Stage A 提议稿](stage-a-codec-and-identity.md) 已起草并待维护者裁决；裁决后落地 Codec 契约与验收（独立工作包） | 维护者裁决 |
+| 3（最小实现已落地，2026-12-14） | M-008 Codec r2 与最小实现 | [Stage A r2](stage-a-codec-and-identity.md) 五项审查条件关闭；契约登记于 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)，实现 `src/codec.rs`，测试 `tests/codec.rs`（独立工作包） | 已完成最小实现；真实记录接入与 PoC 恢复验收见阶段 5 |
 | 4 | 三 PoC 跨领域对照审查 | 反向验收结论；列出自然重复的领域无关机制；决定「不提炼 / 仅文档或 L2 模式 / 提案改 Core」；不得跳过评审直接建 crate/Core 改动 | 阶段 1–2（可先做内存对照）；阶段 3 后补恢复证据 |
 | 5 | 使用落地 Codec 补全保存/恢复最终验收 | 三个 PoC 的保存→新进程恢复→修改/查询/重组一致性、ID/注册表/谱系/Revision/失败注入证据 | 阶段 3、4 |
 
@@ -339,7 +340,7 @@ M-009 的**内存版原型可以与 M-008 Codec 设计并行**；当前 Codec �
 
 ### 9.2 明确非目标
 
-- 不修改 `specs/` 七份冻结契约，不修改 Core 源码、测试、其他示例、`Cargo.toml` 或 `.agents/` Harness（本轮）。
+- PoC 本身不修改 `specs/` 冻结契约，不修改 Core 源码、测试、其他示例、`Cargo.toml` 或 `.agents/` Harness（M-008 Codec 作为独立工作包处理自己的契约与实现）。
 - 不向 `meros-core` 引入领域枚举、固定 Task/Actor/Scheduler/Workflow/Agent Loop、权限/执行机制或外部依赖。
 - 不在 M-009 内实现 Codec（M-008 独立工作包）、持久化服务、分布式/并发运行时、授权系统或 GUI/CLI。
 - 不把自动真值维护、撤回、增量失效、通用规则引擎或“当前有效”内建语义加入 Core。

@@ -1,13 +1,14 @@
 # 架构导航
 
-先读 [设计哲学](../../docs/philosophy.md) 确定长期设计原则与文档权威层级：`specs/` 是唯一冻结的 Core 契约；`docs/architecture/` 是历史文档与演进提案，只有经维护者确认或裁决的部分才构成要求。下面的历史章节与提案用于追溯动机或评估候选方向，不自动构成现行要求。
+先读 [设计哲学](../../docs/philosophy.md) 确定长期设计哲学、三类标准与文档权威关系：根本哲学指导未来代码与契约演进；`specs/` 是唯一冻结的当前 Core 可观察行为契约（冲突时经正式裁决修订契约，不以实现现状限制哲学）；当前工程约束（单 Store、零依赖、受限推导范围等）与长期原则分开记录；`docs/architecture/` 是历史文档与演进提案，只有经维护者确认或裁决的部分才构成要求。下面的历史章节与提案用于追溯动机或评估候选方向，不自动构成现行要求。
 
-## 长期设计原则与文档权威（[设计哲学](../../docs/philosophy.md)）
+## 长期设计哲学与标准层级（[设计哲学](../../docs/philosophy.md)）
 
 | 要判断的问题 | 入口 |
 | --- | --- |
-| 九条长期设计原则：领域无关 Core、显式优先、受限推导、机制正交、单 Store 身份边界、先证明后抽象、可组合机制、可验证性、文档治理 | [设计哲学](../../docs/philosophy.md) 全文；冻结语义仍查 [`specs/`](../../specs/) |
-| 某份文档是否具有约束力、发生冲突时以谁为准 | [设计哲学](../../docs/philosophy.md)「文档权威层级」；`specs/` 冻结契约优先 |
+| 九条根本设计原则：Relational First、Identity over Location、Recursive Composability、Orthogonality、Minimal Declaration、Emergent Behavior、Actor Autonomy、Mechanism over Policy、Correctness by Construction | [设计哲学](../../docs/philosophy.md) §三；当前工程约束见 §二末，不混同 |
+| 三类标准（Fundamental Philosophy / Semantic Specification / Domain & Mechanism Specification）及文档约束力 | [设计哲学](../../docs/philosophy.md) §二；当前冻结语义仍查 [`specs/`](../../specs/) |
+| 增加基础抽象前的准入检查 | [设计哲学](../../docs/philosophy.md) §五（新抽象准入检查） |
 
 ## Core 哲学与 L0/L1 基础（[Bootstrap 规范](../../docs/architecture/bootstrap.md)，历史）
 
@@ -30,12 +31,12 @@
 | L1 `meros-core` vs L2 `meros-model` vs L3 IR/Compiler/Runtime/Context/Adapters 单向依赖与物理分包门禁 | 第 2、3、13 节 |
 | 竞品机制吸收清单（ADK / LangGraph / Temporal / Inngest / Kestra / Dagster / n8n / Agent SDK）与六大反模式拒收边界 | 第 1、5–12、16 节 |
 
-## 当前待裁决与验证计划（提议稿，非冻结要求）
+## 当前工作包与验证计划
 
 | 工作包 | 文档 | 状态与用途 |
 | --- | --- | --- |
-| M-008 Codec 与持久化身份 | [Stage A 裁决稿](../../docs/architecture/stage-a-codec-and-identity.md) | **提议稿 · 待维护者裁决**（基线 `9ebe36c`）。批准前不产生契约效力；评估 Codec 语义（C01–C10）、恢复/复制/导入边界或持久化身份时读 |
-| M-009 跨领域语义验证 | [验证计划](../../docs/architecture/m-009-cross-domain-validation.md) | 提议稿 · 待维护者确认。PoC A/B/C 与反向验收；M-009 从协作 PoC 扩展为跨领域验证，最终保存/恢复验收依赖 M-008 Codec |
+| M-008 Codec 与持久化身份 | 契约 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)、过程 [Stage A r2](../../docs/architecture/stage-a-codec-and-identity.md) | **已登记并完成 Stage B 最小实现**（`src/codec.rs`，`tests/codec.rs`；基线 `9ebe36c`，2026-12-14）。持久化身份/导出恢复/复制导入/Lineage 结构校验以契约为准；真实耐久后端与崩溃故障注入不在此最小实现内 |
+| M-009 跨领域语义验证 | [验证计划](../../docs/architecture/m-009-cross-domain-validation.md) | 提议稿 · 待维护者确认。PoC A/B/C 内存版已交付；真实 `.agents/` 记录接入与跨进程保存/恢复验收（使用已落地 Codec）仍待补全 |
 
 ## 参考应用方向提案（SRS-001 · SAD-001）
 

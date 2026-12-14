@@ -1253,7 +1253,7 @@ fn main() -> Result<(), MerosError> {
         "   回滚：失败事务零残留（Actor {}，Assignment {}，CurrentAssignment {}）",
         actors_before_failed, assignments_before_failed, current_before_failed
     );
-    println!("   边界：内存版仅验证进程内逻辑；跨进程保存/恢复与稳定 ID 待 M-008 Codec 落地后验收");
+    println!("   边界：内存版仅验证进程内逻辑；跨进程保存/恢复与稳定 ID 待接入 M-008 Codec 后验收");
     println!("poc_collab: all assertions passed");
     Ok(())
 }

@@ -15,7 +15,7 @@ Meros 的发布通道由 rustup 的 `stable` 决定，且 stable 是默认工具
 Meros 的核心定位是**异构执行部件之上的语义控制层**（覆盖 Agent 框架、Durable Workflow、事件系统、资源调度器与外部应用连接器），而非“另一个 Agent 框架”。完整演进规范见 [运行时与编译器架构](../../docs/architecture/runtime-and-compiler.md)。
 
 - **三阶段对应关系**：
-  - **`v0.1` 语义核**：对应当前 `meros-core` 的 `P0 + P0.5 + P1`（`Object–Scope–Relation`、事务快照、动态 Scope、全域 Provenance、有限推导、单机 `Codec`）与最小 L2 Schema 示例；其中 `derive()` 已随 M-007 落地，单机 `Codec` 待 M-008 裁决与实现（截至 2026-12-14 尚未落地）；严守 `AC-10`，`v0.1` 封版前不建空上层 crate。
+  - **`v0.1` 语义核**：对应当前 `meros-core` 的 `P0 + P0.5 + P1`（`Object–Scope–Relation`、事务快照、动态 Scope、全域 Provenance、有限推导、单机 `Codec`）与最小 L2 Schema 示例；其中 `derive()` 已随 M-007 落地；单机 Codec 最小实现已随 M-008 Stage B 落地（`specs/codec-and-identity.md`，`src/codec.rs`，`tests/codec.rs`，2026-12-14），真实耐久后端与故障注入仍属后续；严守 `AC-10`，`v0.1` 封版前不建空上层 crate。
   - **`v0.2` 单机执行与上下文编译**：落地 `ExecutionPlan` / `ContextPlan` / `ResourcePlan`、Local Runtime、SQLite Event Log & Artifact Store、10 步 `ContextPipeline`、Shell + LLM/Agent Adapter，并以 Rust Coding Agent 8 项指标做四对照组基准实验。
   - **`v1.0` 增量失效与异构资源规划**：版本传播、Artifact Invalidation、增量重编译、本地/云端路由、GPU 调度、外部事件与 Temporal/Inngest/Kestra/MCP/A2A 适配及完整 Policy 编译。
 - **八类竞品核心吸收点**：
@@ -40,6 +40,10 @@ Meros 的核心定位是**异构执行部件之上的语义控制层**（覆盖 
 ## 注册表变更不失效动态解析缓存（A2-REGISTRY-CACHE，已复现 → 已裁决修复，2026-12-14）
 
 基线 `ec5d3fa` 于 2026-12-14 实测复现（仓库外临时 crate；外部源码审查提出反例，本仓实测坐实）。机制：`register_type` / `register_schema` / `declare_algebra` 均不调用 `advance_revision()`（源码核对：三个函数体内零次调用；推进 Revision 的只有 insert / update_payload / remove 等数据写路径），而谓词可经公开的 `Store::schema()` 观察注册表。反例：谓词 =「schema `demo.relation` 已注册且对象载荷为 `Num`」→ 冷求值缓存空结果 → `register_schema`（Revision 不变）→ 再查询仍命中陈旧缓存，返回 `[]` 而非逻辑上应得的 `[obj]`。与 A1 互为镜像：A1 多报幽灵成员（回滚后），本缺陷漏报真实成员（注册表变更后）。性质判定：这不是单纯实现 bug——冻结契约「缓存以 Revision 为键、Revision 未变可复用」的键无法完整标识谓词可观察状态，属**契约不完备**。候选修复方向（须 Stage A 裁决，不得单方面改）：① 元数据变更也失效全部动态缓存；② 扩展 Revision 语义覆盖可观察元数据变化；③ 限制谓词不得观察注册表（但 `Store::schema()` 为公开只读 API，类型层面无法禁止）。复现测试在仓库外 `/tmp/opencode/dynamic-bug-check/tests/registry_repro.rs`。**进展（2026-12-14）**：维护者裁决选②（扩展 Revision 覆盖：首次成功注册推进、幂等重复与失败不推进、`advance_revision()` 保持统一失效入口），并入同一轮 [Stage A 裁决稿](../../docs/architecture/stage-a-observable-state-read-consistency.md)（R01–R06、验收矩阵 A2-1…A2-5）。注意 `/tmp` 清理曾销毁复现工程，证据已于 `ec5d3fa` 基线重建重跑；Stage B 须把场景移入仓库内测试套件作为持久证据。**结案（同日）**：方案②经维护者批准并入同一轮裁决（R01–R06）；Stage B 已实现——首次成功注册推进 Revision（内部 `TypeRegistry::register` 改返 `Result<bool>` 区分实际新增与幂等重复，公开签名不变），场景移入仓库内测试 `tests/read_consistency.rs`（a2_01…a2_05 + `registry_interfaces_each_advance_by_exactly_one_on_first_success`）；store.rs 白盒绝对断言按相对基线迁移。契约登记于 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md) §3。
+
+## Codec 落地要点与恢复陷阱（M-008，2026-12-14）
+
+M-008 Codec 最小实现（`specs/codec-and-identity.md`、`src/codec.rs`、`tests/codec.rs`，203 项全仓测试通过）记录了四条对后续持久化/恢复工作有约束力的实测边界：① **身份由 `BoundStore` 强制绑定**——普通导出只接受 `&BoundStore` 并固定使用其不可变 `StoreId`，匿名 `Store` 不可导出，改身份只能 `clone_as`/`import_as` 到新 `StoreId`；② **旧快照 ABA 不能靠保存 `next_id` 独自解决**——`recover` 的同一 `StoreId` 只面向最新可信状态，旧快照建分支必须新 `StoreId`，同身份灾难恢复须依赖外部耐久高水位/版本权威前置条件；③ **Lineage 恢复必须区分可核验与不可核验**——存活触发输入须同 schema/角色且按 `Transitive` 复合出产品，输入 ID 必须严格小于产品 ID（同时拒绝自引用/后创建与谱系环），输入谱系 `produced_at ≤` 产品；已删除历史输入只校验 ID/元数据边界并明确为不可核验历史元数据；④ **搜索/查询顺序是可观察契约**——Relation 绑定切片必须按原始顺序恢复，禁止隐式规范排序，否则 `bindings_of`/`RoleJoin` 顺序会与源不一致。另：首版不做通用迁移钩子系统，仅显式 `format_version` + 严格拒绝其他版本与独立载荷版本。
 
 ## derive() 落地要点与谱系顺序陷阱（M-007，2026-12-14）
 

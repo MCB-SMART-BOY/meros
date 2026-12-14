@@ -7,9 +7,17 @@
 //! `Transitive` 注记与 `derive()`/`lineage_of`、以及 Transaction 原子变更。
 //!
 //! 场景刻意覆盖真实的工作流而非只验证 API 可调用：论文/观点/证据的版本更新、
-//! 引用闭包推导与谱系、事务内多对象变更和回滚、以及删除一条基础引用后「历史
-//! Derived 产品仍在，但当前基础引用查询不再含该边」的契约边界——历史 Derived
+//! 引用可达闭包推导与谱系、事务内多对象变更和回滚、以及删除一条基础引用后「历史
+//! Derived 可达产品仍在，但当前基础引用查询不再含该边」的契约边界——历史 Derived
 //! 不是当前有效事实，当前有效性须另行显式判定。
+//!
+//! 语义要点：论文 A 直接引用 B、B 直接引用 C，并不意味着 A 直接引用 C。因此
+//! 「直接引用」`knowledge.cites` 保持为普通关系、不加 `Transitive` 注记；传递
+//! 可达/祖先另立显式关系 `knowledge.citation_reachable` 并注记 `Transitive`。
+//! 每条直接引用同时写成 `cites` 事实与 `citation_reachable` 的 Declared 基础边
+//! （直接可达是可达性的基础情形），`derive()` 只在 `citation_reachable` 上补出
+//! 间接可达闭包。这一区分正是 Meros 严格数学语义的体现：不把直接事实与传递
+//! 闭包混为一个关系，Derived 可达产品也绝不称作直接引用。
 //!
 //! 运行：
 //! ```sh
@@ -40,6 +48,7 @@ struct Evidence {
 }
 
 const CITES: &str = "knowledge.cites";
+const CITATION_REACHABLE: &str = "knowledge.citation_reachable";
 const ASSERTS: &str = "knowledge.asserts";
 const SUPPORTS: &str = "knowledge.supports";
 const REBUTS: &str = "knowledge.rebuts";
@@ -139,32 +148,15 @@ fn main() -> Result<(), MerosError> {
         Provenance::Observed,
     )?;
 
-    // -- Core Relation 写入：引用、断言、支持、反驳 --------------------------
-    let _bob_eve = rel(
-        &mut store,
-        CITES,
-        &[("citing", bob), ("cited", eve)],
-        Provenance::Declared,
-    )?;
-    // 这条基础引用将在推导后被删除，用于区分历史 Derived 与当前基础边。
-    let alice_bob = rel(
-        &mut store,
-        CITES,
-        &[("citing", alice), ("cited", bob)],
-        Provenance::Declared,
-    )?;
-    let _carol_alice = rel(
-        &mut store,
-        CITES,
-        &[("citing", carol), ("cited", alice)],
-        Provenance::Declared,
-    )?;
-    let _dave_carol = rel(
-        &mut store,
-        CITES,
-        &[("citing", dave), ("cited", carol)],
-        Provenance::Declared,
-    )?;
+    // -- Core Relation 写入：直接引用、可达基础边、断言、支持、反驳 ----------
+    // 直接引用写入 `cites`；同一事实也作为 `citation_reachable` 的 Declared
+    // 基础边（直接可达），后续间接可达闭包只由 derive() 在该 Schema 上推导。
+    let _bob_eve = direct_citation(&mut store, bob, eve)?;
+    // 这两条 alice→bob 基础边将在推导后被同一事务删除，用于区分历史 Derived
+    // 产品与当前 Declared 基础事实。
+    let (alice_bob, alice_bob_reachable) = direct_citation(&mut store, alice, bob)?;
+    let _carol_alice = direct_citation(&mut store, carol, alice)?;
+    let _dave_carol = direct_citation(&mut store, dave, carol)?;
 
     for (paper, claim) in [
         (bob, c_prov),
@@ -200,6 +192,7 @@ fn main() -> Result<(), MerosError> {
     )?;
 
     assert_eq!(store.relations_of(CITES)?.count(), 4);
+    assert_eq!(store.relations_of(CITATION_REACHABLE)?.count(), 4);
     assert_eq!(store.relations_of(ASSERTS)?.count(), 5);
     assert_eq!(store.relations_of(SUPPORTS)?.count(), 3);
     assert_eq!(store.relations_of(REBUTS)?.count(), 1);
@@ -282,27 +275,32 @@ fn main() -> Result<(), MerosError> {
         Some(carol)
     );
 
-    // -- 显式 Transitive 注记 + derive()：跨文献引用闭包与谱系 ----------------
+    // -- 显式 Transitive 注记 + derive()：可达闭包与谱系 ----------------------
+    // `cites` 是直接引用，没有注记、不产生任何新实例；只有
+    // `citation_reachable` 被注记为传递关系，derive() 补出间接可达产品。
     let rev_before_derive = store.revision();
     assert_eq!(store.derive()?, 6);
     assert_eq!(store.revision().as_u64(), rev_before_derive.as_u64() + 1);
     assert_eq!(declared_cites(&store)?.len(), 4);
-    assert_eq!(derived_cites(&store)?.len(), 6);
-    assert_eq!(store.relations_of(CITES)?.count(), 10);
+    assert_eq!(derived_cites(&store)?.len(), 0);
+    assert_eq!(store.relations_of(CITES)?.count(), 4);
+    assert_eq!(declared_citation_reachable(&store)?.len(), 4);
+    assert_eq!(derived_citation_reachable(&store)?.len(), 6);
+    assert_eq!(store.relations_of(CITATION_REACHABLE)?.count(), 10);
 
     let expected_years: BTreeSet<(u16, u16)> = [
-        (2020, 2018), // alice -> eve
-        (2021, 2019), // carol -> bob
-        (2021, 2018), // carol -> eve
-        (2022, 2020), // dave -> alice
-        (2022, 2019), // dave -> bob
-        (2022, 2018), // dave -> eve
+        (2020, 2018), // alice reaches eve
+        (2021, 2019), // carol reaches bob
+        (2021, 2018), // carol reaches eve
+        (2022, 2020), // dave reaches alice
+        (2022, 2019), // dave reaches bob
+        (2022, 2018), // dave reaches eve
     ]
     .into_iter()
     .collect();
     assert_eq!(derived_endpoint_years(&store)?, expected_years);
 
-    for product in derived_cites(&store)? {
+    for product in derived_citation_reachable(&store)? {
         assert_eq!(store.provenance_of(product), Some(Provenance::Derived));
         let lineage = match store.lineage_of(product) {
             Some(lineage) => lineage,
@@ -311,14 +309,14 @@ fn main() -> Result<(), MerosError> {
         assert_eq!(
             lineage.rule(),
             &AlgebraicAnnotation::Transitive {
-                r_from: "citing".into(),
-                r_to: "cited".into(),
+                r_from: "from".into(),
+                r_to: "to".into(),
             }
         );
         assert_eq!(lineage.produced_at(), store.revision());
         assert_lineage_composes(&store, product)?;
     }
-    let carol_bob_product = match find_derived_cites_product(&store, carol, bob)? {
+    let carol_bob_product = match find_derived_reachable_product(&store, carol, bob)? {
         Some(product) => product,
         None => return Err(MerosError::NotFound(carol)),
     };
@@ -327,7 +325,7 @@ fn main() -> Result<(), MerosError> {
         None => return Err(MerosError::NotFound(carol_bob_product)),
     };
     let sample_paper_title = store.get::<Paper>(carol)?.title;
-    let alice_closure_before = declared_citation_closure(&store, alice)?;
+    let alice_closure_before = declared_reachability_closure(&store, alice)?;
     assert_eq!(alice_closure_before, [bob, eve].into_iter().collect());
 
     // -- Transaction：多对象原子变更（含事务内 derive 与 RYOW） --------------
@@ -367,6 +365,11 @@ fn main() -> Result<(), MerosError> {
             Provenance::Declared,
         )?;
         t.insert_relation(
+            CITATION_REACHABLE,
+            &[("from", frank), ("to", dave)],
+            Provenance::Declared,
+        )?;
+        t.insert_relation(
             ASSERTS,
             &[("paper", frank), ("claim", c_current)],
             Provenance::Declared,
@@ -388,7 +391,7 @@ fn main() -> Result<(), MerosError> {
         // 事务内 derive 看见未提交输入（RYOW），但提交前 Revision 不变。
         assert_eq!(t.derive()?, 4);
         assert_eq!(t.revision(), rev_before_tx);
-        assert_eq!(derived_cites(t)?.len(), 10);
+        assert_eq!(derived_citation_reachable(t)?.len(), 10);
         Ok((frank, c_current, e_deletion))
     })?;
     assert_eq!(store.revision().as_u64(), rev_before_tx.as_u64() + 1);
@@ -405,8 +408,11 @@ fn main() -> Result<(), MerosError> {
     );
     assert_eq!(store.reachable(project_root)?.len(), 18);
     assert_eq!(declared_cites(&store)?.len(), 5);
-    assert_eq!(derived_cites(&store)?.len(), 10);
-    assert_eq!(store.relations_of(CITES)?.count(), 15);
+    assert_eq!(derived_cites(&store)?.len(), 0);
+    assert_eq!(store.relations_of(CITES)?.count(), 5);
+    assert_eq!(declared_citation_reachable(&store)?.len(), 5);
+    assert_eq!(derived_citation_reachable(&store)?.len(), 10);
+    assert_eq!(store.relations_of(CITATION_REACHABLE)?.count(), 15);
     assert_eq!(store.relations_of(ASSERTS)?.count(), 6);
     assert_eq!(store.relations_of(SUPPORTS)?.count(), 4);
     assert_eq!(store.relations_of(REBUTS)?.count(), 2);
@@ -439,23 +445,38 @@ fn main() -> Result<(), MerosError> {
         papers_before_failed
     );
     assert_eq!(store.revision(), rev_before_failed);
-    assert_eq!(derived_cites(&store)?.len(), 10);
+    assert_eq!(derived_citation_reachable(&store)?.len(), 10);
+    assert_eq!(store.relations_of(CITATION_REACHABLE)?.count(), 15);
 
     // -- 历史/当前边界：删除基础引用后，历史 Derived 产品仍在 -----------------
+    // 同一事务删除 `cites` 直接引用与 `citation_reachable` Declared 基础边，
+    // 保持原子性与单次 Revision +1。
     let rev_before_delete = store.revision();
-    store.remove(alice_bob)?;
+    store.transaction(|t| -> Result<(), MerosError> {
+        t.remove(alice_bob)?;
+        t.remove(alice_bob_reachable)?;
+        Ok(())
+    })?;
     assert_eq!(store.revision().as_u64(), rev_before_delete.as_u64() + 1);
     assert!(!store.exists(alice_bob));
+    assert!(!store.exists(alice_bob_reachable));
 
-    // 当前基础引用查询不再包含已删边：4 条 Declared 基础引用。
+    // 当前基础事实不再包含已删直接引用或其可达基础边：各 4 条 Declared。
     assert_eq!(declared_cites(&store)?.len(), 4);
+    assert_eq!(derived_cites(&store)?.len(), 0);
+    assert_eq!(store.relations_of(CITES)?.count(), 4);
+    assert_eq!(declared_citation_reachable(&store)?.len(), 4);
     assert_eq!(
         store.find_equivalent(CITES, &[("citing", alice), ("cited", bob)])?,
         None
     );
-    // 历史 Derived 产品与谱系仍然存在（Core 是单调闭包、无撤回/TMS）。
-    assert_eq!(derived_cites(&store)?.len(), 10);
-    assert_eq!(store.relations_of(CITES)?.count(), 14);
+    assert_eq!(
+        store.find_equivalent(CITATION_REACHABLE, &[("from", alice), ("to", bob)])?,
+        None
+    );
+    // 历史 Derived 可达产品与谱系仍然存在（Core 是单调闭包、无撤回/TMS）。
+    assert_eq!(derived_citation_reachable(&store)?.len(), 10);
+    assert_eq!(store.relations_of(CITATION_REACHABLE)?.count(), 14);
     assert!(store.exists(carol_bob_product));
     assert_eq!(
         store.provenance_of(carol_bob_product),
@@ -465,17 +486,30 @@ fn main() -> Result<(), MerosError> {
         Some(lineage) => lineage,
         None => return Err(MerosError::NotFound(carol_bob_product)),
     };
-    assert!(historical_lineage.inputs().contains(&alice_bob));
+    // 间接可达谱系记录的是被删的 citation_reachable 基础边，而不是 cites 直接引用。
+    assert!(historical_lineage.inputs().contains(&alice_bob_reachable));
     // 依赖已删边的历史 Derived 产品仍在，但不是当前基础闭包的一部分。
-    let alice_eve_product = match find_derived_cites_product(&store, alice, eve)? {
+    let alice_eve_product = match find_derived_reachable_product(&store, alice, eve)? {
         Some(product) => product,
         None => return Err(MerosError::NotFound(alice)),
     };
     assert!(store.exists(alice_eve_product));
-    assert_eq!(declared_citation_closure(&store, alice)?, BTreeSet::new());
+    // 当前基础闭包只沿当前 Declared 可达基础边计算（不含历史 Derived）。
     assert_eq!(
-        declared_citation_closure(&store, carol)?,
+        declared_reachability_closure(&store, alice)?,
+        BTreeSet::new()
+    );
+    assert_eq!(
+        declared_reachability_closure(&store, carol)?,
         [alice].into_iter().collect()
+    );
+    assert_eq!(
+        declared_reachability_closure(&store, bob)?,
+        [eve].into_iter().collect()
+    );
+    assert_eq!(
+        declared_reachability_closure(&store, dave)?,
+        [carol, alice].into_iter().collect()
     );
     // 在当前存储事实（含历史 Derived）上重跑 derive：已闭合，无新增、Revision 不变。
     let rev_before_rederive = store.revision();
@@ -484,13 +518,15 @@ fn main() -> Result<(), MerosError> {
 
     // -- 实测输出 ------------------------------------------------------------
     println!("── PoC A Knowledge & Evidence（内存版）");
-    println!("   初始：5 篇论文 / 4 个观点 / 4 份证据；项目可达 15 个对象，主题交集 3 个对象");
+    println!(
+        "   初始：5 篇论文 / 4 个观点 / 4 份证据；4 条直接引用（cites）并同步为 4 条 citation_reachable Declared 基础边；项目可达 15 个对象，主题交集 3 个对象"
+    );
     println!(
         "   版本更新：c_closure v1→v2，provenance=observed，论文 {} 的断言关系保持",
         sample_paper_title
     );
     println!(
-        "   derive：新增 6 条 Derived 引用，provenance={}，lineage 输入 {} 条，规则 Transitive(citing→cited)，produced_at={}",
+        "   derive：cites 仍 4 条 Declared 直接引用（不推导）；citation_reachable 新增 6 条 Derived 可达，provenance={}，lineage 输入 {} 条，规则 Transitive(from→to)，produced_at={}",
         store
             .provenance_of(carol_bob_product)
             .map(|p| p.to_string())
@@ -502,11 +538,11 @@ fn main() -> Result<(), MerosError> {
         "   事务提交：新增 1 篇论文/1 个观点/1 份证据 + 更新 + 成员 + derive 4 条；整笔 Revision +1，项目可达 18 个对象"
     );
     println!(
-        "   回滚：失败事务零残留（论文数 {}，Derived 仍 10 条）",
+        "   回滚：失败事务零残留（论文数 {}，citation_reachable Derived 仍 10 条）",
         papers_before_failed
     );
     println!(
-        "   历史/当前：删除 alice→bob 后，当前 Declared 引用 4 条，历史 Derived 仍 10 条；当前 base 可达 alice=0、carol=1；重跑 derive=0；历史 Derived ≠ 当前有效"
+        "   历史/当前：同一事务删除 alice→bob 的 cites 直接引用与 citation_reachable Declared 基础边；当前 Declared 直接引用 4 条、当前 Declared 可达基础边 4 条，历史 Derived 可达仍 10 条（citation_reachable 总 14）；当前 base 可达 alice=0、carol=1；重跑 derive=0；历史 Derived ≠ 当前有效"
     );
     println!("poc_knowledge: all assertions passed");
     Ok(())
@@ -533,12 +569,30 @@ fn register_schema(store: &mut Store) -> Result<(), MerosError> {
             ),
         ],
     )?;
-    // 只对显式注记的 Schema 做传递闭包推导；未注记的 ASSERTS/SUPPORTS/REBUTS 不推导。
+    // 直接引用 Schema：两角色各 ExactlyOne，刻意不加 Transitive ——
+    // A 引用 B、B 引用 C 不意味着 A 直接引用 C。
+    store.register_schema(
+        CITATION_REACHABLE,
+        [
+            (
+                "from",
+                RoleTarget::Data("knowledge.paper".into()),
+                Multiplicity::ExactlyOne,
+            ),
+            (
+                "to",
+                RoleTarget::Data("knowledge.paper".into()),
+                Multiplicity::ExactlyOne,
+            ),
+        ],
+    )?;
+    // 只有显式注记的传递关系 Schema 才做可达闭包推导；`cites` 以及未注记的
+    // ASSERTS/SUPPORTS/REBUTS 均不推导。
     store.declare_algebra(
-        CITES,
+        CITATION_REACHABLE,
         AlgebraicAnnotation::Transitive {
-            r_from: "citing".into(),
-            r_to: "cited".into(),
+            r_from: "from".into(),
+            r_to: "to".into(),
         },
     )?;
 
@@ -603,6 +657,27 @@ fn rel(
         .object_id())
 }
 
+/// 写入一条直接引用事实（`cites`）及其可达基础边（`citation_reachable` Declared）。
+fn direct_citation(
+    store: &mut Store,
+    citing: ObjectId,
+    cited: ObjectId,
+) -> Result<(ObjectId, ObjectId), MerosError> {
+    let cites = rel(
+        store,
+        CITES,
+        &[("citing", citing), ("cited", cited)],
+        Provenance::Declared,
+    )?;
+    let reachable = rel(
+        store,
+        CITATION_REACHABLE,
+        &[("from", citing), ("to", cited)],
+        Provenance::Declared,
+    )?;
+    Ok((cites, reachable))
+}
+
 fn bound_object(
     store: &Store,
     relation: ObjectId,
@@ -614,18 +689,6 @@ fn bound_object(
         }
     }
     Ok(None)
-}
-
-fn cites_endpoints(store: &Store, relation: ObjectId) -> Result<(ObjectId, ObjectId), MerosError> {
-    let citing = match bound_object(store, relation, "citing")? {
-        Some(id) => id,
-        None => return Err(MerosError::NotFound(relation)),
-    };
-    let cited = match bound_object(store, relation, "cited")? {
-        Some(id) => id,
-        None => return Err(MerosError::NotFound(relation)),
-    };
-    Ok((citing, cited))
 }
 
 fn declared_cites(store: &Store) -> Result<Vec<ObjectId>, MerosError> {
@@ -642,33 +705,62 @@ fn derived_cites(store: &Store) -> Result<Vec<ObjectId>, MerosError> {
         .collect())
 }
 
+fn reachable_endpoints(
+    store: &Store,
+    relation: ObjectId,
+) -> Result<(ObjectId, ObjectId), MerosError> {
+    let from = match bound_object(store, relation, "from")? {
+        Some(id) => id,
+        None => return Err(MerosError::NotFound(relation)),
+    };
+    let to = match bound_object(store, relation, "to")? {
+        Some(id) => id,
+        None => return Err(MerosError::NotFound(relation)),
+    };
+    Ok((from, to))
+}
+
+fn declared_citation_reachable(store: &Store) -> Result<Vec<ObjectId>, MerosError> {
+    Ok(store
+        .relations_of(CITATION_REACHABLE)?
+        .filter(|id| store.provenance_of(*id) == Some(Provenance::Declared))
+        .collect())
+}
+
+fn derived_citation_reachable(store: &Store) -> Result<Vec<ObjectId>, MerosError> {
+    Ok(store
+        .relations_of(CITATION_REACHABLE)?
+        .filter(|id| store.provenance_of(*id) == Some(Provenance::Derived))
+        .collect())
+}
+
 fn paper_year(store: &Store, id: ObjectId) -> Result<u16, MerosError> {
     Ok(store.get::<Paper>(id)?.year)
 }
 
 fn derived_endpoint_years(store: &Store) -> Result<BTreeSet<(u16, u16)>, MerosError> {
     let mut years = BTreeSet::new();
-    for product in derived_cites(store)? {
-        let (citing, cited) = cites_endpoints(store, product)?;
-        years.insert((paper_year(store, citing)?, paper_year(store, cited)?));
+    for product in derived_citation_reachable(store)? {
+        let (from, to) = reachable_endpoints(store, product)?;
+        years.insert((paper_year(store, from)?, paper_year(store, to)?));
     }
     Ok(years)
 }
 
-fn find_derived_cites_product(
+fn find_derived_reachable_product(
     store: &Store,
-    citing: ObjectId,
-    cited: ObjectId,
+    from: ObjectId,
+    to: ObjectId,
 ) -> Result<Option<ObjectId>, MerosError> {
-    for product in derived_cites(store)? {
-        if cites_endpoints(store, product)? == (citing, cited) {
+    for product in derived_citation_reachable(store)? {
+        if reachable_endpoints(store, product)? == (from, to) {
             return Ok(Some(product));
         }
     }
     Ok(None)
 }
 
-/// 顺序无关地验证 Transitive 谱系：两条输入实例经同一中间论文复合出产品端点。
+/// 顺序无关地验证 Transitive 谱系：两条输入实例经同一中间论文复合出可达产品端点。
 fn assert_lineage_composes(store: &Store, product: ObjectId) -> Result<(), MerosError> {
     let lineage = match store.lineage_of(product) {
         Some(lineage) => lineage,
@@ -688,9 +780,9 @@ fn assert_lineage_composes(store: &Store, product: ObjectId) -> Result<(), Meros
         Some(id) => id,
         None => return Err(MerosError::NotFound(product)),
     };
-    let (s0, d0) = cites_endpoints(store, first)?;
-    let (s1, d1) = cites_endpoints(store, second)?;
-    let (ps, pd) = cites_endpoints(store, product)?;
+    let (s0, d0) = reachable_endpoints(store, first)?;
+    let (s1, d1) = reachable_endpoints(store, second)?;
+    let (ps, pd) = reachable_endpoints(store, product)?;
     let forward = d0 == s1 && s0 == ps && d1 == pd;
     let backward = d1 == s0 && s1 == ps && d0 == pd;
     assert!(
@@ -700,21 +792,21 @@ fn assert_lineage_composes(store: &Store, product: ObjectId) -> Result<(), Meros
     Ok(())
 }
 
-/// 只沿当前 Declared 引用边计算的调用方闭包：不把历史 Derived 当当前事实。
-fn declared_citation_closure(
+/// 只沿当前 Declared 可达基础边计算的调用方闭包：不把历史 Derived 当当前事实。
+fn declared_reachability_closure(
     store: &Store,
     start: ObjectId,
 ) -> Result<BTreeSet<ObjectId>, MerosError> {
     let mut edges = Vec::new();
-    for id in declared_cites(store)? {
-        edges.push(cites_endpoints(store, id)?);
+    for id in declared_citation_reachable(store)? {
+        edges.push(reachable_endpoints(store, id)?);
     }
     let mut reached = BTreeSet::new();
     let mut stack = vec![start];
     while let Some(current) = stack.pop() {
-        for &(citing, cited) in &edges {
-            if citing == current && reached.insert(cited) {
-                stack.push(cited);
+        for &(from, to) in &edges {
+            if from == current && reached.insert(to) {
+                stack.push(to);
             }
         }
     }
