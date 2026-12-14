@@ -1,0 +1,19 @@
+[package]
+name = "meros-types"
+version = "0.2.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Meros shared identity, references, type keys, revisions and error contracts"
+readme = "README.md"
+
+[dependencies]
+
+[lints]
+workspace = true
+
+[package.metadata.meros]
+standard = "Meros Foundation / Identity & Types Standard"
+standard-version = "1.0"
+profiles = ["foundation.base"]

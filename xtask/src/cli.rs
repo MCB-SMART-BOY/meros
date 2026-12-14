@@ -3,7 +3,7 @@ use crate::manifest::Manifest;
 use crate::runner;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: cargo xtask <help|list|doctor|check|verify|ci|docs|benchmark|repo-index|release-check|run|profile> [options]";
+const USAGE: &str = "usage: cargo xtask <help|list|doctor|check|verify|ci|docs|benchmark|release-check|run|profile> [options]";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let Some(command) = args.first().map(String::as_str) else {
@@ -37,7 +37,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
         "benchmark" => execute_profile_command("performance", rest),
         "release-check" => execute_profile_command("release", rest),
         "docs" => execute_task_command("docs", rest),
-        "repo-index" => repo_index(rest),
         "run" => run_task(rest),
         "profile" => run_profile(rest),
         other => Err(format!(
@@ -60,8 +59,6 @@ fn print_help() {
     println!("  ci [--dry-run]        Run complete ci profile (same as verify)");
     println!("  docs [--dry-run]      Run repository documentation check");
     println!("  benchmark [--dry-run] Run performance profile");
-    println!("  repo-index <check|update> [--dry-run]");
-    println!("                        Check or explicitly update repository index state");
     println!("  release-check [--dry-run]");
     println!("                        Run release profile (read-only/artifacts, never publishes)");
     println!("  run <task-id>... [--dry-run]");
@@ -127,19 +124,6 @@ fn execute_task_command(task_id: &str, args: &[String]) -> Result<(), String> {
     let manifest = load_manifest(&root)?;
     let steps = manifest.resolve_task(task_id)?;
     runner::execute(&root, &steps, dry_run)
-}
-
-fn repo_index(args: &[String]) -> Result<(), String> {
-    let (positional, dry_run) = parse_dry_run(args)?;
-    if positional.len() != 1 {
-        return Err(format!(
-            "usage: cargo xtask repo-index <check|update> [--dry-run]\n{USAGE}"
-        ));
-    }
-    let action = &positional[0];
-    let root = repository_root()?;
-    let manifest = load_manifest(&root)?;
-    commands::repository::run(&root, &manifest, action, dry_run)
 }
 
 fn run_task(args: &[String]) -> Result<(), String> {

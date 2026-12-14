@@ -1,15 +1,29 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/foundation/meros-types",
+    "crates/semantics/meros-provenance",
+    "crates/semantics/meros-object",
+    "crates/semantics/meros-schema",
+    "crates/semantics/meros-scope",
+    "crates/semantics/meros-relation",
+    "crates/mechanisms/meros-derivation",
+    "crates/mechanisms/meros-store",
+    "crates/mechanisms/meros-query",
+    "crates/mechanisms/meros-transaction",
+    "crates/mechanisms/meros-codec",
+    "crates/implementations/meros-store-memory",
+    "crates/implementations/meros-query-indexed",
+    "crates/implementations/meros-derivation-transitive",
+    "crates/implementations/meros-codec-csr",
     "crates/meros-core",
-    "apps/meros-repo-index",
-    "benchmarks/meros-equivalent-control",
+    "crates/meros-conformance",
+    "crates/meros",
     "xtask",
 ]
-exclude = ["tools/meros-uah"]
+exclude = ["tools/meros-uah", "benchmarks/meros-equivalent-control"]
 
 [workspace.package]
-version = "0.1.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/MCB-SMART-BOY/meros"
@@ -17,7 +31,6 @@ rust-version = "1.88"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 toml = "0.9"
 
 [workspace.lints.rust]

@@ -2,6 +2,23 @@
 
 先读 [设计哲学](../../docs/philosophy.md) 确定长期设计哲学、三类标准与文档权威关系：根本哲学指导未来代码与契约演进；`specs/` 是唯一冻结的当前 Core 可观察行为契约（冲突时经正式裁决修订契约，不以实现现状限制哲学）；当前工程约束（单 Store、零依赖、受限推导范围等）与长期原则分开记录；`docs/architecture/` 是历史文档与演进提案，只有经维护者确认或裁决的部分才构成要求。下面的历史章节与提案用于追溯动机或评估候选方向，不自动构成现行要求。
 
+## 模块化体系架构（[MMAS-001](../../docs/architecture/mmas-001-modular-architecture.md)，M0–M5 已落地）
+
+MMAS-001 已落地 Meros 作为开放、模块化关系计算体系的三层结构（语言无关标准 / 官方 Rust 参考实现 / 可替换生态实现）、模块 Crate 职责与命名、标准所有权、公开契约、无环依赖 DAG、Store/Transaction 权威边界、默认与第三方实现/符合性/独立版本策略、`meros-core` 组合职责与迁移记录。标准文档位于 `specs/<module>/standard.md`，八份既有冻结 `specs/*.md` 保持原样；Crate 版本/兼容矩阵见 [compatibility.md](../../docs/architecture/compatibility.md)。
+
+| 要判断的问题 | 入口 |
+| --- | --- |
+| 完整模块清单、Crate 命名、明确不创建项（不建 `meros-index`/`meros-dynamic-scope`） | [MMAS-001 §4](../../docs/architecture/mmas-001-modular-architecture.md) |
+| 标准所有权、三类标准、现有八份 specs 模块映射 | [MMAS-001 §5](../../docs/architecture/mmas-001-modular-architecture.md) |
+| 每个 Crate 公开接口/能力 Trait 与接口所有权 | [MMAS-001 §6](../../docs/architecture/mmas-001-modular-architecture.md) |
+| 模块依赖 DAG、邻接表、禁止边与 `meros-derivation`/Lineage 位置 | [MMAS-001 §7](../../docs/architecture/mmas-001-modular-architecture.md) |
+| Store 状态权威 vs Transaction 变更边界与事务不可拆散 | [MMAS-001 §8](../../docs/architecture/mmas-001-modular-architecture.md) |
+| 默认/第三方实现、四层可替换性、能力 Profile | [MMAS-001 §9](../../docs/architecture/mmas-001-modular-architecture.md) |
+| 符合性套件、现有测试映射与信任边界 | [MMAS-001 §10](../../docs/architecture/mmas-001-modular-architecture.md) |
+| 标准/Crate/Codec 格式独立版本与兼容矩阵 | [MMAS-001 §11](../../docs/architecture/mmas-001-modular-architecture.md) |
+| `meros-core` 默认组合、能力检查与兼容 Facade | [MMAS-001 §12](../../docs/architecture/mmas-001-modular-architecture.md) |
+| 旧源码/应用/工具/规格/PoC 迁移与 M0–M5 门禁 | [MMAS-001 §13](../../docs/architecture/mmas-001-modular-architecture.md) |
+
 ## 长期设计哲学与标准层级（[设计哲学](../../docs/philosophy.md)）
 
 | 要判断的问题 | 入口 |

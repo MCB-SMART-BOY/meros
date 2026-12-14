@@ -21,6 +21,6 @@
 
 ## 与现有代码的关系
 
-- `apps/meros-repo-index` 是首个持续使用的消费者工具，使用 `serde_json` 与 `toml` 解析外部 `cargo metadata` 与 `xtask/tasks.toml` 任务清单；`meros-core` 仍保持零依赖。
-- 三个 M-009 PoC（`poc_knowledge.rs`、`poc_collab.rs`、`poc_analysis.rs`）与 `plain_baseline.rs` 是已冻结的验证原型，**不再扩展**；其中历史遗留的 std-only 子集解析代码仅作为原型隔离保留，不代表新工具应重复实现 JSON/TOML/语法解析。
+- 外部消费者 `meros-repo-index`（已移出主仓库）使用 `serde_json` 与 `toml` 解析外部 `cargo metadata`；根 workspace 中的模块化契约/语义/默认实现 Crate 保持零外部依赖，`xtask` 可使用 `serde`/`toml`，独立基准与 UAH 工具各自管理依赖。
+- 三个 M-009 PoC 与 `plain_baseline.rs` 已归档到 `docs/archive/pocs/`，**不再扩展**；其中历史遗留的 std-only 子集解析代码仅作为原型历史保留，不代表新工具应重复实现 JSON/TOML/语法解析。
 - 新代码评审时须区分业务数据、验收/测试代码与框架接入样板；不因原型中的解析样板扩大 Core 依赖或抽象。

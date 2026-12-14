@@ -131,8 +131,8 @@ impl Manifest {
 
         for required_task in [
             "docs",
-            "repo-index-check",
-            "repo-index-update",
+            "dependency-graph",
+            "conformance",
             "release-metadata",
             "package-check",
         ] {

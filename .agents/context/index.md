@@ -5,7 +5,8 @@
 | 任务或路径 | 证据入口 | 规则 |
 | --- | --- | --- |
 | 判断长期设计原则、边界取舍或文档权威关系 | [设计哲学](../../docs/philosophy.md)（长期指导，不是冻结契约） | — |
-| 设计或评审工程体系架构（Xtask/UAH 职责、Workspace/目录分类、任务权威、CI/性能/发布共用与 E0–E5 阶段） | [MEAS-001 工程架构](../../docs/engineering/architecture.md)、[构建体系设计](../../docs/engineering/build-system.md)、[Engineering System v1 验证记录](../../docs/engineering/release.md)（E0–E5 已完成，不改变 Core 契约） | — |
+| 设计或评审工程体系架构（Xtask/UAH 职责、Workspace/目录分类、任务权威、CI/性能/发布共用与 E0–E5 阶段） | [当前工程架构](../../docs/engineering/architecture.md)、[CONTRIBUTING](../../CONTRIBUTING.md)、历史归档 [MEAS-001](../../docs/archive/engineering/architecture.md)（不改变 Core 契约） | — |
+| 设计或评审模块化计算体系架构（标准所有权、Crate 边界/命名、公开契约、依赖 DAG、Store/Transaction 权威边界、替换/符合性/版本与 M0–M5 迁移） | [MMAS-001 模块化架构](../../docs/architecture/mmas-001-modular-architecture.md)（M0–M5 已落地；标准/兼容矩阵/迁移记录完整） | [Core](../rules/core.md) |
 | 判断 Core 边界、依赖方向、P0/P1 或 `v0.1/v0.2/v1.0` 范围 | [架构导航](architecture.md) | [Core](../rules/core.md) |
 | 设计或审查 Object、Scope、Relation、Schema 或 Query，修改 `docs/architecture/`、`specs/` 中的 Core 语义 | [领域与不变量导航](domain.md) | [Core](../rules/core.md) |
 | 核对冻结 Core 契约、可观察状态与事务读一致性 | [`specs/`](../../specs/)（唯一冻结契约；`transaction-read-consistency.md` 的 P1-R1 已裁决并落地）、[架构导航](architecture.md) | [Core](../rules/core.md) |

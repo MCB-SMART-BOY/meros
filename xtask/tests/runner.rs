@@ -52,6 +52,16 @@ description = "docs"
 argv = ["cargo", "test", "-p", "xtask", "--test", "docs"]
 effect = "read-only"
 
+[tasks.dependency-graph]
+description = "graph"
+argv = ["cargo", "test", "-p", "xtask", "--test", "dependencies"]
+effect = "read-only"
+
+[tasks.conformance]
+description = "conformance"
+argv = ["cargo", "test", "-p", "meros-core", "--test", "modular_composition"]
+effect = "read-only"
+
 [tasks.repo-index-check]
 description = "check"
 argv = ["cargo", "run", "-p", "meros-repo-index", "--", "check"]

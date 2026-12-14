@@ -1,47 +1,32 @@
 version = 1
 
 [tasks.format]
-description = "Check Rust formatting for the root workspace"
+description = "Check Rust formatting for the modular workspace"
 argv = ["cargo", "fmt", "--all", "--", "--check"]
 effect = "read-only"
 
 [tasks.fmt-harness]
-description = "Check Rust formatting for the independent UAH workspace"
+description = "Check formatting for the independent UAH tool workspace"
 argv = ["cargo", "fmt", "--manifest-path", "tools/meros-uah/Cargo.toml", "--", "--check"]
 effect = "read-only"
 
-[tasks.check-core]
-description = "Compile-check meros-core"
-argv = ["cargo", "check", "-p", "meros-core"]
-effect = "read-only"
-
-[tasks.lint-core]
-description = "Run clippy for meros-core"
-argv = ["cargo", "clippy", "-p", "meros-core", "--all-targets", "--", "-D", "warnings"]
-effect = "read-only"
-
 [tasks.lint-workspace]
-description = "Run clippy for the root workspace"
+description = "Run workspace clippy for all modular crates"
 argv = ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"]
 effect = "read-only"
 
 [tasks.lint-harness]
-description = "Run clippy for the independent UAH workspace"
+description = "Run clippy for the independent UAH tool workspace"
 argv = ["cargo", "clippy", "--locked", "--manifest-path", "tools/meros-uah/Cargo.toml", "--all-targets", "--", "-D", "warnings"]
 effect = "read-only"
 
-[tasks.test-core]
-description = "Run meros-core tests"
-argv = ["cargo", "test", "-p", "meros-core"]
-effect = "read-only"
-
 [tasks.test-workspace]
-description = "Run root workspace tests"
+description = "Run all root workspace tests"
 argv = ["cargo", "test", "--locked", "--workspace"]
 effect = "read-only"
 
 [tasks.harness-tests]
-description = "Run UAH unit and integration tests"
+description = "Run independent UAH workspace tests"
 argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-uah/Cargo.toml"]
 effect = "read-only"
 
@@ -50,9 +35,24 @@ description = "Verify LICENSE and meros-core zero dependency boundary"
 argv = ["cargo", "test", "--locked", "-q", "-p", "xtask", "--test", "boundaries"]
 effect = "read-only"
 
+[tasks.dependency-graph]
+description = "Verify workspace classification and acyclic module dependency DAG"
+argv = ["cargo", "test", "--locked", "-q", "-p", "xtask", "--test", "dependencies"]
+effect = "read-only"
+
+[tasks.conformance]
+description = "Run shared conformance and modular composition tests"
+argv = ["cargo", "test", "--locked", "-q", "-p", "meros-conformance", "--test", "composition"]
+effect = "read-only"
+
 [tasks.docs]
 description = "Check repository Markdown links"
 argv = ["cargo", "test", "--locked", "-q", "-p", "xtask", "--test", "docs"]
+effect = "read-only"
+
+[tasks.docs-build]
+description = "Build public API documentation for all workspace crates"
+argv = ["cargo", "doc", "--locked", "--workspace", "--no-deps"]
 effect = "read-only"
 
 [tasks.harness]
@@ -61,58 +61,18 @@ argv = ["cargo", "run", "--locked", "-q", "--manifest-path", "tools/meros-uah/Ca
 effect = "read-only"
 
 [tasks.example-tour]
-description = "Run the tour example"
+description = "Run the concise tour example"
 argv = ["cargo", "run", "--locked", "-q", "-p", "meros-core", "--example", "tour"]
 effect = "read-only"
 
 [tasks.example-poc]
-description = "Run the PoC example"
+description = "Run the concise composition-pattern example"
 argv = ["cargo", "run", "--locked", "-q", "-p", "meros-core", "--example", "poc"]
 effect = "read-only"
 
-[tasks.example-poc-knowledge]
-description = "Run the M-009 knowledge PoC"
-argv = ["cargo", "run", "--locked", "-q", "-p", "meros-core", "--example", "poc_knowledge"]
-effect = "read-only"
-
-[tasks.example-poc-collab]
-description = "Run the M-009 collaboration PoC"
-argv = ["cargo", "run", "--locked", "-q", "-p", "meros-core", "--example", "poc_collab"]
-effect = "read-only"
-
-[tasks.example-poc-analysis]
-description = "Run the M-009 analysis PoC"
-argv = ["cargo", "run", "--locked", "-q", "-p", "meros-core", "--example", "poc_analysis"]
-effect = "read-only"
-
-[tasks.example-plain-baseline]
-description = "Run the historical plain-baseline example"
-argv = ["cargo", "run", "--locked", "-q", "-p", "meros-core", "--example", "plain_baseline"]
-effect = "read-only"
-
-[tasks.poc-codec-acceptance]
-description = "Run independent-process PoC Codec save/load acceptance"
-argv = ["cargo", "test", "--locked", "-p", "meros-core", "--test", "poc_codec_acceptance"]
-effect = "read-only"
-
-[tasks.repo-index-check]
-description = "Check repository index state for drift"
-argv = ["cargo", "run", "--locked", "-q", "-p", "meros-repo-index", "--", "check", "--state", ".meros/repo-index.csr", "--repo", "."]
-effect = "read-only"
-
-[tasks.repo-index-summary]
-description = "Print repository index summary from persisted state"
-argv = ["cargo", "run", "--locked", "-q", "-p", "meros-repo-index", "--", "query", "--state", ".meros/repo-index.csr", "summary"]
-effect = "read-only"
-
-[tasks.repo-index-update]
-description = "Explicitly update the committed repository index state"
-argv = ["cargo", "run", "--locked", "-q", "-p", "meros-repo-index", "--", "update", "--state", ".meros/repo-index.csr", "--repo", "."]
-effect = "repository-write"
-
-[tasks.equivalent-control-test]
-description = "Run functionally equivalent control correctness tests"
-argv = ["cargo", "test", "--locked", "-p", "meros-equivalent-control"]
+[tasks.example-modular]
+description = "Run default and custom Store composition example"
+argv = ["cargo", "run", "--locked", "-q", "-p", "meros", "--example", "modular_architecture"]
 effect = "read-only"
 
 [tasks.scaling-bench]
@@ -126,18 +86,18 @@ argv = ["cargo", "test", "--locked", "--release", "-p", "meros-core", "--test", 
 effect = "artifact"
 
 [tasks.equivalent-control-bench]
-description = "Run release equivalent-control benchmark"
-argv = ["cargo", "run", "--locked", "--release", "-q", "-p", "meros-equivalent-control"]
+description = "Run independent equivalent-control research benchmark"
+argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml"]
 effect = "artifact"
 
 [tasks.release-metadata]
-description = "Check license, workspace metadata and lockfile consistency"
+description = "Check crate metadata, README, CHANGELOG, standards and compatibility matrix"
 argv = ["cargo", "test", "--locked", "-q", "-p", "xtask", "--test", "release_metadata"]
 effect = "read-only"
 
 [tasks.package-check]
-description = "List the meros-core package contents without publishing"
-argv = ["cargo", "package", "--locked", "-p", "meros-core", "--list"]
+description = "Verify every publishable crate can be listed/packaged without publishing"
+argv = ["cargo", "test", "--locked", "-q", "-p", "xtask", "--test", "packages"]
 effect = "artifact"
 
 [profiles.quick]
@@ -145,31 +105,28 @@ description = "Fast development checks"
 tasks = ["format", "lint-workspace", "test-workspace"]
 
 [profiles.ci]
-description = "Complete correctness and integration verification"
+description = "Complete workspace and module correctness verification"
 tasks = [
     "format",
     "fmt-harness",
     "lint-workspace",
     "lint-harness",
     "core-dependency-boundary",
+    "dependency-graph",
     "test-workspace",
     "harness-tests",
     "harness",
     "docs",
-    "repo-index-check",
-    "repo-index-summary",
+    "docs-build",
+    "conformance",
     "example-tour",
     "example-poc",
-    "example-poc-knowledge",
-    "example-poc-collab",
-    "example-poc-analysis",
-    "example-plain-baseline",
-    "poc-codec-acceptance",
-    "equivalent-control-test",
+    "example-modular",
+    "release-metadata",
 ]
 
 [profiles.performance]
-description = "Release performance and equivalence benchmarks"
+description = "Independent research performance baselines"
 tasks = ["scaling-bench", "scaling-mechanisms", "equivalent-control-bench"]
 
 [profiles.release]
@@ -180,20 +137,16 @@ tasks = [
     "lint-workspace",
     "lint-harness",
     "core-dependency-boundary",
+    "dependency-graph",
     "test-workspace",
     "harness-tests",
     "harness",
     "docs",
-    "repo-index-check",
-    "repo-index-summary",
+    "docs-build",
+    "conformance",
     "example-tour",
     "example-poc",
-    "example-poc-knowledge",
-    "example-poc-collab",
-    "example-poc-analysis",
-    "example-plain-baseline",
-    "poc-codec-acceptance",
-    "equivalent-control-test",
+    "example-modular",
     "release-metadata",
     "package-check",
 ]

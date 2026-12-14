@@ -5,110 +5,201 @@ fn parse(path: &Path) -> toml::Value {
     toml::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
+const CRATES: &[(&str, &str, &str)] = &[
+    (
+        "meros-types",
+        "Meros Foundation / Identity & Types Standard",
+        "0.2.0",
+    ),
+    ("meros-provenance", "Meros Provenance Standard", "0.1.0"),
+    ("meros-object", "Meros Object Standard", "0.1.0"),
+    ("meros-schema", "Meros Schema Standard", "0.1.0"),
+    ("meros-scope", "Meros Scope Standard", "0.3.0"),
+    ("meros-relation", "Meros Relation Standard", "0.1.0"),
+    ("meros-derivation", "Meros Derivation Standard", "0.1.0"),
+    ("meros-store", "Meros Store Standard", "0.2.0"),
+    ("meros-query", "Meros Query Standard", "0.1.0"),
+    ("meros-transaction", "Meros Transaction Standard", "0.1.0"),
+    ("meros-codec", "Meros Codec Standard", "0.1.0"),
+    ("meros-store-memory", "Meros Store Standard", "0.2.0"),
+    ("meros-query-indexed", "Meros Query Standard", "0.1.0"),
+    (
+        "meros-derivation-transitive",
+        "Meros Derivation Standard",
+        "0.1.0",
+    ),
+    ("meros-codec-csr", "Meros Codec Standard", "0.1.0"),
+    ("meros-core", "Meros Composition Contract", "0.2.0"),
+    ("meros-conformance", "Meros Conformance Standard", "0.1.0"),
+    ("meros", "Meros Facade", "0.1.0"),
+];
+
 #[test]
-fn release_metadata_is_consistent() {
+fn release_metadata_and_documentation_are_consistent() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("xtask lives inside repository root");
     let license = fs::read_to_string(root.join("LICENSE")).expect("LICENSE must be readable");
-    assert!(
-        license.contains("MIT License"),
-        "LICENSE must contain the MIT License text"
-    );
-    let manifest = parse(&root.join("Cargo.toml"));
-    let workspace = manifest.get("workspace").expect("workspace table");
-    let package = workspace
-        .get("package")
-        .expect("workspace.package must exist");
-    for key in [
-        "version",
-        "edition",
-        "license",
-        "repository",
-        "rust-version",
-    ] {
+    assert!(license.contains("MIT License"));
+    let root_manifest = parse(&root.join("Cargo.toml"));
+    let workspace = root_manifest.get("workspace").expect("workspace table");
+    let package = workspace.get("package").expect("workspace.package table");
+    for key in ["edition", "license", "repository", "rust-version"] {
         assert!(
             package.get(key).and_then(toml::Value::as_str).is_some(),
-            "workspace.package.{key} must be declared"
+            "workspace.package.{key}"
         );
     }
-    assert_eq!(
-        package.get("license").and_then(toml::Value::as_str),
-        Some("MIT")
-    );
-    assert_eq!(
-        package.get("rust-version").and_then(toml::Value::as_str),
-        Some("1.88")
-    );
-    let members: Vec<String> = workspace["members"]
-        .as_array()
-        .expect("workspace.members array")
-        .iter()
-        .map(|value| value.as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(
-        members,
-        vec![
-            "crates/meros-core",
-            "apps/meros-repo-index",
-            "benchmarks/meros-equivalent-control",
-            "xtask",
-        ]
-    );
-    let excluded: Vec<String> = workspace["exclude"]
-        .as_array()
-        .expect("workspace.exclude array")
-        .iter()
-        .map(|value| value.as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(excluded, vec!["tools/meros-uah"]);
-    for relative in [
-        "apps/meros-repo-index/Cargo.toml",
-        "benchmarks/meros-equivalent-control/Cargo.toml",
-        "xtask/Cargo.toml",
-    ] {
-        let member = parse(&root.join(relative));
-        assert_eq!(
-            member["package"]["publish"].as_bool(),
-            Some(false),
-            "{relative} must set publish = false"
-        );
-    }
-    let uah = parse(&root.join("tools/meros-uah/Cargo.toml"));
-    assert!(
-        uah.get("workspace").is_some(),
-        "UAH must keep its own workspace"
-    );
-    assert_eq!(uah["package"]["publish"].as_bool(), Some(false));
-    let lock = fs::read_to_string(root.join("Cargo.lock")).expect("Cargo.lock must be readable");
-    for package in [
-        "meros-core",
-        "meros-repo-index",
-        "meros-equivalent-control",
-        "xtask",
-    ] {
-        assert!(
-            lock.contains(&format!("name = \"{package}\"")),
-            "Cargo.lock must contain workspace package {package}"
-        );
-    }
-    assert!(
-        root.join(".meros/repo-index.csr").is_file(),
-        "committed repository index state must exist"
-    );
     let toolchain = parse(&root.join("rust-toolchain.toml"));
     assert_eq!(toolchain["toolchain"]["channel"].as_str(), Some("stable"));
     let components: Vec<&str> = toolchain["toolchain"]["components"]
         .as_array()
-        .expect("toolchain components")
+        .unwrap()
         .iter()
-        .map(|value| value.as_str().unwrap())
+        .map(|v| v.as_str().unwrap())
         .collect();
-    assert!(components.contains(&"rustfmt"));
-    assert!(components.contains(&"clippy"));
+    assert!(components.contains(&"rustfmt") && components.contains(&"clippy"));
     let cargo_config = parse(&root.join(".cargo/config.toml"));
     assert_eq!(
         cargo_config["alias"]["xtask"].as_str(),
         Some("run --package xtask --")
     );
+    assert!(root.join("CONTRIBUTING.md").is_file());
+    assert!(root.join("docs/architecture/compatibility.md").is_file());
+    assert!(
+        root.join("docs/architecture/mmas-001-modular-architecture.md")
+            .is_file()
+    );
+    let compat = fs::read_to_string(root.join("docs/architecture/compatibility.md")).unwrap();
+    let member_manifests: Vec<toml::Value> = workspace["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| parse(&root.join(m.as_str().unwrap()).join("Cargo.toml")))
+        .collect();
+    assert_eq!(member_manifests.len(), CRATES.len() + 1); // + xtask
+
+    for (name, standard, version) in CRATES {
+        let manifest = member_manifests
+            .iter()
+            .find(|m| m["package"]["name"].as_str() == Some(*name))
+            .unwrap_or_else(|| panic!("workspace member manifest missing for {name}"));
+        let pkg = &manifest["package"];
+        assert_eq!(
+            pkg["version"].as_str(),
+            Some(*version),
+            "{name} version must be independent literal"
+        );
+        assert!(
+            pkg.get("description")
+                .and_then(toml::Value::as_str)
+                .is_some(),
+            "{name} description"
+        );
+        assert!(pkg.get("license").is_some(), "{name} license");
+        assert!(pkg.get("readme").is_some(), "{name} readme field");
+        let member = workspace["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .find(|m| {
+                let m = parse(&root.join(m).join("Cargo.toml"));
+                m["package"]["name"].as_str() == Some(*name)
+            })
+            .unwrap();
+        let dir = root.join(member);
+        assert!(dir.join("README.md").is_file(), "{name} README missing");
+        assert!(
+            dir.join("CHANGELOG.md").is_file(),
+            "{name} CHANGELOG missing"
+        );
+        let readme = fs::read_to_string(dir.join("README.md")).unwrap();
+        assert!(
+            readme.contains(standard),
+            "{name} README must declare standard {standard}"
+        );
+        assert!(
+            readme.contains("conformance") || readme.contains("Conformance"),
+            "{name} README must mention conformance"
+        );
+        let meta = manifest
+            .get("package")
+            .and_then(|p| p.get("metadata"))
+            .and_then(|m| m.get("meros"))
+            .unwrap_or_else(|| panic!("{name} missing [package.metadata.meros]"));
+        assert_eq!(meta["standard"].as_str(), Some(*standard));
+        assert_eq!(meta["standard-version"].as_str(), Some("1.0"));
+        assert!(meta["profiles"].as_array().is_some_and(|v| !v.is_empty()));
+        assert!(
+            manifest.get("lints").is_some(),
+            "{name} must inherit workspace lints"
+        );
+        assert!(
+            compat.contains(name),
+            "compatibility matrix must list {name}"
+        );
+    }
+
+    for module in [
+        "foundation",
+        "object",
+        "provenance",
+        "schema",
+        "scope",
+        "relation",
+        "query",
+        "store",
+        "transaction",
+        "derivation",
+        "codec",
+        "conformance",
+    ] {
+        let path = root.join("specs").join(module).join("standard.md");
+        assert!(path.is_file(), "missing standard {}", path.display());
+        let text = fs::read_to_string(&path).unwrap();
+        for heading in [
+            "## Data Model",
+            "## Operations",
+            "## Semantics",
+            "## Invariants",
+            "## State",
+            "## Failure",
+            "## Interoperability",
+            "## Conformance",
+        ] {
+            assert!(
+                text.contains(heading),
+                "{} missing {heading}",
+                path.display()
+            );
+        }
+    }
+    for spec in [
+        "object-model.md",
+        "scope-semantics.md",
+        "relation-semantics.md",
+        "query-and-invariants.md",
+        "snapshot-semantics.md",
+        "provenance-and-derivation.md",
+        "transaction-read-consistency.md",
+        "codec-and-identity.md",
+    ] {
+        assert!(
+            root.join("specs").join(spec).is_file(),
+            "frozen spec {spec} must remain"
+        );
+    }
+    assert!(root.join("docs/archive/pocs/poc_knowledge.rs").is_file());
+    assert!(
+        !root
+            .join("crates/meros-core/examples/poc_knowledge.rs")
+            .exists()
+    );
+    assert!(!root.join("apps/meros-repo-index").exists());
+    assert!(
+        root.join("benchmarks/meros-equivalent-control/Cargo.toml")
+            .is_file()
+    );
+    assert!(root.join("tools/meros-uah/Cargo.toml").is_file());
 }

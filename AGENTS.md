@@ -9,7 +9,8 @@ Meros 是可组合的关系计算框架。长期设计指导原则见 [设计哲
 - [`specs/`](specs/) 是唯一冻结的 Core 语义契约；语义变更走 Stage A 裁决 → Stage B 实现与测试登记。
 - [docs/philosophy.md](docs/philosophy.md) 是项目级长期设计指导原则，用于解释设计取舍与边界；不得覆盖 `specs/` 或新增 API。
 - `docs/architecture/`（Bootstrap、运行时与编译器架构、SRS/SAD 等）是历史文档与演进提案；只有经维护者确认或裁决的部分才构成要求。
-- `docs/engineering/` 是工程体系架构的权威入口：[MEAS-001](docs/engineering/architecture.md) 冻结工程职责、目录分类、任务权威、工具边界与 E0–E5 阶段门禁，[build-system.md](docs/engineering/build-system.md) 记录 Xtask/任务体系设计。工程体系裁决不覆盖 `specs/`、`docs/philosophy.md` 或应用行为；E0–E5 已完成，当前入口为 `cargo xtask`/`xtask/tasks.toml`、`tools/meros-uah`、Cargo 与 CI 工作流，最终验证记录见 [release.md](docs/engineering/release.md)。
+- [MMAS-001](docs/architecture/mmas-001-modular-architecture.md) 是计算体系模块化架构规范（M0 裁决、M1–M5 已落地）：规定标准所有权、模块边界、Crate 命名、依赖 DAG、Store/Transaction 权威边界、默认/第三方实现关系、符合性、版本策略、`meros-core` 组合职责与迁移记录。标准映射见 [`specs/README.md`](specs/README.md)，兼容矩阵见 [`docs/architecture/compatibility.md`](docs/architecture/compatibility.md)。
+- `docs/engineering/architecture.md` 是当前工程体系入口，[CONTRIBUTING.md](CONTRIBUTING.md) 提供开发、验证、替换与发布流程；历史 Stage E0–E5 记录归档于 `docs/archive/engineering/`。工程体系不覆盖 `specs/`、`docs/philosophy.md` 或应用行为；当前入口为 `cargo xtask`/`xtask/tasks.toml`、`tools/meros-uah`、Cargo 与 CI 工作流。
 - 代码、测试与引导文档随契约同步；`.agents/` Harness 规则只在各自声明的 `scope` 内适用。
 
 ## Architecture and invariants
@@ -28,17 +29,25 @@ Meros 是可组合的关系计算框架。长期设计指导原则见 [设计哲
 
 | 路径 | 用途 |
 | --- | --- |
-| `Cargo.toml` | Cargo workspace 清单（`crates/meros-core`、`apps/meros-repo-index`、`benchmarks/meros-equivalent-control`、`xtask`；UAH 独立排除） |
-| `crates/meros-core/src/lib.rs` | Core 库入口（零依赖语义核） |
-| `apps/meros-repo-index/` | 持续使用的真实消费者：持久化仓库关系索引 CLI（成熟 JSON/TOML 依赖） |
-| `benchmarks/meros-equivalent-control/` | 功能等价普通 Rust 工程成本对照 |
-| `tools/meros-uah/` | Agent Harness 校验与协议 validate 工具（独立 Cargo workspace/lock） |
+| `Cargo.toml` | Cargo 虚拟 workspace 清单：模块化 Crate 分组 + `xtask`（`benchmarks/`、`tools/` 独立 workspace） |
+| `crates/foundation/meros-types/` | 基础身份/引用/类型键/Revision/错误契约 |
+| `crates/semantics/` | `meros-provenance`、`meros-object`、`meros-schema`、`meros-scope`、`meros-relation` |
+| `crates/mechanisms/` | `meros-derivation`、`meros-store`、`meros-query`、`meros-transaction`、`meros-codec` |
+| `crates/implementations/` | 默认实现：`meros-store-memory`、`meros-query-indexed`、`meros-derivation-transitive`、`meros-codec-csr` |
+| `crates/meros-core/` | 官方默认组合 Builder 与兼容 Facade（不拥有新语义） |
+| `crates/meros-conformance/` | 公共符合性套件与独立 `SnapshotStore` 替换夹具 |
+| `crates/meros/` | 可选用户 Facade |
+| `benchmarks/meros-equivalent-control/` | 独立研究/基准 workspace（功能等价普通 Rust 对照） |
+| `tools/meros-uah/` | 独立 Agent Harness 工具 workspace |
 | `xtask/` | 工程任务编排器与 `tasks.toml` 唯一任务清单 |
+| `specs/` | 现有八份冻结契约 + `specs/<module>/standard.md` 模块标准 |
+| `docs/archive/` | 历史 PoC、历史工程文档等归档 |
+| `CONTRIBUTING.md` | 当前构建、验证、替换、标准与发布流程 |
 | `docs/philosophy.md` | 项目级根本设计哲学（九条原则、三类标准、当前工程约束与宣言；不是冻结契约，不引入新 API） |
-| `docs/engineering/` | 工程体系架构（MEAS-001 与构建体系设计；E0–E5 分阶段实施及验证记录） |
+| `docs/engineering/` | 当前工程架构；历史记录在 `docs/archive/engineering/` |
 | `docs/guides/` | 用户教程与设计前提指南（示例引用输出须与实测逐字一致） |
-| `docs/architecture/` | Bootstrap 规范（历史）、运行时与编译器架构（可选 L2/L3 演进提案）、SRS/SAD 参考应用方向提案（提议稿待确认） |
-| `specs/` | 八份冻结 Core 语义契约（七份既有契约 + 新增 `codec-and-identity.md`；语义变更走 Stage A 裁决 → Stage B 实现与测试登记） |
+| `docs/architecture/` | MMAS-001 模块化架构裁决、Bootstrap 规范（历史）、运行时与编译器架构（可选 L2/L3 演进提案）、SRS/SAD 参考应用方向提案（提议稿待确认） |
+| `specs/` | 八份冻结 Core 语义契约（保持原样）+ 模块标准 `specs/<module>/standard.md`；映射见 `specs/README.md` |
 | `.agents/` | 项目智能体的上下文、规则、能力、协作协议及验证入口 |
 | `.github/workflows/` | 持续集成与性能工作流（调用 `cargo xtask` Profile） |
 
@@ -46,7 +55,7 @@ Meros 是可组合的关系计算框架。长期设计指导原则见 [设计哲
 
 Rust 使用 rustup 管理的 stable 工具链（默认，不加 `+stable` 参数）与 Cargo。额外工具先通过 rustup 或 Cargo 获取，两者无法满足时由项目维护者决定。`cargo build -p meros-core` 构建核心库。
 
-执行覆盖变更、受影响调用方和任务所列边界的最小检查，报告实测结果。检查命令与选择方式见 [任务清单](xtask/tasks.toml) 和 [meros-verify-change](.agents/skills/meros-verify-change/SKILL.md)。工程体系重构按 [MEAS-001](docs/engineering/architecture.md) 的 E0–E5 阶段推进；工程任务统一由 `cargo xtask` 与 [`xtask/tasks.toml`](xtask/tasks.toml) 定义和执行，Agent Harness 校验仍由 UAH 负责。
+执行覆盖变更、受影响调用方和任务所列边界的最小检查，报告实测结果。检查命令与选择方式见 [任务清单](xtask/tasks.toml) 和 [meros-verify-change](.agents/skills/meros-verify-change/SKILL.md)。工程任务统一由 `cargo xtask` 与 [`xtask/tasks.toml`](xtask/tasks.toml) 定义和执行；模块架构与标准见 [MMAS-001](docs/architecture/mmas-001-modular-architecture.md)，Agent Harness 校验仍由 UAH 负责。
 
 变更 Harness 时运行 `cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- check`。修改验证工具时运行它自己的 Cargo 测试。
 

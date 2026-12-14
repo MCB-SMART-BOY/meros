@@ -6,8 +6,48 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  verify:
+  modules:
+    name: module ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - meros-types
+          - meros-provenance
+          - meros-object
+          - meros-schema
+          - meros-scope
+          - meros-relation
+          - meros-derivation
+          - meros-store
+          - meros-query
+          - meros-transaction
+          - meros-codec
+          - meros-store-memory
+          - meros-query-indexed
+          - meros-derivation-transitive
+          - meros-codec-csr
+          - meros-core
+          - meros-conformance
+          - meros
+          - xtask
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Module tests
+        run: cargo test --locked -p ${{ matrix.package }}
+
+  workspace:
+    name: workspace verification
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -16,5 +56,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Verify Meros
+      - name: Workspace profile
         run: cargo xtask ci
+      - name: Package verification
+        run: cargo xtask run package-check
+      - name: Independent benchmark and developer tool workspaces
+        run: |
+          cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
+          cargo run --locked -q --manifest-path tools/meros-uah/Cargo.toml -- check

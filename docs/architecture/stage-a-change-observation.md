@@ -8,8 +8,8 @@
 
 现有 Core 已提供以下**拉取式（pull）观测**原语：
 
-- [`Store::revision()`](../../crates/meros-core/src/store.rs)：已提交状态有效变化计数器，写提交/首次注册推进，查询/失败/回滚不推进；
-- [`StoreSnapshot<'a>`](../../crates/meros-core/src/store.rs)：借用当前 Store 的只读时点视图（非历史版本库）；
+- [`Store::revision()`](../../crates/implementations/meros-store-memory/src/store.rs)：已提交状态有效变化计数器，写提交/首次注册推进，查询/失败/回滚不推进；
+- [`StoreSnapshot<'a>`](../../crates/implementations/meros-store-memory/src/store.rs)：借用当前 Store 的只读时点视图（非历史版本库）；
 - 显式查询、`inspect` 类读取与 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md) 的状态导出/恢复（显式边界）。
 
 缺失的是**推送式（push）变更通知**：提交后回调、订阅流、事件日志/总线或将变更批次交给监听器。

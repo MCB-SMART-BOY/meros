@@ -3,10 +3,10 @@
 > **状态**：**已完成内存/文件级跨领域验证与 Codec 保存/新进程恢复验收**（2026-12-14）。本文不是冻结契约，不修改、不覆盖 [`specs/`](../../specs/) 的冻结 Core 语义契约（既有七份 + `codec-and-identity.md`）。三个 PoC 均为运行时读取仓库真实文件的独立 example，使用 owned payload、显式 `CodecRegistry` 与 `BoundStore` 完成 `--save` / `--load` 新进程恢复；公共抽象新增与否见 [Common Mechanism Review](m-009-common-mechanism-review.md)，发布门禁见 [v0.1 Release Gate](v0.1-release-gate.md)。
 >
 > **范围**：M-009 的三个 PoC 示例（PoC 本身不改 Core、不引入外部依赖、不修改 Harness；Codec 由 M-008 独立工作包实现并登记于 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)）。文件：
-> - PoC A [`crates/meros-core/examples/poc_knowledge.rs`](../../crates/meros-core/examples/poc_knowledge.rs)
-> - PoC B [`crates/meros-core/examples/poc_collab.rs`](../../crates/meros-core/examples/poc_collab.rs)
-> - PoC C [`crates/meros-core/examples/poc_analysis.rs`](../../crates/meros-core/examples/poc_analysis.rs)
-> - 普通 Rust 对照 [`crates/meros-core/examples/plain_baseline.rs`](../../crates/meros-core/examples/plain_baseline.rs)
+> - PoC A [`crates/meros-core/examples/poc_knowledge.rs`](../archive/pocs/poc_knowledge.rs)
+> - PoC B [`crates/meros-core/examples/poc_collab.rs`](../archive/pocs/poc_collab.rs)
+> - PoC C [`crates/meros-core/examples/poc_analysis.rs`](../archive/pocs/poc_analysis.rs)
+> - 普通 Rust 对照 [`crates/meros-core/examples/plain_baseline.rs`](../archive/pocs/plain_baseline.rs)
 
 ## 1. 定位与目标：从「协作 PoC」到「跨领域语义验证」
 
@@ -86,7 +86,7 @@ Meros 的 Core 原语是否足以独立承载多个彼此不相干的领域，�
 
 ### 3.3 实测证据（默认 / 保存 / 新进程加载）
 
-文件：[`crates/meros-core/examples/poc_knowledge.rs`](../../crates/meros-core/examples/poc_knowledge.rs)（owned payload + 手写确定性 Codec + 真实文件解析）。
+文件：[`crates/meros-core/examples/poc_knowledge.rs`](../archive/pocs/poc_knowledge.rs)（owned payload + 手写确定性 Codec + 真实文件解析）。
 
 ```sh
 cargo run --locked -q -p meros-core --example poc_knowledge
@@ -159,7 +159,7 @@ poc_knowledge: recovered state verified
 
 ### 4.4 实测证据（默认 / 保存 / 新进程加载）
 
-文件：[`crates/meros-core/examples/poc_collab.rs`](../../crates/meros-core/examples/poc_collab.rs)。
+文件：[`crates/meros-core/examples/poc_collab.rs`](../archive/pocs/poc_collab.rs)。
 
 ```sh
 cargo run --locked -q -p meros-core --example poc_collab
@@ -228,7 +228,7 @@ poc_collab: recovered state verified
 
 ### 5.4 实测证据（默认 / 保存 / 新进程加载）
 
-文件：[`crates/meros-core/examples/poc_analysis.rs`](../../crates/meros-core/examples/poc_analysis.rs)。注意：计数随仓库真实文件动态变化（当前含 6 个示例；`tests` 含本轮新增的 codec/性能测试）。
+文件：[`crates/meros-core/examples/poc_analysis.rs`](../archive/pocs/poc_analysis.rs)。注意：计数随仓库真实文件动态变化（当前含 6 个示例；`tests` 含本轮新增的 codec/性能测试）。
 
 ```sh
 cargo run --locked -q -p meros-core --example poc_analysis

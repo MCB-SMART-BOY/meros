@@ -4,7 +4,7 @@
 >
 > 想知道这些设计背后的前提与动机，读 [前提与计算思想](concepts.md)；想看六个领域场景的组合模式，读 [配方集](recipes.md)。
 
-Meros Core 是一个 Rust 库，不是服务、CLI 或运行时。所有操作围绕一个 [`Store`](../../crates/meros-core/src/store.rs)：注册类型与 Schema，插入对象，建立关系，然后用只读查询组合出结果。Core 不知道 `Task` 或 `Person` 的存在——领域类型完全活在你自己的代码里。
+Meros Core 是一个 Rust 库，不是服务、CLI 或运行时。所有操作围绕一个 [`Store`](../../crates/implementations/meros-store-memory/src/store.rs)：注册类型与 Schema，插入对象，建立关系，然后用只读查询组合出结果。Core 不知道 `Task` 或 `Person` 的存在——领域类型完全活在你自己的代码里。
 
 ## Meros 在「规划一件事」里负责什么
 
