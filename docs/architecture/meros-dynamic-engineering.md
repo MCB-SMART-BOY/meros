@@ -8,6 +8,8 @@
 - 建议存放：`docs/architecture/meros-dynamic-engineering.md`
 
 > 本文是面向现有仓库的演进设计，不是推倒重建方案。源码事实以固定提交为准，Rust 片段除明确标注的 Core 回归测试外均为目标接口或伪代码，不是已经存在的 API。已冻结的 L1 契约不能因本文而被默默修改；正式变更应走仓库 Stage A 裁决、Stage B 实现及测试登记流程。
+>
+> **定位与状态更新（2026-12 文档轮注记）**：本文是「动态关系计算与协作系统」方向的**参考应用提案**，不是项目全部，也不定义 Core 的唯一演进形态。长期设计原则见 [设计哲学](../philosophy.md)；[`specs/`](../../specs/) 是唯一冻结的 Core 语义契约。协作系统方向继续作为参考应用与小范围验证目标；M-009 建议扩展为跨领域验证（知识/证据、协作世界、语义分析），避免把单一协作服务形态当作项目终局。`v0.2` 不预设为单机执行与上下文编译（那是 [runtime-and-compiler.md](runtime-and-compiler.md) 的历史演进提案之一），正式方向以 [设计哲学](../philosophy.md) 与维护者裁决为准。`derive()` 执行入口已按 M-007 落地（`src/derivation.rs`、`tests/derivation.rs`）；§12.1 所述 Dynamic Scope × Transaction 缓存污染缺陷已由 P1-R1 裁决并落地（契约见 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)），相关段落保留历史成因记录。其余正文保留原审查时点的提案原文。
 
 ## 0. 核心决策与设计约束
 
@@ -44,7 +46,7 @@
 | `docs/architecture/runtime-and-compiler.md` | L1–L4、三类 Plan、ContextPipeline、耐久运行时规划 | 保留概念与依赖方向，重写执行中心假设和几个不一致边界 |
 | `.agents/` | 任务/结果/证据/交接 Schema、角色与权限配置、UAH 工具 | 真实首个复杂应用；保留项目 Harness 与产品运行时区别 |
 
-截至基线，`derive()` 执行入口、持久化、变更订阅、多用户服务、Compiler 和 Runtime 尚未实现。P1-3 已完成来源标记、代数注记声明和 Lineage 存储结构，不应把基础设施误写为完整推理执行。
+原审查基线 `6d36a60` 时，`derive()` 执行入口、持久化、变更订阅、多用户服务、Compiler 和 Runtime 均属未完成项；此后 M-007（2026-12）已落地 `derive()` 执行入口（`src/derivation.rs`、验收 `tests/derivation.rs`），其余项仍按各自裁决与真实需求推进。P1-3 已完成来源标记、代数注记声明和 Lineage 存储结构，不应把基础设施误写为完整推理执行。
 
 ### 1.2 Core 不应该承担的职责
 
@@ -594,7 +596,9 @@ ResourcePermit {
 
 ## 12. 基于源码的自我审查与优先修正
 
-### 12.1 当前 Dynamic Scope 与事务的缓存污染（A 阶段首要反例）
+### 12.1 历史反例：Dynamic Scope 与事务的缓存污染（已解决，保留成因记录）
+
+> **状态（2026-12-14 更新）**：**已由 P1-R1 裁决并落地，不再是开放缺陷或待裁决事项。** 契约语义见 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)（C01–C06 / R01–R06 / B01–B04；统一 RYOW、事务内共享缓存双向绕过、注册表变更扩展 Revision 覆盖），验收测试 `tests/read_consistency.rs`（25 项全绿），裁决过程与证据见 [Stage A 裁决稿](stage-a-observable-state-read-consistency.md)。以下段落保留原审查时点的成因、反例与候选修订作为历史记录，不再表示待实施要求。
 
 依据 [`dynamic.rs#L171-L216`](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/dynamic.rs#L171-L216) 与 [`transaction.rs#L428-L501`](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/transaction.rs#L428-L501)：事务原地应用未提交变更，提交才推进 Revision；动态解析按 Revision 缓存；回滚不推进 Revision，且未见回滚路径清理该缓存。`tests/dynamic_scopes.rs#L113-L159` 和 `snapshot-semantics.md` 裁决 1 已明确记录冷热行为不同。静态推导如下：
 
@@ -629,7 +633,7 @@ fn cold_dynamic_cache_does_not_leak_rolled_back_ids() {
 
 修订建议：事务内 Dynamic Scope 一律遵循 RYOW；不读、不写已提交 Revision 的共享解析缓存。初期事务内每次直接求值，保持环守卫；未来有真实热点再引入事务局部缓存及写入世代。事务生命周期可由内部状态/RAII 标记，必须覆盖 commit、显式 rollback 后继续使用、失败、Drop、panic、嵌套动态解析和事务内新建动态 Scope。回滚后原已提交缓存可安全保留；提交推进 Revision 后统一清除。对事务读取版本注明它不是独立历史快照，也不对外暴露暂态查询。
 
-备选：事务内禁止动态读取（更简单但损失组合能力），或维护独立提交态快照（成本过高）。不推荐仅在回滚清缓存，因为事务中热/冷结果依然不一致。应更新已冻结规范的冲突条款，经正式裁决后实现，不是把当前文档当成已被修订。
+备选：事务内禁止动态读取（更简单但损失组合能力），或维护独立提交态快照（成本过高）。不推荐仅在回滚清缓存，因为事务中热/冷结果依然不一致。应更新已冻结规范的冲突条款，经正式裁决后实现，不是把当前文档当成已被修订。（**已解决**：上述修订方向已由 P1-R1 裁决落地；契约修订登记于 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)，受影响冻结条款已按裁决同步。）
 
 验收矩阵：冷/热 × 插入/删除/载荷替换 × commit/rollback/drop/panic/abort × 连续写入间重复查询；`tx.snapshot()`、`members`、`contains_member`、`view`、`reachable`、组合查询结果一致。确保已回滚 ID 不出现在新的已提交解析中。旧拥有值 ScopeView 可合法保存历史 ID 集合，但再次 materialize 必须重新校验，不能与当前动态解析错误混淆。
 
@@ -641,7 +645,7 @@ fn cold_dynamic_cache_does_not_leak_rolled_back_ids() {
 
 ### 12.3 受限推导的代价与陈旧结果
 
-现有 P1-3 计划显式 `derive()`，传递闭包可能达到 O(n²) 候选关系规模，且多轮迭代存在实际内存/延迟成本。有限域终止不等于低成本或适合作为每次状态提交的必经步骤。保持显式触发、确定性、原子性与已有谱系边界；不能用任意轮数截断后报告完整闭包。若服务需要预算控制，应在开始前拒绝超大请求、采用可暂停的中间计算并明确未完成、或新增有正式语义的资源超限失败，不能静默改变已冻结闭包契约。
+原 P1-3 计划显式 `derive()`（M-007 已落地执行入口，以下代价与边界分析仍适用），传递闭包可能达到 O(n²) 候选关系规模，且多轮迭代存在实际内存/延迟成本。有限域终止不等于低成本或适合作为每次状态提交的必经步骤。保持显式触发、确定性、原子性与已有谱系边界；不能用任意轮数截断后报告完整闭包。若服务需要预算控制，应在开始前拒绝超大请求、采用可暂停的中间计算并明确未完成、或新增有正式语义的资源超限失败，不能静默改变已冻结闭包契约。
 
 `Derived` 不随输入删除自动撤回，不能用于当前有效授权/任务就绪。若希望求当前图的可达性，可直接在当前事实与有效边上查询；增量真值维护以后有真实需求再做。完成 `derive()` 是现有 Core 规划的一部分，但不是首次可用个人/协作应用的必要技术前提；不应因此无限期延迟真实试用。
 
@@ -668,6 +672,8 @@ fn cold_dynamic_cache_does_not_leak_rolled_back_ids() {
 ## 13. Rust 工程组织与实现顺序
 
 ### 13.1 当前阶段（A）不新增空 crate
+
+> 状态注记：下表为原提案工作项记录。A1/A2 事务读一致性已由 P1-R1 裁决并落地（[specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)），`derive()` 执行入口已随 M-007 落地；保留原表作历史对照，后续顺序以 [设计哲学](../philosophy.md) 与维护者裁决为准，不把本文当作 Stage B 实现指令。
 
 保持现有目录结构，优先修改以下文件或新增针对性规格/测试：
 
@@ -797,13 +803,15 @@ A1 与 B1 的非侵入性示例原型可并行探索；A 的 Core 修复需在�
 
 ### 15.1 最先应提交的工程变更
 
+> 状态注记：本节为原提案的历史建议。其中 `Dynamic Scope × Transaction Read Consistency` 已由 P1-R1 完成裁决、实现与测试登记（[specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)）；其余仍是候选工作，按真实需求与维护者裁决推进。
+
 建议先产生一个明确的 Stage A 决策：`Dynamic Scope × Transaction Read Consistency`，包含反例、冻结条款冲突、候选方案、验收矩阵。然后提交 A1 回归与最小修复。并行开展一个仅基于当前公开 API 的多人任务示例，验证 Actor 关系模型而不修改 Core。
 
 持久化设计是共享服务的下一道门禁。实际 B 阶段应尽快让用户创建任务、领取、修改、查看，而不是仅完成十余个抽象模块。用户试用得到的新需求可重新调整上层标准 Schema，Core 只在真实组合缺口或不变量问题出现时修改。
 
 ## 16. 文档治理、开放问题与审查限制
 
-现有 `docs/architecture/runtime-and-compiler.md` 的 §2、§3、§6、§12、§13、§14、§17 可作为后续修订重点：补 Actor 与 Interaction；从固定编译链转为动态运行闭环；明确子 Scope 不自动隔离；修正 Human Executor；新增协调、授权和持久化契约；调整里程碑。现有 `bootstrap.md` 已定位为历史设计文档，应保留历史动机。七份 `specs/` 继续作为 Core 正式语义契约，A1 等变更要单独裁决登记（A1/A2 合并轮已于 2026-12-14 完成裁决与登记）；新增上层架构文档待维护者批准后纳入 `.agents/context/index.md`。
+现有 `docs/architecture/runtime-and-compiler.md` 的 §2、§3、§6、§12、§13、§14、§17 可作为后续修订重点：补 Actor 与 Interaction；从固定编译链转为动态运行闭环；明确子 Scope 不自动隔离；修正 Human Executor；新增协调、授权和持久化契约；调整里程碑。**2026-12 文档轮状态说明**：运行时文档文首已补充可选演进定位与修订索引，§17 已标记历史路线待重新裁决；历史正文未整体重写，本节所列修订重点仍可随维护者裁决再处理，不表示已批准重写。现有 `bootstrap.md` 已定位为历史设计文档，应保留历史动机。七份 `specs/` 继续作为 Core 正式语义契约，A1 等变更要单独裁决登记（A1/A2 合并轮已于 2026-12-14 完成裁决与登记，契约见 `specs/transaction-read-consistency.md`）。长期设计原则见 [设计哲学](../philosophy.md)；新增上层架构文档待维护者批准后纳入 `.agents/context/index.md`。
 
 仍待验证的设计选择：持久化事实源及恢复接口、是否/何时引入 per-object version、动态谓词声明形式、最小团队授权模型、Provider 取消与副作用契约、远程传输/认证、资源侧强制隔离能力、单所有者延迟瓶颈、UI 真实用户反馈。所有阶段和 crate 命名都不是既定项目规范。
 
@@ -824,9 +832,9 @@ A1 与 B1 的非侵入性示例原型可并行探索；A 的 Core 修复需在�
 | [schema.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/schema.rs#L52-L114) | RoleTarget 的精确结构类型约束 |
 | [scope.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/scope.rs#L13-L127) | ScopeView 成员值与 materialize |
 | [relation.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/relation.rs#L253-L350) | Lineage 与惰性 RoleJoin |
-| [snapshot-semantics.md](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/specs/snapshot-semantics.md) | 冻结快照与动态冷热行为条款 |
-| [provenance-and-derivation.md](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/specs/provenance-and-derivation.md) | derive 未实现、谱系、无自动撤回 |
+| [snapshot-semantics.md](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/specs/snapshot-semantics.md) | 原审查时点的快照与动态冷热条款（其冲突已由 P1-R1 裁决衔接，现行语义见 `specs/transaction-read-consistency.md`） |
+| [provenance-and-derivation.md](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/specs/provenance-and-derivation.md) | 原审查时点记录；`derive()` 执行入口已按 M-007 落地（`src/derivation.rs`、`tests/derivation.rs`），谱系与无自动撤回边界仍按契约 |
 | [runtime-and-compiler.md](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/docs/architecture/runtime-and-compiler.md) | 原有演进分层、三种计划及运行时方向 |
 | [Harness 权限策略](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/.agents/policies/permissions.toml) | 角色/技能不授予权限，配置不是沙箱 |
 
-**限制说明：** 本文基于此前的源码与规范静态审查和本次重新核验的 GitHub 提交。未独立 checkout、编译或运行 Core、回归测试、并发压测与用户试用；未检查未提交工作区或修改远程仓库。动态缓存反例属于有明确源码路径的待复现缺陷，其他机制属于待验证设计。需求和软件工程文档应一起审查，避免只实现运行时机制却遗漏真实用户验收。
+**限制说明：** 本文基于此前的源码与规范静态审查和本次重新核验的 GitHub 提交。未独立 checkout、编译或运行 Core、回归测试、并发压测与用户试用；未检查未提交工作区或修改远程仓库。原审查时点的动态缓存反例已由 P1-R1 实测复现、裁决并落地修复（见 §12.1），不再是待复现缺陷；其他机制属于待验证设计。需求和软件工程文档应一起审查，避免只实现运行时机制却遗漏真实用户验收。

@@ -5,9 +5,11 @@
 - 版本：0.1-draft · 2026-12-14
 - 基线：`MCB-SMART-BOY/meros`，`master` 提交 [`6d36a60`](https://github.com/MCB-SMART-BOY/meros/commit/6d36a60a54eef85217095530c686b1121a2f40b3)
 - 配套文档：[软件工程与架构设计说明书](meros-dynamic-engineering.md)
-- 建议存放：`docs/architecture/meros-dynamic-requirements.md`；经维护者审查后再更新现有演进路线及上下文索引。
+- 文档位置：`docs/architecture/meros-dynamic-requirements.md`（2026-12 文档轮已登记入口并补充状态注记）。
 
 > 本文区分当前代码事实、候选需求、验收指标与远期愿景。现有 `specs/` 是 L1 Core 的正式契约；本文不直接覆盖已冻结条款。MUST 表示拟议的阶段验收要求，SHOULD 表示推荐要求，MAY 表示可选能力；它们均需经过维护者确认。
+>
+> **定位与状态更新（2026-12 文档轮注记）**：本文是「动态关系计算与协作系统」方向的**参考应用提案**，不是项目全部，也不定义 Core 的唯一演进形态。长期设计原则见 [设计哲学](../philosophy.md)；[`specs/`](../../specs/) 是唯一冻结的 Core 语义契约。§0.2 的基线事实是原审查时点记录：其中 `derive()` 执行入口已按 M-007 落地（`src/derivation.rs`、`tests/derivation.rs`），可观察状态与事务读一致性已由 P1-R1 裁决并落地（[specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)）。协作系统方向继续作为参考应用与小范围验证目标；M-009 建议扩展为跨领域验证（知识/证据、协作世界、语义分析），避免把单一协作服务形态当作项目终局。`v0.2` 不预设为单机执行与上下文编译（那是 [runtime-and-compiler.md](runtime-and-compiler.md) 的历史演进提案之一），正式方向以 [设计哲学](../philosophy.md) 与维护者裁决为准；其余正文保留原审查时点的提案原文。
 
 ## 0. 执行摘要
 
@@ -340,9 +342,11 @@ CLI 不应将每个内部实体强行暴露为一级命令。底层 SDK 提供�
 
 ## 10. 仍需维护者确认的事项
 
+> 状态注记：以下为原提案待确认清单；第 3 项已由 P1-R1 裁决并落地，其余事项仍待维护者随真实需求确认或裁决。
+
 1. 是否接受以个人任务 + 项目 Harness 作为双首发场景，而不是先构建完整 Agent Runtime？
 2. 是否将本地持久化服务作为第一个正式上层交付？后续远程共享是另一个部署模式，不是每个用户的默认负担。
-3. Dynamic Scope 在事务内统一 RYOW 且隔离缓存的语义是否获准修订冻结契约？详见工程文档反例及备选方案。
+3. ~~Dynamic Scope 在事务内统一 RYOW 且隔离缓存的语义是否获准修订冻结契约？详见工程文档反例及备选方案。~~（已解决：2026-12-14 P1-R1 裁决并完成 Stage B，契约见 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md) C01–C06 / R01–R06 / B01–B04，验收 `tests/read_consistency.rs`；过程见 [Stage A 裁决稿](stage-a-observable-state-read-consistency.md)；原问题保留为历史记录。）
 4. 是否允许使用 SQLite 等成熟持久化后端于 L3（保持 Core 零外部依赖）？持久化真相来源与 ID 恢复需单独冻结。
 5. 团队权限的最小用例、身份来源、敏感资源类别及默认通知策略仍需通过真实用户试用确认。授权失效不得因这些产品策略未定而留出默认放行路径。
 6. 文档中所有时间/吞吐目标、命令命名及阶段划分为初始建议，并非已经测试或承诺。

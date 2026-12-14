@@ -1,34 +1,43 @@
 # 架构导航
 
-按决定查阅 [Bootstrap 规范](../../docs/architecture/bootstrap.md) 与 [运行时与编译器架构](../../docs/architecture/runtime-and-compiler.md) 的编号章节。
+先读 [设计哲学](../../docs/philosophy.md) 确定长期设计原则与文档权威层级：`specs/` 是唯一冻结的 Core 契约；`docs/architecture/` 是历史文档与演进提案，只有经维护者确认或裁决的部分才构成要求。下面的历史章节与提案用于追溯动机或评估候选方向，不自动构成现行要求。
 
-## Core 哲学与 L0/L1 基础（[Bootstrap 规范](../../docs/architecture/bootstrap.md)）
+## 长期设计原则与文档权威（[设计哲学](../../docs/philosophy.md)）
 
-| 要判断的问题 | 权威章节 |
+| 要判断的问题 | 入口 |
 | --- | --- |
-| 哪些信息值得显式声明，何时引入抽象 | 第 2 节 Core Philosophy、第 6 节 Avoid Redundant Abstractions |
-| Core 与语义扩展、领域框架和产品的依赖方向 | 第 5 节 Architecture |
+| 九条长期设计原则：领域无关 Core、显式优先、受限推导、机制正交、单 Store 身份边界、先证明后抽象、可组合机制、可验证性、文档治理 | [设计哲学](../../docs/philosophy.md) 全文；冻结语义仍查 [`specs/`](../../specs/) |
+| 某份文档是否具有约束力、发生冲突时以谁为准 | [设计哲学](../../docs/philosophy.md)「文档权威层级」；`specs/` 冻结契约优先 |
+
+## Core 哲学与 L0/L1 基础（[Bootstrap 规范](../../docs/architecture/bootstrap.md)，历史）
+
+[Bootstrap 规范](../../docs/architecture/bootstrap.md) 是历史设计文档，保留原始动机、不变量记录与验收标准（`AC-01`…`AC-14`）；现有正式契约与实现状态以 [`specs/`](../../specs/)、代码和测试为准。
+
+| 要判断的问题 | 参考章节（历史记录） |
+| --- | --- |
+| 哪些信息值得显式声明，何时引入抽象 | 第 2 节 Core Philosophy、第 6 节 Avoid Redundant Abstractions（长期原则见设计哲学） |
+| Core 与语义扩展、领域框架和产品的依赖方向 | 第 5 节 Architecture；正式边界见 `specs/object-model.md`、`specs/query-and-invariants.md` |
 | 是否需要新依赖、模块或 crate | 第 8.4–8.7 节 |
-| P0 交付范围、P1 基础设施及明确排除项 | 第 13 节 Current Implementation Scope |
+| P0 交付范围、P1 基础设施及明确排除项 | 第 13 节 Current Implementation Scope（部分已被现实实现超越） |
 
-## L2/L3 演进架构与分层门禁（[运行时与编译器架构](../../docs/architecture/runtime-and-compiler.md)）
+## 可选 L2/L3 演进提案（[运行时与编译器架构](../../docs/architecture/runtime-and-compiler.md)，历史提案）
 
-| 要判断的问题 | 权威章节 |
+**定位**：该文档描述可选的 L2/L3 演进方向——语义平面、计划编译器、耐久运行时与上下文管线是**可选机制之一**，不是 Meros 普遍必选架构，也不是 `v0.1` 封版前提。文首有定位注记与修订索引，§17 的历史 `v0.1→v0.2→v1.0` 路线仍属待重新裁决的提案；只有实际选用该路线或评审具体 runtime/compiler 设计时才需细读对应章节，并读 [Runtime 演进规则](../rules/runtime.md)（规则只在声明的 scope 内适用）。
+
+| 要判断的问题（按可选路线评审时） | 参考章节 |
 | --- | --- |
-| 战略定位、“异构执行部件之上的语义控制层”及 `v0.1 → v0.2 → v1.0` 阶段边界（含 `v0.2` 对照实验） | 第 1、17、18 节 |
+| 历史战略定位、“异构执行部件之上的语义控制层”与 `v0.1 → v0.2 → v1.0` 历史路线 | 第 1、17、18 节（历史提案，非现行要求） |
 | L1 `meros-core` vs L2 `meros-model` vs L3 IR/Compiler/Runtime/Context/Adapters 单向依赖与物理分包门禁 | 第 2、3、13 节 |
 | 竞品机制吸收清单（ADK / LangGraph / Temporal / Inngest / Kestra / Dagster / n8n / Agent SDK）与六大反模式拒收边界 | 第 1、5–12、16 节 |
 
-核对当前 workspace 与库目标时，查 [开发与验证导航](development.md)；涉及 `v0.2+` 编译/运行时设计或评审时，并读 [Runtime 演进规则](../rules/runtime.md)。
+## 参考应用方向提案（SRS-001 · SAD-001）
 
-## 动态关系计算与协作系统提案（[需求规格说明书 SRS-001](../../docs/architecture/meros-dynamic-requirements.md) · [工程设计说明书 SAD-001](../../docs/architecture/meros-dynamic-engineering.md)）
+[需求规格说明书 SRS-001](../../docs/architecture/meros-dynamic-requirements.md) 与 [工程设计说明书 SAD-001](../../docs/architecture/meros-dynamic-engineering.md) 是**动态协作系统方向的参考应用提案**，不是项目全部，也不定义所有使用者的必读架构；协作系统是参考应用之一与小范围验证目标。**状态**：提议稿（Stage A · 0.1-draft · 2026-12-14，基线 `6d36a60`），未冻结、不覆盖 `specs/` 任何条款。维护者已作有条件采纳裁决（2026-12-14）：总体架构方向、L1–L4 边界、动态反馈闭环、Actor 领域语义、按需规划与双场景驱动被接受；单所有者协调器、SQLite、完整状态快照优先等仅为首版候选实现，性能阈值、物理分包与协议仍需真实实验。M-009 建议扩展为跨领域验证（知识/证据、协作世界、语义分析），避免把单一协作形态当作项目终局；`v0.2` 不预设为单机执行与上下文编译。`derive()` 执行入口已按 M-007 落地（`src/derivation.rs`，验收 `tests/derivation.rs`）。首轮语义裁决已完成——[可观察状态与事务读一致性](../../docs/architecture/stage-a-observable-state-read-consistency.md)（A1/A2 合并轮次，P1-R1）经维护者批准（2026-12-14）并完成 Stage B：契约登记于 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)，验收测试 `tests/read_consistency.rs`。正式采纳走 Stage A 裁决登记。
 
-**状态**：提议稿（Stage A · 0.1-draft · 2026-12-14，基线 `6d36a60`），未冻结、不覆盖 `specs/` 任何条款。维护者已作有条件采纳裁决（2026-12-14）：总体架构方向、L1–L4 边界、动态反馈闭环、Actor 领域语义、按需规划与双场景驱动被接受；单所有者协调器、SQLite、完整状态快照优先等仅为首版候选实现，性能阈值、物理分包与协议仍需真实实验。首轮语义裁决已完成——[可观察状态与事务读一致性](../../docs/architecture/stage-a-observable-state-read-consistency.md)（A1/A2 合并轮次）经维护者批准（2026-12-14）并完成 Stage B：契约登记于 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)，验收测试 `tests/read_consistency.rs`。正式采纳走 Stage A 裁决登记。
-
-| 要判断的问题 | 权威章节 |
+| 要判断的问题（仅当采用该参考应用方向时） | 权威章节（提案内） |
 | --- | --- |
 | 产品定位与边界、目标用户、八个真实场景（UC-01–08）、功能/非功能需求与验收映射 | SRS §0–§2、§4–§6 |
-| A–F 发展阶段与退出门禁；双首发场景（个人事务 + 现有 Harness） | SRS §8；SAD §15 |
+| A–F 发展阶段与退出门禁；跨领域验证与参考应用范围 | SRS §8；SAD §15 |
 | 分层职责、三种运行路径（Fast / Reaction / Execution）、状态协调与并发边界 | SAD §2、§4 |
 | 命令信封、并发领取冲突、前置条件重查与 TOCTOU | SAD §5 |
 | Event / Observation / Command / Decision 分离、反应策略与反馈风暴防治 | SAD §6 |
@@ -37,7 +46,9 @@
 | 授权模型（Principal / Capability / Grant / Policy）、委托撤销与威胁边界 | SAD §9 |
 | 主体视图、Context 授权贯穿与信息隔离 | SAD §10 |
 | 分布式拓扑、资源租约与 fencing、网络分区语义 | SAD §11 |
-| 源码自我审查：Dynamic Scope × Transaction 缓存污染（已实测复现）、载荷/谓词纯度边界、推导代价 | SAD §12 |
+| 源码自我审查：Dynamic Scope × Transaction 缓存污染（已由 P1-R1 裁决并落地；保留历史成因）、载荷/谓词纯度边界、推导代价 | SAD §12；契约见 `specs/transaction-read-consistency.md` |
 | 工程组织、测试分层与收益对照、里程碑决策门禁 | SAD §13–§15 |
 
-与[运行时与编译器架构](../../docs/architecture/runtime-and-compiler.md)的关系：提案把 Compiler 从所有操作的必经路径重定位为可选的局部分析机制，State Coordination 成为动态系统的关键机制；SAD §16 列出该文档待修订章节（§2、§3、§6、§12–§14、§17）。修订完成前两份演进文档并存：`specs/` 仍是 Core 正式契约，本节文档只是提案。
+与[运行时与编译器架构](../../docs/architecture/runtime-and-compiler.md)的关系：该文档是可选 L2/L3 演进提案，SRS/SAD 是参考应用提案，两者都不覆盖 `specs/` 冻结契约。SAD §16 列出的文档修订重点保留为历史提案（2026-12 已在运行时文档文首补充可选定位与修订索引，未批准重写全文）；两套提案的未裁决部分并存，Core 正式契约仍只以 `specs/` 为准，设计取舍以[设计哲学](../../docs/philosophy.md)与维护者裁决为准。
+
+核对当前 workspace 与库目标时，查 [开发与验证导航](development.md)；涉及 `v0.2+` 编译/运行时设计或评审时，并读 [Runtime 演进规则](../rules/runtime.md)（仅在该可选路线或具体 runtime/compiler 设计评审中适用）。

@@ -2,7 +2,14 @@
 
 ## Purpose
 
-Meros 是可组合的关系计算框架。Core 语义核（P0 及其扩展，至可观察状态与事务读一致性契约、受限推导执行入口 `derive()`）已实现并通过契约测试；现状以代码、测试与 `specs/` 为准。下一阶段演进方向见两份提议稿——[动态系统需求规格说明书](docs/architecture/meros-dynamic-requirements.md)（MEROS-SRS-001：产品定位、八个场景、A–F 阶段门禁）与[软件工程与架构设计说明书](docs/architecture/meros-dynamic-engineering.md)（MEROS-SAD-001：架构决策、不变量、源码自我审查）；提案待维护者确认，不覆盖 `specs/` 冻结契约，正式采纳走 Stage A 裁决。历史动机与验收标准见 [Bootstrap 规范](docs/architecture/bootstrap.md)，L2/L3 演进架构与竞品机制取舍见 [运行时与编译器架构](docs/architecture/runtime-and-compiler.md)。
+Meros 是可组合的关系计算框架。长期设计指导原则见 [设计哲学](docs/philosophy.md)（九条原则与文档权威层级；不是新的冻结契约，不引入新 API）。Core 语义核（P0 及其扩展，至可观察状态与事务读一致性契约、受限推导执行入口 `derive()`）已实现并通过契约测试；现状以代码、测试与 `specs/` 为准。协作系统等方向是参考应用与小范围验证目标，不是项目的唯一形态；相关提案见两份提议稿——[动态系统需求规格说明书](docs/architecture/meros-dynamic-requirements.md)（MEROS-SRS-001：产品定位、八个场景、A–F 阶段门禁）与[软件工程与架构设计说明书](docs/architecture/meros-dynamic-engineering.md)（MEROS-SAD-001：架构决策、不变量、源码自我审查）；提案待维护者确认，不覆盖 `specs/` 冻结契约，正式采纳走 Stage A 裁决。历史动机与验收标准见 [Bootstrap 规范](docs/architecture/bootstrap.md)，可选的 L2/L3 演进提案与竞品机制取舍见 [运行时与编译器架构](docs/architecture/runtime-and-compiler.md)。
+
+## Document authority
+
+- [`specs/`](specs/) 是唯一冻结的 Core 语义契约；语义变更走 Stage A 裁决 → Stage B 实现与测试登记。
+- [docs/philosophy.md](docs/philosophy.md) 是项目级长期设计指导原则，用于解释设计取舍与边界；不得覆盖 `specs/` 或新增 API。
+- `docs/architecture/`（Bootstrap、运行时与编译器架构、SRS/SAD 等）是历史文档与演进提案；只有经维护者确认或裁决的部分才构成要求。
+- 代码、测试与引导文档随契约同步；`.agents/` Harness 规则只在各自声明的 `scope` 内适用。
 
 ## Architecture and invariants
 
@@ -20,9 +27,10 @@ Meros 是可组合的关系计算框架。Core 语义核（P0 及其扩展，至
 | --- | --- |
 | `Cargo.toml` | Cargo workspace 清单 |
 | `crates/meros-core/src/lib.rs` | Core 库入口 |
+| `docs/philosophy.md` | 项目级长期设计指导原则（九条；不是冻结契约，不引入新 API） |
 | `docs/guides/` | 用户教程与设计前提指南（示例引用输出须与实测逐字一致） |
-| `docs/architecture/` | Bootstrap 规范（历史）、运行时与编译器架构（L2/L3 演进）、meros-dynamic-* 两份文档（演进提案，提议稿待确认） |
-| `specs/` | 七份正式语义契约（冻结；语义变更走 Stage A 裁决 → Stage B 实现与测试登记） |
+| `docs/architecture/` | Bootstrap 规范（历史）、运行时与编译器架构（可选 L2/L3 演进提案）、SRS/SAD 参考应用方向提案（提议稿待确认） |
+| `specs/` | 七份冻结 Core 语义契约（语义变更走 Stage A 裁决 → Stage B 实现与测试登记） |
 | `.agents/` | 项目智能体的上下文、规则、能力、协作协议及验证入口 |
 
 ## Development and verification

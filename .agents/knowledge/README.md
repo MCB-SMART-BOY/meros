@@ -15,7 +15,7 @@ Meros 的发布通道由 rustup 的 `stable` 决定，且 stable 是默认工具
 Meros 的核心定位是**异构执行部件之上的语义控制层**（覆盖 Agent 框架、Durable Workflow、事件系统、资源调度器与外部应用连接器），而非“另一个 Agent 框架”。完整演进规范见 [运行时与编译器架构](../../docs/architecture/runtime-and-compiler.md)。
 
 - **三阶段对应关系**：
-  - **`v0.1` 语义核**：对应当前 `meros-core` 的 `P0 + P0.5 + P1`（`Object–Scope–Relation`、事务快照、动态 Scope、全域 Provenance、有限推导、单机 `Codec`）与最小 L2 Schema 示例；严守 `AC-10`，`v0.1` 封版前不建空上层 crate。
+  - **`v0.1` 语义核**：对应当前 `meros-core` 的 `P0 + P0.5 + P1`（`Object–Scope–Relation`、事务快照、动态 Scope、全域 Provenance、有限推导、单机 `Codec`）与最小 L2 Schema 示例；其中 `derive()` 已随 M-007 落地，单机 `Codec` 待 M-008 裁决与实现（截至 2026-12-14 尚未落地）；严守 `AC-10`，`v0.1` 封版前不建空上层 crate。
   - **`v0.2` 单机执行与上下文编译**：落地 `ExecutionPlan` / `ContextPlan` / `ResourcePlan`、Local Runtime、SQLite Event Log & Artifact Store、10 步 `ContextPipeline`、Shell + LLM/Agent Adapter，并以 Rust Coding Agent 8 项指标做四对照组基准实验。
   - **`v1.0` 增量失效与异构资源规划**：版本传播、Artifact Invalidation、增量重编译、本地/云端路由、GPU 调度、外部事件与 Temporal/Inngest/Kestra/MCP/A2A 适配及完整 Policy 编译。
 - **八类竞品核心吸收点**：
