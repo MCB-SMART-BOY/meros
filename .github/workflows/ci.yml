@@ -9,40 +9,12 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Format
-        run: cargo fmt --all -- --check
-      - name: Core dependency boundary
-        run: |
-          test -f LICENSE
-          python3 - <<'PY'
-          import tomllib
-          with open("crates/meros-core/Cargo.toml", "rb") as handle:
-              manifest = tomllib.load(handle)
-          assert not manifest.get("dependencies"), "meros-core must stay dependency-free"
-          assert not manifest.get("dev-dependencies"), "meros-core dev-dependencies must stay empty"
-          PY
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Tests
-        run: cargo test --workspace
-      - name: Harness check
-        run: cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- check
-      - name: Repo index consumer check
-        run: |
-          cargo run --locked -q -p meros-repo-index -- check --state .meros/repo-index.csr --repo .
-          cargo run --locked -q -p meros-repo-index -- query --state .meros/repo-index.csr summary
-      - name: Examples
-        run: |
-          for ex in tour poc poc_knowledge poc_collab poc_analysis plain_baseline; do
-            cargo run --locked -q -p meros-core --example "$ex"
-          done
-      - name: Release baselines
-        run: |
-          cargo test --locked --release -p meros-core --test scaling -- --ignored --nocapture
-          cargo test --locked --release -p meros-core --test scaling_mechanisms -- --ignored --nocapture
-          cargo run --locked --release -q -p meros-equivalent-control
+      - name: Verify Meros
+        run: cargo xtask ci
