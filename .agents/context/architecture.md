@@ -23,7 +23,7 @@
 
 ## 动态关系计算与协作系统提案（[需求规格说明书 SRS-001](../../docs/architecture/meros-dynamic-requirements.md) · [工程设计说明书 SAD-001](../../docs/architecture/meros-dynamic-engineering.md)）
 
-**状态**：提议稿（Stage A · 0.1-draft · 2026-12-14，基线 `6d36a60`），未冻结、不覆盖 `specs/` 任何条款；待维护者确认事项列于 SRS §10。引用时须注明提议状态，正式采纳走 Stage A 裁决登记。
+**状态**：提议稿（Stage A · 0.1-draft · 2026-12-14，基线 `6d36a60`），未冻结、不覆盖 `specs/` 任何条款。维护者已作有条件采纳裁决（2026-12-14）：总体架构方向、L1–L4 边界、动态反馈闭环、Actor 领域语义、按需规划与双场景驱动被接受；单所有者协调器、SQLite、完整状态快照优先等仅为首版候选实现，性能阈值、物理分包与协议仍需真实实验。已启动首轮语义裁决——[Stage A 裁决稿：可观察状态与事务读一致性](../../docs/architecture/stage-a-observable-state-read-consistency.md)（提议稿·待批准），覆盖 A1/A2 两缺陷合并轮次；正式采纳走 Stage A 裁决登记。
 
 | 要判断的问题 | 权威章节 |
 | --- | --- |
