@@ -742,8 +742,8 @@ CSR 记录 ──► [1] 解码信封/版本/StoreId；核对 recover 预期 ID 
 - **CSR 格式**：确定性小端二进制流，显式 magic + `format_version = 1`，按类别标签记录 TypeKeys / Schemas / Objects / Lineages；仅接受当前版本，不实现迁移 API/钩子；对象记录按 id 升序、Schema/类型键确定性排序、关系绑定切片保持原始顺序；Scope 成员/谱系输入升序编码并在解码时拒绝非严格升序。
 - **恢复守卫**：隔离解码 → 类型绑定与载荷解码 → Schema/对象/引用校验 → Lineage 结构与版本校验（r2：输入 ID < 产品 ID、存活输入复合一致、历史已删输入边界、输入谱系 `produced_at ≤` 产品）→ 重建索引（不信任持久化索引）→ 构造 `BoundStore` 发布；失败零泄漏。
 - **导出守卫**：仅 `&BoundStore` 可导出且固定使用绑定 `StoreId`；拒绝 `transaction_active`（含 B04 `forget` 残留）与任意 Dynamic Scope；要求所有已注册 `TypeKey` 的宿主类型绑定与 Data 对象的 payload codec。
-- **契约测试**：`crates/meros-core/tests/codec.rs` 9 项集成测试（G01–G10 覆盖：往返身份/对象/Scope 环/关系绑定顺序/谱系历史、高水位与回滚消耗 ID、动态与事务导出守卫、类型绑定/缺 codec/版本不支持/解码失败、损坏/截断/尾随/版本/`next_id=0`、空 Store、Schema 角色顺序、多层归属与事务推导）+ `src/codec.rs` 5 项结构校验单元测试（未知标签/重复 ID/悬空引用/越界 ID、非法 Schema、Lineage 伪造/越界、`RelationOf` 环）。
-- **实测**：`cargo test --workspace` 203 passed / 0 failed；`fmt`、`clippy -D warnings`、5 个示例、UAH check 与文档链接检查全部通过。**边界**：这是最小 Codec 与恢复语义，不是崩溃耐久提交/日志/原子写后端；真实 `.agents/` 记录接入与跨进程保存恢复验收仍属 M-009 后续工作。
+- **契约测试**：`crates/meros-core/tests/codec.rs` 9 项集成测试（G01–G10 覆盖：往返身份/对象/Scope 环/关系绑定顺序/谱系历史、高水位与回滚消耗 ID、动态与事务导出守卫、类型绑定/缺 codec/版本不支持/解码失败、损坏/截断/尾随/版本/`next_id=0`、空 Store、Schema 角色顺序、多层归属与事务推导）+ `src/codec.rs` 5 项结构校验单元测试（未知标签/重复 ID/悬空引用/越界 ID、非法 Schema、Lineage 伪造/越界、`RelationOf` 环）+ `tests/codec_file_recovery.rs` 1 项测试二进制自旋独立 OS 进程保存→恢复/修改→二次恢复测试。
+- **实测**：`cargo test --workspace` 204 passed / 0 failed / 3 ignored；`fmt`、`clippy -D warnings`、全部示例、UAH check 与文档链接检查全部通过。**边界**：这是最小 Codec 与恢复语义，不是崩溃耐久提交/日志/原子写后端；真实 `.agents/` 记录接入与跨进程保存恢复验收已在 M-009 三 PoC 与 `tests/codec_file_recovery.rs` 完成，见 [M-009 验证记录](m-009-cross-domain-validation.md) 与 [v0.1 Release Gate](v0.1-release-gate.md)。
 
 ### 10.1 r2 审查条件关闭记录
 

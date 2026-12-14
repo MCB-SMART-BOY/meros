@@ -72,7 +72,7 @@ cargo run -p meros-core --example poc    # 六个领域场景：组合模式示�
 
 ## 远期方向与参考应用
 
-**规划中（P1 余项）**：具体持久化后端、耐久日志/原子写与崩溃故障注入；M-009 真实记录接入与跨进程恢复验收；变更订阅范围裁决；性能基线。边界与依据见 [Bootstrap 规范](docs/architecture/bootstrap.md) §13（历史文档）。
+**v0.1 Release Gate（2026-12-14）**：持久化最小实现、三领域真实文件/记录接入与 Codec 保存/新进程恢复、性能基线与变更观测范围裁决均已完成并通过实测（见 [`v0.1-release-gate.md`](docs/architecture/v0.1-release-gate.md)）。**后续方向**：完整崩溃耐久后端/故障注入、推送订阅/事件总线（v0.2 独立裁决）、生产级真实应用集成与性能对照；边界与依据见 [Bootstrap 规范](docs/architecture/bootstrap.md) §13（历史文档）。
 
 近期演进可以把协作系统作为**参考应用**与小范围验证目标开展（个人事务、现有 Harness 等跨领域消费者；M-009 建议扩展为知识/证据、协作世界与语义分析等跨领域验证），但协作系统只是参考应用之一，不是项目的唯一形态；L2/L3 的运行时与计划编译路线也是可选的演进提案，不是 Meros 普遍必选架构或 `v0.1` 封版前提。相关提案均为提议稿，正式采纳与方向裁决仍以维护者确认为准（[需求规格说明书](docs/architecture/meros-dynamic-requirements.md) §8、§10；[工程设计说明书](docs/architecture/meros-dynamic-engineering.md) §15）。
 
@@ -84,7 +84,7 @@ meros/
 ├── README.md              # 本文件：项目前门
 ├── Cargo.toml             # 虚拟 workspace 清单
 ├── crates/
-│   └── meros-core/        # 核心库（src/、tests/、examples/{tour,poc,poc_knowledge,poc_collab,poc_analysis}.rs）
+│   └── meros-core/        # 核心库（src/、tests/、examples/{tour,poc,poc_knowledge,poc_collab,poc_analysis,plain_baseline}.rs）
 ├── docs/
 │   ├── philosophy.md      # 根本设计哲学：九条原则、三类标准、当前工程约束与宣言（不是冻结契约）
 │   ├── guides/
@@ -96,7 +96,10 @@ meros/
 │       ├── runtime-and-compiler.md        # 可选 L2/L3 演进提案（历史）：语义平面、计划编译与耐久运行时
 │       ├── stage-a-observable-state-read-consistency.md  # 已批准裁决稿：过程与证据（语义以 specs 契约为准）
 │       ├── stage-a-codec-and-identity.md # M-008 Stage A r2 裁决稿：五项审查条件与实现记录（契约见 specs/codec-and-identity.md）
-│       ├── m-009-cross-domain-validation.md # M-009 验证计划（提议稿）：跨领域 PoC A/B/C 与反向验收
+│       ├── m-009-cross-domain-validation.md # M-009 验证记录：真实文件接入 + Codec 保存/新进程恢复
+│       ├── m-009-common-mechanism-review.md # 三 PoC 成本/重复/普通 Rust 对照审查
+│       ├── stage-a-change-observation.md  # 变更观测范围裁决（v0.1 拉取式，推送推迟 v0.2）
+│       ├── v0.1-release-gate.md           # v0.1 Release Gate 条件与证据记录
 │       ├── meros-dynamic-requirements.md  # 参考应用方向提案：需求规格说明书 SRS-001（提议稿）
 │       └── meros-dynamic-engineering.md   # 参考应用方向提案：工程设计说明书 SAD-001（提议稿）
 ├── specs/                 # 八份冻结 Core 语义契约
@@ -118,7 +121,10 @@ meros/
 | [runtime-and-compiler.md](docs/architecture/runtime-and-compiler.md) | 可选 L2/L3 演进提案（历史）：语义平面、计划编译器、耐久运行时与历史 `v0.1→v1.0` 路线图；是可选机制之一，不是 Meros 普遍必选架构或 `v0.1` 封版前提；文首有定位注记与修订索引 |
 | [stage-a-observable-state-read-consistency.md](docs/architecture/stage-a-observable-state-read-consistency.md) | 已批准并落地的 Stage A 裁决稿：过程、证据与治理记录；语义唯一权威是 [`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md) |
 | [stage-a-codec-and-identity.md](docs/architecture/stage-a-codec-and-identity.md) | M-008 Stage A r2 裁决稿：C01–C10、受控状态表示与后端分离、恢复/复制/导入语义、五项审查条件关闭记录与 Stage B 最小实现记录；正式契约见 [`specs/codec-and-identity.md`](specs/codec-and-identity.md) |
-| [m-009-cross-domain-validation.md](docs/architecture/m-009-cross-domain-validation.md) | M-009 跨领域语义验证计划（提议稿，待确认）：PoC A Knowledge & Evidence、PoC B Collaborative World（基于 `.agents/` 现有记录）、PoC C Semantic Analysis，含反向验收与 Codec 衔接矩阵；附三个已实测的内存版示例 `examples/poc_{knowledge,collab,analysis}.rs` |
+| [m-009-cross-domain-validation.md](docs/architecture/m-009-cross-domain-validation.md) | M-009 跨领域语义验证记录：PoC A/B/C 均运行时读取真实仓库文件（specs/tests、`.agents/` JSON/TOML、源码/规范/检查/Cargo/示例），全 owned payload，支持 Codec `--save`/新进程 `--load` 恢复验收；附逐字实测输出与反向验收结论 |
+| [m-009-common-mechanism-review.md](docs/architecture/m-009-common-mechanism-review.md) | Common Mechanism Review：三 PoC 代码成本分类、领域建模/查询/状态变更成本、重复逻辑比例与普通 Rust 对照；结论证据不足以新增 Core 抽象或 crate |
+| [stage-a-change-observation.md](docs/architecture/stage-a-change-observation.md) | Stage A 范围裁决：v0.1 仅拉取式观测（Revision/Snapshot/查询/Codec 导出），推送订阅/事件总线推迟 v0.2 并记录重评条件 |
+| [v0.1-release-gate.md](docs/architecture/v0.1-release-gate.md) | v0.1 Release Gate 记录：持久化、跨领域真实应用验证、性能基线、变更观测范围裁决与工程质量证据；当前 gate 通过（不创建 tag/发布） |
 | [meros-dynamic-requirements.md](docs/architecture/meros-dynamic-requirements.md) | 参考应用方向提案（MEROS-SRS-001，提议稿·待审查）：动态协作系统方向的产品定位、UC-01–08 场景、功能/非功能需求、A–F 阶段门禁；协作系统是参考应用之一与小范围验证目标，不是项目全部。待确认事项见 §10 |
 | [meros-dynamic-engineering.md](docs/architecture/meros-dynamic-engineering.md) | 参考应用方向提案（MEROS-SAD-001，提议稿·待审查）：架构决策与不变量、并发/持久化/执行状态机/授权设计；§12.1 的 Dynamic Scope × Transaction 缓存污染缺陷已由 P1-R1 裁决并落地（[`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md) C01–C06 / R01–R06 / B01–B04，验收 `tests/read_consistency.rs`），文档保留历史成因记录 |
 | [AGENTS.md](AGENTS.md) / [.agents/](.agents/README.md) | 仓库工程指令与智能体 Harness 入口（上下文索引、规则、工作流、检查注册表） |

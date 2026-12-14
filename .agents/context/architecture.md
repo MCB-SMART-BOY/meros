@@ -36,7 +36,9 @@
 | 工作包 | 文档 | 状态与用途 |
 | --- | --- | --- |
 | M-008 Codec 与持久化身份 | 契约 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)、过程 [Stage A r2](../../docs/architecture/stage-a-codec-and-identity.md) | **已登记并完成 Stage B 最小实现**（`src/codec.rs`，`tests/codec.rs`；基线 `9ebe36c`，2026-12-14）。持久化身份/导出恢复/复制导入/Lineage 结构校验以契约为准；真实耐久后端与崩溃故障注入不在此最小实现内 |
-| M-009 跨领域语义验证 | [验证计划](../../docs/architecture/m-009-cross-domain-validation.md) | 提议稿 · 待维护者确认。PoC A/B/C 内存版已交付；真实 `.agents/` 记录接入与跨进程保存/恢复验收（使用已落地 Codec）仍待补全 |
+| M-009 跨领域语义验证 | [验证记录](../../docs/architecture/m-009-cross-domain-validation.md)、[Common Mechanism Review](../../docs/architecture/m-009-common-mechanism-review.md) | 已完成：PoC A/B/C 运行时读取真实文件/记录、全 owned payload、Codec `--save`/新进程 `--load` 恢复验收；共同机制审查结论为不新增 Core 抽象/crate |
+| 变更观测范围（v0.1） | [Stage A 裁决](../../docs/architecture/stage-a-change-observation.md) | 已裁决：v0.1 仅拉取式观测（Revision/Snapshot/查询/Codec 导出）；推送订阅/事件总线推迟 v0.2 |
+| v0.1 Release Gate | [封版记录](../../docs/architecture/v0.1-release-gate.md) | 2026-12-14 条件满足并通过：持久化、跨领域真实应用验证、性能基线、变更观测范围裁决与工程质量证据；未创建 tag/发布 |
 
 ## 参考应用方向提案（SRS-001 · SAD-001）
 
