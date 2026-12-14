@@ -40,7 +40,7 @@
 | 变更观测范围（v0.1） | [Stage A 裁决](../../docs/architecture/stage-a-change-observation.md) | 已裁决：v0.1 仅拉取式观测（Revision/Snapshot/查询/Codec 导出）；推送订阅/事件总线推迟 v0.2 |
 | v0.1 Release Gate / v0.1-R1 | [封版记录](../../docs/architecture/v0.1-release-gate.md)、[R1 正确性裁决](../../docs/architecture/stage-a-v0.1-r1-correctness.md) | 2026-12-14 条件满足并通过；R1 修复 BoundStore 身份边界、Registry/Store 类型一致性、计数器耗尽边界、ObjectRef 解析与调用者契约并红先回归；未创建 tag/发布 |
 | 真实消费者 `meros-repo-index` | [消费者说明](../../docs/architecture/meros-repo-index-consumer.md) | 持久化仓库关系索引 CLI：外部 `cargo metadata`/文件扫描 → 事务增量更新 Meros 状态 → Codec CSR（`.meros/repo-index.csr`）→ 关系查询/JSON 交换；CI 持续 `check` |
-| 功能等价成本对照 | [等价对照](../../docs/architecture/meros-equivalent-cost-comparison.md)、[`crates/meros-equivalent-control`](../../crates/meros-equivalent-control/) | 纯 std 状态库 vs meros-core 驱动，具备稳定身份/Schema/事务回滚/持久化/谱系；两档各 44,490 断言一致；数据支持应用侧驱动更薄，不外推总成本/普遍性能优势 |
+| 功能等价成本对照 | [等价对照](../../docs/architecture/meros-equivalent-cost-comparison.md)、[`benchmarks/meros-equivalent-control`](../../benchmarks/meros-equivalent-control/) | 纯 std 状态库 vs meros-core 驱动，具备稳定身份/Schema/事务回滚/持久化/谱系；两档各 44,490 断言一致；数据支持应用侧驱动更薄，不外推总成本/普遍性能优势 |
 | v0.2 机制范围 | [Stage A v0.2](../../docs/architecture/stage-a-v0.2-mechanisms.md) | 基于真实消费者证据：ChangeSet/持久化 Dynamic Scope/开放交换格式均不立即建设，记录准入与优先级；不建 Event Bus/Runtime |
 
 ## 参考应用方向提案（SRS-001 · SAD-001）

@@ -69,7 +69,7 @@ cargo run -p meros-core --example poc    # 六个领域场景：组合模式示�
 
 ## 当前实现
 
-**已实现（P0 + 已落地扩展）**：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试；P1-3 的全域来源标记（四变体 `Provenance`，写路径一律显式传入）、代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系点查（`lineage_of`）也已落地；受限声明式推导的执行入口（`Store::derive()` / `Transaction::derive()`——两阶段不动点计算、产品带谱系、单调闭包无撤回）随 M-007 落地（实现 `src/derivation.rs`，验收 `tests/derivation.rs`）；可观察状态与事务读一致性（C01–C06 / R01–R06 / B01–B04）已由 P1-R1 裁决并落地（契约见 [`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md)，验收 `tests/read_consistency.rs`）；M-008 Codec 与持久化身份已由 Stage A r2 登记并完成最小实现（`StoreId`/`BoundStore`/`ObjectRef`/`CodecRegistry`、确定性 CSR 导出与全有或全无恢复、恢复/复制/导入边界、Lineage 结构校验；契约见 [`specs/codec-and-identity.md`](specs/codec-and-identity.md)，验收 `tests/codec.rs` 与 `src/codec.rs` 单元测试）；v0.1-R1 已关闭 `BoundStore` 身份绕过、Registry 类型一致性、计数器耗尽边界、ObjectRef 解析与 Codec 幂等/信任契约，并已落地首个持续使用的消费者 [`meros-repo-index`](crates/meros-repo-index/)（持久化仓库关系索引 CLI）与功能等价普通 Rust 对照 [`meros-equivalent-control`](crates/meros-equivalent-control/)。现状以代码、测试与 `specs/` 为准。
+**已实现（P0 + 已落地扩展）**：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试；P1-3 的全域来源标记（四变体 `Provenance`，写路径一律显式传入）、代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系点查（`lineage_of`）也已落地；受限声明式推导的执行入口（`Store::derive()` / `Transaction::derive()`——两阶段不动点计算、产品带谱系、单调闭包无撤回）随 M-007 落地（实现 `src/derivation.rs`，验收 `tests/derivation.rs`）；可观察状态与事务读一致性（C01–C06 / R01–R06 / B01–B04）已由 P1-R1 裁决并落地（契约见 [`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md)，验收 `tests/read_consistency.rs`）；M-008 Codec 与持久化身份已由 Stage A r2 登记并完成最小实现（`StoreId`/`BoundStore`/`ObjectRef`/`CodecRegistry`、确定性 CSR 导出与全有或全无恢复、恢复/复制/导入边界、Lineage 结构校验；契约见 [`specs/codec-and-identity.md`](specs/codec-and-identity.md)，验收 `tests/codec.rs` 与 `src/codec.rs` 单元测试）；v0.1-R1 已关闭 `BoundStore` 身份绕过、Registry 类型一致性、计数器耗尽边界、ObjectRef 解析与 Codec 幂等/信任契约，并已落地首个持续使用的消费者 [`meros-repo-index`](apps/meros-repo-index/)（持久化仓库关系索引 CLI）与功能等价普通 Rust 对照 [`meros-equivalent-control`](benchmarks/meros-equivalent-control/)。现状以代码、测试与 `specs/` 为准。
 
 ## 远期方向与参考应用
 
@@ -83,14 +83,21 @@ cargo run -p meros-core --example poc    # 六个领域场景：组合模式示�
 meros/
 ├── AGENTS.md              # 仓库通用工程指令
 ├── README.md              # 本文件：项目前门
-├── Cargo.toml             # 虚拟 workspace 清单
+├── Cargo.toml             # 虚拟 workspace 清单（共享元数据/依赖/lints）
+├── rust-toolchain.toml    # stable + rustfmt/clippy 工具链、MSRV 声明
+├── .cargo/config.toml     # cargo xtask 统一入口别名
 ├── crates/
-│   ├── meros-core/        # 零依赖语义核（src/、tests/、examples/{tour,poc,poc_knowledge,poc_collab,poc_analysis,plain_baseline}.rs）
-│   ├── meros-repo-index/  # 首个持续使用的真实消费者：持久化仓库关系索引 CLI（serde_json/toml）
+│   └── meros-core/        # 零依赖语义核（src/、tests/、examples/{tour,poc,poc_knowledge,poc_collab,poc_analysis,plain_baseline}.rs）
+├── apps/
+│   └── meros-repo-index/  # 首个持续使用的真实消费者：持久化仓库关系索引 CLI（serde_json/toml）
+├── benchmarks/
 │   └── meros-equivalent-control/ # 功能等价普通 Rust 成本对照（plain std 库 vs meros-core 驱动）
+├── tools/
+│   └── meros-uah/         # Agent Harness 校验工具（独立 Cargo workspace/lock）
+├── xtask/                 # 工程任务编排器（tasks.toml 唯一任务权威）
 ├── docs/
 │   ├── philosophy.md      # 根本设计哲学：九条原则、三类标准、当前工程约束与宣言（不是冻结契约）
-│   ├── engineering/       # 工程体系架构（MEAS-001：Xtask/UAH 职责、目录分类、任务与 CI 治理；Stage E0 设计）
+│   ├── engineering/       # 工程体系架构（MEAS-001：Xtask/UAH 职责、目录分类、任务与 CI 治理；实施记录）
 │   ├── guides/
 │   │   ├── concepts.md         # 前提与计算思想：为什么这样设计
 │   │   ├── getting-started.md  # 教程：问题驱动导览（对应 examples/tour.rs）
@@ -121,7 +128,7 @@ meros/
 | 文档 | 定位（谁在什么时候读） |
 | --- | --- |
 | [philosophy.md](docs/philosophy.md) | 根本设计哲学：关系优先、身份独立、递归可组合、正交性、最小声明、行为涌现、主体自治、机制与策略分离、构造式正确性；区分三类标准与当前工程约束，并给出新抽象准入检查与宣言。做设计取舍或判断某份文档是否有约束力时先读；不是冻结契约、不引入新 API |
-| [engineering/architecture.md](docs/engineering/architecture.md) | MEAS-001 工程体系架构（Stage E0 裁决）：八条工程哲学、Core/Applications/Benchmarks/Tools/Xtask/UAH/CI 分层、目录与 Workspace 分类、任务权威、本地/CI/性能/发布共用机制与 E1–E5 阶段门禁。设计或评审工程体系重构时先读 |
+| [engineering/architecture.md](docs/engineering/architecture.md) | MEAS-001 工程体系架构（Stage E0–E5 实施与验证）：八条工程哲学、Core/Applications/Benchmarks/Tools/Xtask/UAH/CI 分层、目录与 Workspace 分类、任务权威、本地/CI/性能/发布共用机制与阶段门禁。设计或评审工程体系时先读 |
 | [engineering/build-system.md](docs/engineering/build-system.md) | MEAS-001 配套构建体系设计：Xtask CLI、`xtask/tasks.toml` 协议、effect 与安全校验、初始任务/Profile 组合及 CI/性能映射；E1 起按阶段实现 |
 | [concepts.md](docs/guides/concepts.md) | 前提与计算思想：八条设计前提（问题/选择/代价/固化位置）+「它不是什么」。想理解模型先读它 |
 | [getting-started.md](docs/guides/getting-started.md) | 教程：十节问题驱动导览，与 `examples/tour.rs` 逐节对应。第一次使用读它 |

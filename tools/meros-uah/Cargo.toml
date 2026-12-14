@@ -3,9 +3,18 @@ name = "meros-uah"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/MCB-SMART-BOY/meros"
+rust-version = "1.88"
+description = "Meros Universal Agent Harness validation tool"
 publish = false
 
 [workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
 
 [dependencies]
 jsonschema = { version = "0.65", default-features = false }

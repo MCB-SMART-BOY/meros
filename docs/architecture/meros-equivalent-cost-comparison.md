@@ -1,6 +1,6 @@
 # 功能等价工程成本对照（plain Rust vs meros-core）
 
-> **定位**：回应审查对 `plain_baseline.rs`「功能不等价」的批评。新增 [`crates/meros-equivalent-control`](../../crates/meros-equivalent-control/) 在同一工作负载下对照两种实现：**纯 std 的普通 Rust 状态库** 与 **`meros-core` 公共 API 驱动**。两边必须通过同一 shared 工作负载、同一数据、同一操作序列与**相同数量的断言**，并都具备稳定身份、Schema 校验、事务回滚、持久化恢复、推导与谱系等可比能力。结果用实际运行数据说话，不用 Vec 下标失效演示代替等价对照。
+> **定位**：回应审查对 `plain_baseline.rs`「功能不等价」的批评。新增 [`benchmarks/meros-equivalent-control`](../../benchmarks/meros-equivalent-control/) 在同一工作负载下对照两种实现：**纯 std 的普通 Rust 状态库** 与 **`meros-core` 公共 API 驱动**。两边必须通过同一 shared 工作负载、同一数据、同一操作序列与**相同数量的断言**，并都具备稳定身份、Schema 校验、事务回滚、持久化恢复、推导与谱系等可比能力。结果用实际运行数据说话，不用 Vec 下标失效演示代替等价对照。
 
 ## 1. 等价功能覆盖
 
@@ -21,7 +21,7 @@
 
 ## 2. 代码成本与实测指标（release，2026-12-14 实跑）
 
-文件行数（`wc -l crates/meros-equivalent-control/src/*.rs`）：
+文件行数（`wc -l benchmarks/meros-equivalent-control/src/*.rs`）：
 
 | 模块 | 行数 | 说明 |
 | --- | ---: | --- |

@@ -28,17 +28,19 @@ Meros 是可组合的关系计算框架。长期设计指导原则见 [设计哲
 
 | 路径 | 用途 |
 | --- | --- |
-| `Cargo.toml` | Cargo workspace 清单（`meros-core`、`meros-repo-index`、`meros-equivalent-control`） |
+| `Cargo.toml` | Cargo workspace 清单（`crates/meros-core`、`apps/meros-repo-index`、`benchmarks/meros-equivalent-control`、`xtask`；UAH 独立排除） |
 | `crates/meros-core/src/lib.rs` | Core 库入口（零依赖语义核） |
-| `crates/meros-repo-index/` | 持续使用的真实消费者：持久化仓库关系索引 CLI（成熟 JSON/TOML 依赖） |
-| `crates/meros-equivalent-control/` | 功能等价普通 Rust 工程成本对照 |
+| `apps/meros-repo-index/` | 持续使用的真实消费者：持久化仓库关系索引 CLI（成熟 JSON/TOML 依赖） |
+| `benchmarks/meros-equivalent-control/` | 功能等价普通 Rust 工程成本对照 |
+| `tools/meros-uah/` | Agent Harness 校验与协议 validate 工具（独立 Cargo workspace/lock） |
+| `xtask/` | 工程任务编排器与 `tasks.toml` 唯一任务清单 |
 | `docs/philosophy.md` | 项目级根本设计哲学（九条原则、三类标准、当前工程约束与宣言；不是冻结契约，不引入新 API） |
-| `docs/engineering/` | 工程体系架构（Stage E0 的 MEAS-001 与构建体系设计；E1–E5 分阶段实施，当前入口以实际代码/清单为准） |
+| `docs/engineering/` | 工程体系架构（MEAS-001 与构建体系设计；E0–E5 分阶段实施及验证记录） |
 | `docs/guides/` | 用户教程与设计前提指南（示例引用输出须与实测逐字一致） |
 | `docs/architecture/` | Bootstrap 规范（历史）、运行时与编译器架构（可选 L2/L3 演进提案）、SRS/SAD 参考应用方向提案（提议稿待确认） |
 | `specs/` | 八份冻结 Core 语义契约（七份既有契约 + 新增 `codec-and-identity.md`；语义变更走 Stage A 裁决 → Stage B 实现与测试登记） |
 | `.agents/` | 项目智能体的上下文、规则、能力、协作协议及验证入口 |
-| `.github/workflows/` | 最小持续集成（fmt/clippy/tests/Harness check/examples） |
+| `.github/workflows/` | 持续集成与性能工作流（调用 `cargo xtask` Profile） |
 
 ## Development and verification
 

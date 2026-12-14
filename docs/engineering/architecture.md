@@ -26,7 +26,7 @@ Meros 已有完整的工程工具，但工程行为的权威来源分散在三�
 
 ### 基线事实
 
-- 当前根 workspace 成员为 `crates/meros-core`、`crates/meros-repo-index`、`crates/meros-equivalent-control`；UAH 是 `tools/meros-uah` 下的独立 Cargo workspace。
+- 当前根 workspace 成员为 `crates/meros-core`、`apps/meros-repo-index`、`benchmarks/meros-equivalent-control`；UAH 是 `tools/meros-uah` 下的独立 Cargo workspace。
 - 当前 CI 运行 `49317489145`（提交 `c73b8ac`）在步骤开始前失败；check-run 注解指向 GitHub 账户计费/额度条件，不是仓库检查失败，因此该运行没有可用的代码失败日志。E4/E5 的远端 CI 绿色门禁必须在 GitHub Actions 可正常启动作业后实测，不得用本地运行替代远端证据。
 
 ## 2. Meros 工程哲学
@@ -96,7 +96,7 @@ Meros 已有完整的工程工具，但工程行为的权威来源分散在三�
 - `crates/` 只放可复用库；`apps/` 放真实应用；`benchmarks/` 放研究/等价/性能项目；`tools/` 放专用维护工具；`xtask/` 放工程任务编排入口。
 - **UAH 保持独立 Cargo workspace**：它验证 Agent Harness，不属于计算产品，依赖树（`jsonschema`）与产品/应用/编排器不同。独立锁文件是有意识的依赖隔离，不为了目录整齐强行合并。根 workspace 不包含 UAH；其清单保留 `[workspace]`，根清单可显式 `exclude` 以表达边界。
 - `docs/engineering/` 只放工程体系设计文档；`.agents/` 只保留声明式 Harness 内容，详见 Q2。
-- 当前 `crates/meros-repo-index`、`crates/meros-equivalent-control`、`tools/meros-uah` 的移动分别在 E2/E3 执行，不在 E0 改动代码。
+- 当前 `apps/meros-repo-index`、`benchmarks/meros-equivalent-control`、`tools/meros-uah` 的移动分别在 E2/E3 执行，不在 E0 改动代码。
 
 ### Q2. Xtask 与 UAH 的最终职责边界是什么？
 

@@ -1,0 +1,15 @@
+[package]
+name = "meros-equivalent-control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Functionally equivalent plain Rust versus meros-core engineering cost control"
+publish = false
+
+[dependencies]
+meros-core = { path = "../../crates/meros-core" }
+
+[lints]
+workspace = true

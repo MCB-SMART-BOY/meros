@@ -3,7 +3,13 @@ name = "meros-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Composable relational computing core semantics"
 
 [dependencies]
 
 [dev-dependencies]
+
+[lints]
+workspace = true
