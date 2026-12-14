@@ -43,6 +43,7 @@
 
 #![forbid(unsafe_code)]
 
+mod derivation;
 mod dynamic;
 mod error;
 mod id;

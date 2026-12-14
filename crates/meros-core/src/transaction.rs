@@ -358,6 +358,42 @@ impl<'a> Transaction<'a> {
         }
     }
 
+    /// Transactional [`derive`](Store::derive): the same two-phase batch over
+    /// the RYOW state — uncommitted writes of this transaction are legitimate
+    /// trigger inputs for derivation (裁决 4: 事务内未提交的 Declared 输入是
+    /// derive 的合法触发输入). Every product and its lineage record rides the
+    /// undo log as a generic `Inserted` entry whose replay funnels through
+    /// `apply_remove`: rollback — explicit, drop or unwind — makes products and
+    /// lineage vanish together, 100%, while issued ids are never rewound. A
+    /// commit advances the revision exactly once for the whole batch no matter
+    /// how many products it holds (the frozen "undo log non-empty → +1" rule);
+    /// a derivation that produced nothing leaves no trace and contributes to
+    /// advancing nothing.
+    ///
+    /// In-transaction observation is transient until commit: [`lineage_of`] of
+    /// a product already reports `produced_at` as the boundary **this
+    /// transaction's commit will produce** (the current revision + 1) — that
+    /// version is not committed yet, and a rollback erases product and lineage
+    /// alike. A rejected transaction replays its first error instead of running
+    /// the derivation at all.
+    ///
+    /// [`lineage_of`]: Store::lineage_of
+    pub fn derive(&mut self) -> Result<usize, MerosError> {
+        if let Some(error) = self.rejection() {
+            return Err(error);
+        }
+        match self.store.derive_apply() {
+            Ok(ids) => {
+                let count = ids.len();
+                for id in ids {
+                    self.undo_log.push(UndoRecord::Inserted(id));
+                }
+                Ok(count)
+            }
+            Err(error) => Err(self.abort_with(error)),
+        }
+    }
+
     /// Transactional [`remove`](Store::remove): the same strict-blocking
     /// validation, with the record's old value and any lineage entry it
     /// carries captured for the undo log — clones of exactly this step's
