@@ -30,6 +30,12 @@
 | L1 `meros-core` vs L2 `meros-model` vs L3 IR/Compiler/Runtime/Context/Adapters 单向依赖与物理分包门禁 | 第 2、3、13 节 |
 | 竞品机制吸收清单（ADK / LangGraph / Temporal / Inngest / Kestra / Dagster / n8n / Agent SDK）与六大反模式拒收边界 | 第 1、5–12、16 节 |
 
+## 当前待裁决与验证计划（提议稿，非冻结要求）
+
+| 工作包 | 文档 | 状态与用途 |
+| --- | --- | --- |
+| M-008 Codec 与持久化身份 | [Stage A 裁决稿](../../docs/architecture/stage-a-codec-and-identity.md) | **提议稿 · 待维护者裁决**（基线 `9ebe36c`）。批准前不产生契约效力；评估 Codec 语义（C01–C10）、恢复/复制/导入边界或持久化身份时读 |
+
 ## 参考应用方向提案（SRS-001 · SAD-001）
 
 [需求规格说明书 SRS-001](../../docs/architecture/meros-dynamic-requirements.md) 与 [工程设计说明书 SAD-001](../../docs/architecture/meros-dynamic-engineering.md) 是**动态协作系统方向的参考应用提案**，不是项目全部，也不定义所有使用者的必读架构；协作系统是参考应用之一与小范围验证目标。**状态**：提议稿（Stage A · 0.1-draft · 2026-12-14，基线 `6d36a60`），未冻结、不覆盖 `specs/` 任何条款。维护者已作有条件采纳裁决（2026-12-14）：总体架构方向、L1–L4 边界、动态反馈闭环、Actor 领域语义、按需规划与双场景驱动被接受；单所有者协调器、SQLite、完整状态快照优先等仅为首版候选实现，性能阈值、物理分包与协议仍需真实实验。M-009 建议扩展为跨领域验证（知识/证据、协作世界、语义分析），避免把单一协作形态当作项目终局；`v0.2` 不预设为单机执行与上下文编译。`derive()` 执行入口已按 M-007 落地（`src/derivation.rs`，验收 `tests/derivation.rs`）。首轮语义裁决已完成——[可观察状态与事务读一致性](../../docs/architecture/stage-a-observable-state-read-consistency.md)（A1/A2 合并轮次，P1-R1）经维护者批准（2026-12-14）并完成 Stage B：契约登记于 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)，验收测试 `tests/read_consistency.rs`。正式采纳走 Stage A 裁决登记。

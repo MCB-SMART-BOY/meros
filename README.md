@@ -95,6 +95,7 @@ meros/
 │       ├── bootstrap.md                   # 历史设计文档（Bootstrap Prompt）：动机、验收标准、阶段规划
 │       ├── runtime-and-compiler.md        # 可选 L2/L3 演进提案（历史）：语义平面、计划编译与耐久运行时
 │       ├── stage-a-observable-state-read-consistency.md  # 已批准裁决稿：过程与证据（语义以 specs 契约为准）
+│       ├── stage-a-codec-and-identity.md # M-008 Stage A 提议稿：Codec 与持久化身份（待维护者裁决）
 │       ├── meros-dynamic-requirements.md  # 参考应用方向提案：需求规格说明书 SRS-001（提议稿）
 │       └── meros-dynamic-engineering.md   # 参考应用方向提案：工程设计说明书 SAD-001（提议稿）
 ├── specs/                 # 七份冻结 Core 语义契约
@@ -115,6 +116,7 @@ meros/
 | [bootstrap.md](docs/architecture/bootstrap.md) | 历史设计文档（Bootstrap Prompt）：动机、数学基础、不变量记录、验收标准 AC-01…AC-14；保留历史记录，不构成现行要求 |
 | [runtime-and-compiler.md](docs/architecture/runtime-and-compiler.md) | 可选 L2/L3 演进提案（历史）：语义平面、计划编译器、耐久运行时与历史 `v0.1→v1.0` 路线图；是可选机制之一，不是 Meros 普遍必选架构或 `v0.1` 封版前提；文首有定位注记与修订索引 |
 | [stage-a-observable-state-read-consistency.md](docs/architecture/stage-a-observable-state-read-consistency.md) | 已批准并落地的 Stage A 裁决稿：过程、证据与治理记录；语义唯一权威是 [`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md) |
+| [stage-a-codec-and-identity.md](docs/architecture/stage-a-codec-and-identity.md) | M-008 Stage A 提议稿（**待维护者裁决**）：Codec 与持久化身份 C01–C10、受控状态表示与后端分离、恢复/复制/导入语义、10 项退出门禁与复制清单；未获批前不产生契约效力 |
 | [meros-dynamic-requirements.md](docs/architecture/meros-dynamic-requirements.md) | 参考应用方向提案（MEROS-SRS-001，提议稿·待审查）：动态协作系统方向的产品定位、UC-01–08 场景、功能/非功能需求、A–F 阶段门禁；协作系统是参考应用之一与小范围验证目标，不是项目全部。待确认事项见 §10 |
 | [meros-dynamic-engineering.md](docs/architecture/meros-dynamic-engineering.md) | 参考应用方向提案（MEROS-SAD-001，提议稿·待审查）：架构决策与不变量、并发/持久化/执行状态机/授权设计；§12.1 的 Dynamic Scope × Transaction 缓存污染缺陷已由 P1-R1 裁决并落地（[`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md) C01–C06 / R01–R06 / B01–B04，验收 `tests/read_consistency.rs`），文档保留历史成因记录 |
 | [AGENTS.md](AGENTS.md) / [.agents/](.agents/README.md) | 仓库工程指令与智能体 Harness 入口（上下文索引、规则、工作流、检查注册表） |
