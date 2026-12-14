@@ -87,7 +87,7 @@ meros/
 │       ├── runtime-and-compiler.md        # L2/L3 演进架构与路线图
 │       ├── meros-dynamic-requirements.md  # 演进提案：需求规格说明书 SRS-001（提议稿）
 │       └── meros-dynamic-engineering.md   # 演进提案：工程设计说明书 SAD-001（提议稿）
-├── specs/                 # 六份正式语义契约
+├── specs/                 # 七份正式语义契约
 └── .agents/               # 项目智能体 Harness
 ```
 
@@ -100,7 +100,7 @@ meros/
 | [concepts.md](docs/guides/concepts.md) | 前提与计算思想：八条设计前提（问题/选择/代价/固化位置）+「它不是什么」。想理解模型先读它 |
 | [getting-started.md](docs/guides/getting-started.md) | 教程：十节问题驱动导览，与 `examples/tour.rs` 逐节对应。第一次使用读它 |
 | [recipes.md](docs/guides/recipes.md) | 配方集：六个真实模式 + 组合模式速查，与 `examples/poc.rs` 对应。找「怎么用」的范本读它 |
-| [`specs/`](specs/) | 六份正式语义契约（宪法）：改语义、改公开 API、写验收测试之前读 |
+| [`specs/`](specs/) | 七份正式语义契约（宪法）：改语义、改公开 API、写验收测试之前读 |
 | [bootstrap.md](docs/architecture/bootstrap.md) | 历史设计文档（Bootstrap Prompt）：动机、数学基础、不变量记录、验收标准 AC-01…AC-14 |
 | [runtime-and-compiler.md](docs/architecture/runtime-and-compiler.md) | L2/L3 演进架构：语义平面、计划编译器、耐久运行时与 v0.1→v1.0 路线图；文首有 SRS/SAD 提案的定位更新与修订索引 |
 | [meros-dynamic-requirements.md](docs/architecture/meros-dynamic-requirements.md) | 演进提案（MEROS-SRS-001，提议稿·待审查）：产品定位、UC-01–08 场景、功能/非功能需求、A–F 阶段门禁。讨论下一阶段方向前读；待确认事项见 §10 |

@@ -266,7 +266,7 @@ store.add_member(week, next_report)?;        // 之后才发生的派事
 assert_eq!(frozen.len(), frozen_len);        // 旧视图看不到新成员
 ```
 
-实测输出：`快照锚定于 revision 21；拥有值在变更后保持稳定`。
+实测输出：`快照锚定于 revision 25；拥有值在变更后保持稳定`。
 
 边界要说清：快照**不是历史重建**——没有 `snapshot_at(revision)`，重新取得即得当前 Revision 的新锚；它不实现 `Eq`（Revision 是版本号不是内容指纹）；因 `Store` 含 `RefCell` 而既非 `Send` 也非 `Sync`。事务内取得的快照观察 RYOW 状态（未提交写入可见），这是读模型的自然结果。契约全文见 [snapshot-semantics](../../specs/snapshot-semantics.md) 裁决 1–2。
 
@@ -274,7 +274,7 @@ assert_eq!(frozen.len(), frozen_len);        // 旧视图看不到新成员
 
 **问题**：「优先级不低于 4 的任务」这种集合，成员随数据变化自动变化；用 `filter` 每次重算可以，但如果它需要被关系绑定、被列举、被删除——需要一个**存储的身份**呢？
 
-**建模选择**：`create_dynamic_scope` 注册一个纯只读谓词（`Fn(&Store, ObjectId) -> bool`），返回普通的 `ScopeId`。成员不存储：每次查询对当前 Store 状态的活对象求值（id 升序），结果按 Revision 记忆化；任何生效变更推进 Revision 并整体失效缓存，所以结果永不过时。谓词只能经 `&Store` 观察——写入、发身份、触发变更在类型层面不可表达。入口没有 provenance 参数——创建行为按定义就是显式声明（谓词是声明的代码），结构固定为 `Declared`（P1-3 裁决 2）。
+**建模选择**：`create_dynamic_scope` 注册一个纯只读谓词（`Fn(&Store, ObjectId) -> bool`），返回普通的 `ScopeId`。成员不存储：每次查询对当前 Store 状态的活对象求值（id 升序），事务外结果按 Revision 记忆化；任何生效变更推进 Revision 并整体失效缓存，所以结果永不过时。活动事务内则改走 RYOW 新鲜求值——共享缓存双向绕过，未提交写入不会被陈旧条目掩盖（见 [可观察状态裁决](../architecture/stage-a-observable-state-read-consistency.md) C01/C02）。谓词只能经 `&Store` 观察——写入、发身份、触发变更在类型层面不可表达。入口没有 provenance 参数——创建行为按定义就是显式声明（谓词是声明的代码），结构固定为 `Declared`（P1-3 裁决 2）。
 
 ```rust
 let hot = store.create_dynamic_scope(|store, id| {
@@ -357,7 +357,7 @@ let joined_view: ScopeView = pairs.iter().map(|pair| pair.0).collect();
 ── 7 事务原子性
    提交路径与回滚路径都验证通过（失败事务零痕迹）
 ── 8 时点快照
-   快照锚定于 revision 21；拥有值在变更后保持稳定
+   快照锚定于 revision 25；拥有值在变更后保持稳定
 ── 9 动态 Scope
    动态 Scope 18：求值随 Revision 失效重算；拒绝直接成员变更
 ── 10 角色连接

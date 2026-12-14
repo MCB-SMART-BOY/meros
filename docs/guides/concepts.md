@@ -75,7 +75,7 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 
 - **问题**：如果查询把中间结果随手写回存储，Store 会积累垃圾对象；如果计算结果自动成为新实体，身份发放就失控了。
 - **选择**：`view`/`union`/`intersection`/`difference`/`filter` 全部在只读 `ScopeView` 上组合——不写 Store、不发 id、可链式调用；只有显式 `materialize` 才创建新 Scope。惰性流（迭代器上的 filter/map/join 链）经 `FromIterator<ObjectId> for ScopeView` 这座唯一的桥进入集合代数，转换后结果是计算时刻的拥有值，在后续变更下稳定。
-- **代价与边界**：「临时查询」与「存储身份」是两层不同的东西，调用方必须有意识地选择结果属于哪一层；动态 Scope 按 Revision 记忆化求值结果，惰性链永远不充当缓存替代品。
+- **代价与边界**：「临时查询」与「存储身份」是两层不同的东西，调用方必须有意识地选择结果属于哪一层；动态 Scope 在事务外按 Revision 记忆化求值结果、活动事务内改走 RYOW 新鲜求值（共享缓存双向绕过），惰性链永远不充当缓存替代品。
 - **固化位置**：[scope-semantics](../../specs/scope-semantics.md)「集合运算」节、[snapshot-semantics](../../specs/snapshot-semantics.md)裁决 3–4；源码 `src/scope.rs`、`src/dynamic.rs`。
 
 ### 8. 需求驱动抽象（元前提）
@@ -111,7 +111,7 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 | 受控变更 `update_payload` / `add_member` / `remove_member` | 不可变创建之外的三个受控写入口，各自锁定不变量（同类型替换、成员存在性、幂等语义） | [object-model](../../specs/object-model.md)「受控变更」节 |
 | 事务 `Transaction` / `delete_batch` | 多对象原子变更：独占借用、RYOW 读、增量 undo log；提交整批只推进一次 Revision，三种回滚触发都 100% 恢复原状 | [object-model](../../specs/object-model.md)「变更原子性」节 |
 | 时点快照 `StoreSnapshot` + 惰性组合 `RoleJoin` / `FromIterator` | 跨原语查询组合：快照锚 + std 迭代器适配器；角色间共绑连接；唯一的集合代数转换桥 | [snapshot-semantics](../../specs/snapshot-semantics.md)裁决 1–5 |
-| 动态 Scope `create_dynamic_scope` | 成员由纯只读谓词计算的存储身份：按 Revision 记忆化、提交统一失效、环守卫保证查询终止 | [scope-semantics](../../specs/scope-semantics.md)「Dynamic Scope 边界契约」节 |
+| 动态 Scope `create_dynamic_scope` | 成员由纯只读谓词计算的存储身份：事务外按 Revision 记忆化、提交统一失效，事务内 RYOW 新鲜求值；环守卫保证重入检测与终止（循环求值依赖是不受支持边界） | [scope-semantics](../../specs/scope-semantics.md)「Dynamic Scope 边界契约」节 |
 | 全域来源与受限推导 `Provenance::Realized`、写路径一律显式、`declare_algebra` / `lineage_of` | 全部存储对象携带来源标记（动态 Scope 结构固定 `Declared`）；Transitive 代数注记与 Schema 声明记录同址；谱系点查已落地——推导执行入口 `derive()` 属后续批次 | [provenance-and-derivation](../../specs/provenance-and-derivation.md) 裁决 1–5 |
 
 ## 阅读地图

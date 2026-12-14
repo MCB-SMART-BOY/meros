@@ -40,7 +40,7 @@
 | `src/store.rs` | `BTreeMap`、索引、`Revision`、借用快照、`RefCell` 缓存 | 单所有者服务；不直接作为可共享远程数据库 |
 | `src/transaction.rs` | 原子操作、RYOW、增量 undo log、提交后推进 Revision | 保留短事务；内存回滚不是崩溃耐久性 |
 | `src/dynamic.rs` | `Fn(&Store, ObjectId) -> bool`、按 Revision 缓存、递归环守卫 | 修订事务缓存，限定谓词纯度与运行边界 |
-| `specs/` | 6 份语义契约 | L1 正式约束；新增上层设计先放 `docs/architecture/` |
+| `specs/` | 7 份语义契约 | L1 正式约束；新增上层设计先放 `docs/architecture/` |
 | `docs/architecture/runtime-and-compiler.md` | L1–L4、三类 Plan、ContextPipeline、耐久运行时规划 | 保留概念与依赖方向，重写执行中心假设和几个不一致边界 |
 | `.agents/` | 任务/结果/证据/交接 Schema、角色与权限配置、UAH 工具 | 真实首个复杂应用；保留项目 Harness 与产品运行时区别 |
 
@@ -803,7 +803,7 @@ A1 与 B1 的非侵入性示例原型可并行探索；A 的 Core 修复需在�
 
 ## 16. 文档治理、开放问题与审查限制
 
-现有 `docs/architecture/runtime-and-compiler.md` 的 §2、§3、§6、§12、§13、§14、§17 可作为后续修订重点：补 Actor 与 Interaction；从固定编译链转为动态运行闭环；明确子 Scope 不自动隔离；修正 Human Executor；新增协调、授权和持久化契约；调整里程碑。现有 `bootstrap.md` 已定位为历史设计文档，应保留历史动机。六份 `specs/` 继续作为 Core 正式语义契约，A1 等变更要单独裁决登记；新增上层架构文档待维护者批准后纳入 `.agents/context/index.md`。
+现有 `docs/architecture/runtime-and-compiler.md` 的 §2、§3、§6、§12、§13、§14、§17 可作为后续修订重点：补 Actor 与 Interaction；从固定编译链转为动态运行闭环；明确子 Scope 不自动隔离；修正 Human Executor；新增协调、授权和持久化契约；调整里程碑。现有 `bootstrap.md` 已定位为历史设计文档，应保留历史动机。七份 `specs/` 继续作为 Core 正式语义契约，A1 等变更要单独裁决登记（A1/A2 合并轮已于 2026-12-14 完成裁决与登记）；新增上层架构文档待维护者批准后纳入 `.agents/context/index.md`。
 
 仍待验证的设计选择：持久化事实源及恢复接口、是否/何时引入 per-object version、动态谓词声明形式、最小团队授权模型、Provider 取消与副作用契约、远程传输/认证、资源侧强制隔离能力、单所有者延迟瓶颈、UI 真实用户反馈。所有阶段和 crate 命名都不是既定项目规范。
 

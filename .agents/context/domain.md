@@ -1,6 +1,6 @@
 # 领域与不变量导航
 
-语义基础与开放设计问题溯自 [Bootstrap 规范](../../docs/architecture/bootstrap.md)（历史设计文档定位）；[`specs/`](../../specs/) 是正式规格目录（六份契约，验收映射见 `query-and-invariants.md` 与 `tests/contracts.rs`）：`object-model.md`（身份、种类、类型注册、受控变更、删除与原子性）、`scope-semantics.md`（成员、集合运算、递归可达、Dynamic Scope 边界契约）、`relation-semantics.md`（实例、Schema、提交验证、来源标记历史注记）、`query-and-invariants.md`（查询面、不变量清单、AC 映射）、`snapshot-semantics.md`（时点快照与惰性组合裁决）、`provenance-and-derivation.md`（全域来源标记、代数注记声明与谱系；`derive()` 执行入口尚未落地）。
+语义基础与开放设计问题溯自 [Bootstrap 规范](../../docs/architecture/bootstrap.md)（历史设计文档定位）；[`specs/`](../../specs/) 是正式规格目录（七份契约，验收映射见 `query-and-invariants.md` 与 `tests/contracts.rs`）：`object-model.md`（身份、种类、类型注册、受控变更、删除与原子性）、`scope-semantics.md`（成员、集合运算、递归可达、Dynamic Scope 边界契约）、`relation-semantics.md`（实例、Schema、提交验证、来源标记历史注记）、`query-and-invariants.md`（查询面、不变量清单、AC 映射）、`snapshot-semantics.md`（时点快照与惰性组合裁决）、`provenance-and-derivation.md`（全域来源标记、代数注记声明与谱系；`derive()` 执行入口尚未落地）、`transaction-read-consistency.md`（可观察状态与事务读一致性：C01–C06/R01–R06/B01–B04，2026-12-14 Stage B 落地）。
 
 ## Core 语义与不变量（[Bootstrap 规范](../../docs/architecture/bootstrap.md)）
 

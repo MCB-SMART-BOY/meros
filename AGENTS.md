@@ -22,7 +22,7 @@ Meros 是可组合的关系计算框架。Core 语义核（P0 及其扩展，至
 | `crates/meros-core/src/lib.rs` | Core 库入口 |
 | `docs/guides/` | 用户教程与设计前提指南（示例引用输出须与实测逐字一致） |
 | `docs/architecture/` | Bootstrap 规范（历史）、运行时与编译器架构（L2/L3 演进）、meros-dynamic-* 两份文档（演进提案，提议稿待确认） |
-| `specs/` | 六份正式语义契约（冻结；语义变更走 Stage A 裁决 → Stage B 实现与测试登记） |
+| `specs/` | 七份正式语义契约（冻结；语义变更走 Stage A 裁决 → Stage B 实现与测试登记） |
 | `.agents/` | 项目智能体的上下文、规则、能力、协作协议及验证入口 |
 
 ## Development and verification
