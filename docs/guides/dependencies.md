@@ -1,0 +1,26 @@
+# 工程依赖纪律
+
+> **定位**：区分 `meros-core` 的零依赖语义核与独立应用/工具的成熟库使用边界。属于当前工程约束（见[设计哲学](../philosophy.md)），不改变任何冻结语义契约；`specs/` 仍是 Core 行为唯一权威。
+
+## 三个目标分开表述
+
+- **纯 Rust**：整个项目可以使用 Rust 实现；这不是「不依赖任何 crate」。
+- **零外部运行时**：`meros-core` 不引入异步运行时、网络、数据库或脚本运行时。
+- **零外部依赖**：仅指 `meros-core` 这个库的 `[dependencies]`/`[dev-dependencies]` 保持为空；独立应用、工具与 CI 辅助程序可以使用成熟 Rust crate，不反向给 Core 增加依赖。
+
+## 分层依赖策略
+
+| 层面 | 依赖策略 |
+| --- | --- |
+| `meros-core` | 保持零外部依赖（普通与开发依赖均为空）、`#![forbid(unsafe_code)]`；Core 语义只用 `std` |
+| Codec 核心语义 | Rust 原生、显式版本化 CSR；不依赖具体序列化库或存储后端 |
+| 独立应用与工具 | 可以使用成熟 Rust crate（如 `serde_json`、`toml`）与标准库；通过 `meros-core` 的公开 API / Codec 交互 |
+| JSON / TOML | 新工具与消费者优先复用成熟解析器；不新写通用子集解析器 |
+| 程序语法分析 | 按实际需要复用成熟解析设施；不为了演示重复实现编译器/解析器 |
+| 网络与数据库 | 不重复实现成熟基础设施；不在 Core 内引入；边界与后端由独立机制/上层负责 |
+
+## 与现有代码的关系
+
+- `crates/meros-repo-index` 是首个持续使用的消费者工具，使用 `serde_json` 与 `toml` 解析外部 `cargo metadata` 与检查注册表；`meros-core` 仍保持零依赖。
+- 三个 M-009 PoC（`poc_knowledge.rs`、`poc_collab.rs`、`poc_analysis.rs`）与 `plain_baseline.rs` 是已冻结的验证原型，**不再扩展**；其中历史遗留的 std-only 子集解析代码仅作为原型隔离保留，不代表新工具应重复实现 JSON/TOML/语法解析。
+- 新代码评审时须区分业务数据、验收/测试代码与框架接入样板；不因原型中的解析样板扩大 Core 依赖或抽象。

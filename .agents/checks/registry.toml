@@ -40,3 +40,11 @@ command = ["cargo", "test", "--release", "-p", "meros-core", "--test", "scaling_
 # M-009 三个 PoC 的独立进程保存/加载验收（临时 CSR 文件）。
 [checks.poc-codec-acceptance]
 command = ["cargo", "test", "-p", "meros-core", "--test", "poc_codec_acceptance"]
+
+# 首个持续使用消费者：从持久化状态检查仓库索引未漂移。
+[checks.repo-index]
+command = ["cargo", "run", "--locked", "-q", "-p", "meros-repo-index", "--", "check", "--state", ".meros/repo-index.csr", "--repo", "."]
+
+# 功能等价普通 Rust 对照组（release 运行与断言）。
+[checks.equivalent-control]
+command = ["cargo", "run", "--locked", "--release", "-q", "-p", "meros-equivalent-control"]
