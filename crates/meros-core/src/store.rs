@@ -50,7 +50,10 @@ pub struct Store {
     /// 时机). Derived cache only — it never decides what exists. Every
     /// effective change clears it wholesale in [`advance_revision`], so a
     /// surviving entry always matches the live revision and dead ids cannot
-    /// accumulate; rollback paths never touch it (缓存失效边界).
+    /// accumulate; rollback paths never touch it (缓存失效边界). Inside an
+    /// active transaction the cache is bypassed in both directions — no hit,
+    /// no store (Stage A adjudication C01/C02): a revision-keyed entry cannot
+    /// identify the observable state while uncommitted writes are live.
     pub(crate) dynamic_cache: RefCell<ResolutionCache>,
     /// Dynamic scopes whose resolution is in flight. The cycle guard: a
     /// predicate re-querying its own scope during evaluation is rejected with
@@ -58,6 +61,20 @@ pub struct Store {
     /// recursing, so query termination holds unconditionally. Empty outside
     /// an evaluation pass; never persisted state.
     pub(crate) resolving: RefCell<BTreeSet<ObjectId>>,
+    /// The active-transaction marker (Stage A adjudication C01/C02): set while
+    /// a [`Transaction`](crate::Transaction) exclusively borrows this store, it
+    /// makes every dynamic-scope resolution evaluate freshly against the RYOW
+    /// state and bypass [`dynamic_cache`] in both directions — an entry keyed
+    /// by the unadvanced revision cannot identify the observable state inside a
+    /// transaction. Lifecycle (review 2.1): set at begin, released only when
+    /// the transaction settles — commit, failed commit, panic unwinding or
+    /// plain drop; an explicit rollback keeps it (the handle stays usable).
+    /// `mem::forget` skips the release: a forgotten transaction leaves the
+    /// marker stuck and new transactions are rejected until the store is
+    /// discarded or recovered from a trusted state — the violated store has no
+    /// commit-consistency guarantees (B04). The rejection is a hard panic, not
+    /// a debug-only assertion. Runtime state only; never persisted.
+    pub(crate) transaction_active: bool,
     /// Monotonic version counter; only effective state changes advance it.
     revision: Revision,
 }
@@ -67,9 +84,13 @@ pub struct Store {
 ///
 /// Monotonic and orthogonal to object identity — identity is independent of
 /// content, while a revision only answers "when did the state last change".
-/// Observation is read-only and never advances it; every successful
-/// state-changing write advances it by exactly one (`checked_add`, overflow
-/// panics rather than wrapping). See `specs/object-model.md` (版本).
+/// Observation is read-only and never advances it; every successful effective
+/// change advances it by exactly one (`checked_add`, overflow panics rather
+/// than wrapping): a data write, or a *first* registry registration —
+/// [`register_type`](Self::register_type), [`register_schema`](Self::register_schema)
+/// or [`declare_algebra`](Self::declare_algebra) (Stage A adjudication
+/// R01–R04; idempotent repeats and failures advance nothing). See
+/// `specs/object-model.md` (版本).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Revision(u64);
 
@@ -169,6 +190,7 @@ impl Store {
             lineages: BTreeMap::new(),
             dynamic_cache: RefCell::new(BTreeMap::new()),
             resolving: RefCell::new(BTreeSet::new()),
+            transaction_active: false,
             revision: Revision(0),
         }
     }
@@ -233,6 +255,11 @@ impl Store {
     /// idempotent, but a key reused for another type or a type registered
     /// under another key is an error. The registered key — not `TypeId` — is
     /// the identity future persistence and cross-process protocols use.
+    ///
+    /// A *first successful* registration is an effective state change: it
+    /// advances the revision (and with it every cached dynamic resolution)
+    /// through the single invalidation boundary. The idempotent repeat changes
+    /// nothing — no advance, no invalidation (Stage A adjudication R01/R02).
     pub fn register_type<T>(&mut self, key: &str) -> Result<(), MerosError>
     where
         T: Any + Send + Sync,
@@ -240,7 +267,13 @@ impl Store {
         if key.is_empty() {
             return Err(MerosError::EmptyKey("type key"));
         }
-        self.types.register::<T>(key)
+        let added = self.types.register::<T>(key)?;
+        if added {
+            // R01/R02: only an actual addition is an effective change; the
+            // idempotent repeat of an existing pairing left no state behind.
+            self.advance_revision();
+        }
+        Ok(())
     }
 
     /// Register a schema under `key`. Each role is declared as
@@ -256,6 +289,11 @@ impl Store {
     /// A schema key cannot be re-registered: evolving a contract means
     /// declaring a new key, so existing instances keep the contract they were
     /// validated against.
+    ///
+    /// Re-registration is rejected rather than idempotent, so every success
+    /// here is a new registration — an effective state change that advances
+    /// the revision through the single invalidation boundary (Stage A
+    /// adjudication R03). Failures advance nothing (R05).
     pub fn register_schema<'a, I>(&mut self, key: &str, roles: I) -> Result<SchemaId, MerosError>
     where
         I: IntoIterator<Item = (&'a str, RoleTarget, Multiplicity)>,
@@ -306,6 +344,9 @@ impl Store {
         let id = SchemaId::new(key);
         self.schemas
             .insert(key.to_owned(), SchemaDef::new(key, specs));
+        // R03: the duplicate-key rejection above guarantees this success adds a
+        // new schema — an effective state change.
+        self.advance_revision();
         Ok(id)
     }
 
@@ -370,7 +411,11 @@ impl Store {
                 "Transitive requires a schema declaring exactly two distinct roles",
             ));
         }
+        // R04: the already-annotated rejection above guarantees this success
+        // adds the schema's first annotation — an effective state change that
+        // advances the revision through the single invalidation boundary.
         def.algebra = Some(annotation);
+        self.advance_revision();
         Ok(())
     }
 
@@ -1054,24 +1099,29 @@ mod tests {
         store
             .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
             .unwrap();
+        // Registry registrations are effective changes too (R01/R03), so the
+        // data-write sequence is pinned to a relative baseline. The absolute
+        // per-interface increments live in tests/read_consistency.rs
+        // (registry_interfaces_each_advance_by_exactly_one_on_first_success).
+        let base = store.revision().as_u64();
 
         // Id order: item=1, scope=2, link=3; each write changes state once.
         let item = store.insert(Item, Provenance::Declared).unwrap();
-        assert_eq!(store.revision().as_u64(), 1);
+        assert_eq!(store.revision().as_u64(), base + 1);
         let scope = store.create_scope([item], Provenance::Declared).unwrap();
-        assert_eq!(store.revision().as_u64(), 2);
+        assert_eq!(store.revision().as_u64(), base + 2);
         let link = store
             .insert_relation("t.link", &[("r", item)], Provenance::Declared)
             .unwrap();
-        assert_eq!(store.revision().as_u64(), 3);
+        assert_eq!(store.revision().as_u64(), base + 3);
 
         // Removals are state changes too: link gone, scope unblocked, item free.
         assert!(store.remove(link.object_id()).is_ok());
-        assert_eq!(store.revision().as_u64(), 4);
+        assert_eq!(store.revision().as_u64(), base + 4);
         assert!(store.remove(scope.object_id()).is_ok());
-        assert_eq!(store.revision().as_u64(), 5);
+        assert_eq!(store.revision().as_u64(), base + 5);
         assert!(store.remove(item).is_ok());
-        assert_eq!(store.revision().as_u64(), 6);
+        assert_eq!(store.revision().as_u64(), base + 6);
     }
 
     #[test]
@@ -1081,8 +1131,12 @@ mod tests {
         store
             .register_schema("t.link", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
             .unwrap();
+        // Relative baseline: the two registrations above already advanced the
+        // revision (R01/R03) — absolute from-zero numbering moved to
+        // tests/read_consistency.rs per the Stage A adjudication (§7).
+        let base = store.revision().as_u64();
         let item = store.insert(Item, Provenance::Declared).unwrap();
-        assert_eq!(store.revision().as_u64(), 1);
+        assert_eq!(store.revision().as_u64(), base + 1);
 
         // Unregistered payload type: refused before anything is written.
         struct Unregistered;
@@ -1118,8 +1172,9 @@ mod tests {
             })
         );
 
-        // Every failure above left the revision exactly where it was.
-        assert_eq!(store.revision().as_u64(), 2);
+        // Every failure above left the revision exactly where it was — two
+        // effective writes happened (the insert and the holder scope).
+        assert_eq!(store.revision().as_u64(), base + 2);
     }
 
     #[test]
@@ -1208,8 +1263,11 @@ mod tests {
             })
         );
 
-        // Every failure left store and revision untouched.
-        assert_eq!(store.revision().as_u64(), before);
+        // Every failure left store and revision untouched — with one expected
+        // exception: the setup registration above is itself an effective change
+        // now (R01), so exactly one advance happened between the baseline and
+        // this point. The failures contributed none.
+        assert_eq!(store.revision().as_u64(), before + 1);
         assert_eq!(store.get::<Registered>(id).unwrap().0, 1);
     }
 

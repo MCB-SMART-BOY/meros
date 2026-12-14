@@ -299,10 +299,12 @@ impl Store {
     }
 
     /// A scope's direct members behind one access abstraction: borrowed for
-    /// explicit scopes, resolved (and revision-keyed cached) for
-    /// predicate-defined ones. Resolution never copies an explicit member set;
-    /// a dynamic resolution is memoized per revision in the store's cache, so
-    /// repeated queries within one revision share a single evaluation.
+    /// explicit scopes, resolved for predicate-defined ones. Resolution never
+    /// copies an explicit member set; outside transactions a dynamic resolution
+    /// is memoized per revision in the store's cache, so repeated queries within
+    /// one revision share a single evaluation — inside an active transaction
+    /// every resolution evaluates freshly against RYOW state instead and builds
+    /// no shared entry (Stage A adjudication C01/C02).
     pub(crate) fn resolve_scope_members(
         &self,
         id: ObjectId,
@@ -333,9 +335,11 @@ impl Store {
     }
 
     /// Iterate the direct members of a scope without copying the member set.
-    /// A predicate-defined scope iterates its cached resolution (evaluating at
-    /// most once per revision). Iteration order is deterministic but carries no
-    /// semantic meaning; membership is unordered.
+    /// A predicate-defined scope iterates its resolved members — the shared
+    /// per-revision memoization outside transactions, fresh RYOW evaluation
+    /// inside one (at most one evaluation per query either way). Iteration
+    /// order is deterministic but carries no semantic meaning; membership is
+    /// unordered.
     pub fn members(
         &self,
         scope: ObjectId,
@@ -346,8 +350,9 @@ impl Store {
     /// Whether every direct member of `candidate` is a direct member of `other`
     /// (membership subset, `⊆`). Distinct from membership (`∈`), which
     /// [`members`](Self::members) expresses. Operands may mix explicit and
-    /// predicate-defined scopes; dynamic resolutions come from the same
-    /// revision-keyed cache as every other query.
+    /// predicate-defined scopes; dynamic resolutions come from the same shared
+    /// per-revision memoization as every other query outside transactions — and
+    /// are evaluated freshly inside one (C01/C02).
     pub fn is_subset(&self, candidate: ObjectId, other: ObjectId) -> Result<bool, MerosError> {
         let candidate = self.resolve_scope_members(candidate)?;
         let other = self.resolve_scope_members(other)?;

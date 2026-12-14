@@ -60,8 +60,12 @@ impl TypeRegistry {
     }
 
     /// Register `T` under `key`. Idempotent for an already registered pairing;
-    /// a bijection violation is an error.
-    pub(crate) fn register<T>(&mut self, key: &str) -> Result<(), MerosError>
+    /// a bijection violation is an error. The boolean tells the two success
+    /// modes apart: `Ok(true)` — the pairing was newly added, an effective
+    /// state change; `Ok(false)` — the identical pairing was already there and
+    /// nothing changed (Stage A adjudication R02: only actual additions may
+    /// advance the revision).
+    pub(crate) fn register<T>(&mut self, key: &str) -> Result<bool, MerosError>
     where
         T: Any + Send + Sync,
     {
@@ -69,7 +73,7 @@ impl TypeRegistry {
         let name = type_name::<T>().to_owned();
         if let Some(existing_key) = self.by_type.get(&type_id) {
             if existing_key.as_str() == key {
-                return Ok(());
+                return Ok(false);
             }
             return Err(MerosError::TypeConflict {
                 type_name: name,
@@ -87,7 +91,7 @@ impl TypeRegistry {
         let type_key = TypeKey::new(key);
         self.by_key.insert(type_key.clone(), name);
         self.by_type.insert(type_id, type_key);
-        Ok(())
+        Ok(true)
     }
 
     pub(crate) fn has_key(&self, key: &str) -> bool {

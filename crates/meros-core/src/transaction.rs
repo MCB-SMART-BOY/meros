@@ -115,7 +115,24 @@ impl UndoRecord {
 /// this transaction's own writes (RYOW). The revision counter is the one
 /// exception: it advances only at `commit`, so a mid-transaction read still
 /// reports the last committed value. No mutable access to the store is
-/// exposed, so nothing can bypass the undo log or the abort state.
+/// exposed through the handle, so ordinary code cannot bypass the undo log or
+/// the abort state.
+///
+/// # The one violation path: `mem::forget` (B04)
+///
+/// `std::mem::forget` skips [`Drop`]: the undo log never replays and writes
+/// made before the forget persist with no revision advance — the store has
+/// lost its commit-consistency guarantees. Such a store must be discarded or
+/// recovered from a trusted state; it stays read-only usable, but no
+/// correctness promise covers the violated state, and [`begin_transaction`]
+/// rejects new transactions while the forgotten transaction's marker is stuck
+/// (a hard check in every build profile — never silently overwritten). The
+/// active-transaction marker otherwise has a complete lifecycle: set at begin,
+/// released only when the transaction settles — commit, failed commit, panic
+/// unwinding or plain drop; an explicit [`rollback`](Self::rollback) keeps it
+/// because the handle stays usable (review 2.1). While it is set, dynamic-scope
+/// resolution evaluates freshly against RYOW state and bypasses the shared
+/// cache (Stage A adjudication C01/C02).
 ///
 /// # Incremental undo, no deep copies
 ///
@@ -159,6 +176,22 @@ pub struct Transaction<'a> {
 
 impl<'a> Transaction<'a> {
     fn new(store: &'a mut Store) -> Self {
+        // Active-transaction marker (Stage A adjudication C01/C02): while it is
+        // set, dynamic-scope resolution evaluates freshly against RYOW state and
+        // bypasses the shared cache. A stuck marker means a previous transaction
+        // was forgotten — B04 contract violation: the undo log never replayed,
+        // the store lost its commit-consistency guarantees and must be discarded
+        // or recovered from a trusted state. Reject instead of silently
+        // overwriting (review 2.1); this is a real panic enforced in release
+        // builds too, not a debug-only assertion.
+        if store.transaction_active {
+            panic!(
+                "store carries an unfinished or forgotten transaction; its commit \
+                 consistency is broken — discard the store or recover it from a \
+                 trusted state (Stage A adjudication B04)"
+            );
+        }
+        store.transaction_active = true;
         Self {
             store,
             undo_log: Vec::new(),
@@ -494,10 +527,19 @@ impl Drop for Transaction<'_> {
     /// indexes and the revision completely. A committed transaction skips
     /// this — `commit` already applied or undid its outcome. Every undo arm is
     /// total so this can never panic a second time during unwinding.
+    ///
+    /// Reaching Drop means the transaction has settled one way or the other,
+    /// so the active-transaction marker is released here on every path —
+    /// commit, failed commit, plain drop and unwind alike (review 2.1). An
+    /// explicit [`rollback`](Self::rollback) does *not* settle: the handle stays
+    /// usable and the marker must survive until this point. The one path that
+    /// skips Drop entirely is `mem::forget` — a caller contract violation whose
+    /// consequences are documented on [`Store::begin_transaction`] (B04).
     fn drop(&mut self) {
         if !self.committed {
             self.restore();
         }
+        self.store.transaction_active = false;
     }
 }
 
@@ -567,6 +609,13 @@ impl Store {
     /// without either (which rolls back, panic unwinding included). Same
     /// exclusive borrow and same semantics as the closure style; use whichever
     /// fits the call site.
+    ///
+    /// Panics if a previous transaction on this store was forgotten
+    /// (`mem::forget` skips the undo replay — B04 contract violation): the
+    /// leftover marker is never silently overwritten, because the violated
+    /// store has no commit-consistency guarantees and must be discarded or
+    /// recovered from a trusted state first. The check holds in release builds
+    /// too (review 2.1). Reads of a violated store keep working.
     ///
     /// ```
     /// # use meros_core::{MerosError, Provenance, Store};

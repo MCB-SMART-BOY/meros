@@ -4,8 +4,10 @@
 //!
 //! 1. **重解析时机** — members evaluate against the current store state at
 //!    every query; a cached result is reusable only while the revision is
-//!    unchanged; uncommitted writes are not effective state, and the commit
-//!    that makes them effective advances once and invalidates uniformly.
+//!    unchanged; inside an active transaction every resolution evaluates freshly
+//!    against RYOW state and bypasses the shared cache in both directions
+//!    (Stage A adjudication C01/C02), and the commit that makes transient
+//!    writes effective advances once and invalidates uniformly.
 //! 2. **纯只读谓词边界** — predicates observe through `&Store` only (type-level:
 //!    every mutating path needs `&mut self`, inexpressible from `&Store`) and
 //!    evaluation changes nothing observable: revision, identities or state.
@@ -110,7 +112,7 @@ fn members_track_state_across_revisions() {
 }
 
 #[test]
-fn uncommitted_writes_are_invisible_and_commit_invalidates_once() {
+fn uncommitted_writes_are_visible_within_the_transaction_and_commit_invalidates_once() {
     let (mut store, tags) = fixture();
     let (a, b, c) = (tags[0], tags[1], tags[2]);
     let hits = Arc::new(AtomicUsize::new(0));
@@ -119,28 +121,26 @@ fn uncommitted_writes_are_invisible_and_commit_invalidates_once() {
 
     // Warm the cache at revision R.
     assert_eq!(resolved(&store, dynamic_id), vec![a, b, c]);
-    let warm_hits = hits.load(Ordering::Relaxed);
     let rev = store.revision();
 
     // An uncommitted write: applied for read-your-own-writes reads, but the
-    // revision does not move. A dynamic query inside the transaction hits the
-    // warm cache at the unchanged revision — the frozen contract's "未提交事务
-    // 的写入不属于 Store 状态，不进入动态 Scope 求值" holds for every cached
-    // result: no evaluation input, no invalidation trigger. (A cold evaluation
-    // inside a transaction follows the store's universal RYOW read model, like
-    // every other query primitive; see the design note in src/dynamic.rs.)
+    // revision does not move. Inside the transaction every dynamic resolution
+    // evaluates freshly against RYOW state and bypasses the shared cache
+    // (C01/C02) — a warm entry can no longer mask the transient write:
     {
         let mut t = store.begin_transaction();
-        t.insert(Tag(4), Provenance::Declared).unwrap();
-        assert_eq!(resolved(&t, dynamic_id), vec![a, b, c]);
-        assert_eq!(hits.load(Ordering::Relaxed), warm_hits);
-        // The write is not effective state: dropping rolls it back completely.
-        drop(t);
+        let fresh_in_txn = t.insert(Tag(4), Provenance::Declared).unwrap();
+        assert_eq!(resolved(&t, dynamic_id), vec![a, b, c, fresh_in_txn]);
     }
+    // Dropping rolls the write back completely. The revision never moved and
+    // the rollback invalidated nothing — but the in-transaction re-evaluation
+    // did happen; after the drop the *original* warm entry is still valid
+    // (review 2.2 row 1: bypassing a cache is not evicting it), so committed-
+    // state reads keep hitting it without further evaluation.
     assert_eq!(store.revision(), rev);
+    let hits_after_txn = hits.load(Ordering::Relaxed);
     assert_eq!(resolved(&store, dynamic_id), vec![a, b, c]);
-    // Rollback never invalidated: the next query is still a cache hit.
-    assert_eq!(hits.load(Ordering::Relaxed), warm_hits);
+    assert_eq!(hits.load(Ordering::Relaxed), hits_after_txn);
 
     // The commit path: one effective transaction advances the revision exactly
     // once and invalidates uniformly — the re-evaluation sees committed state.
@@ -149,7 +149,7 @@ fn uncommitted_writes_are_invisible_and_commit_invalidates_once() {
     t.commit().unwrap();
     assert_eq!(store.revision().as_u64(), rev.as_u64() + 1);
     assert_eq!(resolved(&store, dynamic_id), vec![a, b, c, fresh]);
-    assert!(hits.load(Ordering::Relaxed) > warm_hits);
+    assert!(hits.load(Ordering::Relaxed) > hits_after_txn);
 
     // And the fresh resolution is cached again: same-revision reads do not
     // re-evaluate.
@@ -219,10 +219,13 @@ fn evaluation_is_side_effect_free() {
     assert_eq!(store.revision().as_u64(), rev.as_u64() + 2);
     assert_eq!(resolved(&store, witness), vec![tags[0]]);
 
-    // A cold evaluation inside a transaction that is then dropped leaves no
-    // residue: predicates belong to no transaction and trigger no change, so
-    // the rollback has nothing to undo and the revision never moved. The
-    // mid-transaction resolution stays cached (no invalidation happened).
+    // A cold evaluation inside a transaction builds no shared cache entry
+    // (C01/C02): predicates belong to no transaction and trigger no change, so
+    // the rollback has nothing to undo and the revision never moved — but an
+    // in-transaction resolution is invisible to committed-state reads: after
+    // the drop, the first query re-evaluates once (no shared entry was made),
+    // caches that result, and only then do later queries hit. The dedicated
+    // row lives in tests/read_consistency.rs (a1_13).
     store.insert(Tag(9), Provenance::Declared).unwrap(); // advance + clear caches -> cold path inside txn
     let rev = store.revision();
     {
@@ -231,10 +234,15 @@ fn evaluation_is_side_effect_free() {
         drop(t);
     }
     assert_eq!(store.revision(), rev);
+    // First post-drop query re-evaluates: the dropped transaction's resolution
+    // was never shared.
     let hits_after_cold = hits.load(Ordering::Relaxed);
     assert!(!resolved(&store, dynamic_id).is_empty());
-    // Still a cache hit: the dropped transaction invalidated nothing.
-    assert_eq!(hits.load(Ordering::Relaxed), hits_after_cold);
+    assert!(hits.load(Ordering::Relaxed) > hits_after_cold);
+    // The fresh resolution is cached: the second query hits.
+    let hits_cached = hits.load(Ordering::Relaxed);
+    assert!(!resolved(&store, dynamic_id).is_empty());
+    assert_eq!(hits.load(Ordering::Relaxed), hits_cached);
 }
 
 // -- 契约 3：缓存失效边界 ------------------------------------------------------

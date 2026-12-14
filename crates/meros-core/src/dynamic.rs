@@ -11,20 +11,25 @@
 //!   [`members`](crate::Store::members),
 //!   [`contains_member`](crate::Store::contains_member), subset/equivalence/
 //!   reachability) resolves the scope against the store state as of that
-//!   query. Resolution results are memoized in a revision-keyed cache: an
-//!   entry is reusable only while `revision` is unchanged, and any commit
-//!   that advances the revision invalidates every entry (see
-//!   [`advance_revision`](crate::Store::revision)). There is no background
-//!   refresh — nothing re-resolves until a query asks. Uncommitted writes are
-//!   not effective store state: they never advance the revision, so they can
-//!   neither invalidate nor be durably evaluated; the commit that makes them
-//!   effective advances once and invalidates uniformly.
+//!   query. Outside transactions, resolution results are memoized in a
+//!   revision-keyed cache: an entry is reusable only while `revision` is
+//!   unchanged, and any commit that advances the revision invalidates every
+//!   entry (see [`advance_revision`](crate::Store::revision)). There is no
+//!   background refresh — nothing re-resolves until a query asks. Inside an
+//!   active transaction the shared cache is bypassed in both directions
+//!   (Stage A adjudication C01/C02): uncommitted writes never advance the
+//!   revision, so a revision-keyed entry cannot identify the observable state —
+//!   every in-transaction resolution evaluates freshly against RYOW state and
+//!   builds no shared entry. A rollback leaves pre-existing valid entries
+//!   untouched; the commit that makes transient writes effective advances once
+//!   and invalidates uniformly.
 //! - **纯只读谓词边界** — [`DynamicPredicate`] takes `&Store` only. The
 //!   borrow checker therefore enforces at the type level that evaluation
 //!   cannot write, issue identities, or touch any transaction: every mutating
 //!   method of `Store` needs `&mut self`, which a `&Store` cannot express.
 //!   Evaluation runs while the store is immutably borrowed; predicates are
-//!   plain functions of the observed state and belong to no transaction.
+//!   plain functions of the observed state — they cannot join a transaction,
+//!   though a query may *trigger* evaluation inside one (the fresh path above).
 //! - **缓存失效边界** — [`advance_revision`](crate::Store::revision) is the
 //!   single invalidation boundary: it clears the whole cache exactly when a
 //!   commit (or any effective single-step write) makes the state change.
@@ -57,7 +62,12 @@
 //!   resolution returns [`MerosError::DynamicResolutionCycle`] instead of
 //!   recursing, so query termination holds unconditionally even for mutually
 //!   querying predicates — the same "termination without well-foundedness"
-//!   stance as `reachable`'s visited set.
+//!   stance as `reachable`'s visited set. Termination is all the guard
+//!   promises: cyclic *evaluation* dependencies have no well-defined answer
+//!   semantics (Stage A adjudication B03 — an unsupported caller-contract
+//!   boundary; first-version predicates must keep their evaluation
+//!   dependencies acyclic, which is a requirement on evaluation, not on Scope
+//!   structure). Swallowed cycle errors must not be read as valid answers.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -92,12 +102,15 @@ impl Store {
     /// relations, listed as an explicit member of other scopes, removed, and
     /// answered by every membership query — but its members are not stored:
     /// each query evaluates `predicate` over the live objects (ascending id
-    /// order) and memoizes the result under the current [`Revision`](crate::Revision).
-    /// A later query reuses that result only while the revision is unchanged;
-    /// any effective write advances the revision and invalidates every cached
-    /// resolution, so results can never go stale across commits. Creation is
-    /// infallible (an opaque predicate has nothing to validate) and counts as
-    /// one effective state change.
+    /// order) and, outside transactions, memoizes the result under the current
+    /// [`Revision`](crate::Revision). A later query reuses that result only
+    /// while the revision is unchanged; any effective write advances the
+    /// revision and invalidates every cached resolution, so results can never
+    /// go stale across commits. Inside an active transaction queries evaluate
+    /// freshly against RYOW state instead (C01/C02 — see
+    /// [`resolve_dynamic`](Self::resolve_dynamic)). Creation is infallible (an
+    /// opaque predicate has nothing to validate) and counts as one effective
+    /// state change.
     ///
     /// Direct membership mutation does not apply: [`add_member`](Self::add_member)
     /// and [`remove_member`](Self::remove_member) reject the scope with
@@ -158,18 +171,31 @@ impl Store {
         id
     }
 
-    /// Resolve a dynamic scope's members against the current store state,
-    /// memoized under the current revision.
+    /// Resolve a dynamic scope's members against the current store state.
     ///
-    /// Cache hit iff an entry exists for `id` at exactly `self.revision`;
+    /// Outside transactions the result is memoized under the current revision:
+    /// cache hit iff an entry exists for `id` at exactly `self.revision`;
     /// otherwise evaluate and memoize. Because [`advance_revision`] clears the
     /// map on every effective change, a surviving entry always matches the
     /// live revision — the equality check is the contract's key made explicit,
-    /// not a stale-entry scan. Re-entering a resolution that is already in
-    /// flight (a predicate observing its own scope's members) fails with
-    /// [`MerosError::DynamicResolutionCycle`] instead of recursing.
+    /// not a stale-entry scan.
+    ///
+    /// Inside an active transaction (Stage A adjudication C01/C02) the shared
+    /// cache is bypassed in both directions: uncommitted writes do not advance
+    /// the revision, so a revision-keyed entry cannot identify the observable
+    /// state — every resolution evaluates freshly against RYOW state and builds
+    /// no shared entry. A rollback leaves pre-existing valid entries untouched;
+    /// they keep serving committed-state reads at the unchanged revision.
+    ///
+    /// Re-entering a resolution that is already in flight (a predicate observing
+    /// its own scope's members) fails with [`MerosError::DynamicResolutionCycle`]
+    /// instead of recursing — on both paths; the guard guarantees termination,
+    /// not well-defined answers for cyclic evaluation dependencies (B03: an
+    /// unsupported caller-contract boundary).
     pub(crate) fn resolve_dynamic(&self, id: ObjectId) -> Result<Arc<Vec<ObjectId>>, MerosError> {
-        {
+        // C01/C02: inside a transaction the shared cache is invisible — no hit,
+        // no store. The cycle guard below is shared with the committed path.
+        if !self.transaction_active {
             let cache = self.dynamic_cache.borrow();
             // Contract made explicit: an entry is a hit only at its own
             // revision — never across one, stale or otherwise.
@@ -192,9 +218,11 @@ impl Store {
         // guard's Drop unmarks even if a predicate panics during unwinding.
         let ids = Arc::new(self.evaluate_dynamic(id));
         drop(guard);
-        self.dynamic_cache
-            .borrow_mut()
-            .insert(id, (self.revision(), Arc::clone(&ids)));
+        if !self.transaction_active {
+            self.dynamic_cache
+                .borrow_mut()
+                .insert(id, (self.revision(), Arc::clone(&ids)));
+        }
         Ok(ids)
     }
 
