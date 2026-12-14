@@ -77,7 +77,7 @@ Meros 的 Core 原语是否足以独立承载多个彼此不相干的领域，�
 
 ### 3.2 场景步骤与断言
 
-1. **建模与查询**：摄入 8 份 specs / 66 个章节 Claim / 14 个测试文件 Evidence / 10 条 SUPPORTS / 24 条直接引用；构建主题/项目 Scope，断言交集、递归可达、按类型筛选 + `RoleJoin` 覆盖全部 66 条断言、按角色反查。
+1. **建模与查询**：摄入 8 份 specs / 67 个章节 Claim / 16 个测试文件 Evidence / 10 条 SUPPORTS / 24 条直接引用；构建主题/项目 Scope，断言交集、递归可达、按类型筛选 + `RoleJoin` 覆盖全部 67 条断言、按角色反查。
 2. **版本更新**：`update_payload` 将真实章节 Claim v1→v2（`Observed`），身份/外部关系保持，Revision +1。
 3. **显式推导**：仅 `citation_reachable` 注记 `Transitive(from,to)`；独立 Warshall 参考闭包与 Derived 集合比对，断言产品 `Derived`、2 条输入、顺序无关复合、规则、`produced_at`、第二次 `derive()==0`；`cites` 仅 24 条 Declared、0 Derived，其他 Schema 不推导。
 4. **事务与回滚**：事务内新增 Paper/Claim/Evidence/关系/4 个 Scope 成员并事务内 `derive()`（6 条），提交整笔 Revision +1；失败事务因引用不存在对象回滚，对象/关系/派生/Revision 零残留。
@@ -94,14 +94,14 @@ cargo run --locked -q -p meros-core --example poc_knowledge
 
 ```text
 ── PoC A Knowledge & Evidence（真实仓库文件 + Codec）
-   真实数据：8 份 specs / 66 个章节 Claim / 14 个测试文件 Evidence / 10 条 SUPPORTS / 24 条真实直接引用（REBUTS 未伪造=0）
-   Scope：topic_semantics 26 成员 / topic_persistence 14 成员 / 交集 12；最终项目可达 33 对象；筛选论文+RoleJoin 覆盖全部 66 条断言
+   真实数据：8 份 specs / 67 个章节 Claim / 16 个测试文件 Evidence / 10 条 SUPPORTS / 24 条真实直接引用（REBUTS 未伪造=0）
+   Scope：topic_semantics 26 成员 / topic_persistence 16 成员 / 交集 12；最终项目可达 35 对象；筛选论文+RoleJoin 覆盖全部 67 条断言
    版本更新：claim v1→v2（provenance=observed），论文 "Codec 与持久化身份契约（Codec & Persistent Identity）" 的断言关系保持，Revision +1
-   derive：citation_reachable 新增 25 条 Derived 可达（provenance=derived，谱系输入 2 条，规则 Transitive(from→to)，produced_at=226）；cites 仍 24 条 Declared / 0 Derived；第二次 derive=0
+   derive：citation_reachable 新增 25 条 Derived 可达（provenance=derived，谱系输入 2 条，规则 Transitive(from→to)，produced_at=230）；cites 仍 24 条 Declared / 0 Derived；第二次 derive=0
    事务提交：新增 Paper/Claim/Evidence + cites/reachable/asserts/supports + 4 个 Scope 成员 + 事务内 derive 6 条；整笔 Revision +1；重跑 derive=0
    回滚：失败事务零残留（论文数保持 9，Derived citation_reachable 保持 31 条，Revision 不变）
    历史/当前：同一事务删除真实引用 scope-semantics.md→transaction-read-consistency.md 的 cites 与 citation_reachable Declared 基础边（事务内历史 Derived 重新闭合出 1 条 Derived，当前 Declared 不含该边）；当前 Declared cites=24、Declared reachable=24，Derived=32 条仍在；当前 Declared 闭包按剩余 24 条基础边重算一致；历史产品仍不在当前 Declared 闭包=true（历史上界=6）；重跑 derive=0；历史 Derived ≠ 当前有效
-   Codec：StoreId=poc-knowledge，最终 Revision=228，保留被删基础边 id 历史谱系=true
+   Codec：StoreId=poc-knowledge，最终 Revision=232，保留被删基础边 id 历史谱系=true
 poc_knowledge: all assertions passed
 ```
 
@@ -111,8 +111,8 @@ cargo run --locked -q -p meros-core --example poc_knowledge -- --load /tmp/openc
 ```
 
 ```text
-poc_knowledge: saved 24094 bytes to /tmp/opencode/poc_knowledge.csr (StoreId=poc-knowledge)
-poc_knowledge: recovered 24094 bytes (StoreId=poc-knowledge, Revision=228, specs=8, citations=24, derived_reachable=32)
+poc_knowledge: saved 24540 bytes to /tmp/opencode/poc_knowledge.csr (StoreId=poc-knowledge)
+poc_knowledge: recovered 24540 bytes (StoreId=poc-knowledge, Revision=232, specs=8, citations=24, derived_reachable=32)
 poc_knowledge: recovered state verified
 ```
 
@@ -171,8 +171,8 @@ cargo run --locked -q -p meros-core --example poc_collab
    对等 Actor：2 个同型 Human/Agent；请求 4 条（Human 2 / Agent 2）、响应 4 条（Human 2 / Agent 2）
    Scope：read 3 / write 2 路径；pending 2 路径与 write 范围一致；项目可达 34 个对象
    离线/恢复：双向接管后当前责任 worker→maintainer→worker，历史链 3 级完整
-   历史/当前：Declared supersedes 2 条 + Derived 传递 1 条（produced_at=91）；删除旧 Assignment 返回 Referenced（3 个阻断者，Core 正确契约）；当前责任只取显式 current_assignment
-   回滚：失败事务零残留（Actor 2，Assignment 2，CurrentAssignment 1）；Revision=91
+   历史/当前：Declared supersedes 2 条 + Derived 传递 1 条（produced_at=92）；删除旧 Assignment 返回 Referenced（3 个阻断者，Core 正确契约）；当前责任只取显式 current_assignment
+   回滚：失败事务零残留（Actor 2，Assignment 2，CurrentAssignment 1）；Revision=92
 poc_collab: all assertions passed
 ```
 
@@ -182,11 +182,11 @@ cargo run --locked -q -p meros-core --example poc_collab -- --load /tmp/opencode
 ```
 
 ```text
-poc_collab: saved 11765 bytes to /tmp/opencode/poc_collab.csr (store_id=poc-collab, revision=91)
+poc_collab: saved 11903 bytes to /tmp/opencode/poc_collab.csr (store_id=poc-collab, revision=92)
 ── PoC B Collaborative World（Codec 恢复验证）
-   StoreId=poc-collab / Revision=91 / 任务 2（依赖 1）/ 结果 1 / 审查 1 / 证据 4 / Actor 2
+   StoreId=poc-collab / Revision=92 / 任务 2（依赖 1）/ 结果 1 / 审查 1 / 证据 4 / Actor 2
    真实文件重读比对：Task goal、Handoff workspace/pending、evidence argv 与 registry.toml 一致；2 个非法负例仍被拒
-   历史/当前：当前责任链 3 级；Declared supersedes 2 + Derived 1（produced_at=91）；derive()=0
+   历史/当前：当前责任链 3 级；Declared supersedes 2 + Derived 1（produced_at=92）；derive()=0
    Scope：read 3 / write 2 / pending 2 路径；项目可达 34 个对象；身份/关系/Scope/Provenance/Lineage 一致
 poc_collab: recovered state verified
 ```
@@ -209,10 +209,10 @@ poc_collab: recovered state verified
 
 ### 5.2 运行时真实解析规则（std only，无固定快照）
 
-- `crates/meros-core/src/*.rs` 排序读取，截取首个 `#[cfg(test)]` 前代码，解析 `use crate::...`/`pub use crate::...`（含跨行/brace 展开），只保留实际模块文件并去重；当前动态结果 14 模块 / 61 直接依赖（闭包 97 对）。
+- `crates/meros-core/src/*.rs` 排序读取，截取首个 `#[cfg(test)]` 前代码，解析 `use crate::...`/`pub use crate::...`（含跨行/brace 展开），只保留实际模块文件并去重；当前动态结果 14 模块 / 63 直接依赖（闭包 99 对）。
 - `specs/*.md` 排序读取，扫描真实 `src/...` / `src/{a,b}.rs` 路径（brace 展开、只保留实际模块），建立 `implements`；无显式路径的 spec 只建实体不伪造关系（当前 8 specs / 23 implements）。
-- `crates/meros-core/tests/*.rs` 排序读取，匹配内容中真实出现的 `specs/<name>` 引用建立 `validated_by`（当前 14 测试 / 12 validated_by）。
-- `.agents/checks/registry.toml` 解析 `[checks.*]` 与 `command` 数组，提取 `--test`/`--example` 目标建立 `checked_by`（当前 12 检查 / 4 checked_by）。
+- `crates/meros-core/tests/*.rs` 排序读取，匹配内容中真实出现的 `specs/<name>` 引用建立 `validated_by`（当前 16 测试 / 12 validated_by）。
+- `.agents/checks/registry.toml` 解析 `[checks.*]` 与 `command` 数组，提取 `--test`/`--example` 目标建立 `checked_by`（当前 13 检查 / 5 checked_by）。
 - `crates/meros-core/Cargo.toml` 解析 `[dependencies]`/`[dev-dependencies]` 生成真实依赖事实（当前为空 → 零外部依赖事实）。
 - `crates/meros-core/examples/*.rs` + `src/lib.rs` 解析公开 API 使用/重导出建立 `uses_api`（当前 6 示例 / 32 uses_api）。
 
@@ -236,11 +236,11 @@ cargo run --locked -q -p meros-core --example poc_analysis
 
 ```text
 ── PoC C Semantic Analysis（运行时仓库解析 + Codec 持久化原型）
-   仓库解析：14 个源码模块 / 61 条直接依赖（闭包 97 对）/ 8 份 specs（implements 23 条）/ 14 个测试文件（validated_by 12 条）/ 12 个注册检查（checked_by 4 条）/ 6 个示例（uses_api 32 条）
-   初始 derive：新增 36 条 Derived depends_on（关系 97 条），provenance=derived，规则 Transitive(dependent→dependency)，样本 derivation→index 谱系输入 2 条，produced_at=207
-   依赖重组事务：撤销 store→index、新增 id→error，事务内 derive 新增 4 条；整笔 Revision +1；当前 Declared 直接边 61 条 / 调用方当前闭包 93 对；历史 Derived 仍 40 条（总关系 101），重跑 derive=0
-   有效性/确定性：旧快照事实被 invalidated_by 取代（有效事实 4 条；标签事实 v2 保留身份）；历史 Derived ≠ 当前有效；失败事务零残留；双 Store 确定性一致（Revision 209，可达成员 67，实体 55）
-   断言：1650 项（双 Store 场景各 336 项 + 确定性对照 978 项）
+   仓库解析：14 个源码模块 / 63 条直接依赖（闭包 99 对）/ 8 份 specs（implements 23 条）/ 16 个测试文件（validated_by 12 条）/ 13 个注册检查（checked_by 5 条）/ 6 个示例（uses_api 32 条）
+   初始 derive：新增 36 条 Derived depends_on（关系 99 条），provenance=derived，规则 Transitive(dependent→dependency)，样本 derivation→index 谱系输入 2 条，produced_at=213
+   依赖重组事务：撤销 store→index、新增 id→error，事务内 derive 新增 4 条；整笔 Revision +1；当前 Declared 直接边 63 条 / 调用方当前闭包 95 对；历史 Derived 仍 40 条（总关系 103），重跑 derive=0
+   有效性/确定性：旧快照事实被 invalidated_by 取代（有效事实 4 条；标签事实 v2 保留身份）；历史 Derived ≠ 当前有效；失败事务零残留；双 Store 确定性一致（Revision 215，可达成员 70，实体 58）
+   断言：1677 项（双 Store 场景各 339 项 + 确定性对照 999 项）
 poc_analysis: all assertions passed
 ```
 
@@ -250,9 +250,9 @@ cargo run --locked -q -p meros-core --example poc_analysis -- --load /tmp/openco
 ```
 
 ```text
-poc_analysis: saved 23554 bytes to /tmp/opencode/poc_analysis.csr (store_id=poc-analysis, assertions=336)
-poc_analysis: recovered 23554 bytes from /tmp/opencode/poc_analysis.csr (store_id=poc-analysis, assertions=1144)
-   校验：14 个模块 / 61 条 Declared 直接边 / 8 份 specs / 14 个测试 / 12 个检查 / 40 条 Derived（当前 Declared 闭包 93 对）/ 4 条有效事实 / Revision 209 / 重跑 derive=0
+poc_analysis: saved 24172 bytes to /tmp/opencode/poc_analysis.csr (store_id=poc-analysis, assertions=339)
+poc_analysis: recovered 24172 bytes from /tmp/opencode/poc_analysis.csr (store_id=poc-analysis, assertions=1168)
+   校验：14 个模块 / 63 条 Declared 直接边 / 8 份 specs / 16 个测试 / 13 个检查 / 40 条 Derived（当前 Declared 闭包 95 对）/ 4 条有效事实 / Revision 215 / 重跑 derive=0
 poc_analysis: recovered state verified
 ```
 
@@ -278,7 +278,7 @@ poc_analysis: recovered state verified
 
 ## 7. 共同机制审查结论
 
-详见 [M-009 Common Mechanism Review](m-009-common-mechanism-review.md)：三个 PoC 合计 6583 行（业务文件解析 1421 / 领域建模与注册 569 / 场景查询状态验收 3708 / Codec+CLI 接入样板 737 / 文件头 148）；断言宏 203+257+261=721 次；规范化代码行重复率 30.2%，但跨文件唯一行 Jaccard 仅 0.5%–3.3%，重复主要是示例层 Codec/CLI/断言/解析模板。普通 Rust 对照 `plain_baseline.rs` 409 行可完成当前状态小计算，但缺少稳定身份、Schema、事务回滚、Provenance、Lineage、Codec/跨进程恢复与统一查询视图。**结论：不新增 Core 抽象、不改冻结契约、不建新 crate；重复模式保留为 L2/示例观察项。**
+详见 [M-009 Common Mechanism Review](m-009-common-mechanism-review.md)：三个 PoC 合计 8422 行（业务文件解析 1691 / 领域建模与注册 677 / 场景查询状态验收 4966 / Codec+CLI 接入样板 923 / 文件头 165）；断言宏 203+257+261=721 次；规范化代码行重复率 36.3%，但跨文件唯一行 Jaccard 仅 1.8%–3.3%，重复主要是示例层 Codec/CLI/断言/解析模板。普通 Rust 对照 `plain_baseline.rs` 409 行可完成当前状态小计算，但功能不等价，缺少稳定身份、Schema、事务回滚、Provenance、Lineage、Codec/跨进程恢复与统一查询视图；该对照只说明额外语义与成本，不构成复杂度/性能优越证明。**结论：不新增 Core 抽象、不改冻结契约、不建新 crate；重复模式保留为 L2/示例观察项。**
 
 ## 8. 实施顺序与完成状态
 

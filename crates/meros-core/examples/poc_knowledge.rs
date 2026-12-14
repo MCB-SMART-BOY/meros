@@ -446,7 +446,7 @@ struct ScenarioWorld {
     meta: ScenarioMeta,
 }
 
-fn register_types_and_schemas(store: &mut Store) -> Result<(), MerosError> {
+fn register_types_and_schemas(store: &mut BoundStore) -> Result<(), MerosError> {
     store.register_type::<Paper>(PAPER_KEY)?;
     store.register_type::<Claim>(CLAIM_KEY)?;
     store.register_type::<Evidence>(EVIDENCE_KEY)?;
@@ -537,7 +537,7 @@ fn register_types_and_schemas(store: &mut Store) -> Result<(), MerosError> {
 }
 
 fn rel(
-    store: &mut Store,
+    store: &mut BoundStore,
     schema: &str,
     bindings: &[(&str, ObjectId)],
     provenance: Provenance,
@@ -548,7 +548,7 @@ fn rel(
 }
 
 fn direct_citation(
-    store: &mut Store,
+    store: &mut BoundStore,
     citing: ObjectId,
     cited: ObjectId,
 ) -> Result<(ObjectId, ObjectId), MerosError> {

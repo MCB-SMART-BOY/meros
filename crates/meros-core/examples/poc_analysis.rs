@@ -1008,7 +1008,7 @@ fn transitive_rule() -> AlgebraicAnnotation {
     }
 }
 
-fn register_analysis(store: &mut Store) -> Result<(), MerosError> {
+fn register_analysis(store: &mut BoundStore) -> Result<(), MerosError> {
     store.register_type::<ProgramEntity>(ENTITY)?;
     store.register_type::<SemanticFact>(FACT)?;
 
@@ -1109,7 +1109,7 @@ fn register_analysis(store: &mut Store) -> Result<(), MerosError> {
 }
 
 fn insert_entity_kind(
-    store: &mut Store,
+    store: &mut BoundStore,
     kind: EntityKind,
     entries: impl IntoIterator<Item = (String, String)>,
 ) -> Result<BTreeMap<String, ObjectId>, MerosError> {
