@@ -32,3 +32,7 @@ command = ["cargo", "run", "-p", "meros-core", "--example", "tour"]
 # 规模基准默认 #[ignore]，须 release 运行（tests/scaling.rs 文件头说明）。
 [checks.scaling-bench]
 command = ["cargo", "test", "--release", "-p", "meros-core", "--test", "scaling", "--", "--ignored", "--nocapture"]
+
+# 机制级 release 基线（Dynamic Scope / derive / Codec）；默认 #[ignore]。
+[checks.scaling-mechanisms]
+command = ["cargo", "test", "--release", "-p", "meros-core", "--test", "scaling_mechanisms", "--", "--ignored", "--nocapture"]
