@@ -1,8 +1,9 @@
 //! Projection v1 contract parsing and strict validation.
 //!
 //! This module is a consumer-side implementation of the contract: it never
-//! depends on mcbtodo code, reads only the two snapshot files, and reports
-//! the contract's diagnostic codes.
+//! depends on mcbtodo code, reads only the two snapshot files, validates
+//! manifest and record bytes against the contract's canonical compact
+//! serialization, and reports the contract's diagnostic codes.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
@@ -135,6 +136,8 @@ pub struct SnapshotRecord {
     pub id: String,
     pub payload: Payload,
     pub refs: Vec<RefRecord>,
+    /// Unknown optional top-level attributes preserved per contract §8.1.
+    pub extra_attributes: BTreeMap<String, Value>,
     /// SHA-256 of this record's exact NDJSON line bytes (`sha256:<hex>`).
     pub record_digest: String,
 }
@@ -409,6 +412,25 @@ fn validate_records_bytes(bytes: &[u8]) -> Result<Vec<SnapshotRecord>> {
                 format!("duplicate business UUID {} at line {line_no}", record.id),
             ));
         }
+        let attributes = value
+            .get("attributes")
+            .and_then(Value::as_object)
+            .ok_or_else(|| {
+                Error::new(
+                    INVALID_RECORD,
+                    format!("records.ndjson line {line_no}: attributes must be an object"),
+                )
+            })?;
+        let canonical_line =
+            canonical_record_json(record.kind, &record.id, attributes, &record.refs)?;
+        if text != canonical_line {
+            return Err(Error::new(
+                INVALID_RECORD,
+                format!(
+                    "records.ndjson line {line_no} is not the contract's canonical compact record serialization"
+                ),
+            ));
+        }
         let mut hasher = Sha256::new();
         hasher.update(line);
         record.record_digest = format!("sha256:{:x}", hasher.finalize());
@@ -534,11 +556,19 @@ fn parse_record(value: &Value, line_no: usize) -> Result<SnapshotRecord> {
     }
     validate_ref_shape(kind, &refs, &ctx)?;
 
+    let known_keys = attribute_order(kind);
+    let extra_attributes = attributes
+        .iter()
+        .filter(|(key, _)| !known_keys.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+
     Ok(SnapshotRecord {
         kind,
         id,
         payload,
         refs,
+        extra_attributes,
         record_digest: String::new(),
     })
 }
@@ -1274,6 +1304,261 @@ fn expect_str<'a>(
         .ok_or_else(|| Error::new(code, format!("{ctx}.{key} is missing")))?
         .as_str()
         .ok_or_else(|| Error::new(code, format!("{ctx}.{key} must be a string")))
+}
+
+/// Render the contract's canonical compact JSON line for a record.
+///
+/// Known attribute fields are emitted in the v1 whitelist order and nested
+/// structures use their schema field order. Unknown optional top-level
+/// attributes are preserved after the known fields in lexicographic key order.
+fn canonical_record_json(
+    kind: EntityKind,
+    id: &str,
+    attributes: &Map<String, Value>,
+    refs: &[RefRecord],
+) -> Result<String> {
+    let attributes = canonical_attributes(kind, attributes)?;
+    let mut refs_json = String::from("[");
+    for (index, reference) in refs.iter().enumerate() {
+        if index > 0 {
+            refs_json.push(',');
+        }
+        let rel = json_string(reference.rel.as_str()).ok_or_else(encode_error)?;
+        let target_kind = json_string(reference.target_kind.as_str()).ok_or_else(encode_error)?;
+        let target_id = json_string(&reference.target_id).ok_or_else(encode_error)?;
+        let object = ordered_object(&[
+            ("rel", rel),
+            ("target_kind", target_kind),
+            ("target_id", target_id),
+        ])
+        .ok_or_else(encode_error)?;
+        refs_json.push_str(&object);
+    }
+    refs_json.push(']');
+    let kind = json_string(kind.as_str()).ok_or_else(encode_error)?;
+    let id = json_string(id).ok_or_else(encode_error)?;
+    ordered_object(&[
+        ("kind", kind),
+        ("id", id),
+        ("attributes", attributes),
+        ("refs", refs_json),
+    ])
+    .ok_or_else(encode_error)
+}
+
+fn encode_error() -> Error {
+    Error::new(INVALID_RECORD, "failed to encode canonical record JSON")
+}
+
+fn json_string(value: &str) -> Option<String> {
+    serde_json::to_string(value).ok()
+}
+
+fn ordered_object(fields: &[(&str, String)]) -> Option<String> {
+    let mut out = String::from("{");
+    for (index, (key, value)) in fields.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&json_string(key)?);
+        out.push(':');
+        out.push_str(value);
+    }
+    out.push('}');
+    Some(out)
+}
+
+fn canonical_generic_json(value: &Value) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned())
+}
+
+fn attribute_order(kind: EntityKind) -> &'static [&'static str] {
+    match kind {
+        EntityKind::Project => &["status", "active_period", "deadline", "tags"],
+        EntityKind::Task => &["status", "priority", "active_period", "deadline", "tags"],
+        EntityKind::WorkUnit => &[
+            "status",
+            "priority",
+            "estimated_minutes",
+            "deadline",
+            "time_blocks",
+            "workflow_revision",
+            "tags",
+        ],
+        EntityKind::CalendarEvent => &["when", "availability", "tags"],
+        EntityKind::Reminder => &["schedule"],
+        EntityKind::InboxEntry => &["captured_at", "tags"],
+    }
+}
+
+fn canonical_attributes(kind: EntityKind, attributes: &Map<String, Value>) -> Result<String> {
+    let order = attribute_order(kind);
+    let mut out = String::from("{");
+    let mut first = true;
+    for key in order {
+        let Some(value) = attributes.get(*key) else {
+            continue;
+        };
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        out.push_str(&json_string(key).ok_or_else(encode_error)?);
+        out.push(':');
+        out.push_str(&canonical_known_attribute(key, value));
+    }
+    let mut unknown: Vec<&str> = attributes
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !order.contains(key))
+        .collect();
+    unknown.sort_unstable();
+    for key in unknown {
+        let Some(value) = attributes.get(key) else {
+            continue;
+        };
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        out.push_str(&json_string(key).ok_or_else(encode_error)?);
+        out.push(':');
+        out.push_str(&canonical_generic_json(value));
+    }
+    out.push('}');
+    Ok(out)
+}
+
+fn canonical_known_attribute(key: &str, value: &Value) -> String {
+    match key {
+        "active_period" | "deadline" => {
+            if value.is_null() {
+                "null".to_owned()
+            } else if key == "active_period" {
+                canonical_span(value).unwrap_or_else(|| canonical_generic_json(value))
+            } else {
+                canonical_deadline(value).unwrap_or_else(|| canonical_generic_json(value))
+            }
+        }
+        "when" => canonical_span(value).unwrap_or_else(|| canonical_generic_json(value)),
+        "time_blocks" => {
+            canonical_time_blocks(value).unwrap_or_else(|| canonical_generic_json(value))
+        }
+        "schedule" => canonical_schedule(value).unwrap_or_else(|| canonical_generic_json(value)),
+        _ => canonical_generic_json(value),
+    }
+}
+
+fn object_str<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    map.get(key)?.as_str()
+}
+
+fn canonical_span(value: &Value) -> Option<String> {
+    let map = value.as_object()?;
+    match object_str(map, "kind")? {
+        "date_span" if map.len() == 3 => ordered_object(&[
+            ("kind", json_string("date_span")?),
+            ("start", json_string(object_str(map, "start")?)?),
+            ("through", json_string(object_str(map, "through")?)?),
+        ]),
+        "date_time_span" if map.len() == 4 => ordered_object(&[
+            ("kind", json_string("date_time_span")?),
+            ("start", json_string(object_str(map, "start")?)?),
+            ("end", json_string(object_str(map, "end")?)?),
+            ("timezone", json_string(object_str(map, "timezone")?)?),
+        ]),
+        _ => None,
+    }
+}
+
+fn canonical_deadline(value: &Value) -> Option<String> {
+    let map = value.as_object()?;
+    match object_str(map, "kind")? {
+        "date" if map.len() == 2 => ordered_object(&[
+            ("kind", json_string("date")?),
+            ("value", json_string(object_str(map, "value")?)?),
+        ]),
+        "date_time" if map.len() == 3 => ordered_object(&[
+            ("kind", json_string("date_time")?),
+            ("value", json_string(object_str(map, "value")?)?),
+            ("timezone", json_string(object_str(map, "timezone")?)?),
+        ]),
+        _ => None,
+    }
+}
+
+fn canonical_time_blocks(value: &Value) -> Option<String> {
+    let blocks = value.as_array()?;
+    let mut items = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        let map = block.as_object()?;
+        if map.len() != 2 {
+            return None;
+        }
+        let when = map.get("when")?.as_object()?;
+        if when.len() != 3 {
+            return None;
+        }
+        let when_json = ordered_object(&[
+            ("start", json_string(object_str(when, "start")?)?),
+            ("end", json_string(object_str(when, "end")?)?),
+            ("timezone", json_string(object_str(when, "timezone")?)?),
+        ])?;
+        let availability = json_string(object_str(map, "availability")?)?;
+        items.push(ordered_object(&[
+            ("when", when_json),
+            ("availability", availability),
+        ])?);
+    }
+    Some(format!("[{}]", items.join(",")))
+}
+
+fn canonical_schedule(value: &Value) -> Option<String> {
+    let map = value.as_object()?;
+    match object_str(map, "kind")? {
+        "once" if map.len() == 2 => {
+            let at = map.get("at")?.as_object()?;
+            if at.len() != 2 {
+                return None;
+            }
+            let at_json = ordered_object(&[
+                ("value", json_string(object_str(at, "value")?)?),
+                ("timezone", json_string(object_str(at, "timezone")?)?),
+            ])?;
+            ordered_object(&[("kind", json_string("once")?), ("at", at_json)])
+        }
+        "recurring" if map.len() == 2 => {
+            let rule = map.get("rule")?.as_object()?;
+            if rule.len() != 7 {
+                return None;
+            }
+            let through = match rule.get("through")? {
+                Value::Null => "null".to_owned(),
+                Value::String(value) => json_string(value)?,
+                _ => return None,
+            };
+            let dst = rule.get("dst")?.as_object()?;
+            if dst.len() != 2 {
+                return None;
+            }
+            let dst_json = ordered_object(&[
+                ("gap", json_string(object_str(dst, "gap")?)?),
+                ("fold", json_string(object_str(dst, "fold")?)?),
+            ])?;
+            let interval = rule.get("interval")?.as_u64()?.to_string();
+            let rule_json = ordered_object(&[
+                ("start", json_string(object_str(rule, "start")?)?),
+                ("through", through),
+                ("time", json_string(object_str(rule, "time")?)?),
+                ("timezone", json_string(object_str(rule, "timezone")?)?),
+                ("frequency", json_string(object_str(rule, "frequency")?)?),
+                ("interval", interval),
+                ("dst", dst_json),
+            ])?;
+            ordered_object(&[("kind", json_string("recurring")?), ("rule", rule_json)])
+        }
+        _ => None,
+    }
 }
 
 fn is_canonical_uuid(s: &str) -> bool {

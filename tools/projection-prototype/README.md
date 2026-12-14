@@ -31,7 +31,11 @@ product workspace.
   Date/date-time spans, time blocks, and recurring reminder ranges must not
   have `start` later than `end`/`through` (actual instants are compared for
   RFC 3339 timestamps, including differing offsets; equal endpoints are
-  accepted).
+  accepted). Each `records.ndjson` line must be byte-identical to the
+  contract's canonical compact JSON: fixed top-level, refs and nested field
+  order, known attributes in whitelist order followed by unknown optional
+  attributes in lexicographic key order, no inline/trailing whitespace, no CR
+  or CRLF, and exactly LF line endings; mismatches return `invalid_record`.
 - **Adapter registration**: six adapter-owned payload types are registered
   under the contract kind strings as Meros type keys; five relation schemas
   (`project`, `parent_task`, `depends_on`, `template`, `target`) model `refs`.

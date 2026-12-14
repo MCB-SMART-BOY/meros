@@ -525,11 +525,16 @@ fn structural_validation_reports_contract_codes() {
     let error = contract::read_snapshot_dir(&temp.path().join("bad-target-kind")).unwrap_err();
     assert_eq!(error.code, "invalid_reference");
 
-    // Unknown future optional attribute is ignored per contract §8.1.
+    // Unknown future optional attribute is accepted and preserved after known
+    // attributes in canonical order per contract §8.1.
     let mut lines: Vec<String> = base_records.lines().map(ToOwned::to_owned).collect();
-    let mut project: serde_json::Value = serde_json::from_str(&lines[2]).unwrap();
-    project["attributes"]["future_hint"] = serde_json::Value::String("ignored".into());
-    lines[2] = serde_json::to_string(&project).unwrap();
+    let next_project = lines[2].replacen(
+        "\"tags\":[\"project\",\"demo\"]},",
+        "\"tags\":[\"project\",\"demo\"],\"future_hint\":\"ignored\"},",
+        1,
+    );
+    assert_ne!(next_project, lines[2]);
+    lines[2] = next_project;
     let extra_attr_records = format!("{}\n", lines.join("\n"));
     write_snapshot(
         &temp.path().join("extra-attr"),
@@ -1222,4 +1227,129 @@ fn cli_rejects_missing_snapshot_dirs_and_invalid_options() {
         .unwrap();
     assert_eq!(failed_output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&failed_output.stdout).contains("injected_build_failure"));
+}
+
+#[test]
+fn record_lines_must_use_canonical_compact_serialization() {
+    let base_dir = fixture_dir("complete-snapshot");
+    let base_manifest = fixture_manifest(&base_dir);
+    let base_records = fixture_records(&base_dir);
+    let temp = TempDir::new("canonical-records");
+    let lines: Vec<String> = base_records.lines().map(ToOwned::to_owned).collect();
+    assert_eq!(lines.len(), 8);
+
+    let render = |lines: &[String]| format!("{}\n", lines.join("\n"));
+    let replace_line = |index: usize, from: &str, to: &str| -> String {
+        let mut next = lines.clone();
+        let replaced = next[index].replacen(from, to, 1);
+        assert_ne!(
+            replaced, next[index],
+            "replacement not found in line {index}"
+        );
+        next[index] = replaced;
+        render(&next)
+    };
+
+    let top_level_reordered = replace_line(
+        0,
+        r#"{"kind":"mcbtodo.calendar-event/v1","id":"40000000-0000-4000-8000-000000000001","#,
+        r#"{"id":"40000000-0000-4000-8000-000000000001","kind":"mcbtodo.calendar-event/v1","#,
+    );
+    let refs_reordered = replace_line(
+        1,
+        r#"{"rel":"project","target_kind":"mcbtodo.project/v1","target_id":"10000000-0000-4000-8000-000000000001"}"#,
+        r#"{"target_kind":"mcbtodo.project/v1","rel":"project","target_id":"10000000-0000-4000-8000-000000000001"}"#,
+    );
+    let inline_whitespace = replace_line(0, "\"kind\":", "\"kind\": ");
+    let mut trailing_lines = lines.clone();
+    trailing_lines[0].push(' ');
+    let trailing_whitespace = render(&trailing_lines);
+    let crlf = format!("{}\r\n", lines.join("\r\n"));
+    let attributes_reordered = replace_line(
+        2,
+        r#""deadline":{"kind":"date","value":"2026-12-31"},"tags":["project","demo"]"#,
+        r#""tags":["project","demo"],"deadline":{"kind":"date","value":"2026-12-31"}"#,
+    );
+    let when_reordered = replace_line(
+        0,
+        r#"{"when":{"kind":"date_span","start":"2026-11-25","through":"2026-11-27"}"#,
+        r#"{"when":{"start":"2026-11-25","through":"2026-11-27","kind":"date_span"}"#,
+    );
+    let time_block_reordered = replace_line(
+        7,
+        r#"{"when":{"start":"2026-11-20T09:00:00+08:00","end":"2026-11-20T11:00:00+08:00","timezone":"Asia/Shanghai"},"availability":"busy"}"#,
+        r#"{"when":{"end":"2026-11-20T11:00:00+08:00","start":"2026-11-20T09:00:00+08:00","timezone":"Asia/Shanghai"},"availability":"busy"}"#,
+    );
+    let schedule_reordered = replace_line(
+        3,
+        r#"{"schedule":{"kind":"once","at":{"value":"2026-11-21T09:00:00Z","timezone":"UTC"}}}"#,
+        r#"{"schedule":{"at":{"value":"2026-11-21T09:00:00Z","timezone":"UTC"},"kind":"once"}}"#,
+    );
+    let unknown_attrs_unsorted = replace_line(
+        2,
+        r#""tags":["project","demo"]}"#,
+        r#""tags":["project","demo"],"zeta":1,"alpha":"a"}"#,
+    );
+    let unknown_attrs_before_known = replace_line(
+        2,
+        r#""attributes":{"status":"active""#,
+        r#""attributes":{"future_hint":"x","status":"active""#,
+    );
+
+    let invalid_cases = [
+        ("top-level-reordered", top_level_reordered),
+        ("refs-reordered", refs_reordered),
+        ("inline-whitespace", inline_whitespace),
+        ("trailing-whitespace", trailing_whitespace),
+        ("crlf", crlf),
+        ("attributes-reordered", attributes_reordered),
+        ("when-reordered", when_reordered),
+        ("time-block-reordered", time_block_reordered),
+        ("schedule-reordered", schedule_reordered),
+        ("unknown-attrs-unsorted", unknown_attrs_unsorted),
+        ("unknown-attrs-before-known", unknown_attrs_before_known),
+    ];
+    for (name, records) in invalid_cases {
+        let dir = temp.path().join(name);
+        write_snapshot(&dir, &base_manifest, &records);
+        let error = contract::read_snapshot_dir(&dir).unwrap_err();
+        assert_eq!(error.code, "invalid_record", "{name}: {error}");
+        let mut consumer = ProjectionConsumer::new();
+        let error = consumer.import_snapshot_dir(&dir).unwrap_err();
+        assert_eq!(error.code, "invalid_record", "import {name}: {error}");
+        assert_eq!(consumer.generation(), None);
+    }
+
+    // Unknown optional attributes are preserved after known fields in
+    // lexicographic key order and remain importable.
+    let unknown_attrs_sorted = replace_line(
+        2,
+        r#""tags":["project","demo"]}"#,
+        r#""tags":["project","demo"],"alpha":"a","zeta":1}"#,
+    );
+    let valid_dir = temp.path().join("unknown-attrs-sorted");
+    write_snapshot(&valid_dir, &base_manifest, &unknown_attrs_sorted);
+    let snapshot = contract::read_snapshot_dir(&valid_dir).unwrap();
+    let project_record = snapshot
+        .records
+        .iter()
+        .find(|record| record.id == "10000000-0000-4000-8000-000000000001")
+        .unwrap();
+    assert_eq!(
+        project_record
+            .extra_attributes
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        vec!["alpha", "zeta"]
+    );
+    let mut consumer = ProjectionConsumer::new();
+    assert!(matches!(
+        consumer.import_snapshot_dir(&valid_dir).unwrap(),
+        ImportOutcome::Published(_)
+    ));
+
+    // Contract fixtures remain valid.
+    assert!(contract::read_snapshot_dir(&fixture_dir("complete-snapshot")).is_ok());
+    assert!(contract::read_snapshot_dir(&fixture_dir("empty-snapshot")).is_ok());
 }
