@@ -1,10 +1,10 @@
 # Stage A 裁决稿：Codec 与持久化身份（Codec & Persistent Identity）
 
-> **状态**：**Stage A 提议稿 · 待维护者裁决**。工作包 M-008，基线 `9ebe36c`，2026-12-14 起草。**本文档尚未获批，不产生契约效力**；批准前不修改七份冻结契约、`crates/`、Cargo 清单或 Harness 配置。批准后按 §10 的治理路径登记为新的正式规格（名称与拆分方式由登记时定夺），再进入 Stage B（先红先测试→实现→登记）。
+> **状态**：**Stage A r2（2026-12-14 修订，基线 `9ebe36c`）已按维护者审查条件修订并登记；Stage B 最小实现已落地**。r2 关闭五项审查条件（StoreId 绑定闭合、旧快照恢复 ABA、Lineage 结构校验、可观察查询顺序保留、首版不建设通用迁移框架，见 §10.1）；正式契约登记于 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)，实现于 `crates/meros-core/src/codec.rs`，契约测试见 `crates/meros-core/tests/codec.rs` 与 `src/codec.rs` 单元测试；实施记录见 §10.2。既有七份冻结契约未修改。
 >
-> **范围**：在「控制状态表示（Controlled State Representation）与具体存储后端分离」的前提下，裁决 Meros 语义状态的持久化身份、对象引用边界、显式类型 Codec、Schema/Scope/Relation/Provenance/Lineage 的编码与恢复语义、Revision 与 ID 高水位、损坏数据与版本迁移边界，以及恢复（recover）、复制/克隆（clone）与导入（import）的语义区别。
+> **范围**：在「控制状态表示（Controlled State Representation）与具体存储后端分离」的前提下，裁决 Meros 语义状态的持久化身份、对象引用边界、显式类型 Codec、Schema/Scope/Relation/Provenance/Lineage 的编码与恢复语义、Revision 与 ID 高水位（含旧快照恢复/分支语义）、损坏数据与版本拒绝边界，以及恢复（recover）、复制/克隆（clone）与导入（import）的语义区别。首版只做显式版本号、载荷版本与不兼容拒绝，不提前建设通用迁移系统。
 >
-> **基线事实**：当前 `meros-core` 仅有内存态 `Store`；不存在 `StoreId`、`ObjectRef`、持久化 Codec/导出/恢复 API。本文中所有新增类型名、trait 名与操作名为**候选边界**，最终命名、签名与错误载荷由 Stage B 在批准的契约范围内定夺。
+> **基线事实**：起草基线 `9ebe36c` 的 `meros-core` 仅有内存态 `Store`；不存在 `StoreId`、`ObjectRef`、持久化 Codec/导出/恢复 API。本文中所有新增类型名、trait 名与操作名为**候选边界**；r2 已收敛的关键形状（如持久化绑定 `BoundStore`）由 Stage B 在批准契约内定名与落地，其余命名、签名与错误载荷仍由 Stage B 定夺。
 
 ---
 
@@ -28,10 +28,11 @@
 | **语义状态（Semantic State）** | Core 权威状态：对象表（Data / 静态 Scope / Dynamic Scope / Relation）、类型注册声明、Schema 声明与代数注记、Provenance、Lineage、Revision、ID 分配高水位。由 Core 不变量定义，不以后端表结构定义。 |
 | **控制状态表示（Controlled State Representation, CSR）** | 在语义状态与后端字节之间的一层显式、版本化、可校验的表示：记录种类与稳定键、显式编码/解码、格式/载荷版本、完整性校验。**不是**某个 JSON/SQLite/二进制 schema，也不承诺字段布局。 |
 | **Codec 后端（Backend）** | 文件、数据库或传输适配器：负责字节持久化、事务/日志/快照/校验和等工程机制。后端不得改变 Core 语义、不得绕过恢复校验。 |
-| **Codec 操作** | 从已提交的 `Store` 取得 CSR（导出/保存）、从 CSR 校验并重建 `Store`（恢复）、在**新 StoreId** 下克隆/导入。 |
+| **持久化绑定（BoundStore，r2 候选名）** | 持有 `Store` 与不可变 `StoreId` 的持久化生命周期句柄：普通导出只能经它读取固定身份；身份一旦绑定，不能在普通导出路径上任意更换，改变身份必须走显式 clone/import。 |
+| **Codec 操作** | 从已提交且已绑定身份的 `BoundStore` 取得 CSR（导出/保存）、从 CSR 校验并重建 `BoundStore`（恢复）、在**新 StoreId** 下克隆/导入为另一个 `BoundStore`。 |
 | **持久化 Snapshot（本文语境）** | 某个已提交 Revision 的 CSR 记录。**不是** `StoreSnapshot<'a>`：后者是借用当前 `Store` 的时点只读视图，不保留历史（`specs/snapshot-semantics.md` 裁决 1）。 |
-| **恢复（recover）** | 重建**原 Store**：保持原 `StoreId` 与原对象身份空间；是同一持久化生命周期的延续。 |
-| **克隆/导入（clone/import）** | 以原状态为素材建立**另一个 Store**：必须分配新 `StoreId`，不可能与原 Store 身份等价。 |
+| **恢复（recover）** | 重建**原 Store**：用于**最新可信状态**的延续，保持原 `StoreId` 与原对象身份空间；从旧快照恢复同一身份受外部耐久高水位/权威前置条件约束（C06）。 |
+| **克隆/导入（clone/import）** | 以原状态为素材建立**另一个 Store**：必须分配新 `StoreId`，不可能与原 Store 身份等价；从旧快照建立独立分支也走此路径。 |
 | **瞬时物理状态** | 索引（`Indexes`）、动态解析缓存（`dynamic_cache`）、求值中的环守卫集合（`resolving`）、活动事务标记（`transaction_active`）、内存 `TypeRegistry` 的 `TypeId`/`type_name` 映射。它们不进入 CSR，恢复时重建或清空。 |
 
 ### 1.3 非目标
@@ -106,12 +107,12 @@
 
 ### 3.2 CSR 覆盖范围（建议）
 
-- **元数据**：`format_version`、`StoreId`、`Revision`、`next_id` 高水位、已注册 `TypeKey` 声明集合（仅键，不持久化 `TypeId`/Rust 类型名）。
+- **元数据**：`format_version`、`StoreId`、`Revision`、`next_id` 高水位、已注册 `TypeKey` 声明集合（仅键，不持久化 `TypeId`/Rust 类型名）。`StoreId` 来自 `BoundStore` 的不可变绑定，不由导出调用者逐次指定。
 - **Schema 记录**：不可变 schema key、角色声明（名称、`RoleTarget`、`Multiplicity`，保持声明顺序）、可选代数注记（`AlgebraicAnnotation`）。
 - **对象记录**：对象 ID、种类、Provenance、各形态载荷：
   - Data：`TypeKey`、载荷格式版本、显式编码载荷字节；
   - 静态 Scope：直接成员集合（`ObjectId` 集合）、Provenance；
-  - Relation：schema key、角色绑定（保持存储顺序或确定性规范顺序，语义按集合）、Provenance；
+  - Relation：schema key、角色绑定（**严格保持原始存储顺序 / 可观察枚举顺序**，禁止隐式规范排序；集合语义不因此改变）、Provenance；
   - Dynamic Scope：按 C05 的策略处理（首版显式拒绝完整持久化，除非未来有注册谓词描述子）。
 - **Lineage 记录**：产品对象 ID → `{ rule, inputs, produced_at }`。
 - **不包含**：`Indexes`、`dynamic_cache`、`resolving`、`transaction_active`、Rust 类型注册表中的 `TypeId`/`type_name`、任何借用视图/指针/迭代器/闭包。
@@ -120,7 +121,7 @@
 
 ## 4. 逐项裁决 C01–C10
 
-> 以下每项均为**推荐裁决（待维护者确认）**；凡属需要维护者显式选型的开放点，在 §9 再次集中列出。错误变体命名、trait 签名与字段布局不在此冻结；语义义务与可观察契约在此建议冻结。
+> 以下每项为 **r2 推荐裁决**（按维护者审查意见修订；§9 记录收敛默认值）。错误变体命名、trait 签名与字段布局不在此冻结；语义义务与可观察契约在此建议冻结。
 
 ### C01 Store 的持久化身份
 
@@ -135,30 +136,33 @@
 | C. 以内容哈希作为 `StoreId` | 身份与内容混同：内容变化会改 ID 或需保留旧 ID 映射；不同 Store 相同状态碰撞 | 否决 |
 | D. 每条对象记录重复携带 `StoreId` | 冗余、增大记录并产生记录间不一致的可表示错误 | 否决（置于 CSR 元数据信封） |
 
-**推荐裁决**：
+**推荐裁决（r2：绑定责任闭合）**：
 
-- 新增不透明 `StoreId` 语义类型，表示**非空、不可变、按字节精确比较**的存储命名空间标识符。Core 不规定其内部结构（不强制 UUID 语法、不做大小写/空白归一化）；是否以字节串/字符串承载由 Stage B 定夺。
+- 新增不透明 `StoreId` 语义类型，表示**非空、不可变、按字节精确比较**的存储命名空间标识符。r2 定首版形状为拥有型不透明字节串（如 `Vec<u8>`/boxed `[u8]` 的封装，构造时拒绝空串），不强制 UUID 语法、不做大小写/空白归一化。
 - `StoreId` 由权威宿主（未来 L3/存储协调者）生成或指定；**Core 不自行生成随机标识**。测试与上层可使用任意唯一方案（UUID、单调命名等），Core 只校验非空与相等性。
-- 绑定发生在**持久化生命周期边界**：CSR 元数据必带 `StoreId`；导出/恢复操作接收显式 `StoreId` 并核对/返回。当前 `Store::new()` 保持匿名内存语义；是否在 `Store` 内增加私有绑定字段与访问器由 Stage B 决定，但不得改变 `Store::new()` 调用语义、`ObjectId` 或 `Revision`。
-- **恢复原 Store**：CSR 的 `StoreId` 与调用者预期 `StoreId` 必须相等，恢复结果保持该身份。
-- **克隆/导入**：必须指定新 `StoreId`，且不得等于源 `StoreId`；同一权威域内两个活跃 Store 不得共享同一 `StoreId`。
+- **身份由持久化绑定句柄强制，而非调用者自觉**：新增 `BoundStore`（候选名，Stage B 定名；拥有 `Store` 与不可变 `StoreId`）作为持久化生命周期边界。普通导出操作只接受 `&BoundStore`，并始终使用其绑定的 `StoreId` 写入 CSR；**不存在**「对同一 Store 任选一个 StoreId 导出」的普通入口，也没有原地修改 `StoreId` 的方法。身份一旦建立，`Identity(S) = id` 在导出路径上不可变。
+- 建立绑定的显式入口只有三类（候选形态）：① `BoundStore::new(StoreId)` 创建新绑定空 Store；② 首次采用已有匿名 `Store` 时消费它并绑定身份（如 `BoundStore::bind(id, store)`，之后无法再改绑）；③ `recover`/`clone_as`/`import_as` 由 CSR 恢复或复制得到绑定句柄。`Store::new()` 保持匿名内存语义，匿名 `Store` 不能被 Codec 直接导出；不改变 `Store::new()` 调用语义、`ObjectId` 或 `Revision`。
+- **恢复原 Store（recover）**：只用于**最新可信状态**的延续；CSR 的 `StoreId` 与调用者预期 `StoreId` 必须相等，返回的 `BoundStore` 固定保持该身份。从旧快照恢复同一身份的外部前置条件见 C06。
+- **克隆/导入（clone/import）**：必须显式提供新 `StoreId`，且 `new != source`；得到另一个独立的 `BoundStore`，不得继承源身份。切换/改变持久化身份只能通过这种显式复制/导入，不能对原 `BoundStore` 原地改 ID。
+- 同一权威域内两个活跃 `BoundStore` 不得共享同一 `StoreId`；该唯一活跃约束由宿主/协调者强制，Codec 负责身份匹配与身份不可变，不假装能跨进程检测宿主重复。
 
 **不变量 / 可观察契约**：
 
-- `StoreId` 与 `Revision`、内容、`ObjectId` 正交；恢复不改变身份，复制/导入不继承身份。
+- `StoreId` 与 `Revision`、内容、`ObjectId` 正交；`BoundStore` 的身份从绑定建立到销毁不可变；恢复不改变身份，复制/导入不继承身份。
 - 同一 `StoreId` 在权威域内标识唯一活跃 Store；恢复出的对象引用仍属于该命名空间。
-- 持久化记录不能被 Core 以内容推导或从旧 ID 加后缀的方式改写为新身份。
+- 持久化记录不能被 Core 以内容推导或从旧 ID 加后缀的方式改写为新身份；任何 CSR 导出必须带有其来源 `BoundStore` 的固定 `StoreId`。
 
 **拒绝 / 错误语义**：
 
 - 空 `StoreId` 在构造/解码时拒绝；CSR 缺失 `StoreId` 拒绝。
 - 恢复时 `expected StoreId != record StoreId`：整笔拒绝（不做「修正为新 ID」或静默覆盖）。
 - 克隆/导入目标 `StoreId == 源 StoreId`：拒绝，提示应走恢复；权威域中的重复活跃 ID 由宿主严格拒绝。
+- 试图用匿名 `Store` 直接导出、或对已绑定句柄更换 `StoreId` 导出：类型/API 层不可表达（而非仅文档约定）；若底层入口收到不匹配参数则整笔拒绝。
 
 **影响与后续实现任务**：
 
-- 新增 `StoreId` 公共类型与 CSR 元数据；不改现有对象/事务 API。
-- Stage B：`StoreId` 构造与校验、CSR 元数据字段、导出/恢复/克隆入口的显式 ID 参数与测试；记录「内容相同但 StoreId 不同不相等」的语义证据。
+- 新增 `StoreId`、`BoundStore` 公共类型与 CSR 元数据；`Store` 现有对象/事务 API 不改；持久化导出只暴露在 `&BoundStore` 上。
+- Stage B：`StoreId` 构造与校验、`BoundStore` 绑定/恢复/克隆/导入入口与身份不可变测试；记录「同一 store 无法以不同 id 普通导出」「内容相同但 StoreId 不同不相等」的语义证据。
 
 ---
 
@@ -219,7 +223,7 @@
 - **类型绑定与载荷 Codec 分层**：
   - 恢复类型注册表声明（`TypeKey` 集合）需要宿主为每个持久化的 `TypeKey` 提供对应的 Rust 类型绑定（能把键重新登记到 `TypeRegistry` 的真实类型）；这不需要数据对象存在。
   - 恢复/导出某个 Data 对象需要该 `TypeKey` 在指定载荷版本上的显式编码器/解码器。
-- **载荷版本化**：每条 Data 记录携带该 `TypeKey` 的载荷格式版本（独立于整体 CSR 格式版本 C09）。Codec 注册声明其支持的版本；编码器输出其当前版本；解码器只接受已声明支持的版本，或经显式注册的载荷迁移钩子转换（迁移失败整笔拒绝）。载荷版本升级不得改变 `ObjectId`、`TypeKey` 或 Core 语义。
+- **载荷版本化**：每条 Data 记录携带该 `TypeKey` 的载荷格式版本（独立于整体 CSR 格式版本 C09）。Codec 注册声明其支持的版本；编码器输出其当前版本；解码器只接受已声明支持的版本，其余整笔拒绝；首版不预建载荷迁移钩子链（C09 r2，未来按真实需求另立裁决）。载荷版本升级不得改变 `ObjectId`、`TypeKey` 或 Core 语义。
 - **未知/缺失策略（默认严格拒绝）**：
   - 导出时若 Store 含任何 Data 对象其 `TypeKey` 无注册编码器（或当前版本不支持）：整笔导出失败，**不得跳过该对象、不得静默降级为仅内存**；只有不进入持久化路径的内存 Store 才不受影响。
   - 恢复时若持久化的任一 `TypeKey` 无宿主类型绑定，或 Data 对象无对应解码器/版本不受支持，或载荷字节无效：整笔恢复失败。
@@ -308,7 +312,7 @@
 - **Dynamic Scope**：首版 Core 不序列化任意闭包。**导出阶段**：若 Store 包含任何 Dynamic Scope，导出操作显式拒绝（整笔失败），不得省略该对象或生成不完整存储。**恢复阶段**：编码流中若出现 Dynamic 记录，只有在宿主提供已注册的可重建谓词描述子时才允许重建；描述子应含稳定 `PredicateKey` + 版本 + 显式编码参数，恢复时由宿主工厂构造真实闭包并重新登记为 Dynamic Scope，且 Provenance 仍为结构性的 `Declared`。首版是否实现该描述子注册机制**留待实际场景确认**（§9）；在实现前，出现 Dynamic 记录的恢复也必须显式拒绝。
 - 无论是否实现描述子，**不得**静默丢弃 Dynamic 对象、不得替换为静态/空集合、不得自动物化；物化只能是上层显式发起的独立语义操作（新对象、新身份），不是恢复策略。
 - 动态缓存 `dynamic_cache`、环守卫 `resolving` 不进入 CSR；恢复后缓存为空（按 Revision 懒求值重建）；`transaction_active` 不进入 CSR。
-- 若未来启用描述子：未知谓词键/版本/无效参数/重建失败一律整笔拒绝；描述子版本迁移走显式钩子（C09）；不可接受远程用户注入任意闭包。
+- 若未来启用描述子：未知谓词键/版本/无效参数/重建失败一律整笔拒绝；描述子版本升级属未来独立裁决，首版不预建迁移钩子（C09 r2）；不可接受远程用户注入任意闭包。
 
 **不变量 / 可观察契约**：
 
@@ -354,21 +358,33 @@
 - **导出守卫**：只有在存储处于已提交、无活动事务标记状态时才允许导出。`transaction_active == true` 表示活动事务（经 `Deref` 可读取 RYOW 暂态）或 B04 的 `mem::forget` 违约残留状态；导出必须显式拒绝，绝不可把未提交暂态或违约状态当作已提交状态持久化。违反 B04 的 Store 应废弃或从可信状态恢复（既有契约），不能借导出洗白。
 - **跨崩溃范围说明**：本 Codec 契约保证「被持久化的 CSR 中的高水位在恢复后不被回退」。至于「ID 在尚未落盘前已暴露给外部、随后崩溃」的更强保证，属于 L3 耐久提交协议：应在对外公布 ID 前耐久预留/记录高水位（SAD §7.3）；本稿不实现崩溃日志，但也不削弱既有单 Store 永不复用契约。
 
+- **旧快照恢复与 ABA（r2 补充）**：`next_id`/`Revision` 只是快照内的本地计数，Codec 仅凭 CSR 字节**无法判断该快照是否落后于同一 StoreId 曾发布过的最新状态**。例如快照 S1 保存 `next_id=100`，Store 继续运行发放 100–199 并保存 S2（`next_id=200`）；若用 S1 以同一 StoreId 恢复，ID 100 可能再次发放，仅保存/恢复 `next_id` 不能防止这种跨历史 ABA。因此明确区分三种操作：
+
+  | 操作 | 语义 | 前置条件 / 责任 |
+  | --- | --- | --- |
+  | **从最新可信状态恢复** | 保持 `StoreId`，延续同一身份空间与历史高水位 | 调用者/权威宿主保证输入是同一 StoreId 的最新可信 CSR（或由外部耐久权威确认未回退）；`recover` 校验 `StoreId` 与 `next_id` 自洽，但不声称能从字节证明「最新」 |
+  | **从旧快照建立独立分支** | 必须使用**新 `StoreId`**（走 `clone_as`/`import_as`），保留快照的本地 `ObjectId` 数值与 `Revision`/`next_id` 作为新命名空间起点 | Codec 拒绝以同一 `StoreId` 恢复旧快照的分支用法；分支不能冒充原 Store 的延续 |
+  | **同身份灾难恢复** | 保持原 `StoreId` 但可能从较旧快照恢复 | 必须依靠**外部耐久高水位/版本权威**（L3 持久化提交权威、受信备份清单、单调版本见证等）拒绝回退旧快照；Codec 不实现完整耐久权威机制，但必须在文档与 API 契约中声明该前置条件，不得无条件承诺跨任意历史恢复的 ID 永不复用 |
+
+  首版 `recover` 仅承诺：恢复后从 CSR 保存的 `next_id` 继续分配、删/回滚已记录的消耗 ID 在**同一已恢复状态及其后**不复用；跨快照回退的防 ABA 由外部最新态权威负责。Stage B 不得在文档/错误信息中夸大 Codec 能独立证明快照新鲜度。
+
 **不变量 / 可观察契约**：
 
 - 恢复后 `store.revision() == CSR.revision`；恢复动作不推进 Revision、不清空/重建任何未持久化缓存以外的语义状态（缓存本就应为空）。
-- 恢复后下一次分配的 ID = CSR.next_id；删除对象、事务回滚重开、再恢复后仍不回退。
-- 迁移/克隆/导入同样保留 `revision` 与 `next_id`（C10 语义等价），不因「新 Store」重置为 0 或 1——否则内部 Lineage 的 `produced_at` 与外部观察版本会失真；新 StoreId 只改命名空间身份。
+- 恢复后下一次分配的 ID = CSR.next_id；在恢复后的同一 Store 上删除对象、事务回滚重开、再次保存并恢复最新可信状态后仍不回退。
+- 克隆/导入同样保留 `revision` 与 `next_id`（C10 语义等价），不因「新 Store」重置为 0 或 1——否则内部 Lineage 的 `produced_at` 与外部观察版本会失真；新 StoreId 只改命名空间身份。
+- 从旧快照建立分支必须使用新 `StoreId`；同一 `StoreId` 的最新态恢复与防回退由外部权威前置条件保证。
 
 **拒绝 / 错误语义**：
 
 - `next_id == 0`、对象 ID ≥ `next_id`、对象 ID 重复、lineage `produced_at > revision` 或为 0、活动事务标记为真时导出：显式错误，整笔失败。
 - 不得把非法 `next_id` 向上修正后继续恢复；不得忽略历史高水位；不得回退/重置 Revision。
+- 同一 `StoreId` 的 `recover` 与 `clone_as`/`import_as` 入口分离；克隆/导入新 ID 必须非空且不等于源；CSR 缺少或校验失败时不产生半恢复 Store。
 
 **影响与后续实现任务**：
 
 - CSR 元数据字段、恢复内部构造与高水位校验；`Revision`/`ObjectId` 公共 API 不变。
-- Stage B：恢复后高水位与删/回滚 ID 不复用测试；`revision=0, next_id>1` 合法边界；非法高水位/活动事务导出拒绝；`forget` 违约 Store 导出拒绝；恢复不推进 Revision 测试。
+- Stage B：恢复后高水位与删/回滚 ID 不复用测试；`revision=0, next_id>1` 合法边界；非法高水位/活动事务导出拒绝；`forget` 违约 Store 导出拒绝；恢复不推进 Revision 测试；旧快照 `clone_as` 新 StoreId 分支与同 ID `recover` 保留快照高水位测试；文档明确外部最新态权威前置条件。
 
 ---
 
@@ -385,14 +401,14 @@
 | C. Lineage 输入必须全部存活才恢复 | 合法删除输入后的产品将无法恢复，违反既有「无撤回/无 truth maintenance」语义 | 否决 |
 | D. 不持久化 Lineage（恢复后 `lineage_of` 全为 `None`） | 静默丢失 Core 记录的来源信息，语义不等价 | 否决 |
 
-**推荐裁决**：
+**推荐裁决（r2：补齐 Lineage 结构校验）**：
 
 - **Provenance**：每条 Data / 显式 Scope / Relation 记录显式编码四态之一（`Declared`、`Observed`、`Derived`、`Realized`）；缺失字段或未知标签拒绝，**不设默认值**。Dynamic Scope 若未来按 C05 描述子重建，其 Provenance 结构上恒为 `Declared`，编码不得标为其他值。Core 仍不校验标记真伪、不自动产生 `Realized`、不改变既有显式写路径语义。
-- **Lineage**：独立记录，键为产品对象 ID，值为 `{ rule, inputs, produced_at }`；恢复时：
-  - 产品 ID 必须存在于恢复的对象集，且必须是 Relation 实例，Provenance 为 `Derived`（Core 记录的谱系只附着于推导产品）；
-  - `rule` 必须是已知代数注记变体；产品所属 schema 必须存在且其 `algebra()` 与 `rule` 一致；当前 `Transitive` 下 `inputs` 必须恰为两个互异、非零的 `ObjectId`；
-  - `inputs` 中的对象**不要求存活**：允许指向已删除的历史对象身份（与当前 `apply_remove` 只清除被删产品自身谱系、不清除其他产品谱系的既有行为一致）；但所有输入 ID 必须 `< next_id`（小于已发放高水位），排除指向未来/外部/非法数值；无法仅凭高水位证明历史空洞中的 ID 曾真实发放，此完整性边界由可信 CSR 与高水位约束共同承担；
-  - `produced_at` 必须非零且不超过恢复的 `Revision`；不得重新计算/改写；
+- **Lineage**：独立记录，键为产品对象 ID，值为 `{ rule, inputs, produced_at }`；恢复时逐层校验：
+  - **字段与身份**：产品 ID 必须存在于恢复的对象集，且必须是 Relation 实例，Provenance 为 `Derived`（Core 记录的谱系只附着于推导产品）；产品所属 schema 必须存在且其 `algebra()` 与 `rule` 一致；`rule` 必须是已知代数注记变体；当前 `Transitive` 下 `inputs` 必须恰为两个互异、非零的 `ObjectId`；`produced_at` 必须非零且不超过恢复的 `Revision`；不得重新计算/改写。
+  - **顺序与自引用（r2）**：所有输入 ID 必须**严格小于产品 ID**且 `< next_id`。Core 中任何触发输入（基础实例或更早创建的派生实例）都先于产品存在，产品不可能引用自身或更晚编号的对象；据此拒绝自引用、后创建引用与谱系环（`input_id < product_id` 也保证多层谱系无环）。若输入自身带 Lineage，其 `produced_at` 必须 **≤ 产品的 `produced_at`**，禁止逆时间版本关系。
+  - **存活输入的结构语义（r2）**：对仍然存活的输入实例做可检查的推导结构校验——每个存活输入必须是同一产品 schema 下的 Relation 实例，并按 `rule` 的 `r_from`/`r_to` 角色具有单一绑定；产品自身的 `r_from`/`r_to` 绑定必须与两个存活触发输入经一个共享中间对象复合一致（存在读序：I₁ 的 `r_from` = 产品 `r_from`、I₁ 的 `r_to` = I₂ 的 `r_from`、I₂ 的 `r_to` = 产品 `r_to`，或交换 I₁/I₂）。明显伪造的谱系（如 `R(a,b), R(c,d)` 不能复合出 `R(a,d)`）必须拒绝。多层存活派生输入按其自身 Lineage 递归满足同样约束（由 `input_id < product_id` 与 `produced_at ≤` 保证可逐层校验且终止）。
+  - **已删除历史输入的不可核验边界（r2）**：输入允许已被删除（与当前 `apply_remove` 只清除被删产品自身谱系、不清除其他产品谱系的既有行为一致）；已删除输入无法还原其绑定与产品关系，因此**不能验证其推导结构**，只能验证 `< product_id`、`< next_id` 与字段/版本关系，并将其视为可信 CSR 保留的历史谱系元数据，而不是「已证明曾可推导」的事实。若只有一个输入存活，校验存活输入本身合法且同 schema/角色，但复合结构同样标记为不可核验，不得据此伪造或补写历史输入。
   - 不存在于对象集的 ID 不得携带 Lineage（删除产品后谱系必须消失）；手工 `Provenance::Derived` 对象没有谱系是合法的（`lineage_of == None` 保留）。
 - 恢复顺序上先完成对象/Schema/高水位暂存，再校验 Lineage；Lineage 是独立权威元数据而非派生索引，不重建自关系表。
 
@@ -400,17 +416,17 @@
 
 - 恢复后所有存活对象的 `provenance_of(id)` 与源状态一致；`Realized` 不会被恢复步骤自动生成或改写；未知标签不会退化为默认值。
 - 恢复后 `lineage_of(product)` 对每个 Core 记录产品返回与源一致的 `rule/inputs/produced_at`（`inputs` 保持 BTreeSet 升序拥有值语义）；手工 Derived 仍为 `None`；被删产品的谱系继续为 `None`。
-- 删除历史输入后恢复：产品存活、输入缺失仍合法，产品谱系保留。
+- 所有存活输入的可核验推导结构合法；删除历史输入后恢复：产品存活、输入缺失仍合法，产品谱系保留且明确标注为不可核验历史边界。
 
 **拒绝 / 错误语义**：
 
-- 缺失/未知 Provenance 标签、Dynamic Scope 携带非 `Declared` 标记、产品不存在却有 Lineage、产品非 Relation/非 Derived、规则与 Schema 注记不匹配、`Transitive` 输入数不合法或重复/零 ID/≥`next_id`、`produced_at == 0` 或 `> revision`：显式错误，整笔拒绝。
-- 不得因输入被删而丢弃产品谱系；不得重新推导/补写 Lineage；不得把未知规则忽略为无谱系。
+- 缺失/未知 Provenance 标签、Dynamic Scope 携带非 `Declared` 标记、产品不存在却有 Lineage、产品非 Relation/非 Derived、规则与 Schema 注记不匹配、`Transitive` 输入数不合法或重复/零 ID/≥`next_id`、`produced_at == 0` 或 `> revision`、**输入 ID ≥ 产品 ID（自引用/后创建引用）、输入谱系 `produced_at > 产品 produced_at`、存活输入 schema/角色不符或无法复合出产品**：显式错误，整笔拒绝。
+- 不得因输入被删而丢弃产品谱系；不得重新推导/补写 Lineage；不得把未知规则忽略为无谱系；不得声称已完成对已删除输入的历史结构证明。
 
 **影响与后续实现任务**：
 
-- Provenance 显式标签编码；Lineage 字段编码与恢复校验；`Lineage` 公开只读 API 不变（可能需要内部构造/校验入口）。
-- Stage B：四态往返、未知标签拒绝、历史输入已删的谱系保留、产品删除后无谱系、规则/schema 不匹配与 `produced_at > revision` 拒绝、手工 Derived 无谱系保持测试。
+- Provenance 显式标签编码；Lineage 字段编码与恢复校验（含存活输入结构复合校验、ID 顺序/版本单调校验与历史输入边界）；`Lineage` 公开只读 API 不变（可能需要内部构造/校验入口）。
+- Stage B：四态往返、未知标签拒绝、历史输入已删的谱系保留、产品删除后无谱系、规则/schema 不匹配、`produced_at > revision`、自引用/后创建输入、伪造不可复合谱系、存活输入逆时间版本、手工 Derived 无谱系保持测试。
 
 ---
 
@@ -431,13 +447,13 @@
 
 - **恢复算法（推荐的语义顺序，具体 API 与内部结构由 Stage B 定夺）**：
 
-  1. **边界解码**：读取/解析 CSR 信封与元数据（格式版本、`StoreId`、`revision`、`next_id`、类型键声明），核对调用者预期 `StoreId`（恢复/克隆策略按 C01/C10）；后端若提供校验和先在边界验证，但 Core 不依赖校验和存在。
+  1. **边界解码**：读取/解析 CSR 信封与元数据（格式版本、`StoreId`、`revision`、`next_id`、类型键声明），按 C01/C10 核对 `recover` 的预期 `StoreId` 或 `clone_as`/`import_as` 的新 `StoreId`；后端若提供校验和先在边界验证，但 Core 不依赖校验和存在。
   2. **隔离暂存记录**：在临时记录集（不触碰任何现有 `Store`、不分配 ID、不推进 Revision）中解码所有 Schema、对象、Lineage 记录；遇到截断、语法错误、未知记录种类/标签、重复 key、未知 `TypeKey`/缺失 Codec/版本不支持立即失败。
   3. **注册表解析**：用宿主提供的类型绑定恢复 `TypeKey` 声明；用注册的载荷 Codec 按记录版本解码 Data 载荷为 `Arc<dyn Any + Send + Sync>`；校验解码出的 Rust 类型与 `TypeKey` 配对。
   4. **Schema 与注记校验**：检查键唯一、非空角色/键、`RoleTarget` 目标已声明/已解析、`RelationOf` 依赖无环且目标存在、代数注记结构与角色兼容。
   5. **对象与结构完整性校验**：
      - 静态 Scope 所有成员在暂存对象集中存在；允许环/自环；不允许 Dynamic 静默落地（按 C05）；
-     - Relation schema 存在；绑定对象存在；逐项重跑角色存在、`RoleTarget`、重复 `(role, object)`、基数校验（使用与写入同源的规则）；绑定顺序按记录保留但不赋予语义；
+     - Relation schema 存在；绑定对象存在；逐项重跑角色存在、`RoleTarget`、重复 `(role, object)`、基数校验（使用与写入同源的规则）；**严格按记录原始顺序恢复绑定切片，保持 `bindings_of` / `RoleJoin` 等既有可观察枚举顺序，不做任何隐式规范排序**；集合语义不因顺序表示改变；
      - Data 的对象 ID 与类型键合法；
      - 所有对象 ID 非零、唯一且 `< next_id`。
   6. **Provenance 与 Lineage 校验**：按 C07 校验每个记录与 Lineage 表。
@@ -452,6 +468,7 @@
 
 - 恢复是**全有或全无**：成功结果的每个查询满足源状态的语义不变量；失败不改变调用者当前状态，不返回半构造 Store，不消耗新 ID，不推进任何 Revision。
 - 索引重建结果与暴力扫描一致（可用既有 index 对拍测试方法验证）；缓存空意味着恢复后首次动态查询按当前 Revision 重新求值（符合缓存边界）。
+- **查询可观察顺序等价**：恢复后同一对象/关系的 `bindings_of`、`RoleJoin` 与查询枚举顺序与源 Store 一致（除缓存冷热状态本身），集合结果不因隐式排序而改变可观察枚举；成功恢复的 `BoundStore` 身份与 `revision`/`next_id` 与源精确一致。
 - 未知类型/损坏不导致默认值、空对象或静默跳过。
 
 **拒绝 / 错误语义**：
@@ -466,48 +483,45 @@
 
 ---
 
-### C09 格式版本及迁移策略
+### C09 格式版本与首版范围（不建通用迁移框架）
 
-**问题**：CSR 表示、记录种类与标签会演进；载荷类型也有独立版本。缺少明确版本边界会导致旧读者误读新记录、或新读者静默跳过未知语义、或把不兼容格式当作损坏处理而无法诊断与迁移。
+**问题**：CSR 表示、记录种类与标签会演进；载荷类型也有独立版本。缺少明确版本边界会导致旧读者误读新记录或静默跳过未知语义。但首版尚无真实旧格式，提前建设通用迁移钩子链属于投机抽象，应遵循最小声明。
 
 **可选方案与取舍**：
 
 | 方案 | 正确性 / 成本 | 结论 |
 | --- | --- | --- |
 | A. 无显式版本，靠字段探测/宽容解析 | 不可判定兼容性；静默误读/丢语义 | 否决 |
-| B. 显式整体 `format_version` + 显式注册迁移钩子；载荷版本独立（C03） | 版本边界清晰；严格拒绝不兼容；迁移可测试、可失败封闭 | **推荐** |
-| C. 只支持向前兼容忽略未知字段 | 未知语义被静默丢弃，持久化身份/引用完整性不可保证 | 否决 |
-| D. 在 Backend 文件头里隐式决定语义版本 | Core 语义依赖后端实现，违背分离 | 否决 |
+| B. 显式 `format_version` + 载荷版本独立；首版只接受当前支持版本并严格拒绝其他版本，不实现迁移框架 | 版本边界清晰、最小充分；未来可另立扩展 | **推荐**（r2 收敛） |
+| C. 首版即建设通用迁移钩子链/迁移注册表 | 尚无真实旧版本，冻结错误接口与额外概念 | 首版否决；未来按真实需求另立契约 |
+| D. 只支持向前兼容忽略未知字段 | 未知语义被静默丢弃，持久化身份/引用完整性不可保证 | 否决 |
+| E. 在 Backend 文件头里隐式决定语义版本 | Core 语义依赖后端实现，违背分离 | 否决 |
 
-**推荐裁决**：
+**推荐裁决（r2 简化）**：
 
-- CSR 元数据携带显式 `format_version`（首版为 1；具体整数/枚举表示 Stage B 定夺）。读者只接受其显式支持的版本，或存在已注册迁移路径能到达支持版本的旧版本。
-- **向后/向前兼容口径**：
-  - 新读者读旧版本：仅当该版本被声明支持，或存在显式、已注册的迁移钩子链（from → to 相邻/可达）将其转换到当前支持版本时接受；否则显式拒绝。
-  - 旧读者读新版本：必须显式拒绝，不猜测字段、不部分解析；未知记录种类/标签/必需字段一律拒绝。首版不定义「忽略未知可选字段」的扩展语义；若未来需要扩展点，须另立版本与兼容契约。
-- **载荷版本独立**：TypeKey 载荷版本与整体 `format_version` 解耦（C03）；载荷迁移是各 TypeKey Codec 的显式职责，整体格式迁移不得伪装或跳过载荷版本校验。
-- **迁移钩子边界**：
-  - 迁移只作用于隔离暂存中的 CSR 语义记录，不接触后端字节、不访问网络/外部服务、不执行用户闭包；必须确定性、可失败返回。
-  - 迁移链从记录版本逐步到当前版本，任一步失败整笔拒绝且不发布；最终结果仍须通过 §C08 全量语义校验。
-  - 迁移不得隐式改变身份语义：`StoreId`、对象 `ObjectId`、`next_id`/已发放历史高水位不得被重置；若未来迁移需要改变对象身份或引用重映射，必须作为独立语义变更另立裁决，不能藏在格式迁移里。
-  - 第一版无历史迁移，仅定义拒绝不兼容版本与迁移钩子位置；测试可用合成旧版本/迁移钩子验证边界（不提前发明真实历史版本）。
-- **后端格式版本分离**：文件/SQLite 等后端的物理存储版本由后端自身管理，不改变 Core CSR 的语义解释；Backend 升级不得借机改变 Core 身份或隐藏迁移。
+- CSR 元数据携带显式 `format_version`（首版为 `1`；具体整数编码由 Stage B 定夺）。**首版只接受当前支持的 `format_version`，其他任何版本（旧/新/缺失）一律整笔拒绝**，不猜测字段、不部分解析、不忽略未知标签或记录。
+- **保留未来扩展位置，但不预建框架**：`format_version` 字段本身就是扩展点；未来若出现真实旧格式需要兼容，必须另立裁决定义迁移语义、独立测试与失败封闭边界，不得在首版偷建通用迁移器，也不得把迁移塞进后端实现。
+- **载荷版本独立**：每条 Data 记录携带该 `TypeKey` 的载荷版本（C03）；整体 `format_version` 与载荷版本解耦，各自独立校验；首版载荷 Codec 只接受其声明的版本，不支持版本整笔拒绝，不预建载荷迁移钩子链（未来同样另立裁决）。
+- **向后/向前兼容口径**：旧读者读新版本或新读者读旧版本均显式拒绝；不定义「忽略未知可选字段」的扩展语义；若未来需要字段级扩展，须另立版本与兼容契约并提升 `format_version`。
+- **后端格式版本分离**：文件/SQLite 等后端的物理存储版本由后端自身管理，不改变 Core CSR 的语义解释；Backend 升级不得借机改变 Core 身份或隐藏格式版本校验。
+- **身份语义不变**：版本拒绝发生在任何状态构造之前；不因版本处理重置/改写 `StoreId`、对象 `ObjectId`、`next_id` 或 `Revision`。
 
 **不变量 / 可观察契约**：
 
 - 同一 CSR 记录在当前支持版本下恢复结果确定；版本不兼容不会被当作空状态、未知类型或部分成功。
-- 迁移成功后再校验通过时，恢复结果满足全部 Core 不变量；迁移失败不发布任何状态。
-- 载荷版本校验与整体格式版本校验各自独立、均可观测地失败。
+- 载荷版本校验与整体格式版本校验各自独立、均可观测地失败；失败不发布任何状态、不改变现有 Store。
+- 未知记录种类/标签/必需字段一律拒绝，不静默降级。
 
 **拒绝 / 错误语义**：
 
-- 未知/未来/不支持的旧 `format_version`、缺失版本、未知记录种类/标签、迁移链缺失/迁移失败、载荷版本不支持：显式错误，整笔拒绝。
+- 未知/未来/不支持的旧 `format_version`、缺失版本、未知记录种类/标签、载荷版本不支持：显式错误，整笔拒绝。
 - 不暗地降级、不跳过未知记录、不把不兼容格式报告为「空 Store」。
+- 首版不提供迁移 API 或迁移回调；调用者不能借「迁移」绕过身份、高水位与结构校验。
 
 **影响与后续实现任务**：
 
-- CSR 版本常量与版本校验、迁移钩子契约位置；后端格式版本不在 Core 内。
-- Stage B：当前版本接受、上下版本拒绝、注册迁移钩子的成功/失败/不发布测试、StoreId/高水位跨迁移保持测试、未知标签拒绝测试；具体迁移执行器可留到首个真实格式变更前，但接口边界与拒绝语义先测试。
+- CSR 版本常量与严格版本校验；首版无迁移模块/注册表/钩子接口；后端格式版本不在 Core 内。
+- Stage B：当前版本接受、未知/未来/旧版本拒绝、未知标签/记录拒绝、载荷版本不支持拒绝、格式版本与载荷版本独立失败路径测试；`StoreId`/高水位不受版本错误影响测试。真实历史迁移器留到首个真实格式变更并单独裁决。
 
 ---
 
@@ -524,21 +538,21 @@
 | C. 首版即支持导入到非空 Store 并自动重映射所有 ID | 需完整重映射表（含 Scope/Relation/Lineage/载荷内引用），且载荷由不透明 Codec 控制，风险高且当前无真实场景 | 首版禁止；未来如需要另立显式重映射契约 |
 | D. 每次 clone/import 重排全部 ObjectId | 破坏 Lineage/外部记录的对应关系且无必要（StoreId 已隔离命名空间），测试/审计成本高 | 否决（首版） |
 
-**推荐裁决**：
+**推荐裁决（r2：全部返回身份固定的 `BoundStore`）**：
 
 - **恢复（recover original Store）**：
-  - 目标：重建原 Store 的持久化生命周期延续。
-  - `StoreId` 保持源 CSR 的 `StoreId`，且调用者必须声明预期同一 `StoreId`（不匹配拒绝）。
-  - 所有对象保持原 `ObjectId`（在同一 `StoreId` 命名空间下）；对象种类、Provenance、Lineage（含历史输入身份）、Schema、Revision 与 `next_id` 高水位全部按源保留。
+  - 目标：重建原 Store 的**最新可信状态**的持久化生命周期延续；从旧快照建立独立分支走 clone/import（C06）。
+  - `StoreId` 保持源 CSR 的 `StoreId`，且调用者必须声明预期同一 `StoreId`（不匹配拒绝）；返回持有该不可变身份的 `BoundStore`，不存在恢复后改绑 ID 的入口。
+  - 所有对象保持原 `ObjectId`（在同一 `StoreId` 命名空间下）；对象种类、Provenance、Lineage（含历史输入身份与结构校验）、Schema、Revision 与 `next_id` 高水位全部按源保留；关系绑定顺序按源保留。
   - 同一权威域中不得同时存在两个权威活跃 Store 共享同一 `StoreId`；恢复出的 Store 发布前，原活跃实例必须已停止/被替换。此互斥由存储协调者/宿主强制，Codec 校验身份与状态不变量。
-  - 语义与身份均等价：`(StoreId, ObjectId)` 对应原对象；恢复不是「复制」。
+  - 语义与身份均等价：`(StoreId, ObjectId)` 对应原对象；恢复不是「复制」。从旧快照以同一 `StoreId` 恢复受 C06 外部耐久高水位/最新态权威前置条件约束。
 - **克隆（clone）**：
-  - 从活跃 Store 或可信 CSR 生成另一个独立 Store；必须指定**新 `StoreId`**，且 `new != source`；若不相等条件不满足则拒绝，提示改用恢复。
-  - 首版保留本地 `ObjectId` 数值（在 `new StoreId` 命名空间下重新解释为本地身份），不共享可变内存状态，源 Store 不受影响；复制所有语义状态与元数据（对象/成员/绑定/Schema/Provenance/Lineage/Revision/next_id），不是仅复制对象子集。
+  - 从活跃 `BoundStore` 或可信 CSR 生成另一个独立 `BoundStore`；必须显式指定**新 `StoreId`**，且 `new != source`；若不相等条件不满足则拒绝，提示改用恢复。
+  - 首版保留本地 `ObjectId` 数值（在 `new StoreId` 命名空间下重新解释为本地身份），不共享可变内存状态，源 Store 不受影响；复制所有语义状态与元数据（对象/成员/绑定顺序/Schema/Provenance/Lineage/Revision/next_id），不是仅复制对象子集。源为旧快照的克隆也得到新 `StoreId` 分支，不从属于原身份历史。
   - 外部协议若把源对象写成 `ObjectRef(sourceStoreId, id)`，克隆体中的对象是 `ObjectRef(newStoreId, id)`：**身份不等价**，不得把源的 `ObjectRef` 当作克隆体的本地引用；任何跨 Store 引用按 C02 拒绝，除非由上层显式领域逻辑重写。
 - **导入（import）**：
-  - 将外部 CSR 解码并校验到**新 `StoreId`**（不等于源，且权威域唯一）；首版**只允许导入到新的空 Store**，不支持合并进非空 Store、不支持覆盖已有 Store；目标非空或目标 ID 冲突时直接拒绝（不做部分合并或自动覆盖）。
-  - 状态校验收敛到与恢复相同的全量校验（C08 算法），成功后得到语义等价的新 Store；同样保留本地 `ObjectId` 数值与 `Revision`/`next_id` 元数据。
+  - 将外部 CSR 解码并校验到**新 `StoreId`**（不等于源，且权威域唯一）；首版**只允许导入到新的空 Store**，不支持合并进非空 Store、不支持覆盖已有 Store；目标非空或目标 ID 冲突时直接拒绝（不做部分合并或自动覆盖）。导入本身即产生新的 `BoundStore`，不把外部 CSR 直接导入到已有活跃身份。
+  - 状态校验收敛到与恢复相同的全量校验（C08 算法），成功后得到语义等价的新 `BoundStore`；同样保留本地 `ObjectId` 数值与 `Revision`/`next_id` 元数据。
   - **不自动重映射**：首版没有「导入并重编号」入口；不修改 Scope 成员、Relation 绑定、Lineage key/inputs 的 `ObjectId`。若未来需要合并到非空 Store 或改变对象身份，必须定义显式、全量、全有或全无的重映射策略（给出 old→new 双射，覆盖所有结构引用与 Lineage，冲突/缺失映射整笔拒绝）；这是新语义变更，另行 Stage A 裁决。
   - **载荷内的跨 Store 引用**：Core 结构不含 `ObjectRef`；若领域载荷自身编码了 `ObjectRef`/外部 Store ID，属于 L2 Codec 的领域语义，Core 不会自动重写不透明载荷。该类型 Codec 必须在导入时明确拒绝或按其自有显式迁移改写，并在契约测试中固定；不得假定 Core 会重映射。
 - **身份命名空间冲突防护**：权威域维护 StoreId 唯一性；Codec 强制 recover 同 ID、clone/import 异 ID；首版导入目标为空 Store 消除本地 ObjectId 碰撞；恢复/导入/克隆失败不产生新可见 Store。
@@ -547,7 +561,8 @@
 
 | 维度 | recover | clone / import（首版） |
 | --- | --- | --- |
-| `StoreId` | 与源相同 | **新且不同于源** |
+| 身份句柄 | 返回绑定源 `StoreId` 的 `BoundStore` | 返回绑定新 `StoreId` 的 `BoundStore` |
+| `StoreId` | 与源相同（仅用于最新可信状态；旧快照分支须新 ID） | **新且不同于源** |
 | `ObjectId` 数值与本地图结构 | 相同 | 相同（在新命名空间重新解释） |
 | `ObjectRef` 身份 | 相同 | **不同**（StoreId 变化） |
 | Schema / 类型键 / Provenance / Lineage / Revision / next_id | 原样保留 | 原样保留（语义等价） |
@@ -557,7 +572,7 @@
 
 **不变量 / 可观察契约**：
 
-- 恢复结果与源状态 `(StoreId, ObjectId)` 层面完全对应；克隆/导入结果在本地查询语义上等价，但所有 `StoreRef` 限定后的身份不等价。
+- 恢复结果与源状态 `(StoreId, ObjectId)` 层面完全对应；克隆/导入结果在本地查询语义上等价，但所有 `ObjectRef` 限定后的身份不等价。
 - 克隆/导入后的 Store 独立演化，互不影响；新分配 ID 从保留的 `next_id` 继续，不重用源历史 ID。
 - 源 Store 的 `StoreId` 与活跃状态不被 clone/import 改变或复用。
 
@@ -568,8 +583,8 @@
 
 **影响与后续实现任务**：
 
-- 新增恢复/克隆/导入语义操作（候选入口与结果类型 Stage B 定夺）；不改变 `Store::new()`、现有查询/事务 API。
-- Stage B：recover 同 ID/异 ID 拒绝；clone/import 新 ID 必须不同且独立演化；语义等价矩阵测试；`ObjectRef` 不等与跨 Store 拒绝测试；首版 import 非空目标拒绝；未实现重映射的显式证据。
+- 新增恢复/克隆/导入语义操作（均返回/操作 `BoundStore`，候选入口与结果类型 Stage B 定夺）；不改变 `Store::new()`、现有查询/事务 API。
+- Stage B：`BoundStore` 身份不可变与匿名 Store 不能直接导出测试；recover 同 ID/异 ID 拒绝；旧快照 clone/import 新 ID 分支测试；clone/import 新 ID 必须不同且独立演化；语义等价矩阵与查询顺序保持测试；`ObjectRef` 不等与跨 Store 拒绝测试；首版 import 非空目标拒绝；未实现重映射的显式证据。
 
 ---
 
@@ -588,10 +603,11 @@
 | 候选 | 归属与职责 | 状态 |
 | --- | --- | --- |
 | `StoreId` | 不透明非空持久化命名空间标识；构造/校验/相等性；不规定生成算法 | 推荐新增（C01） |
+| `BoundStore` | 持有 `Store` 与不可变 `StoreId` 的持久化绑定句柄；普通导出只从 `&BoundStore` 读取固定身份；恢复/克隆/导入返回绑定句柄；`Store::new()` 保持匿名内存语义 | 推荐新增（C01 r2），名称/方法签名 Stage B 定夺 |
 | `ObjectRef { store_id, object_id }` | 交换/协议边界限定引用；不进入 Core 结构绑定 | 推荐新增（C02） |
 | 类型绑定与载荷 Codec 注册抽象（trait/registry） | `TypeKey`→Rust 类型绑定；`TypeKey`+载荷版本→显式编解码器；std-only，置于 Core 契约层；具体实现/序列化库在外部 | 推荐新增抽象，具体命名与签名 Stage B 定夺（C03） |
 | CSR 语义记录/版本元数据（可能 crate 内构造，只暴露必要读取/端口） | Objects / Schemas / Lineage / Metadata 的受控表示与格式版本；不冻结字节布局与后端 schema | 推荐新增最小契约（§3.2、C09） |
-| 导出 / 恢复 / 克隆 / 导入操作 | 从已提交 Store 取得受控表示；以隔离暂存校验后返回 Store；显式 StoreId 与身份模式 | 推荐新增（C01/C08/C10），入口形态与命名 Stage B 定夺 |
+| 导出 / 恢复 / 克隆 / 导入操作 | 从已提交 `BoundStore` 取得受控表示；以隔离暂存校验后返回绑定 Store；固定身份或显式新 StoreId | 推荐新增（C01/C08/C10），入口形态与命名 Stage B 定夺 |
 | 恢复/编码错误类型 | 显式拒绝损坏、未知类型/版本、身份不符、动态不可持久化、高水位非法等；不 panic | 推荐新增独立非穷尽边界错误；或按 5.3 原则并入 `MerosError`，由维护者确认（§9） |
 
 **放置判断**：Core 拥有语义记录、身份类型与 Codec 契约（std-only），不引入具体后端；具体领域载荷 Codec 与文件/SQLite/传输适配器在 Core 之外。首个真实调用场景出现前不预建空 crate 或占位模块；若未来后端独立为 crate，其依赖方向只能是后端依赖 Core 契约，不得反向。
@@ -600,7 +616,7 @@
 
 - 不可信字节/记录的解析与全部恢复校验必须返回错误而非 panic；失败不得改状态或留下半 Store。
 - **复用既有 `MerosError` 的情况**：若失败精确落在既有语义错误且调用方已在语义操作上下文，可复用现有变体（如 Schema/角色/类型校验的既有语义），但恢复入口仍须把失败封装为「整笔恢复失败」的边界结果，不能让调用者误以为只某一步失败而状态已部分应用。
-- **新增错误表面的情况**：格式损坏/截断、未知记录种类/版本、缺 Codec/未知 `TypeKey`、载荷版本不支持、`StoreId` 缺失/不匹配、目标身份冲突、动态 Scope 不可持久化、非法高水位/活动事务导出、迁移缺失/失败等属于持久化/Codec 边界的新失败类别。推荐**独立的、`#[non_exhaustive]` 的 Codec/恢复错误类型**置于边界，内部可携带语义错误原因；不把这些全部塞进 `MerosError` 的日常模型操作面，也不新增装饰性变体。若维护者偏好单一错误表面，既有 `MerosError` 的 `#[non_exhaustive]` 允许加法扩展，但须逐变体通过「no variant is decorative」原则，载荷形状与命名留 Stage B。
+- **新增错误表面的情况**：格式损坏/截断、未知记录种类/版本、缺 Codec/未知 `TypeKey`、载荷版本不支持、`StoreId` 缺失/不匹配、目标身份冲突、动态 Scope 不可持久化、非法高水位/活动事务导出、Live Lineage 结构校验失败等属于持久化/Codec 边界的新失败类别。推荐**独立的、`#[non_exhaustive]` 的 Codec/恢复错误类型**置于边界，内部可携带语义错误原因；不把这些全部塞进 `MerosError` 的日常模型操作面，也不新增装饰性变体。若维护者偏好单一错误表面，既有 `MerosError` 的 `#[non_exhaustive]` 允许加法扩展，但须逐变体通过「no variant is decorative」原则，载荷形状与命名留 Stage B。
 - 不冻结错误枚举数量、字段、Display 文案；验收测试断言失败类别/可观察拒绝与零副作用，而非未冻结的精确文案（除非 Stage B 冻结具体变体）。
 
 ---
@@ -608,27 +624,30 @@
 ## 6. 恢复算法与原子性建议（汇总）
 
 ```text
-已提交 Store ──(导出守卫：reject transaction_active)──► CSR 记录
-CSR 记录 ──► [1] 解码信封/版本/StoreId
+已提交 BoundStore ──(导出守卫：reject transaction_active / Dynamic / 匿名 Store)──► CSR 记录
+（CSR 信封固定携带 BoundStore 的 StoreId）
+CSR 记录 ──► [1] 解码信封/版本/StoreId；核对 recover 预期 ID 或 clone/import 新 ID
               └─ 失败 ──► 错误，无 Store、无状态变化
          ──► [2] 隔离暂存解码 Schemas/Objects/Lineage（不分配 ID、不推进 Revision）
               └─ 失败（截断/未知标签/未知 TypeKey/缺 Codec/载荷版本/重复 ID）
          ──► [3] 类型绑定解析 & 载荷 Codec 校验
          ──► [4] Schema / Role / Multiplicity / Algebra 校验
          ──► [5] 对象校验：静态 Scope 成员存在且允许环；Relation Schema/角色/目标/重复/基数；
-              │          Data 类型键与 ID；Dynamic 按 C05 拒绝或描述子重建
-         ──► [6] Provenance 标签校验 + Lineage（产品存活、历史输入允许缺失、produced_at 自洽）
-         ──► [7] Revision / next_id 高水位校验（不重算、不修正）
+              │          按原顺序恢复绑定；Data 类型键与 ID；Dynamic 按 C05 拒绝或描述子重建
+         ──► [6] Provenance 标签校验 + Lineage（产品存活、字段一致、输入 ID < 产品 ID、
+              │          存活输入复合结构校验、历史缺失输入边界、produced_at 自洽）
+         ──► [7] Revision / next_id 高水位校验（不重算、不修正；旧快照分支要求新 StoreId）
          ──► [8] 从暂存记录重建 Indexes；dynamic_cache/resolving 置空；transaction_active=false
-         ──► [9] 构造最终 Store 并装载原 revision/next_id/声明 ──► 发布拥有值
+         ──► [9] 构造最终 BoundStore 并装载原 revision/next_id/声明与固定身份 ──► 发布拥有值
               └─ 任何失败 ──► 丢弃暂存，整笔返回错误；无半恢复 Store 泄漏
 ```
 
 补充要求：
 
-- 导出/恢复操作只接受已提交、非活动事务标记的 Store 输入；`Transaction` 期间通过 `Deref` 看到的 RYOW 暂态不属于已提交状态，不得被导出。B04 违约后的 Store 必须废弃或从可信状态恢复，不能被 Codec 当作正常输入「修复」。
-- 发布粒度：Core 返回完整构造的 `Store`；若上层协调者在运行中用恢复结果替换旧实例，替换本身的原子性与旧实例排空/停止由权威协调层保证，Codec 保证「失败不产生新可见 Store、成功 Store 已全量校验」。
+- 导出/恢复操作只接受已提交、非活动事务标记的 `BoundStore` 输入；匿名 `Store` 不可直接导出；含 Dynamic Scope 的 Store 首版拒绝导出（C05）。`Transaction` 期间通过 `Deref` 看到的 RYOW 暂态不属于已提交状态，不得被导出。B04 违约后的 Store 必须废弃或从可信状态恢复，不能被 Codec 当作正常输入「修复」。
+- 发布粒度：Core 返回完整构造的 `BoundStore`；若上层协调者在运行中用恢复结果替换旧实例，替换本身的原子性与旧实例排空/停止由权威协调层保证，Codec 保证「失败不产生新可见 Store、成功 Store 已全量校验」。
 - 恢复后动态缓存的「空」状态符合既有契约：首次查询按当前 Revision 求值并可重建缓存；不把持久化前缓存条目当作语义状态恢复。
+- 旧快照恢复：`recover` 仅用于最新可信状态；从旧快照建立独立分支必须 `clone_as`/`import_as` 为新 `StoreId`；同身份灾难恢复的新鲜度由外部耐久高水位/版本权威保证（C06 r2）。
 
 ---
 
@@ -638,8 +657,8 @@ CSR 记录 ──► [1] 解码信封/版本/StoreId
 
 | 既有契约 / 条款 | 关系与潜在张力 | 本稿 Stage A 处置 |
 | --- | --- | --- |
-| `object-model.md` 身份：单 Store 生命周期内稳定，跨 Store/持久化稳定标识属 P1「届时需要真正的持久化 ID 方案」 | 恢复的 Store 是否延续同一「Store 生命周期」；跨崩溃是否延续不复用 | 本稿正是该预留 P1 方案：以 `StoreId` 标识 Store 命名空间，`ObjectId` 保持轻量本地身份；恢复同 `StoreId` 继续同一身份空间，持久化 `next_id` 高水位使已删除/回滚消耗 ID 在恢复后不复用；不改变既有单 Store 内条款 |
-| `object-model.md` 正向不变量/引用完整性 + `provenance-and-derivation.md` Lineage 可引用已删除输入 | 若把 Lineage 输入也当作必须存活的「引用」，会与既有删除语义冲突（删除输入不清除产品谱系） | 明确区分：Scope/Relation 结构引用必须存活（正向引用完整性不放松）；Lineage 输入是历史触发身份，允许已删除，但必须 `< next_id`；产品不存在时不得有 Lineage。不修改既有条款 |
+| `object-model.md` 身份：单 Store 生命周期内稳定，跨 Store/持久化稳定标识属 P1「届时需要真正的持久化 ID 方案」 | 恢复的 Store 是否延续同一「Store 生命周期」；跨崩溃与旧快照是否延续不复用 | 本稿正是该预留 P1 方案：以 `StoreId` 标识 Store 命名空间并由 `BoundStore` 强制绑定，`ObjectId` 保持轻量本地身份；最新可信状态恢复同 `StoreId` 继续同一身份空间，持久化 `next_id` 高水位使已删除/回滚消耗 ID 在恢复后不复用；旧快照分支必须新 `StoreId`，同身份灾难恢复由外部耐久权威防止回退；不改变既有单 Store 内条款 |
+| `object-model.md` 正向不变量/引用完整性 + `provenance-and-derivation.md` Lineage 可引用已删除输入 | 若把 Lineage 输入也当作必须存活的「引用」，会与既有删除语义冲突（删除输入不清除产品谱系）；恢复若只查字段又可能接受伪造谱系 | 明确区分：Scope/Relation 结构引用必须存活（正向引用完整性不放松）；Lineage 输入是历史触发身份，允许已删除但必须 `< product_id` 与 `< next_id`；存活输入须通过同 schema/角色与复合结构校验，无法复合的伪造谱系拒绝；已删除输入明确为不可核验历史边界；输入谱系 `produced_at ≤` 产品；产品不存在时不得有 Lineage。不修改既有条款 |
 | `scope-semantics.md` 运行期环（自环/互含/多元环合法）与 `transaction-read-consistency.md` B03 动态求值依赖无环 | 恢复校验可能误把「Scope 结构无环」当作不变量；B03 只约束动态谓词求值依赖 | 恢复允许并保留任意合法 Scope 结构环；不引入 DAG 检查；B03 不变，且首版动态 Scope 持久化默认拒绝/按 C05 描述子处理，不借此放宽 B03 |
 | `scope-semantics.md` Dynamic Scope 边界（任意谓词闭包）与 `store.rs` `DynamicPredicate` | 持久化无法自动序列化闭包；静默物化/丢谓词违反动态契约 | 按 C05：首版导出/恢复遇 Dynamic Scope 显式拒绝；未来仅接受显式注册的可重建描述子；不改变 `DynamicPredicate` 公开契约 |
 | `object-model.md` 版本/Revision + `transaction-read-consistency.md` R01–R06 | 恢复时重新注册类型/Schema 不应被当作新登记推进 Revision；恢复能否重置 Revision | 恢复是受控装载而非写入序列：原 `Revision` 原样装载、不调用 `advance_revision`、不重新登记产生 +1；恢复后的写入/首次新登记继续遵守既有 R01–R06 单调规则；`Store::revision()` 仍为已提交状态有效变化计数器 |
@@ -660,16 +679,16 @@ CSR 记录 ──► [1] 解码信封/版本/StoreId
 
 | 门禁 | 对应裁决 | 必须满足的可观察场景 / 验收断言 |
 | --- | --- | --- |
-| **G01 Store 持久化身份与绑定** | C01 | 同一 CSR 恢复保持原 `StoreId` 且要求调用者预期 ID 匹配；不匹配拒绝；空/缺失 ID 拒绝；克隆/导入必须新 ID 且拒绝等于源；相同内容不同 `StoreId` 不被视为同一身份；`Store::new()` 现有行为不回归。 |
+| **G01 Store 持久化身份与绑定** | C01 | 同一 CSR 恢复保持原 `StoreId` 且要求调用者预期 ID 匹配；不匹配拒绝；空/缺失 ID 拒绝；导出只经 `BoundStore` 且身份一旦绑定不可在普通导出路径更换（匿名 `Store` 不可直接导出）；克隆/导入必须新 ID 且拒绝等于源；相同内容不同 `StoreId` 不被视为同一身份；`Store::new()` 现有行为不回归。 |
 | **G02 本地 ObjectId 与跨 Store ObjectRef** | C02 | 导出/恢复保持对象 `ObjectId` 与全部本地引用；`ObjectRef` 往返保留双分量且相等性含 StoreId；外 Store `ObjectRef`/跨 Store 结构引用被显式拒绝且不按数值本地化；内部 `ObjectId` 类型与 API 零变化。 |
 | **G03 TypeKey 显式 Codec 与载荷版本** | C03 | 稳定 `TypeKey` 往返、载荷经显式注册 Codec 编解码并保持 typed `get::<T>` 语义；持久化记录不含 `TypeId`/Rust 类型名依赖的结构测试；缺 Codec、未知 TypeKey、载荷版本不支持、字节损坏、解码类型错配均整笔拒绝；Codec 注册不推进 Revision；含不可持久化载荷的 Store 导出失败而非跳过。 |
 | **G04 Schema、角色与代数注记编码** | C04 | 所有 `RoleTarget`（含 `Data(TypeKey)`、`RelationOf`）与 `Multiplicity`、`Transitive` 注记往返保持；角色/声明顺序与 schema 枚举确定性保持；空键/重复角色/未声明类型键/缺失目标 schema/`RelationOf` 依赖环/重复 schema/非法注记/未知标签均拒绝且无部分恢复。 |
 | **G05 静态与动态 Scope 恢复** | C05 | 静态 Scope 成员集合往返，自环/互含环/多元环保留且 `reachable` 正确；悬空成员拒绝；含 Dynamic Scope 的 Store 默认导出显式拒绝，恢复遇 Dynamic 记录无注册描述子显式拒绝；不存在静默丢弃、空集合替代或自动物化；缓存/环守卫不进入恢复结果。 |
-| **G06 Revision、ID 高水位与导出守卫** | C06 | 恢复后 `revision()` 与 `next_id` 高水位与源精确一致且恢复不推进 Revision；恢复后删除对象/回滚消耗 ID 都不复用（下一次分配从持久化高水位继续）；`revision=0, next_id>1` 合法；`next_id=0`、对象 ID ≥ `next_id`、重复 ID 拒绝；活动事务与 B04 违约 Store 导出被拒；恢复不调用公开写 API 消耗 ID。 |
-| **G07 Provenance 与历史 Lineage 恢复** | C07 | 四态 Provenance 逐对象往返，缺省/未知标签拒绝，Dynamic 仅 `Declared`；Lineage 产品存在且为 Derived Relation、规则与 schema 注记一致、`inputs`/`produced_at` 保留；删除输入后的产品 Lineage 仍可恢复（悬空历史输入合法），但不存在产品残留 Lineage / 输入 ≥ `next_id` / `produced_at==0` 或 > Revision / 规则不匹配拒绝；手工 Derived 无谱系保持。 |
+| **G06 Revision、ID 高水位与导出守卫** | C06 | 恢复后 `revision()` 与 `next_id` 高水位与源精确一致且恢复不推进 Revision；恢复后删除对象/回滚消耗 ID 都不复用（下一次分配从持久化高水位继续）；`revision=0, next_id>1` 合法；`next_id=0`、对象 ID ≥ `next_id`、重复 ID 拒绝；活动事务与 B04 违约 Store 导出被拒；恢复不调用公开写 API 消耗 ID；旧快照以新 `StoreId` `clone_as`/`import_as` 分支，同 ID `recover` 前置条件（最新可信状态/外部权威）写入文档与测试说明。 |
+| **G07 Provenance 与历史 Lineage 恢复** | C07 | 四态 Provenance 逐对象往返，缺省/未知标签拒绝，Dynamic 仅 `Declared`；Lineage 产品存在且为 Derived Relation、规则与 schema 注记一致、`inputs`/`produced_at` 保留；不存在产品残留 Lineage / 输入 ≥ `next_id` 或 ≥ 产品 ID / `produced_at==0` 或 > Revision / 规则不匹配拒绝；存活输入必须同 schema/角色且可复合出产品，否则拒绝；删除输入后的产品 Lineage 仍可恢复（悬空历史输入合法，明确为不可核验历史边界）；输入谱系 `produced_at > 产品 produced_at` 拒绝；手工 Derived 无谱系保持。 |
 | **G08 损坏数据、未知类型与原子恢复** | C08 | 截断/损坏字节、重复 key、未知种类/标签、未知 TypeKey/版本、缺 Codec、引用/Schema/Provenance/Lineage/高水位违规均显式错误，不 panic；失败不改变现有环境/不泄漏半恢复 Store；成功恢复重建的索引与暴力扫描对拍一致；动态缓存为空、`transaction_active=false`。 |
-| **G09 格式版本与迁移边界** | C09 | 当前版本接受；未知/未来/不支持旧版本拒绝；未知标签/字段不静默忽略；已有显式迁移钩子时旧版本按链成功且仍过全量校验，迁移失败不发布；迁移保持 `StoreId`、对象身份、`next_id`/Revision 语义；载荷版本与整体格式版本独立失败路径。 |
-| **G10 恢复、复制、导入与命名空间隔离** | C10 | `recover` 保持 StoreId/ObjectId/语义且与源身份对应；`clone`/`import` 必须新 StoreId≠源、目标非空首版拒绝、语义状态与原一致但 `ObjectRef` 身份不同；克隆体/导入体与源独立演化且从保留高水位继续；不自动重映射 ID/结构引用；载荷内跨 Store 引用由 Codec 明确拒绝或显式处理，不被 Core 静默重写。 |
+| **G09 格式版本与版本拒绝边界** | C09 | 当前 `format_version` 接受；未知/未来/不支持旧版本拒绝；缺失版本、未知记录种类/标签/必需字段不静默忽略；载荷版本不支持整笔拒绝；格式版本与载荷版本独立失败路径；版本错误不发布任何 Store、不改身份/高水位/Revision；首版不提供迁移 API 或回调（不测试未承诺的迁移器）。 |
+| **G10 恢复、复制、导入与命名空间隔离** | C10 | `recover` 返回保持源 StoreId/ObjectId/语义的 `BoundStore`；`clone`/`import` 必须新 StoreId≠源、目标非空首版拒绝、语义状态与原一致但 `ObjectRef` 身份不同；克隆体/导入体与源独立演化且从保留高水位继续；不自动重映射 ID/结构引用；载荷内跨 Store 引用由 Codec 明确拒绝或显式处理，不被 Core 静默重写。 |
 
 ### 8.2 复制/导入验收清单（补充 G10）
 
@@ -681,38 +700,57 @@ CSR 记录 ──► [1] 解码信封/版本/StoreId
 - [ ] 载荷边界核对：含跨 Store `ObjectRef` 的领域载荷在导入时由显式 Codec 拒绝或按其语义明确处理；Core 不解析不透明载荷。
 - [ ] 失败零泄漏：任一校验/解码失败均不返回部分 Store，不改变源 Store。
 
-### 8.3 Stage B 实现顺序建议（先失败测试→实现→登记）
+### 8.3 Stage B 实现顺序建议（历史建议；最小实现已按此落地，见 §10.2）
 
 1. **批准与登记准备**：维护者批准本稿并确认 §9 开放项；登记新的正式 Codec/持久化身份规格（不改七份旧 spec），更新必要导航但不宣称已实现。
 2. **红先测试**：先落 G01–G10 与 8.2 清单的契约测试（对尚不存在的新 API 可用预留测试/占位接口使测试先失败），固定失败证据；动态默认拒绝、活动事务导出拒绝、历史 Lineage 输入等边界必须红先覆盖。
 3. **语义边界类型**：`StoreId`、`ObjectRef`、候选错误边界、CSR 元数据/版本常量；验证既有全部测试不回归。
 4. **Codec 注册与 CSR 编解码**：std-only 类型绑定/载荷 Codec 抽象、显式编码/解码、载荷版本与缺失拒绝；先跑 G03/G04/G07 记录往返测试。
 5. **导出守卫与恢复暂存校验**：隔离暂存、全量校验器、索引重建、`revision`/`next_id` 装载、失败零泄漏；跑 G01/G05/G06/G07/G08。
-6. **版本/迁移边界**：G09 拒绝与迁移钩子边界；首版可不实现真实历史版本迁移器，但接口与失败语义测试先绿。
+6. **版本拒绝边界**：G09 当前版本接受与未知/不兼容版本拒绝测试；首版不实现迁移 API、注册表或回调，不测试未承诺的迁移机制。
 7. **克隆/导入**：实现新 StoreId、空目标约束、无重映射/跨 Store 拒绝与 8.2 清单；跑 G10。
 8. **文档与登记**：按批准项登记新规格/错误与 API 文档；补充基线红先证据（实现前失败数/通过项、实现后全绿）；按仓库检查注册表运行最小相关检查并记录未验证条件。阶段纪律：不预建空 crate、不引入后端依赖、不在 Stage B 偷改冻结条款。
 
 ---
 
-## 9. 待维护者确认的开放决策
+## 9. 开放决策与 r2 默认收敛
 
-> 以下均为**推荐裁决之外的显式确认点**；本文 C01–C10 已给出推荐方向，但下列选择若维护者另有偏好，Stage B 不得自行决定。未获确认前保持提议状态。
+> r1 的开放项经维护者审查后收窄；r2 为每项记录**默认决策**，Stage B 按这些默认执行并登记证据。若维护者另有偏好，可在批准时覆盖；未覆盖前不再阻塞实现。
 
-1. **StoreId 具体形状与生成责任**：推荐 Core 定义不透明非空且字节精确比较的 `StoreId`，由权威宿主生成/指定，Core 不内置随机源或 UUID 依赖。请确认形状（字节串/字符串或固定宽度）及是否需要在 Core 提供任何生成辅助。
-2. **首版 Dynamic Scope 持久化策略**：推荐首版对含 Dynamic Scope 的 Store 显式拒绝完整持久化/恢复，不实现谓词描述子注册；仅在实际场景出现且另定契约后引入「稳定谓词键+版本+参数+重建工厂」。请确认是否首版直接拒绝，或要求在 M-008 Stage B 一并落地注册描述子最小机制。
-3. **克隆/导入的 ObjectId 策略与目标限制**：推荐克隆/导入保留本地 ObjectId 数值、依靠新 StoreId 隔离命名空间，且首版只允许进入新的空 Store、不做重映射；未来合并/重编号另立显式双射重映射契约。请确认是否接受「首版禁止导入到非空 Store」及是否保留数值 ID。
-4. **类型注册表恢复严格度**：推荐持久化全部已注册 `TypeKey` 声明（含没有 Data 对象、仅被 schema 引用的键），恢复时要求宿主为**每个**持久化 `TypeKey` 提供 Rust 类型绑定；仅对存在 Data 对象的键要求载荷 Codec。请确认是否接受这种严格度，或允许忽略无载荷的无用注册键。
-5. **错误表面**：推荐在 Codec/恢复边界使用独立、`#[non_exhaustive]` 的错误类型（可携带语义原因），不把全部持久化失败塞进既有 `MerosError` 日常操作面；若要求统一，则按既有 `#[non_exhaustive]` 加法扩展原则新增变体。请确认选型；具体变体名与载荷留 Stage B。
-6. **Codec 契约的物理放置**：推荐 CSR 语义模型、`StoreId`/`ObjectRef` 与 Codec 注册抽象置于 `meros-core` 的新模块（std-only），具体领域 Codec 与文件/数据库/传输后端留在外部，首版不新增 crate。请确认是否维持「不预建 crate」以及未来后端 crate 的依赖方向。
-7. **格式版本与迁移表示**：推荐单一显式整体 `format_version` + 显式注册迁移链，严格拒绝未知/未来版本、不接受静默忽略未知字段；具体版本编码形式与迁移钩子签名留 Stage B。请确认首版是否无历史迁移器而只冻结拒绝与钩子边界。
-8. **导出活动事务/B04 违约 Store 的处理**：推荐硬拒绝 `transaction_active == true` 的任何导出（含活动事务通过 `Deref` 读到的 RYOW 暂态与 `forget` 残留），并维持 B04「废弃或从可信状态恢复」；请确认是否接受此严格守卫（以及未来若需导出暂态则必须另立项，不得默认开放）。
-9. **跨崩溃 ID 永不复用的责任边界**：推荐 Codec 层持久化并恢复原高水位（覆盖已删除与回滚消耗 ID）；「对外公布后尚未落盘的 ID 在崩溃后不复用」由未来 L3 耐久提交协议在公布前耐久预留高水位（SAD §7.3），本稿不实现日志但明确不能弱化既有不复用保证。请确认该分层责任边界与是否需要更强首版承诺。
-10. **错误/版本细节与后续扩展的冻结粒度**：本稿有意不冻结具体错误枚举、trait 签名、后端格式与迁移器实现；若维护者希望 Stage B 同时冻结某个接口形状（如 Codec trait 的精确签名或 `StoreId` 物理编码），请在批准时指定，否则由 Stage B 在已批准语义内定夺并登记。
+1. **StoreId 形状与生成责任（r2 决策）**：`StoreId` 为不透明、非空、按字节精确比较的拥有型字节串封装（首版可用 `Vec<u8>`/boxed slice），由权威宿主生成/指定；Core 不内置随机源或 UUID 依赖。普通导出只经 `BoundStore` 使用不可变绑定身份（C01 r2）。
+2. **首版 Dynamic Scope（r2 决策）**：对含任意 Dynamic Scope 的 Store，首版导出与恢复均显式拒绝；不实现谓词描述子注册，不静默返回空/静态集合或自动物化。未来真实场景出现后另立契约。
+3. **克隆/导入的 ObjectId 策略（r2 决策）**：保留本地 `ObjectId` 数值，依靠新 `StoreId` 隔离命名空间；首版只允许进入新的空 Store，不支持合并/覆盖非空 Store，不做自动重映射。旧快照分支同样使用新 `StoreId`。
+4. **类型注册表恢复严格度（r2 决策）**：持久化全部已注册 `TypeKey` 声明（含没有 Data 对象、仅被 Schema 引用的键）；恢复时宿主须为每个持久化 `TypeKey` 提供 Rust 类型绑定；仅对存在 Data 对象的键要求载荷 Codec。
+5. **错误表面（r2 决策）**：Codec/恢复边界使用独立、`#[non_exhaustive]` 的 `CodecError`（候选名）类型，可携带语义错误原因；不把全部持久化失败塞进既有 `MerosError`。具体变体名与载荷在 Stage B 定名。
+6. **物理放置（r2 决策）**：CSR 语义模型、`StoreId`/`BoundStore`/`ObjectRef` 与 Codec 注册抽象置于 `meros-core` 的新模块（std-only）；具体领域载荷 Codec 与文件/数据库/传输后端留在外部；首版不新增 crate，未来后端 crate 只依赖 Core 契约。
+7. **格式版本与迁移（r2 决策）**：首版仅显式整体 `format_version = 1`、独立载荷版本与严格版本拒绝；不建设迁移框架/钩子链/注册表，未来真实格式变更时另立裁决。具体整数编码由 Stage B 定夺。
+8. **导出守卫（r2 决策）**：硬拒绝 `transaction_active == true` 的任何导出（含活动事务 RYOW 与 `forget` 残留），且匿名 `Store` 不可直接导出；含 Dynamic Scope 的 Store 首版拒绝导出；继续维持 B04「废弃或从可信状态恢复」。
+9. **跨崩溃 ID 永不复用（r2 决策）**：Codec 层精确持久化/恢复 `next_id` 高水位（覆盖已删除与回滚消耗 ID）；旧快照建立分支必须新 `StoreId`；同身份灾难恢复依靠外部耐久高水位/版本权威防止回退（C06 r2），Codec 明确声明该前置条件，不无条件承诺跨任意历史恢复的不复用。
+10. **Stage A 冻结粒度（r2 决策）**：冻结 C01–C10 的语义义务与 G01–G10 验收边界；不冻结具体错误枚举变体、trait 方法签名与底层编码字节布局，这些由 Stage B 在批准语义内以最小充分实现定夺并登记。
 
 ---
 
 ## 10. 治理与状态说明
 
-- 本文档为 M-008 的 **Stage A 提议稿**，基线 `9ebe36c`，**未获批准**；在维护者明确批准前，不产生 `specs/` 新契约，不修改七份冻结契约，不写入实现代码或实现承诺。
-- 批准流程建议沿用既有 Stage A/B 纪律：维护者逐项裁决（尤其 §9）→ 批准后登记新的正式契约文件与必要导航 → Stage B 按 §8.3 先红后绿实现与测试 → 运行最小相关检查（按 `.agents/checks/registry.toml` 与 `meros-verify-change`）并登记证据；Stage A/B 与产品阶段 A–F 字母含义保持区分。
-- 本稿的全部源码观察来自基线 `9ebe36c` 的只读核对；未运行新的持久化测试（当前不存在 Codec 实现）。Rust 工具链与仓库检查入口维持既有规则；本稿不新增依赖、不新增 crate、不修改 Harness。
+- 本文档为 M-008 的 **Stage A r2**，基线 `9ebe36c`，按维护者审查意见修订；原审查结论为「修订后批准」，r2 已关闭审查列出的五项修订条件（§10.1），并登记为新的正式 Codec/持久化身份契约 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)（既有七份旧 spec 未修改）。
+- 治理路径：Stage A r2 修订与默认决策（§9）→ 正式契约登记为 `specs/codec-and-identity.md` → Stage B 在 `src/codec.rs` 落地最小实现与契约测试 → 全量验证与登记证据（§10.2）；Stage A/B 与产品阶段 A–F 字母含义保持区分。
+- 本稿源码观察来自基线 `9ebe36c` 只读核对；r2 修订后已进入最小实现，实测记录见 §10.2。Rust 工具链与仓库检查入口维持既有规则；本稿不新增依赖、不新增 crate、不修改 Harness。
+
+### 10.2 Stage B 最小实现记录（2026-12-14）
+
+- **实现**：`crates/meros-core/src/codec.rs`（std-only，零外部依赖，Safe Rust）新增 `StoreId`、`ObjectRef`、`BoundStore`、`CodecRegistry`、`CodecError`；`src/lib.rs` 导出；`src/store.rs` 增加恢复元数据内部入口（`Revision::from_raw`、`restore_metadata`）；`src/types.rs` 增加确定性 `keys()` 迭代。
+- **CSR 格式**：确定性小端二进制流，显式 magic + `format_version = 1`，按类别标签记录 TypeKeys / Schemas / Objects / Lineages；仅接受当前版本，不实现迁移 API/钩子；对象记录按 id 升序、Schema/类型键确定性排序、关系绑定切片保持原始顺序；Scope 成员/谱系输入升序编码并在解码时拒绝非严格升序。
+- **恢复守卫**：隔离解码 → 类型绑定与载荷解码 → Schema/对象/引用校验 → Lineage 结构与版本校验（r2：输入 ID < 产品 ID、存活输入复合一致、历史已删输入边界、输入谱系 `produced_at ≤` 产品）→ 重建索引（不信任持久化索引）→ 构造 `BoundStore` 发布；失败零泄漏。
+- **导出守卫**：仅 `&BoundStore` 可导出且固定使用绑定 `StoreId`；拒绝 `transaction_active`（含 B04 `forget` 残留）与任意 Dynamic Scope；要求所有已注册 `TypeKey` 的宿主类型绑定与 Data 对象的 payload codec。
+- **契约测试**：`crates/meros-core/tests/codec.rs` 9 项集成测试（G01–G10 覆盖：往返身份/对象/Scope 环/关系绑定顺序/谱系历史、高水位与回滚消耗 ID、动态与事务导出守卫、类型绑定/缺 codec/版本不支持/解码失败、损坏/截断/尾随/版本/`next_id=0`、空 Store、Schema 角色顺序、多层归属与事务推导）+ `src/codec.rs` 5 项结构校验单元测试（未知标签/重复 ID/悬空引用/越界 ID、非法 Schema、Lineage 伪造/越界、`RelationOf` 环）。
+- **实测**：`cargo test --workspace` 203 passed / 0 failed；`fmt`、`clippy -D warnings`、5 个示例、UAH check 与文档链接检查全部通过。**边界**：这是最小 Codec 与恢复语义，不是崩溃耐久提交/日志/原子写后端；真实 `.agents/` 记录接入与跨进程保存恢复验收仍属 M-009 后续工作。
+
+### 10.1 r2 审查条件关闭记录
+
+| 审查条件（P 级） | 原缺口 | r2 处置位置 |
+| --- | --- | --- |
+| 1（P0）StoreId 绑定责任未闭合 | C01 允许任意显式 ID，导出绑定依赖调用者自觉 | C01 r2 引入不可变 `BoundStore` 绑定句柄；普通导出只经 `&BoundStore`；匿名 Store 不可直接导出；改身份只能 clone/import；§5.2/§6/G01/G10 同步 |
+| 2（P0）旧快照恢复 ABA | 仅保存 `next_id` 不能防旧快照重放 | C06 r2 区分「最新可信状态恢复同 ID / 旧快照分支新 ID / 同身份灾难恢复依赖外部耐久高水位与版本权威」；`recover` 前置条件与测试说明；G06/G10/§6 同步 |
+| 3（P0）Lineage 恢复校验不足 | 字段检查可能接受不可复合的伪造谱系或逆时间/自引用 | C07 r2 增加输入 ID < 产品 ID、输入谱系 `produced_at ≤` 产品、存活输入同 schema/角色且按规则复合一致、多层递推；已删除输入明确不可核验历史边界；G07 同步 |
+| 4（P1）查询可观察顺序 | §3.2 容许规范排序，与 `bindings_of`/`RoleJoin` 可观察顺序冲突 | §3.2、C08 明确严格保留原始绑定切片与可观察枚举顺序、禁止隐式规范排序；G08 不变量与测试同步 |
+| 5（P1）迁移系统过早 | C09 规划迁移钩子链，尚无真实旧格式 | C09 r2 收窄为 `format_version` + 载荷版本独立 + 严格拒绝其他版本，不建迁移框架/回调；§9 #7 已决策；G09/§8.3 同步 |

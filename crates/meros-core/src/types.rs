@@ -98,6 +98,14 @@ impl TypeRegistry {
         self.by_key.contains_key(key)
     }
 
+    /// Every registered type key, deterministically sorted (used by the Codec
+    /// export to persist the declaration set).
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
+        let mut keys: Vec<&str> = self.by_key.keys().map(|key| key.as_str()).collect();
+        keys.sort_unstable();
+        keys.into_iter()
+    }
+
     pub(crate) fn key_of<T>(&self) -> Option<&TypeKey>
     where
         T: Any,

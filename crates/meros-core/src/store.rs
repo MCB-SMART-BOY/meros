@@ -117,6 +117,12 @@ impl Revision {
                 .expect("revision space exhausted"),
         )
     }
+
+    /// Rebuild a revision from persisted/diagnostic raw bytes (Codec restore
+    /// only; never advances or rewrites live revisions through public API).
+    pub(crate) fn from_raw(raw: u64) -> Self {
+        Revision(raw)
+    }
 }
 
 /// A point-in-time read-only view of a store, borrowed from it and tagged with
@@ -262,6 +268,15 @@ impl Store {
             .checked_add(1)
             .expect("object id space exhausted");
         id
+    }
+
+    /// Install recovered metadata during a staged restore (Codec only): the
+    /// caller has already validated every record and rebuilt the indexes; this
+    /// never advances the revision or touches the dynamic cache (which must be
+    /// empty on a freshly constructed recovery store).
+    pub(crate) fn restore_metadata(&mut self, revision: Revision, next_id: NonZeroU64) {
+        self.revision = revision;
+        self.next_id = next_id;
     }
 
     // -- registries ---------------------------------------------------------

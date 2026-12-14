@@ -43,6 +43,7 @@
 
 #![forbid(unsafe_code)]
 
+mod codec;
 mod derivation;
 mod dynamic;
 mod error;
@@ -56,6 +57,7 @@ mod store;
 mod transaction;
 mod types;
 
+pub use crate::codec::{BoundStore, CodecError, CodecRegistry, ObjectRef, StoreId};
 pub use crate::dynamic::DynamicPredicate;
 pub use crate::error::MerosError;
 pub use crate::id::{ObjectId, RelationId, SchemaId, ScopeId};
