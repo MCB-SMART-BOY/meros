@@ -64,15 +64,16 @@ cargo run -p meros-core --example poc    # 六个领域场景：组合模式示�
 | 了解设计动机的历史出处与验收标准 | [Bootstrap 规范](docs/architecture/bootstrap.md)（历史设计文档，不是现行要求） |
 | 了解可选的 L2/L3 演进方向 | [运行时与编译器架构](docs/architecture/runtime-and-compiler.md)（历史演进提案：语义平面、计划编译器、耐久运行时与上下文管线是可选机制，不是 Meros 普遍必选架构或 `v0.1` 封版前提） |
 | 了解参考应用方向：动态关系计算与协作系统（提议稿，待审查） | [需求规格说明书](docs/architecture/meros-dynamic-requirements.md)、[工程设计说明书](docs/architecture/meros-dynamic-engineering.md)（协作系统是参考应用之一与小范围验证方向，不是项目全部；A–F 阶段与退出门禁见 SRS §8；待确认事项见 SRS §10） |
+| 了解依赖边界（Core 零依赖 vs 独立工具使用成熟库） | [工程依赖纪律](docs/guides/dependencies.md) |
 | 参与开发 | [AGENTS.md](AGENTS.md) 与 [.agents/](.agents/README.md) Harness（上下文索引、规则、检查注册表） |
 
 ## 当前实现
 
-**已实现（P0 + 已落地扩展）**：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试；P1-3 的全域来源标记（四变体 `Provenance`，写路径一律显式传入）、代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系点查（`lineage_of`）也已落地；受限声明式推导的执行入口（`Store::derive()` / `Transaction::derive()`——两阶段不动点计算、产品带谱系、单调闭包无撤回）随 M-007 落地（实现 `src/derivation.rs`，验收 `tests/derivation.rs`）；可观察状态与事务读一致性（C01–C06 / R01–R06 / B01–B04）已由 P1-R1 裁决并落地（契约见 [`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md)，验收 `tests/read_consistency.rs`）；M-008 Codec 与持久化身份已由 Stage A r2 登记并完成最小实现（`StoreId`/`BoundStore`/`ObjectRef`/`CodecRegistry`、确定性 CSR 导出与全有或全无恢复、恢复/复制/导入边界、Lineage 结构校验；契约见 [`specs/codec-and-identity.md`](specs/codec-and-identity.md)，验收 `tests/codec.rs` 与 `src/codec.rs` 单元测试）。现状以代码、测试与 `specs/` 为准。
+**已实现（P0 + 已落地扩展）**：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试；P1-3 的全域来源标记（四变体 `Provenance`，写路径一律显式传入）、代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系点查（`lineage_of`）也已落地；受限声明式推导的执行入口（`Store::derive()` / `Transaction::derive()`——两阶段不动点计算、产品带谱系、单调闭包无撤回）随 M-007 落地（实现 `src/derivation.rs`，验收 `tests/derivation.rs`）；可观察状态与事务读一致性（C01–C06 / R01–R06 / B01–B04）已由 P1-R1 裁决并落地（契约见 [`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md)，验收 `tests/read_consistency.rs`）；M-008 Codec 与持久化身份已由 Stage A r2 登记并完成最小实现（`StoreId`/`BoundStore`/`ObjectRef`/`CodecRegistry`、确定性 CSR 导出与全有或全无恢复、恢复/复制/导入边界、Lineage 结构校验；契约见 [`specs/codec-and-identity.md`](specs/codec-and-identity.md)，验收 `tests/codec.rs` 与 `src/codec.rs` 单元测试）；v0.1-R1 已关闭 `BoundStore` 身份绕过、Registry 类型一致性、计数器耗尽边界、ObjectRef 解析与 Codec 幂等/信任契约，并已落地首个持续使用的消费者 [`meros-repo-index`](crates/meros-repo-index/)（持久化仓库关系索引 CLI）与功能等价普通 Rust 对照 [`meros-equivalent-control`](crates/meros-equivalent-control/)。现状以代码、测试与 `specs/` 为准。
 
 ## 远期方向与参考应用
 
-**v0.1 Release Gate（2026-12-14）**：持久化最小实现、三领域真实文件/记录接入与 Codec 保存/新进程恢复、性能基线与变更观测范围裁决均已完成并通过实测（见 [`v0.1-release-gate.md`](docs/architecture/v0.1-release-gate.md)）。**后续方向**：完整崩溃耐久后端/故障注入、推送订阅/事件总线（v0.2 独立裁决）、生产级真实应用集成与性能对照；边界与依据见 [Bootstrap 规范](docs/architecture/bootstrap.md) §13（历史文档）。
+**v0.1 Release Gate（2026-12-14，v0.1-R1 复核通过）**：持久化最小实现、三领域真实文件/记录接入与 Codec 保存/新进程恢复、性能基线、变更观测范围裁决、持续消费者 `meros-repo-index`、功能等价成本对照、依赖纪律与 MIT `LICENSE` 均已完成并通过实测（见 [`v0.1-release-gate.md`](docs/architecture/v0.1-release-gate.md)）。**后续方向**：按真实消费者需求裁决 v0.2 机制（ChangeSet、持久化 Dynamic Scope、开放交换格式目前均未立即建设，见 [`stage-a-v0.2-mechanisms.md`](docs/architecture/stage-a-v0.2-mechanisms.md)）；完整崩溃耐久后端/故障注入、更多真实计算场景；边界与依据见 [Bootstrap 规范](docs/architecture/bootstrap.md) §13（历史文档）。
 
 近期演进可以把协作系统作为**参考应用**与小范围验证目标开展（个人事务、现有 Harness 等跨领域消费者；M-009 建议扩展为知识/证据、协作世界与语义分析等跨领域验证），但协作系统只是参考应用之一，不是项目的唯一形态；L2/L3 的运行时与计划编译路线也是可选的演进提案，不是 Meros 普遍必选架构或 `v0.1` 封版前提。相关提案均为提议稿，正式采纳与方向裁决仍以维护者确认为准（[需求规格说明书](docs/architecture/meros-dynamic-requirements.md) §8、§10；[工程设计说明书](docs/architecture/meros-dynamic-engineering.md) §15）。
 
@@ -84,7 +85,9 @@ meros/
 ├── README.md              # 本文件：项目前门
 ├── Cargo.toml             # 虚拟 workspace 清单
 ├── crates/
-│   └── meros-core/        # 核心库（src/、tests/、examples/{tour,poc,poc_knowledge,poc_collab,poc_analysis,plain_baseline}.rs）
+│   ├── meros-core/        # 零依赖语义核（src/、tests/、examples/{tour,poc,poc_knowledge,poc_collab,poc_analysis,plain_baseline}.rs）
+│   ├── meros-repo-index/  # 首个持续使用的真实消费者：持久化仓库关系索引 CLI（serde_json/toml）
+│   └── meros-equivalent-control/ # 功能等价普通 Rust 成本对照（plain std 库 vs meros-core 驱动）
 ├── docs/
 │   ├── philosophy.md      # 根本设计哲学：九条原则、三类标准、当前工程约束与宣言（不是冻结契约）
 │   ├── guides/
@@ -100,7 +103,10 @@ meros/
 │       ├── m-009-common-mechanism-review.md # 三 PoC 成本/重复/普通 Rust 对照审查
 │       ├── stage-a-change-observation.md  # 变更观测范围裁决（v0.1 拉取式，推送推迟 v0.2）
 │       ├── stage-a-v0.1-r1-correctness.md # v0.1-R1 Codec 身份/注册表/耗尽/信任边界裁决
-│       ├── v0.1-release-gate.md           # v0.1 Release Gate 条件与证据记录（含 R1 复核）
+│       ├── stage-a-v0.2-mechanisms.md     # v0.2 机制范围裁决（基于真实消费者证据）
+│       ├── meros-repo-index-consumer.md   # 首个持续使用消费者说明与实测证据
+│       ├── meros-equivalent-cost-comparison.md # 功能等价工程成本对照
+│       ├── v0.1-release-gate.md           # v0.1 Release Gate 条件与证据记录（含 R1/消费者/对照复核）
 │       ├── meros-dynamic-requirements.md  # 参考应用方向提案：需求规格说明书 SRS-001（提议稿）
 │       └── meros-dynamic-engineering.md   # 参考应用方向提案：工程设计说明书 SAD-001（提议稿）
 ├── specs/                 # 八份冻结 Core 语义契约
@@ -126,7 +132,12 @@ meros/
 | [m-009-common-mechanism-review.md](docs/architecture/m-009-common-mechanism-review.md) | Common Mechanism Review：三 PoC 代码成本分类、领域建模/查询/状态变更成本、重复逻辑比例与普通 Rust 对照；结论证据不足以新增 Core 抽象或 crate |
 | [stage-a-change-observation.md](docs/architecture/stage-a-change-observation.md) | Stage A 范围裁决：v0.1 仅拉取式观测（Revision/Snapshot/查询/Codec 导出），推送订阅/事件总线推迟 v0.2 并记录重评条件 |
 | [stage-a-v0.1-r1-correctness.md](docs/architecture/stage-a-v0.1-r1-correctness.md) | v0.1-R1 正确性收敛裁决：`BoundStore` 身份边界、Registry/Store 类型一致性、计数器耗尽、ObjectRef 解析、Codec 信任/调用者契约与红先回归证据 |
-| [v0.1-release-gate.md](docs/architecture/v0.1-release-gate.md) | v0.1 Release Gate 记录：持久化、跨领域真实应用验证、性能基线、变更观测范围裁决与工程质量证据；含 v0.1-R1 复核记录 |
+| [v0.1-release-gate.md](docs/architecture/v0.1-release-gate.md) | v0.1 Release Gate 记录：持久化、跨领域真实应用验证、性能基线、变更观测范围裁决与工程质量证据；含 v0.1-R1 复核、消费者/等价对照/许可证/v0.2 范围记录 |
+| [meros-repo-index-consumer.md](docs/architecture/meros-repo-index-consumer.md) | 首个持续使用的真实消费者 `meros-repo-index`：外部 cargo metadata/文件扫描 → Meros 关系状态增量更新 → Codec 持久化 CSR → 查询/JSON 交换；纳入 CI |
+| [meros-equivalent-cost-comparison.md](docs/architecture/meros-equivalent-cost-comparison.md) | 功能等价普通 Rust 成本对照（稳定身份/Schema/事务回滚/持久化恢复/谱系/相同断言）；实测指标与诚实结论 |
+| [stage-a-v0.2-mechanisms.md](docs/architecture/stage-a-v0.2-mechanisms.md) | 基于真实消费者证据的 v0.2 机制范围裁决：ChangeSet/持久化 Dynamic Scope/开放交换格式的取舍、范围与优先级 |
+| [dependencies.md](docs/guides/dependencies.md) | 工程依赖纪律：Core 零依赖 vs 独立工具复用成熟库；纯 Rust/零运行时/零依赖分开表述 |
 | [meros-dynamic-requirements.md](docs/architecture/meros-dynamic-requirements.md) | 参考应用方向提案（MEROS-SRS-001，提议稿·待审查）：动态协作系统方向的产品定位、UC-01–08 场景、功能/非功能需求、A–F 阶段门禁；协作系统是参考应用之一与小范围验证目标，不是项目全部。待确认事项见 §10 |
 | [meros-dynamic-engineering.md](docs/architecture/meros-dynamic-engineering.md) | 参考应用方向提案（MEROS-SAD-001，提议稿·待审查）：架构决策与不变量、并发/持久化/执行状态机/授权设计；§12.1 的 Dynamic Scope × Transaction 缓存污染缺陷已由 P1-R1 裁决并落地（[`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md) C01–C06 / R01–R06 / B01–B04，验收 `tests/read_consistency.rs`），文档保留历史成因记录 |
+| 许可证 | [LICENSE](LICENSE)（MIT） |
 | [AGENTS.md](AGENTS.md) / [.agents/](.agents/README.md) | 仓库工程指令与智能体 Harness 入口（上下文索引、规则、工作流、检查注册表） |

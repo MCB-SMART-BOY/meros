@@ -89,3 +89,4 @@
    - owned payload Codec/CLI 样板若未来成为真实消费者痛点，可先在测试/工具层提供非 Core helper，再按新抽象准入检查与 Stage A 决定是否正式化。
 3. **重新评估触发条件**：出现至少两个真实独立消费者需要同一种当前无法简单组合的机制，且有可测量复杂度问题/真实语义缺口时，再提出提案；在此之前保持 Core 最小正交。
 4. 三个 PoC 的真实数据接入、Codec 保存与新进程恢复验收、性能基线与变更观测范围裁决记录见 [v0.1 Release Gate](v0.1-release-gate.md)。
+5. **v0.1-R1 等价对照补充**：审查指出 `plain_baseline.rs` 功能不等价；新增 [`meros-equivalent-control`](../../crates/meros-equivalent-control/) 与 [功能等价工程成本对照](meros-equivalent-cost-comparison.md)，在稳定身份、Schema 校验、事务回滚、持久化恢复、推导谱系与相同断言数量下对照 plain std Rust 实现与 meros-core 驱动。该数据支持“Meros 应用侧驱动更薄、本次负载性能可接受”，不等同于证明 Core 总成本更低或普遍性能更优；`plain_baseline.rs` 仅保留为早期探索，不再作为等价对照依据。

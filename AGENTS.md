@@ -19,14 +19,18 @@ Meros 是可组合的关系计算框架。长期设计指导原则见 [设计哲
 - 区分声明、观察、推导与已实现的状态。成员关系和查询结果不会授予权限或触发执行。
 - 优先正确性、安全性和最小可组合抽象。Core 使用 Safe Rust，减少不必要的复制、分配和物化。
 
+依赖纪律：`meros-core` 保持零外部依赖（普通与开发依赖均为空）；独立应用与工具可使用成熟 Rust 库（JSON/TOML 优先复用成熟解析器，不重复实现网络/数据库基础设施）。详见 [工程依赖纪律](docs/guides/dependencies.md)，其中「纯 Rust」「零外部运行时」「零外部依赖」分开表述。
+
 按 [上下文索引](.agents/context/index.md) 查找详细语义和源码。涉及 Core 或 Harness 文件时，读取索引中该路径适用的规则。
 
 ## Repository map
 
 | 路径 | 用途 |
 | --- | --- |
-| `Cargo.toml` | Cargo workspace 清单 |
-| `crates/meros-core/src/lib.rs` | Core 库入口 |
+| `Cargo.toml` | Cargo workspace 清单（`meros-core`、`meros-repo-index`、`meros-equivalent-control`） |
+| `crates/meros-core/src/lib.rs` | Core 库入口（零依赖语义核） |
+| `crates/meros-repo-index/` | 持续使用的真实消费者：持久化仓库关系索引 CLI（成熟 JSON/TOML 依赖） |
+| `crates/meros-equivalent-control/` | 功能等价普通 Rust 工程成本对照 |
 | `docs/philosophy.md` | 项目级根本设计哲学（九条原则、三类标准、当前工程约束与宣言；不是冻结契约，不引入新 API） |
 | `docs/guides/` | 用户教程与设计前提指南（示例引用输出须与实测逐字一致） |
 | `docs/architecture/` | Bootstrap 规范（历史）、运行时与编译器架构（可选 L2/L3 演进提案）、SRS/SAD 参考应用方向提案（提议稿待确认） |

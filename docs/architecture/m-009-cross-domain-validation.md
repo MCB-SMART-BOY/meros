@@ -171,8 +171,8 @@ cargo run --locked -q -p meros-core --example poc_collab
    对等 Actor：2 个同型 Human/Agent；请求 4 条（Human 2 / Agent 2）、响应 4 条（Human 2 / Agent 2）
    Scope：read 3 / write 2 路径；pending 2 路径与 write 范围一致；项目可达 34 个对象
    离线/恢复：双向接管后当前责任 worker→maintainer→worker，历史链 3 级完整
-   历史/当前：Declared supersedes 2 条 + Derived 传递 1 条（produced_at=92）；删除旧 Assignment 返回 Referenced（3 个阻断者，Core 正确契约）；当前责任只取显式 current_assignment
-   回滚：失败事务零残留（Actor 2，Assignment 2，CurrentAssignment 1）；Revision=92
+   历史/当前：Declared supersedes 2 条 + Derived 传递 1 条（produced_at=94）；删除旧 Assignment 返回 Referenced（3 个阻断者，Core 正确契约）；当前责任只取显式 current_assignment
+   回滚：失败事务零残留（Actor 2，Assignment 2，CurrentAssignment 1）；Revision=94
 poc_collab: all assertions passed
 ```
 
@@ -182,11 +182,11 @@ cargo run --locked -q -p meros-core --example poc_collab -- --load /tmp/opencode
 ```
 
 ```text
-poc_collab: saved 11903 bytes to /tmp/opencode/poc_collab.csr (store_id=poc-collab, revision=92)
+poc_collab: saved 12232 bytes to /tmp/opencode/poc_collab.csr (store_id=poc-collab, revision=94)
 ── PoC B Collaborative World（Codec 恢复验证）
-   StoreId=poc-collab / Revision=92 / 任务 2（依赖 1）/ 结果 1 / 审查 1 / 证据 4 / Actor 2
+   StoreId=poc-collab / Revision=94 / 任务 2（依赖 1）/ 结果 1 / 审查 1 / 证据 4 / Actor 2
    真实文件重读比对：Task goal、Handoff workspace/pending、evidence argv 与 registry.toml 一致；2 个非法负例仍被拒
-   历史/当前：当前责任链 3 级；Declared supersedes 2 + Derived 1（produced_at=92）；derive()=0
+   历史/当前：当前责任链 3 级；Declared supersedes 2 + Derived 1（produced_at=94）；derive()=0
    Scope：read 3 / write 2 / pending 2 路径；项目可达 34 个对象；身份/关系/Scope/Provenance/Lineage 一致
 poc_collab: recovered state verified
 ```
@@ -212,7 +212,7 @@ poc_collab: recovered state verified
 - `crates/meros-core/src/*.rs` 排序读取，截取首个 `#[cfg(test)]` 前代码，解析 `use crate::...`/`pub use crate::...`（含跨行/brace 展开），只保留实际模块文件并去重；当前动态结果 14 模块 / 63 直接依赖（闭包 99 对）。
 - `specs/*.md` 排序读取，扫描真实 `src/...` / `src/{a,b}.rs` 路径（brace 展开、只保留实际模块），建立 `implements`；无显式路径的 spec 只建实体不伪造关系（当前 8 specs / 23 implements）。
 - `crates/meros-core/tests/*.rs` 排序读取，匹配内容中真实出现的 `specs/<name>` 引用建立 `validated_by`（当前 16 测试 / 12 validated_by）。
-- `.agents/checks/registry.toml` 解析 `[checks.*]` 与 `command` 数组，提取 `--test`/`--example` 目标建立 `checked_by`（当前 13 检查 / 5 checked_by）。
+- `.agents/checks/registry.toml` 解析 `[checks.*]` 与 `command` 数组，提取 `--test`/`--example` 目标建立 `checked_by`（当前 15 检查 / 5 checked_by）。
 - `crates/meros-core/Cargo.toml` 解析 `[dependencies]`/`[dev-dependencies]` 生成真实依赖事实（当前为空 → 零外部依赖事实）。
 - `crates/meros-core/examples/*.rs` + `src/lib.rs` 解析公开 API 使用/重导出建立 `uses_api`（当前 6 示例 / 32 uses_api）。
 
@@ -236,11 +236,11 @@ cargo run --locked -q -p meros-core --example poc_analysis
 
 ```text
 ── PoC C Semantic Analysis（运行时仓库解析 + Codec 持久化原型）
-   仓库解析：14 个源码模块 / 63 条直接依赖（闭包 99 对）/ 8 份 specs（implements 23 条）/ 16 个测试文件（validated_by 12 条）/ 13 个注册检查（checked_by 5 条）/ 6 个示例（uses_api 32 条）
-   初始 derive：新增 36 条 Derived depends_on（关系 99 条），provenance=derived，规则 Transitive(dependent→dependency)，样本 derivation→index 谱系输入 2 条，produced_at=213
+   仓库解析：14 个源码模块 / 63 条直接依赖（闭包 99 对）/ 8 份 specs（implements 23 条）/ 16 个测试文件（validated_by 12 条）/ 15 个注册检查（checked_by 5 条）/ 6 个示例（uses_api 32 条）
+   初始 derive：新增 36 条 Derived depends_on（关系 99 条），provenance=derived，规则 Transitive(dependent→dependency)，样本 derivation→index 谱系输入 2 条，produced_at=215
    依赖重组事务：撤销 store→index、新增 id→error，事务内 derive 新增 4 条；整笔 Revision +1；当前 Declared 直接边 63 条 / 调用方当前闭包 95 对；历史 Derived 仍 40 条（总关系 103），重跑 derive=0
-   有效性/确定性：旧快照事实被 invalidated_by 取代（有效事实 4 条；标签事实 v2 保留身份）；历史 Derived ≠ 当前有效；失败事务零残留；双 Store 确定性一致（Revision 215，可达成员 70，实体 58）
-   断言：1677 项（双 Store 场景各 339 项 + 确定性对照 999 项）
+   有效性/确定性：旧快照事实被 invalidated_by 取代（有效事实 4 条；标签事实 v2 保留身份）；历史 Derived ≠ 当前有效；失败事务零残留；双 Store 确定性一致（Revision 217，可达成员 72，实体 60）
+   断言：1687 项（双 Store 场景各 341 项 + 确定性对照 1005 项）
 poc_analysis: all assertions passed
 ```
 
@@ -250,9 +250,9 @@ cargo run --locked -q -p meros-core --example poc_analysis -- --load /tmp/openco
 ```
 
 ```text
-poc_analysis: saved 24172 bytes to /tmp/opencode/poc_analysis.csr (store_id=poc-analysis, assertions=339)
-poc_analysis: recovered 24172 bytes from /tmp/opencode/poc_analysis.csr (store_id=poc-analysis, assertions=1168)
-   校验：14 个模块 / 63 条 Declared 直接边 / 8 份 specs / 16 个测试 / 13 个检查 / 40 条 Derived（当前 Declared 闭包 95 对）/ 4 条有效事实 / Revision 215 / 重跑 derive=0
+poc_analysis: saved 24424 bytes to /tmp/opencode/poc_analysis.csr (store_id=poc-analysis, assertions=341)
+poc_analysis: recovered 24424 bytes from /tmp/opencode/poc_analysis.csr (store_id=poc-analysis, assertions=1176)
+   校验：14 个模块 / 63 条 Declared 直接边 / 8 份 specs / 16 个测试 / 15 个检查 / 40 条 Derived（当前 Declared 闭包 95 对）/ 4 条有效事实 / Revision 217 / 重跑 derive=0
 poc_analysis: recovered state verified
 ```
 
