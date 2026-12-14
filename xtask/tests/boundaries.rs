@@ -10,12 +10,20 @@ fn license_and_dependency_boundaries_hold() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("xtask lives inside repository root");
+    for (path, marker) in [
+        ("LICENSE-MIT", "MIT License"),
+        ("LICENSE-APACHE", "Apache License"),
+        ("specs/LICENSE", "Attribution 4.0 International"),
+        ("TRADEMARK.md", "Meros Trademark"),
+    ] {
+        let license = fs::read_to_string(root.join(path))
+            .unwrap_or_else(|e| panic!("repository {path} must exist and be readable: {e}"));
+        assert!(license.contains(marker), "{path} must contain {marker}");
+    }
     assert!(
-        root.join("LICENSE").is_file(),
-        "repository LICENSE must exist"
+        !root.join("LICENSE").exists(),
+        "single-license LICENSE should be replaced by LICENSE-MIT / LICENSE-APACHE"
     );
-    let license = fs::read_to_string(root.join("LICENSE")).unwrap();
-    assert!(license.contains("MIT License"));
     for legacy in [
         "crates/meros-core/src/bound_store.rs",
         "crates/semantics/meros-scope/src/scope.rs",

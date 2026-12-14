@@ -4,7 +4,7 @@
 name = "meros-equivalent-control"
 version = "0.2.0"
 edition = "2024"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/MCB-SMART-BOY/meros"
 rust-version = "1.88"
 description = "Functionally equivalent plain Rust versus meros-core engineering cost control"

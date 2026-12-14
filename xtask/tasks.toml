@@ -31,7 +31,7 @@ argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-uah/Cargo.t
 effect = "read-only"
 
 [tasks.core-dependency-boundary]
-description = "Verify LICENSE and meros-core zero dependency boundary"
+description = "Verify license files, TRADEMARK policy and meros-core zero dependency boundary"
 argv = ["cargo", "test", "--locked", "-q", "-p", "xtask", "--test", "boundaries"]
 effect = "read-only"
 

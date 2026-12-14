@@ -48,3 +48,5 @@
 | M6 conformance / replacement | public per-module suites (object/schema/scope/dynamic/relation/provenance/transaction/query/derivation/codec) run against MemoryStore, SnapshotStore (including `scope.dynamic` and `CodecState`), independent QueryEngine, Deriver and StateCodec; Builder rejects wrong standard/foreign profile/missing `scope.dynamic`; StoreWrite owns no derivation algorithm |
 | Source cleanup | no uncompiled legacy source files; legacy scope/relation/derivation/bound_store copies removed; boundary tests assert absence |
 | Transaction/scope contracts | `StoreTransaction` backend session primitive + `TransactionCoordinator`; `ScopePredicate`/`ScopeMaterializer`/`ScopeRead`/`ScopeRecord`; `validate_capability(ComponentKind, Capability)` covers Store/Query/Transaction/Derivation/Codec |
+
+| License | code `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`); specs/docs `CC-BY-4.0` (`specs/LICENSE`); DCO contribution policy in `CONTRIBUTING.md`; name/marks policy in `TRADEMARK.md` |

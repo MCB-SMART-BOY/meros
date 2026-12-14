@@ -46,6 +46,17 @@ The external benchmark workspace can be run with `cargo test --locked --manifest
 - Official default modules pass the same conformance suites; `SnapshotStore` in `meros-conformance` is an independent replacement fixture used by the dual-store test (Vec storage, snapshot rollback, `scope.dynamic`, `CodecState`).
 - Derivation engines compute read-only `DerivationPlan`s and apply them through `meros-transaction`; StoreWrite owns no derivation algorithm. Codec replacement uses generic `meros-codec::BoundStore<S, C>` with `C: StateCodec`; `meros-core` provides `DefaultBoundStore = BoundStore<Store, CsrCodec>`.
 
+## Licensing and contributions
+
+- **Source code** under `crates/`, `xtask/`, `benchmarks/`, `tools/`, and code examples is licensed under **MIT OR Apache-2.0** (`LICENSE-MIT`, `LICENSE-APACHE`).
+- **Standards and documentation** under `specs/` and `docs/` are licensed under **CC-BY-4.0** (`specs/LICENSE`).
+- Contributions are accepted under those same licenses. Please sign off every commit with the Developer Certificate of Origin (DCO), using `git commit -s` (or adding `Signed-off-by: Your Name <you@example.com>` to the commit message):
+  ```sh
+  git commit -s -m "your message"
+  ```
+  Your sign-off certifies that you have the right to submit the contribution under the applicable project license. By submitting a pull request or patch you agree to license your contribution under the project's current licenses for that path.
+- See [`TRADEMARK.md`](TRADEMARK.md) for the project name and official conformance mark policy.
+
 ## Metadata and standards
 
 Every formal crate has an independent SemVer version, `README.md`, `CHANGELOG.md`, package metadata declaring its standard/version/profiles, and maps to a module standard under `specs/<module>/standard.md`. The compatibility matrix is maintained in [`docs/architecture/compatibility.md`](docs/architecture/compatibility.md).

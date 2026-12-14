@@ -118,7 +118,7 @@ Meros 的体系分为三个层次：
 ### 4.2 目标目录布局（未来迁移目标，M0 不执行）
 
 ```text
-Cargo.toml / Cargo.lock / rust-toolchain.toml / README.md / CONTRIBUTING.md / LICENSE
+Cargo.toml / Cargo.lock / rust-toolchain.toml / README.md / CONTRIBUTING.md / LICENSE-MIT / LICENSE-APACHE / specs/LICENSE / TRADEMARK.md
 crates/
 ├── foundation/
 │   └── meros-types/

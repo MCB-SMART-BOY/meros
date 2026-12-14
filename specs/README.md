@@ -22,3 +22,8 @@ The eight original frozen Core specifications at the repository root (`object-mo
 Rust contract implementations declare standard versions and capability profiles through `meros_types::CapabilityProvider` and package metadata; third-party implementations depend only on contract crates and run the public conformance suites.
 
 All 12 module standards include clause-level mappings to the eight preserved frozen specifications; these mappings are normative traceability links and do not modify the frozen texts.
+
+
+## License
+
+The normative specification texts in this directory are licensed under the [Creative Commons Attribution 4.0 International License](LICENSE) (CC-BY-4.0), with attribution to "Meros contributors". Source code in the repository's crates and tools is licensed under MIT OR Apache-2.0; see the repository root `LICENSE-MIT` and `LICENSE-APACHE`.

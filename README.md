@@ -74,7 +74,7 @@ cargo run -p meros-core --example poc    # 六个领域场景：组合模式示�
 
 ## 远期方向与参考应用
 
-**v0.1 Release Gate（2026-12-14，v0.1-R1 复核通过）**：持久化最小实现、三领域真实文件/记录接入与 Codec 保存/新进程恢复、性能基线、变更观测范围裁决、持续消费者 `meros-repo-index`、功能等价成本对照、依赖纪律与 MIT `LICENSE` 均已完成并通过实测（见 [`v0.1-release-gate.md`](docs/architecture/v0.1-release-gate.md)）。**后续方向**：按真实消费者需求裁决 v0.2 机制（ChangeSet、持久化 Dynamic Scope、开放交换格式目前均未立即建设，见 [`stage-a-v0.2-mechanisms.md`](docs/architecture/stage-a-v0.2-mechanisms.md)）；完整崩溃耐久后端/故障注入、更多真实计算场景；边界与依据见 [Bootstrap 规范](docs/architecture/bootstrap.md) §13（历史文档）。
+**v0.1 Release Gate（2026-12-14，v0.1-R1 复核通过）**：持久化最小实现、三领域真实文件/记录接入与 Codec 保存/新进程恢复、性能基线、变更观测范围裁决、持续消费者 `meros-repo-index`、功能等价成本对照、依赖纪律与当时的 MIT `LICENSE`（后续已升级为代码 MIT OR Apache-2.0 + 规范 CC-BY-4.0）均已完成并通过实测（见 [`v0.1-release-gate.md`](docs/architecture/v0.1-release-gate.md)）。**后续方向**：按真实消费者需求裁决 v0.2 机制（ChangeSet、持久化 Dynamic Scope、开放交换格式目前均未立即建设，见 [`stage-a-v0.2-mechanisms.md`](docs/architecture/stage-a-v0.2-mechanisms.md)）；完整崩溃耐久后端/故障注入、更多真实计算场景；边界与依据见 [Bootstrap 规范](docs/architecture/bootstrap.md) §13（历史文档）。
 
 近期演进可以把协作系统作为**参考应用**与小范围验证目标开展（个人事务、现有 Harness 等跨领域消费者；M-009 建议扩展为知识/证据、协作世界与语义分析等跨领域验证），但协作系统只是参考应用之一，不是项目的唯一形态；L2/L3 的运行时与计划编译路线也是可选的演进提案，不是 Meros 普遍必选架构或 `v0.1` 封版前提。相关提案均为提议稿，正式采纳与方向裁决仍以维护者确认为准（[需求规格说明书](docs/architecture/meros-dynamic-requirements.md) §8、§10；[工程设计说明书](docs/architecture/meros-dynamic-engineering.md) §15）。
 
@@ -117,6 +117,13 @@ meros/
 
 虚拟 workspace 根目录下没有 `examples/` 或 `tests/`；Cargo 从成员包目录发现目标，精简示例位于 `crates/meros-core/examples/` 与 `crates/meros/examples/`，历史 PoC 归档在 `docs/archive/pocs/`。
 
+## 许可证
+
+- **源代码**（`crates/`、`xtask/`、`benchmarks/`、`tools/` 与代码示例）：**MIT OR Apache-2.0**，见 [`LICENSE-MIT`](LICENSE-MIT) 与 [`LICENSE-APACHE`](LICENSE-APACHE)。
+- **标准与文档**（`specs/`、`docs/`）：**CC-BY-4.0**，署名 "Meros contributors"，见 [`specs/LICENSE`](specs/LICENSE)。
+- **贡献**：提交即同意按对应路径的许可证发布，并要求 DCO `Signed-off-by` 签名；见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- **名称与官方符合性标识**：不随版权许可自动授予；见 [TRADEMARK.md](TRADEMARK.md)。
+
 ## 文档地图
 
 | 文档 | 定位（谁在什么时候读） |
@@ -145,5 +152,5 @@ meros/
 | [dependencies.md](docs/guides/dependencies.md) | 工程依赖纪律：Core 零依赖 vs 独立工具复用成熟库；纯 Rust/零运行时/零依赖分开表述 |
 | [meros-dynamic-requirements.md](docs/architecture/meros-dynamic-requirements.md) | 参考应用方向提案（MEROS-SRS-001，提议稿·待审查）：动态协作系统方向的产品定位、UC-01–08 场景、功能/非功能需求、A–F 阶段门禁；协作系统是参考应用之一与小范围验证目标，不是项目全部。待确认事项见 §10 |
 | [meros-dynamic-engineering.md](docs/architecture/meros-dynamic-engineering.md) | 参考应用方向提案（MEROS-SAD-001，提议稿·待审查）：架构决策与不变量、并发/持久化/执行状态机/授权设计；§12.1 的 Dynamic Scope × Transaction 缓存污染缺陷已由 P1-R1 裁决并落地（[`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md) C01–C06 / R01–R06 / B01–B04，验收 `tests/read_consistency.rs`），文档保留历史成因记录 |
-| 许可证 | [LICENSE](LICENSE)（MIT） |
+| 许可证 | 代码 [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE)；规范与文档 [CC-BY-4.0](specs/LICENSE)；名称与标识政策见 [TRADEMARK.md](TRADEMARK.md) |
 | [AGENTS.md](AGENTS.md) / [.agents/](.agents/README.md) | 仓库工程指令与智能体 Harness 入口（上下文索引、规则、工作流、任务清单） |

@@ -39,8 +39,16 @@ fn release_metadata_and_documentation_are_consistent() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("xtask lives inside repository root");
-    let license = fs::read_to_string(root.join("LICENSE")).expect("LICENSE must be readable");
-    assert!(license.contains("MIT License"));
+    let license_mit =
+        fs::read_to_string(root.join("LICENSE-MIT")).expect("LICENSE-MIT must be readable");
+    assert!(license_mit.contains("MIT License"));
+    let license_apache =
+        fs::read_to_string(root.join("LICENSE-APACHE")).expect("LICENSE-APACHE must be readable");
+    assert!(license_apache.contains("Apache License"));
+    let specs_license =
+        fs::read_to_string(root.join("specs/LICENSE")).expect("specs/LICENSE must be readable");
+    assert!(specs_license.contains("Attribution 4.0 International"));
+    assert!(root.join("TRADEMARK.md").is_file());
     let root_manifest = parse(&root.join("Cargo.toml"));
     let workspace = root_manifest.get("workspace").expect("workspace table");
     let package = workspace.get("package").expect("workspace.package table");
@@ -50,6 +58,10 @@ fn release_metadata_and_documentation_are_consistent() {
             "workspace.package.{key}"
         );
     }
+    assert_eq!(
+        package.get("license").and_then(toml::Value::as_str),
+        Some("MIT OR Apache-2.0")
+    );
     let toolchain = parse(&root.join("rust-toolchain.toml"));
     assert_eq!(toolchain["toolchain"]["channel"].as_str(), Some("stable"));
     let components: Vec<&str> = toolchain["toolchain"]["components"]
