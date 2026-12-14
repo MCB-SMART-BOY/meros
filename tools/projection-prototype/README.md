@@ -4,6 +4,9 @@ Standalone, read-only consumer/adapter prototype for the mcbtodo projection v1
 snapshot contract, built only on the public `meros-core` API. It is an
 independent Cargo workspace (excluded from the root product workspace) and
 depends on no mcbtodo crate or source; tests consume snapshot files only.
+The prototype directly references the published `meros-core` crate from
+crates.io (`meros-core = "0.3.0"`); it has no path dependency on the Meros
+product workspace.
 
 ## Layout
 

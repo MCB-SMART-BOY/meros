@@ -11,7 +11,7 @@ publish = false
 [workspace]
 
 [dependencies]
-meros-core = { path = "../../crates/meros-core" }
+meros-core = "0.3.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
