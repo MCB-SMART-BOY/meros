@@ -35,6 +35,7 @@
 | 工作包 | 文档 | 状态与用途 |
 | --- | --- | --- |
 | M-008 Codec 与持久化身份 | [Stage A 裁决稿](../../docs/architecture/stage-a-codec-and-identity.md) | **提议稿 · 待维护者裁决**（基线 `9ebe36c`）。批准前不产生契约效力；评估 Codec 语义（C01–C10）、恢复/复制/导入边界或持久化身份时读 |
+| M-009 跨领域语义验证 | [验证计划](../../docs/architecture/m-009-cross-domain-validation.md) | 提议稿 · 待维护者确认。PoC A/B/C 与反向验收；M-009 从协作 PoC 扩展为跨领域验证，最终保存/恢复验收依赖 M-008 Codec |
 
 ## 参考应用方向提案（SRS-001 · SAD-001）
 
