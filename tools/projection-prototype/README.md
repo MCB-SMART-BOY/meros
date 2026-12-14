@@ -23,9 +23,11 @@ product workspace.
 
 - **Import/validation**: reads only `manifest.json` and `records.ndjson`,
   rejects unknown manifest/record/ref fields, unsupported contract/kind,
-  duplicate external UUIDs, dangling/wrong-kind refs, malformed attributes,
-  unsorted/duplicate sources and any `snapshot_id` mismatch before touching
-  current state.
+  duplicate external UUIDs, out-of-order records, dangling/wrong-kind refs,
+  malformed attributes, invalid/unsorted/duplicate sources and any
+  `snapshot_id` mismatch before touching current state. Source paths must be
+  normalized relative POSIX paths; records must be strictly sorted by
+  `(kind, id)` byte order (with duplicate-ID diagnostics taking precedence).
 - **Adapter registration**: six adapter-owned payload types are registered
   under the contract kind strings as Meros type keys; five relation schemas
   (`project`, `parent_task`, `depends_on`, `template`, `target`) model `refs`.

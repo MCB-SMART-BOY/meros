@@ -309,10 +309,10 @@ pub fn validate_manifest_bytes(bytes: &[u8]) -> Result<Manifest> {
         expect_exact_keys(map, &["path", "sha256"], INVALID_MANIFEST, &ctx)?;
         let path = expect_str(map, "path", INVALID_MANIFEST, &ctx)?.to_owned();
         let sha256 = expect_str(map, "sha256", INVALID_MANIFEST, &ctx)?.to_owned();
-        if path.is_empty() || path.starts_with('/') {
+        if !is_valid_source_path(&path) {
             return Err(Error::new(
                 INVALID_MANIFEST,
-                format!("{ctx}.path must be a non-empty relative POSIX path"),
+                format!("{ctx}.path must be a non-empty normalized relative POSIX path: {path:?}"),
             ));
         }
         if !is_sha256_hex(&sha256) {
@@ -414,6 +414,31 @@ fn validate_records_bytes(bytes: &[u8]) -> Result<Vec<SnapshotRecord>> {
         records.push(record);
     }
 
+    // Duplicate external IDs are checked before ordering so the contract's
+    // invalid/duplicate_uuid vector (which is also unsorted) keeps reporting
+    // duplicate_external_id. Records must then be strictly ascending by
+    // (kind, id) in UTF-8 byte order (contract §3).
+    let mut previous_key: Option<(&str, &str)> = None;
+    for (index, record) in records.iter().enumerate() {
+        let key = (record.kind.as_str(), record.id.as_str());
+        if let Some(previous) = previous_key
+            && key <= previous
+        {
+            return Err(Error::new(
+                INVALID_RECORD,
+                format!(
+                    "records.ndjson line {} is not strictly sorted by (kind, id): {} {} follows {} {}",
+                    index + 1,
+                    key.0,
+                    key.1,
+                    previous.0,
+                    previous.1
+                ),
+            ));
+        }
+        previous_key = Some(key);
+    }
+
     // Resolve every reference against the whole snapshot before any import.
     for record in &records {
         for reference in &record.refs {
@@ -482,6 +507,20 @@ fn parse_record(value: &Value, line_no: usize) -> Result<SnapshotRecord> {
         .ok_or_else(|| Error::new(INVALID_RECORD, format!("{ctx}: attributes missing")))?;
     let attributes = expect_object(attributes, INVALID_RECORD, &format!("{ctx}.attributes"))?;
 
+    // Validate attributes before refs, matching the contract adapter's
+    // diagnostic priority (invalid_record before invalid_reference when a
+    // record has both problems).
+    let payload = match kind {
+        EntityKind::Project => Payload::Project(parse_project(attributes, &ctx)?),
+        EntityKind::Task => Payload::Task(parse_task(attributes, &ctx)?),
+        EntityKind::WorkUnit => Payload::WorkUnit(parse_work_unit(attributes, &ctx)?),
+        EntityKind::CalendarEvent => {
+            Payload::CalendarEvent(parse_calendar_event(attributes, &ctx)?)
+        }
+        EntityKind::Reminder => Payload::Reminder(parse_reminder(attributes, &ctx)?),
+        EntityKind::InboxEntry => Payload::InboxEntry(parse_inbox_entry(attributes, &ctx)?),
+    };
+
     let refs_value = object
         .get("refs")
         .ok_or_else(|| Error::new(INVALID_RECORD, format!("{ctx}: refs missing")))?;
@@ -493,17 +532,6 @@ fn parse_record(value: &Value, line_no: usize) -> Result<SnapshotRecord> {
         refs.push(parse_ref(item, &format!("{ctx}.refs[{index}]"))?);
     }
     validate_ref_shape(kind, &refs, &ctx)?;
-
-    let payload = match kind {
-        EntityKind::Project => Payload::Project(parse_project(attributes, &ctx)?),
-        EntityKind::Task => Payload::Task(parse_task(attributes, &ctx)?),
-        EntityKind::WorkUnit => Payload::WorkUnit(parse_work_unit(attributes, &ctx)?),
-        EntityKind::CalendarEvent => {
-            Payload::CalendarEvent(parse_calendar_event(attributes, &ctx)?)
-        }
-        EntityKind::Reminder => Payload::Reminder(parse_reminder(attributes, &ctx)?),
-        EntityKind::InboxEntry => Payload::InboxEntry(parse_inbox_entry(attributes, &ctx)?),
-    };
 
     Ok(SnapshotRecord {
         kind,
@@ -1261,6 +1289,14 @@ fn is_canonical_uuid(s: &str) -> bool {
         }
     }
     true
+}
+
+fn is_valid_source_path(path: &str) -> bool {
+    if path.is_empty() || path.starts_with('/') || path.contains('\0') || path.contains('\\') {
+        return false;
+    }
+    path.split('/')
+        .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 fn is_sha256_hex(s: &str) -> bool {

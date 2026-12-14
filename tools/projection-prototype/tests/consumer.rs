@@ -792,3 +792,124 @@ fn temporal_ranges_are_validated_across_manifest_and_records() {
             if value == "2024-02-29T23:59:59.999-23:59"
     ));
 }
+
+#[test]
+fn records_must_be_strictly_sorted_by_kind_and_id() {
+    let base_dir = fixture_dir("complete-snapshot");
+    let base_manifest = fixture_manifest(&base_dir);
+    let base_records = fixture_records(&base_dir);
+    let temp = TempDir::new("record-order");
+    let lines: Vec<String> = base_records.lines().map(ToOwned::to_owned).collect();
+    assert_eq!(lines.len(), 8);
+
+    // Swap two different kinds (calendar-event and inbox-entry).
+    let mut different_kinds = lines.clone();
+    different_kinds.swap(0, 1);
+    let different_records = format!("{}\n", different_kinds.join("\n"));
+    let different_dir = temp.path().join("different-kinds");
+    write_snapshot(&different_dir, &base_manifest, &different_records);
+    let error = contract::read_snapshot_dir(&different_dir).unwrap_err();
+    assert_eq!(error.code, "invalid_record", "{error}");
+
+    // Swap two records of the same kind so their ids are descending.
+    let mut same_kind = lines.clone();
+    same_kind.swap(4, 5);
+    let same_records = format!("{}\n", same_kind.join("\n"));
+    let same_dir = temp.path().join("same-kind");
+    write_snapshot(&same_dir, &base_manifest, &same_records);
+    let error = contract::read_snapshot_dir(&same_dir).unwrap_err();
+    assert_eq!(error.code, "invalid_record", "{error}");
+
+    // The same rejection applies on import, without publishing a generation.
+    let mut consumer = ProjectionConsumer::new();
+    let error = consumer.import_snapshot_dir(&different_dir).unwrap_err();
+    assert_eq!(error.code, "invalid_record", "{error}");
+    assert_eq!(consumer.generation(), None);
+    let error = consumer.import_snapshot_dir(&same_dir).unwrap_err();
+    assert_eq!(error.code, "invalid_record", "{error}");
+    assert_eq!(consumer.generation(), None);
+
+    // invalid/duplicate_uuid is also unsorted; duplicate detection keeps its
+    // diagnostic priority over the ordering check.
+    let duplicate_dir = fixture_dir("invalid/duplicate_uuid");
+    let error = contract::read_snapshot_dir(&duplicate_dir).unwrap_err();
+    assert_eq!(error.code, "duplicate_external_id", "{error}");
+
+    // Valid complete and empty vectors still validate.
+    assert!(contract::read_snapshot_dir(&fixture_dir("complete-snapshot")).is_ok());
+    assert!(contract::read_snapshot_dir(&fixture_dir("empty-snapshot")).is_ok());
+}
+
+#[test]
+fn source_paths_must_be_normalized_relative_posix_paths() {
+    let base_dir = fixture_dir("complete-snapshot");
+    let base_manifest = fixture_manifest(&base_dir);
+    let base_records = fixture_records(&base_dir);
+    let temp = TempDir::new("source-path");
+
+    let invalid_paths = [
+        "",
+        "/calendar/planning.md",
+        "calendar\\planning.md",
+        "calendar/plan\0ning.md",
+        "../outside.md",
+        "projects/demo/../secret.md",
+        "./calendar/planning.md",
+        "calendar//planning.md",
+        "calendar/planning.md/",
+        ".",
+        "..",
+        "projects/demo/./project.md",
+        "projects/demo/tasks/..",
+    ];
+    for (index, path) in invalid_paths.into_iter().enumerate() {
+        let mut manifest = base_manifest.clone();
+        manifest.sources[0].path = path.to_owned();
+        let dir = temp.path().join(format!("source-{index}"));
+        write_snapshot(&dir, &manifest, &base_records);
+        let error = contract::read_snapshot_dir(&dir).unwrap_err();
+        assert_eq!(
+            error.code, "invalid_manifest",
+            "source path {path:?}: {error}"
+        );
+        let mut consumer = ProjectionConsumer::new();
+        let error = consumer.import_snapshot_dir(&dir).unwrap_err();
+        assert_eq!(error.code, "invalid_manifest", "import {path:?}: {error}");
+        assert_eq!(consumer.generation(), None);
+    }
+
+    // Valid normalized relative POSIX path is accepted (and still sorted
+    // before the next source path).
+    let mut valid_manifest = base_manifest.clone();
+    valid_manifest.sources[0].path = "calendar/nested/plan-2024.md".to_owned();
+    let valid_dir = temp.path().join("valid-source-path");
+    write_snapshot(&valid_dir, &valid_manifest, &base_records);
+    let snapshot = contract::read_snapshot_dir(&valid_dir).unwrap();
+    assert_eq!(
+        snapshot.manifest.sources[0].path,
+        "calendar/nested/plan-2024.md"
+    );
+    let mut consumer = ProjectionConsumer::new();
+    assert!(matches!(
+        consumer.import_snapshot_dir(&valid_dir).unwrap(),
+        ImportOutcome::Published(_)
+    ));
+}
+
+#[test]
+fn attributes_are_validated_before_refs() {
+    let base_dir = fixture_dir("complete-snapshot");
+    let base_manifest = fixture_manifest(&base_dir);
+    let base_records = fixture_records(&base_dir);
+    let temp = TempDir::new("diagnostic-priority");
+    let mut lines: Vec<String> = base_records.lines().map(ToOwned::to_owned).collect();
+    let mut task: serde_json::Value = serde_json::from_str(&lines[4]).unwrap();
+    task["attributes"]["status"] = serde_json::Value::String("bogus".into());
+    task["refs"][0]["rel"] = serde_json::Value::String("bogus".into());
+    lines[4] = serde_json::to_string(&task).unwrap();
+    let records = format!("{}\n", lines.join("\n"));
+    let dir = temp.path().join("both-invalid");
+    write_snapshot(&dir, &base_manifest, &records);
+    let error = contract::read_snapshot_dir(&dir).unwrap_err();
+    assert_eq!(error.code, "invalid_record", "{error}");
+}
