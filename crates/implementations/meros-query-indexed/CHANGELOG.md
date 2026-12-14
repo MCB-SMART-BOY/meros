@@ -1,5 +1,10 @@
 # Changelog — meros-query-indexed
 
+## 0.2.0
+
+- Implement standard query algorithms over StoreRead indexed primitives.
+
+
 ## 0.1.0
 
 - Initial modular architecture release (MMAS-001).

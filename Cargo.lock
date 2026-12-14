@@ -26,7 +26,7 @@ dependencies = [
 
 [[package]]
 name = "meros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "meros-conformance",
  "meros-core",
@@ -34,7 +34,7 @@ dependencies = [
 
 [[package]]
 name = "meros-codec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "meros-derivation",
  "meros-object",
@@ -43,6 +43,7 @@ dependencies = [
  "meros-schema",
  "meros-scope",
  "meros-store",
+ "meros-transaction",
  "meros-types",
 ]
 
@@ -63,7 +64,7 @@ dependencies = [
 
 [[package]]
 name = "meros-conformance"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "meros-codec",
  "meros-core",
@@ -82,7 +83,7 @@ dependencies = [
 
 [[package]]
 name = "meros-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "meros-codec",
  "meros-codec-csr",
@@ -103,17 +104,15 @@ dependencies = [
 
 [[package]]
 name = "meros-derivation"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
- "meros-provenance",
- "meros-relation",
  "meros-schema",
  "meros-types",
 ]
 
 [[package]]
 name = "meros-derivation-transitive"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "meros-derivation",
  "meros-provenance",
@@ -126,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "meros-object"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "meros-provenance",
  "meros-types",
@@ -141,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "meros-query"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "meros-derivation",
  "meros-object",
@@ -155,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "meros-query-indexed"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "meros-object",
  "meros-query",
@@ -168,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "meros-relation"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "meros-object",
  "meros-provenance",
@@ -178,7 +177,7 @@ dependencies = [
 
 [[package]]
 name = "meros-schema"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "meros-object",
  "meros-types",
@@ -186,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "meros-scope"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "meros-object",
  "meros-provenance",
@@ -195,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "meros-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "meros-derivation",
  "meros-object",
@@ -208,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "meros-store-memory"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "meros-codec",
  "meros-derivation",
@@ -225,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "meros-transaction"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "meros-derivation",
  "meros-object",

@@ -5,33 +5,42 @@
 //! migration. It does not define semantic rules of its own.
 #![forbid(unsafe_code)]
 
-mod bound_store;
-
 use std::fmt;
 
-use meros_codec_csr::CsrCodec;
-pub use meros_derivation::Deriver;
-use meros_derivation_transitive::TransitiveDeriver;
+pub use meros_codec_csr::CsrCodec;
+pub use meros_derivation::{
+    DerivationInput, DerivationPlan, DerivationProduct, DerivationRead, Deriver, Lineage,
+    LineageRead,
+};
+pub use meros_derivation_transitive::{DeriveExt, DeriveTransactionExt, TransitiveDeriver};
 pub use meros_query::QueryEngine;
 use meros_query_indexed::IndexedQuery;
 pub use meros_store::{StoreRead, StoreWrite};
 pub use meros_transaction::{TransactionControl, TransactionWrite, TransactionalStore};
 pub use meros_types::{Capability, CapabilityProvider};
 
-pub use bound_store::BoundStore;
-pub use meros_codec::{CodecError, CodecRegistry};
-pub use meros_derivation::Lineage;
+pub use meros_codec::BoundStore as ModularBoundStore;
+
+/// Official default BoundStore composition over the default Store and CSR codec.
+pub type BoundStore = ModularBoundStore<Store, CsrCodec>;
+pub use meros_codec::{CodecError, CodecRegistry, CodecState, DecodedCodecState, StateCodec};
+pub use meros_object::{ObjectKind, ObjectLookup, ObjectMeta, ObjectRead};
 pub use meros_provenance::Provenance;
 pub use meros_query::StoreSnapshot;
+pub use meros_relation::{Binding, RelationRead, RelationRecord};
+pub use meros_schema::SchemaRead;
 pub use meros_schema::{AlgebraicAnnotation, Multiplicity, RoleSpec, RoleTarget, SchemaDef};
-pub use meros_scope::ScopeView;
+pub use meros_scope::{DynamicScopeWrite, ScopeMaterializer, ScopeRead, ScopeRecord, ScopeView};
 pub use meros_store_memory::{
     DynamicPredicate, ObjectRef, RelationId, RoleJoin, RoleJoinExt, SchemaId, ScopeId, Store,
     StoreId, Transaction, TypeKey,
 };
 pub use meros_types::{MerosError, ObjectId, Revision};
 
-/// Required implementation profiles for the official default composition.
+/// Implementation profiles required by the official default composition.
+///
+/// `scope.dynamic` is an optional Scope profile supplied by the default
+/// MemoryStore but not required for every third-party Store composition.
 pub const REQUIRED_PROFILES: &[&str] = &[
     "store.base",
     "store.transactional",
@@ -40,6 +49,20 @@ pub const REQUIRED_PROFILES: &[&str] = &[
     "derivation.transitive",
     "codec.base",
 ];
+
+/// Standard name owned by the Store component.
+pub const STORE_STANDARD: &str = "Meros Store Standard";
+/// Standard name owned by the Query component.
+pub const QUERY_STANDARD: &str = "Meros Query Standard";
+/// Standard name owned by the Derivation component.
+pub const DERIVATION_STANDARD: &str = "Meros Derivation Standard";
+/// Standard name owned by the Codec component.
+pub const CODEC_STANDARD: &str = "Meros Codec Standard";
+
+const STORE_PROFILES: &[&str] = &["store.base", "store.transactional", "scope.dynamic"];
+const QUERY_PROFILES: &[&str] = &["query.base", "query.indexed"];
+const DERIVATION_PROFILES: &[&str] = &["derivation.base", "derivation.transitive"];
+const CODEC_PROFILES: &[&str] = &["codec.base", "codec.clone-import"];
 
 /// Error returned when assembling an invalid Meros composition.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +73,18 @@ pub enum BuildError {
     UnsupportedStandard {
         standard: &'static str,
         version: &'static str,
+    },
+    /// A component declared a standard owned by a different module.
+    WrongStandard {
+        component: &'static str,
+        expected: &'static str,
+        actual: &'static str,
+    },
+    /// A component declared a profile not owned by its standard module.
+    UnknownProfile {
+        component: &'static str,
+        standard: &'static str,
+        profile: &'static str,
     },
 }
 
@@ -62,11 +97,58 @@ impl fmt::Display for BuildError {
             Self::UnsupportedStandard { standard, version } => {
                 write!(f, "unsupported standard version: {standard} {version}")
             }
+            Self::WrongStandard {
+                component,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "component {component} declared standard {actual}, expected {expected}"
+            ),
+            Self::UnknownProfile {
+                component,
+                standard,
+                profile,
+            } => write!(
+                f,
+                "component {component} declared profile {profile} not owned by {standard}"
+            ),
         }
     }
 }
 
 impl std::error::Error for BuildError {}
+
+fn validate_component(
+    component: &'static str,
+    expected_standard: &'static str,
+    allowed_profiles: &[&str],
+    cap: Capability,
+) -> Result<(), BuildError> {
+    if cap.standard != expected_standard {
+        return Err(BuildError::WrongStandard {
+            component,
+            expected: expected_standard,
+            actual: cap.standard,
+        });
+    }
+    if cap.version != "1.0" {
+        return Err(BuildError::UnsupportedStandard {
+            standard: cap.standard,
+            version: cap.version,
+        });
+    }
+    for profile in cap.profiles {
+        if !allowed_profiles.contains(profile) {
+            return Err(BuildError::UnknownProfile {
+                component,
+                standard: expected_standard,
+                profile,
+            });
+        }
+    }
+    Ok(())
+}
 
 /// Official composed Meros system: store + query + derivation + codec.
 pub struct MerosCore<S = Store, Q = IndexedQuery, D = TransitiveDeriver, C = CsrCodec> {
@@ -147,27 +229,32 @@ impl<S, Q, D, C> MerosCoreBuilder<S, Q, D, C> {
     }
 
     /// Validate capability/standard declarations and assemble the composition.
+    ///
+    /// Compile-time Trait bounds bind each component to its contract; this
+    /// assembly check additionally verifies that each component declares only
+    /// profiles owned by its standard, implements standard version 1.0, and
+    /// covers every required profile through the correct component.
     pub fn build(self) -> Result<MerosCore<S, Q, D, C>, BuildError>
     where
-        S: CapabilityProvider + StoreRead + StoreWrite,
+        S: CapabilityProvider + StoreRead + StoreWrite + TransactionalStore,
         Q: CapabilityProvider + QueryEngine<S>,
-        D: CapabilityProvider + Deriver<S>,
-        C: CapabilityProvider,
+        D: CapabilityProvider + Deriver,
+        C: CapabilityProvider + StateCodec,
     {
-        let caps: [Capability; 4] = [
-            S::capability(),
-            Q::capability(),
-            D::capability(),
-            C::capability(),
-        ];
-        for cap in caps {
-            if cap.version != "1.0" {
-                return Err(BuildError::UnsupportedStandard {
-                    standard: cap.standard,
-                    version: cap.version,
-                });
-            }
-        }
+        let store_cap = S::capability();
+        let query_cap = Q::capability();
+        let derivation_cap = D::capability();
+        let codec_cap = C::capability();
+        validate_component("store", STORE_STANDARD, STORE_PROFILES, store_cap)?;
+        validate_component("query", QUERY_STANDARD, QUERY_PROFILES, query_cap)?;
+        validate_component(
+            "derivation",
+            DERIVATION_STANDARD,
+            DERIVATION_PROFILES,
+            derivation_cap,
+        )?;
+        validate_component("codec", CODEC_STANDARD, CODEC_PROFILES, codec_cap)?;
+        let caps: [Capability; 4] = [store_cap, query_cap, derivation_cap, codec_cap];
         for required in REQUIRED_PROFILES {
             if !caps.iter().any(|cap| cap.profiles.contains(required)) {
                 return Err(BuildError::MissingCapability(required));
@@ -224,10 +311,15 @@ impl<S, Q, D, C> MerosCore<S, Q, D, C> {
     /// Run the selected derivation engine over the store.
     pub fn derive(&mut self) -> Result<usize, MerosError>
     where
-        S: StoreWrite,
-        D: Deriver<S>,
+        S: StoreWrite + TransactionalStore,
+        D: Deriver,
     {
-        self.derivation.derive(&mut self.store)
+        let plan = self.derivation.plan(&self.store)?;
+        if plan.is_empty() {
+            return Ok(0);
+        }
+        self.store
+            .transaction(|tx| meros_transaction::apply_derivation_plan(tx, &plan))
     }
     /// Query relation instances via the selected query engine.
     pub fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError>

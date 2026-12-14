@@ -11,4 +11,4 @@ description = "Functionally equivalent plain Rust versus meros-core engineering 
 publish = false
 
 [dependencies]
-meros-core = { version = "0.2.0", path = "../../crates/meros-core" }
+meros-core = { version = "0.3.0", path = "../../crates/meros-core" }

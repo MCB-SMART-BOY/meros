@@ -1,5 +1,10 @@
 # Changelog — meros-derivation
 
+## 0.2.0
+
+- Deriver computes read-only `DerivationPlan`; add `DerivationRead` and `DerivationProduct`/input contracts.
+
+
 ## 0.1.0
 
 - Initial modular architecture release (MMAS-001).

@@ -3,10 +3,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use meros_object::ObjectLookup;
+use meros_object::{ObjectLookup, ObjectRead};
 use meros_provenance::Provenance;
 use meros_schema::SchemaDef;
-use meros_types::{MerosError, ObjectId};
+use meros_types::{MerosError, ObjectId, RelationId};
+
+/// One named-role binding pair.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binding {
+    /// Role name declared by the instance's schema.
+    pub role: String,
+    /// Bound object identity.
+    pub object: ObjectId,
+}
 
 /// Owned relation record value used by state contracts and adapters.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,4 +64,56 @@ pub fn content_equivalent(left: &[(String, ObjectId)], right: &[(String, ObjectI
     let a = group_bindings(left.iter().map(|(r, o)| (r.as_str(), *o)));
     let b = group_bindings(right.iter().map(|(r, o)| (r.as_str(), *o)));
     equivalent_groups(&a, &b)
+}
+
+/// Validate relation bindings under the named contract function.
+pub fn validate_relation_bindings(
+    schema: &SchemaDef,
+    bindings: &[(&str, ObjectId)],
+    objects: &dyn ObjectLookup,
+    schemas: &BTreeMap<String, SchemaDef>,
+) -> Result<(), MerosError> {
+    validate_bindings(schema, bindings, objects, schemas)
+}
+
+/// Read-only relation contract implemented by state backends.
+pub trait RelationRead: ObjectRead {
+    /// Relation instances of a schema in deterministic id order.
+    fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError>;
+    /// Instances binding an object under a role, ascending id order.
+    fn involving_role(
+        &self,
+        schema_key: &str,
+        role: &str,
+        object: ObjectId,
+    ) -> Result<Vec<ObjectId>, MerosError>;
+    /// Binding pairs of a relation instance in storage insertion order.
+    fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError>;
+    /// Full relation record reconstructed from contract reads.
+    fn relation_record(&self, id: ObjectId) -> Result<RelationRecord, MerosError> {
+        if !self.exists(id) {
+            return Err(MerosError::NotFound(id));
+        }
+        let schema_key = self
+            .relation_schema_of(id)
+            .ok_or(MerosError::NotARelation(id))?
+            .to_owned();
+        let bindings = self.bindings_of(id)?;
+        let provenance = self.provenance_of(id).ok_or(MerosError::NotFound(id))?;
+        Ok(RelationRecord {
+            schema_key,
+            bindings,
+            provenance,
+        })
+    }
+    /// Relation identity as typed id.
+    fn relation_id(&self, id: ObjectId) -> Result<RelationId, MerosError> {
+        if self.relation_schema_of(id).is_some() {
+            Ok(RelationId::from_object_id(id))
+        } else if self.exists(id) {
+            Err(MerosError::NotARelation(id))
+        } else {
+            Err(MerosError::NotFound(id))
+        }
+    }
 }

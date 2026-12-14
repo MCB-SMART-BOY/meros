@@ -1,5 +1,10 @@
 # Changelog — meros-schema
 
+## 0.2.0
+
+- Add `SchemaRead` contract.
+
+
 ## 0.1.0
 
 - Initial modular architecture release (MMAS-001).

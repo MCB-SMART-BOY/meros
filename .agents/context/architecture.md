@@ -2,7 +2,7 @@
 
 先读 [设计哲学](../../docs/philosophy.md) 确定长期设计哲学、三类标准与文档权威关系：根本哲学指导未来代码与契约演进；`specs/` 是唯一冻结的当前 Core 可观察行为契约（冲突时经正式裁决修订契约，不以实现现状限制哲学）；当前工程约束（单 Store、零依赖、受限推导范围等）与长期原则分开记录；`docs/architecture/` 是历史文档与演进提案，只有经维护者确认或裁决的部分才构成要求。下面的历史章节与提案用于追溯动机或评估候选方向，不自动构成现行要求。
 
-## 模块化体系架构（[MMAS-001](../../docs/architecture/mmas-001-modular-architecture.md)，M0–M5 已落地）
+## 模块化体系架构（[MMAS-001](../../docs/architecture/mmas-001-modular-architecture.md)，M0–M6 已落地）
 
 MMAS-001 已落地 Meros 作为开放、模块化关系计算体系的三层结构（语言无关标准 / 官方 Rust 参考实现 / 可替换生态实现）、模块 Crate 职责与命名、标准所有权、公开契约、无环依赖 DAG、Store/Transaction 权威边界、默认与第三方实现/符合性/独立版本策略、`meros-core` 组合职责与迁移记录。标准文档位于 `specs/<module>/standard.md`，八份既有冻结 `specs/*.md` 保持原样；Crate 版本/兼容矩阵见 [compatibility.md](../../docs/architecture/compatibility.md)。
 
@@ -17,7 +17,7 @@ MMAS-001 已落地 Meros 作为开放、模块化关系计算体系的三层结�
 | 符合性套件、现有测试映射与信任边界 | [MMAS-001 §10](../../docs/architecture/mmas-001-modular-architecture.md) |
 | 标准/Crate/Codec 格式独立版本与兼容矩阵 | [MMAS-001 §11](../../docs/architecture/mmas-001-modular-architecture.md) |
 | `meros-core` 默认组合、能力检查与兼容 Facade | [MMAS-001 §12](../../docs/architecture/mmas-001-modular-architecture.md) |
-| 旧源码/应用/工具/规格/PoC 迁移与 M0–M5 门禁 | [MMAS-001 §13](../../docs/architecture/mmas-001-modular-architecture.md) |
+| 旧源码/应用/工具/规格/PoC 迁移与 M0–M6 门禁 | [MMAS-001 §13](../../docs/architecture/mmas-001-modular-architecture.md) |
 
 ## 长期设计哲学与标准层级（[设计哲学](../../docs/philosophy.md)）
 
@@ -52,7 +52,7 @@ MMAS-001 已落地 Meros 作为开放、模块化关系计算体系的三层结�
 
 | 工作包 | 文档 | 状态与用途 |
 | --- | --- | --- |
-| M-008 Codec 与持久化身份 | 契约 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)、过程 [Stage A r2](../../docs/architecture/stage-a-codec-and-identity.md) | **已登记并完成 Stage B 最小实现**（`src/codec.rs`，`tests/codec.rs`；基线 `9ebe36c`，2026-12-14）。持久化身份/导出恢复/复制导入/Lineage 结构校验以契约为准；真实耐久后端与崩溃故障注入不在此最小实现内 |
+| M-008 Codec 与持久化身份 | 契约 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)、过程 [Stage A r2](../../docs/architecture/stage-a-codec-and-identity.md) | **已登记并完成实现**（`meros-codec`/`meros-codec-csr`，`tests/codec.rs`；基线 `9ebe36c`，2026-12-14）。持久化身份/导出恢复/复制导入/Lineage 结构校验以契约为准；真实耐久后端与崩溃故障注入不在此最小实现内 |
 | M-009 跨领域语义验证 | [验证记录](../../docs/architecture/m-009-cross-domain-validation.md)、[Common Mechanism Review](../../docs/architecture/m-009-common-mechanism-review.md) | 已完成：PoC A/B/C 运行时读取真实文件/记录、全 owned payload、Codec `--save`/新进程 `--load` 恢复验收；共同机制审查结论为不新增 Core 抽象/crate |
 | 变更观测范围（v0.1） | [Stage A 裁决](../../docs/architecture/stage-a-change-observation.md) | 已裁决：v0.1 仅拉取式观测（Revision/Snapshot/查询/Codec 导出）；推送订阅/事件总线推迟 v0.2 |
 | v0.1 Release Gate / v0.1-R1 | [封版记录](../../docs/architecture/v0.1-release-gate.md)、[R1 正确性裁决](../../docs/architecture/stage-a-v0.1-r1-correctness.md) | 2026-12-14 条件满足并通过；R1 修复 BoundStore 身份边界、Registry/Store 类型一致性、计数器耗尽边界、ObjectRef 解析与调用者契约并红先回归；未创建 tag/发布 |
@@ -62,7 +62,7 @@ MMAS-001 已落地 Meros 作为开放、模块化关系计算体系的三层结�
 
 ## 参考应用方向提案（SRS-001 · SAD-001）
 
-[需求规格说明书 SRS-001](../../docs/architecture/meros-dynamic-requirements.md) 与 [工程设计说明书 SAD-001](../../docs/architecture/meros-dynamic-engineering.md) 是**动态协作系统方向的参考应用提案**，不是项目全部，也不定义所有使用者的必读架构；协作系统是参考应用之一与小范围验证目标。**状态**：提议稿（Stage A · 0.1-draft · 2026-12-14，基线 `6d36a60`），未冻结、不覆盖 `specs/` 任何条款。维护者已作有条件采纳裁决（2026-12-14）：总体架构方向、L1–L4 边界、动态反馈闭环、Actor 领域语义、按需规划与双场景驱动被接受；单所有者协调器、SQLite、完整状态快照优先等仅为首版候选实现，性能阈值、物理分包与协议仍需真实实验。M-009 建议扩展为跨领域验证（知识/证据、协作世界、语义分析），避免把单一协作形态当作项目终局；`v0.2` 不预设为单机执行与上下文编译。`derive()` 执行入口已按 M-007 落地（`src/derivation.rs`，验收 `tests/derivation.rs`）。首轮语义裁决已完成——[可观察状态与事务读一致性](../../docs/architecture/stage-a-observable-state-read-consistency.md)（A1/A2 合并轮次，P1-R1）经维护者批准（2026-12-14）并完成 Stage B：契约登记于 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)，验收测试 `tests/read_consistency.rs`。正式采纳走 Stage A 裁决登记。
+[需求规格说明书 SRS-001](../../docs/architecture/meros-dynamic-requirements.md) 与 [工程设计说明书 SAD-001](../../docs/architecture/meros-dynamic-engineering.md) 是**动态协作系统方向的参考应用提案**，不是项目全部，也不定义所有使用者的必读架构；协作系统是参考应用之一与小范围验证目标。**状态**：提议稿（Stage A · 0.1-draft · 2026-12-14，基线 `6d36a60`），未冻结、不覆盖 `specs/` 任何条款。维护者已作有条件采纳裁决（2026-12-14）：总体架构方向、L1–L4 边界、动态反馈闭环、Actor 领域语义、按需规划与双场景驱动被接受；单所有者协调器、SQLite、完整状态快照优先等仅为首版候选实现，性能阈值、物理分包与协议仍需真实实验。M-009 建议扩展为跨领域验证（知识/证据、协作世界、语义分析），避免把单一协作形态当作项目终局；`v0.2` 不预设为单机执行与上下文编译。推导执行已按 M6 拆分为 `meros-derivation-transitive` 计算 `DerivationPlan` + `meros-transaction` 原子应用（兼容扩展 trait 提供 `derive()`，验收 `tests/derivation.rs`）。首轮语义裁决已完成——[可观察状态与事务读一致性](../../docs/architecture/stage-a-observable-state-read-consistency.md)（A1/A2 合并轮次，P1-R1）经维护者批准（2026-12-14）并完成 Stage B：契约登记于 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)，验收测试 `tests/read_consistency.rs`。正式采纳走 Stage A 裁决登记。
 
 | 要判断的问题（仅当采用该参考应用方向时） | 权威章节（提案内） |
 | --- | --- |

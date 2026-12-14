@@ -74,6 +74,7 @@ use std::sync::Arc;
 
 use crate::object::{DynamicScopeData, ObjectData};
 use crate::store::Store;
+use meros_scope::DynamicScopeWrite;
 use meros_types::{MerosError, ObjectId, Revision, ScopeId};
 
 /// One memoized dynamic-scope resolution: the revision that produced it and
@@ -107,7 +108,7 @@ impl Store {
     /// revision and invalidates every cached resolution, so results can never
     /// go stale across commits. Inside an active transaction queries evaluate
     /// freshly against RYOW state instead (C01/C02 — see
-    /// [`resolve_dynamic`](Self::resolve_dynamic)). Creation is infallible (an
+    /// `resolve_dynamic`). Creation is infallible (an
     /// opaque predicate has nothing to validate) and counts as one effective
     /// state change.
     ///
@@ -256,6 +257,15 @@ struct ResolutionGuard<'a> {
 impl Drop for ResolutionGuard<'_> {
     fn drop(&mut self) {
         self.store.resolving.borrow_mut().remove(&self.id);
+    }
+}
+
+impl DynamicScopeWrite for Store {
+    fn create_dynamic_scope<P>(&mut self, predicate: P) -> ScopeId
+    where
+        P: Fn(&Self, ObjectId) -> bool + Send + Sync + 'static,
+    {
+        Store::create_dynamic_scope(self, predicate)
     }
 }
 

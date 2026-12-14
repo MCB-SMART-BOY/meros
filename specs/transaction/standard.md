@@ -1,30 +1,44 @@
 # Meros Transaction Standard
 
-> **Status**: published module standard, version 1.0 (extracted from the frozen v0.1 baseline; no semantic change intended). Language-neutral normative text; Rust APIs are bindings, not the standard itself.
+> **Status**: published module standard, version 1.0. Language-neutral normative text.
 
 ## Data Model
-TransactionalStore, transaction handle exposing StoreRead + TransactionWrite + TransactionControl.
+- `TransactionalStore: StoreWrite` with associated `Tx<'a>: StoreRead + TransactionWrite + TransactionControl`.
+- `TransactionWrite: StoreRead` exposes mutations inside a transaction: insert/update/scope/member/relation/remove plus `insert_derived_relation` (product + Lineage atomic write).
+- `TransactionControl` exposes `commit` and `rollback`.
+- `meros-transaction` owns coordination contracts and helpers (`apply_derivation_plan`); backends supply storage transaction primitives/journal.
 
 ## Operations
-Begin/closure transaction, insert/update/scope/member/relation/derive/remove within one handle, commit, rollback, abort state.
+- Begin transaction; read own writes (RYOW); mutate objects/scopes/relations/payloads; apply derivation plans; commit once; rollback/abort.
 
 ## Semantics
-All module operations in one transaction share a single Store state and commit boundary; RYOW reads; failure/drop/panic rolls back completely; commit advances Revision once if any effective change; IDs issued during rollback are never reused; external side effects are outside the transaction guarantee.
+- A transaction has one atomic boundary: on commit, all effective changes become visible together and Revision advances exactly once if any effective change occurred; empty/no-op transactions advance nothing.
+- On error or drop-without-commit, all changes to every module (objects, scopes, relations, lineages, indexes, dynamic cache state) are rolled back and Revision stays at the pre-transaction committed value.
+- Issued IDs are never rewound on rollback (no ABA reuse). Failures inside a transaction abort it: later mutation steps replay the first error and commit applies nothing.
+- RYOW reads observe uncommitted writes; dynamic scopes resolve freshly against RYOW state and bypass shared revision-keyed cache while transaction is active.
+- Derivation plan application is a transaction sequence of `insert_derived_relation`; each product's Lineage `produced_at` equals the commit boundary revision + 1 before commit and equals live revision after commit.
+- Active/forgotten transaction marker prevents overlapping sessions; a forgotten transaction leaves commit consistency broken and new transactions are rejected.
 
 ## Invariants
-Atomic all-or-nothing apply; abort-on-first-error; active transaction lifecycle and B04 forbidden forgotten transaction; dynamic cache bypass inside transaction; empty/idempotent commit does not advance Revision.
+1. Changes across modules are indivisible at commit and rollback.
+2. Revision advances exactly once per non-empty committed transaction; rollback never advances.
+3. RYOW reads include the transaction's own writes; no dirty state leaks after rollback/drop.
+4. Lineage and product disappear together on rollback/deletion; IDs remain consumed.
+5. Transaction coordinator depends only on Store primitive contracts, not concrete backend internals.
 
 ## State
-Transaction state is transient staging/undo state owned by Store backend session; no module-owned transaction/state; revisions and cache invalidation at unique commit boundary.
+- Backend owns the transient transaction session and journal (memory: incremental undo log; SnapshotStore: whole-state snapshot). Journal state is never persisted while transaction active; codec export rejects active transactions.
+- Transaction is a coordinator contract; semantic validation is delegated to module semantic crates.
 
 ## Failure
-First step failure replay, missing references, validation errors; no partial commit; B01–B04 caller-contract boundaries documented.
+- First mutation failure aborts; later steps return the first error; commit rolls back and returns the error.
+- Invalid derivation plan (out-of-order planned input) returns `InvalidDerivationPlan` and aborts before insertion.
+- Revision/ID space exhaustion fails without partial application; active-marker violations panic per frozen contract only where specified.
 
 ## Interoperability
-Coordinates Object/Scope/Relation/Schema/Provenance/Derivation state through Store Write contracts; Codec rejects active transactions.
+- `meros-transaction` depends on Store and semantic/derivation contracts; `meros-codec` BoundStore uses TransactionalStore; Codec/Query/Derivation compose with transaction handles through public contracts.
+- Any backend with atomic journal/snapshot semantics and RYOW support can implement `TransactionalStore`; replacement is verified by the transaction conformance suite.
 
 ## Conformance
-Conformance suite: transaction cross-module commit/rollback, RYOW, id non-reuse, failed write atomicity and read-consistency contract.
-
-## Existing frozen specification mapping
-[`transaction-read-consistency.md`](../transaction-read-consistency.md), [`object-model.md`](../object-model.md)
+- `meros-conformance::run_transaction_conformance` and Store suite cover multi-module commit/rollback, abort error replay, RYOW, ID non-reuse, failed write atomicity and derivation rollback/commit boundaries; both default and Snapshot stores run the same suite.
+- Frozen mapping: [`transaction-read-consistency.md`](../transaction-read-consistency.md); [`object-model.md`](../object-model.md) 变更原子性; [`scope-semantics.md`](../scope-semantics.md) Dynamic Scope 事务条款.

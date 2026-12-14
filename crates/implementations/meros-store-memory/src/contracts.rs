@@ -3,7 +3,7 @@ use std::ops::Deref;
 
 use crate::transaction::Transaction;
 use meros_codec::{CodecError, CodecObject, CodecState, CodecStateData};
-use meros_derivation::Lineage;
+use meros_derivation::{DerivationRead, Lineage};
 use meros_object::{ObjectKind, TypeRegistry};
 use meros_provenance::Provenance;
 use meros_schema::{AlgebraicAnnotation, Multiplicity, RoleTarget, SchemaDef};
@@ -14,10 +14,7 @@ use meros_types::{MerosError, ObjectId, RelationId, Revision, SchemaId, ScopeId}
 use crate::object::ObjectData;
 use crate::store::Store;
 
-impl StoreRead for Store {
-    fn revision(&self) -> Revision {
-        Store::revision(self)
-    }
+impl meros_object::ObjectRead for Store {
     fn exists(&self, id: ObjectId) -> bool {
         Store::exists(self, id)
     }
@@ -41,15 +38,35 @@ impl StoreRead for Store {
     fn provenance_of(&self, id: ObjectId) -> Option<Provenance> {
         Store::provenance_of(self, id)
     }
+    fn get<T: Any + 'static>(&self, id: ObjectId) -> Result<&T, MerosError> {
+        Store::get::<T>(self, id)
+    }
+}
+
+impl meros_schema::SchemaRead for Store {
     fn schema(&self, key: &str) -> Option<&SchemaDef> {
         Store::schema(self, key)
     }
     fn schema_keys(&self) -> Vec<String> {
         Store::schemas(self).map(str::to_owned).collect()
     }
-    fn get<T: Any + 'static>(&self, id: ObjectId) -> Result<&T, MerosError> {
-        Store::get::<T>(self, id)
+}
+
+impl meros_scope::ScopeRead for Store {
+    fn scope_members(&self, scope: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
+        Store::members(self, scope).map(|iter| iter.collect())
     }
+    fn is_dynamic_scope(&self, scope: ObjectId) -> Result<bool, MerosError> {
+        match self.objects.get(&scope) {
+            Some(ObjectData::Dynamic(_)) => Ok(true),
+            Some(ObjectData::Scope(_)) => Ok(false),
+            Some(_) => Err(MerosError::NotAScope(scope)),
+            None => Err(MerosError::NotFound(scope)),
+        }
+    }
+}
+
+impl meros_relation::RelationRead for Store {
     fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
         Store::relations_of(self, schema_key).map(|iter| iter.collect())
     }
@@ -65,49 +82,65 @@ impl StoreRead for Store {
         Store::bindings_of(self, id)
             .map(|iter| iter.map(|(role, id)| (role.to_owned(), id)).collect())
     }
-    fn scope_members(&self, scope: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
-        Store::members(self, scope).map(|iter| iter.collect())
-    }
+}
+
+impl meros_derivation::LineageRead for Store {
     fn lineage_of(&self, id: ObjectId) -> Option<Lineage> {
         Store::lineage_of(self, id)
     }
 }
 
-impl StoreRead for Transaction<'_> {
+impl StoreRead for Store {
     fn revision(&self) -> Revision {
-        Deref::deref(self).revision()
+        Store::revision(self)
     }
+}
+
+impl meros_object::ObjectRead for Transaction<'_> {
     fn exists(&self, id: ObjectId) -> bool {
-        Deref::deref(self).exists(id)
+        <Store as meros_object::ObjectRead>::exists(Deref::deref(self), id)
     }
     fn object_ids(&self) -> Vec<ObjectId> {
-        Deref::deref(self).object_ids()
+        <Store as meros_object::ObjectRead>::object_ids(Deref::deref(self))
     }
     fn kind_of(&self, id: ObjectId) -> Option<ObjectKind> {
-        Deref::deref(self).kind_of(id)
+        <Store as meros_object::ObjectRead>::kind_of(Deref::deref(self), id)
     }
     fn type_key_of(&self, id: ObjectId) -> Option<&str> {
-        Deref::deref(self).type_key_of(id)
+        <Store as meros_object::ObjectRead>::type_key_of(Deref::deref(self), id)
     }
     fn relation_schema_of(&self, id: ObjectId) -> Option<&str> {
-        Deref::deref(self).relation_schema_of(id)
+        <Store as meros_object::ObjectRead>::relation_schema_of(Deref::deref(self), id)
     }
     fn provenance_of(&self, id: ObjectId) -> Option<Provenance> {
-        Deref::deref(self).provenance_of(id)
-    }
-    fn schema(&self, key: &str) -> Option<&SchemaDef> {
-        Deref::deref(self).schema(key)
-    }
-    fn schema_keys(&self) -> Vec<String> {
-        Deref::deref(self).schema_keys()
+        <Store as meros_object::ObjectRead>::provenance_of(Deref::deref(self), id)
     }
     fn get<T: Any + 'static>(&self, id: ObjectId) -> Result<&T, MerosError> {
-        Deref::deref(self).get::<T>(id)
+        <Store as meros_object::ObjectRead>::get::<T>(Deref::deref(self), id)
     }
+}
+
+impl meros_schema::SchemaRead for Transaction<'_> {
+    fn schema(&self, key: &str) -> Option<&SchemaDef> {
+        <Store as meros_schema::SchemaRead>::schema(Deref::deref(self), key)
+    }
+    fn schema_keys(&self) -> Vec<String> {
+        <Store as meros_schema::SchemaRead>::schema_keys(Deref::deref(self))
+    }
+}
+
+impl meros_scope::ScopeRead for Transaction<'_> {
+    fn scope_members(&self, scope: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
+        <Store as meros_scope::ScopeRead>::scope_members(Deref::deref(self), scope)
+    }
+    fn is_dynamic_scope(&self, scope: ObjectId) -> Result<bool, MerosError> {
+        <Store as meros_scope::ScopeRead>::is_dynamic_scope(Deref::deref(self), scope)
+    }
+}
+
+impl meros_relation::RelationRead for Transaction<'_> {
     fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
-        Deref::deref(self)
-            .relations_of(schema_key)
-            .map(|i| i.collect())
+        <Store as meros_relation::RelationRead>::relations_of(Deref::deref(self), schema_key)
     }
     fn involving_role(
         &self,
@@ -115,20 +148,27 @@ impl StoreRead for Transaction<'_> {
         role: &str,
         object: ObjectId,
     ) -> Result<Vec<ObjectId>, MerosError> {
-        Deref::deref(self)
-            .involving_role(schema_key, role, object)
-            .map(|i| i.collect())
+        <Store as meros_relation::RelationRead>::involving_role(
+            Deref::deref(self),
+            schema_key,
+            role,
+            object,
+        )
     }
     fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
-        Deref::deref(self)
-            .bindings_of(id)
-            .map(|i| i.map(|(r, o)| (r.to_owned(), o)).collect())
+        <Store as meros_relation::RelationRead>::bindings_of(Deref::deref(self), id)
     }
-    fn scope_members(&self, scope: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
-        Deref::deref(self).scope_members(scope)
-    }
+}
+
+impl meros_derivation::LineageRead for Transaction<'_> {
     fn lineage_of(&self, id: ObjectId) -> Option<Lineage> {
-        Deref::deref(self).lineage_of(id)
+        <Store as meros_derivation::LineageRead>::lineage_of(Deref::deref(self), id)
+    }
+}
+
+impl StoreRead for Transaction<'_> {
+    fn revision(&self) -> Revision {
+        Deref::deref(self).revision()
     }
 }
 
@@ -169,8 +209,14 @@ impl TransactionWrite for Transaction<'_> {
     ) -> Result<RelationId, MerosError> {
         Transaction::insert_relation(self, schema_key, bindings, provenance)
     }
-    fn derive(&mut self) -> Result<usize, MerosError> {
-        Transaction::derive(self)
+    fn insert_derived_relation(
+        &mut self,
+        schema_key: &str,
+        bindings: &[(&str, ObjectId)],
+        rule: meros_schema::AlgebraicAnnotation,
+        inputs: std::collections::BTreeSet<ObjectId>,
+    ) -> Result<RelationId, MerosError> {
+        Transaction::insert_derived_relation(self, schema_key, bindings, rule, inputs)
     }
     fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
         Transaction::remove(self, id)
@@ -241,9 +287,6 @@ impl StoreWrite for Store {
     }
     fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
         Store::remove(self, id)
-    }
-    fn derive(&mut self) -> Result<usize, MerosError> {
-        Store::derive(self)
     }
 }
 
@@ -369,5 +412,35 @@ impl CodecState for Store {
         store.lineages = data.lineages;
         store.restore_metadata(data.revision, next_id);
         Ok(store)
+    }
+}
+
+impl DerivationRead for Store {
+    fn derivation_schema_names(&self) -> Vec<String> {
+        <Store as meros_schema::SchemaRead>::schema_keys(self)
+    }
+    fn derivation_schema(&self, key: &str) -> Option<&SchemaDef> {
+        <Store as meros_schema::SchemaRead>::schema(self, key)
+    }
+    fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
+        <Store as meros_relation::RelationRead>::relations_of(self, schema_key)
+    }
+    fn derivation_bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+        <Store as meros_relation::RelationRead>::bindings_of(self, id)
+    }
+}
+
+impl DerivationRead for Transaction<'_> {
+    fn derivation_schema_names(&self) -> Vec<String> {
+        <Transaction<'_> as meros_schema::SchemaRead>::schema_keys(self)
+    }
+    fn derivation_schema(&self, key: &str) -> Option<&SchemaDef> {
+        <Transaction<'_> as meros_schema::SchemaRead>::schema(self, key)
+    }
+    fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
+        <Transaction<'_> as meros_relation::RelationRead>::relations_of(self, schema_key)
+    }
+    fn derivation_bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+        <Transaction<'_> as meros_relation::RelationRead>::bindings_of(self, id)
     }
 }

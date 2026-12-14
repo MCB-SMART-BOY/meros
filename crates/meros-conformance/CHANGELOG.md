@@ -1,5 +1,10 @@
 # Changelog — meros-conformance
 
+## 0.2.0
+
+- Add per-module public conformance suites, CodecState fixture and replacement tests.
+
+
 ## 0.1.0
 
 - Initial modular architecture release (MMAS-001).

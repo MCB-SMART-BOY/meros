@@ -2,13 +2,20 @@
 #![forbid(unsafe_code)]
 
 use std::any::Any;
+use std::collections::BTreeSet;
 
+use meros_derivation::{DerivationInput, DerivationPlan};
 use meros_provenance::Provenance;
+use meros_schema::AlgebraicAnnotation;
 use meros_store::{StoreRead, StoreWrite};
 use meros_types::{MerosError, ObjectId, RelationId, ScopeId};
 
 /// Transactional mutation operations available inside a transaction handle.
-pub trait TransactionWrite {
+///
+/// A transaction handle exposes a read-only [`StoreRead`] view (RYOW) and the
+/// write primitives below. Changes become visible atomically at commit; every
+/// rollback reverses all module state together.
+pub trait TransactionWrite: StoreRead {
     /// Transactional object insert.
     fn insert<T: Any + Send + Sync>(
         &mut self,
@@ -39,8 +46,15 @@ pub trait TransactionWrite {
         bindings: &[(&str, ObjectId)],
         provenance: Provenance,
     ) -> Result<RelationId, MerosError>;
-    /// Transactional derivation batch.
-    fn derive(&mut self) -> Result<usize, MerosError>;
+    /// Insert one derived product and its Lineage together, stamped with the
+    /// commit boundary this transaction will produce.
+    fn insert_derived_relation(
+        &mut self,
+        schema_key: &str,
+        bindings: &[(&str, ObjectId)],
+        rule: AlgebraicAnnotation,
+        inputs: BTreeSet<ObjectId>,
+    ) -> Result<RelationId, MerosError>;
     /// Transactional object removal.
     fn remove(&mut self, id: ObjectId) -> Result<(), MerosError>;
 }
@@ -82,4 +96,38 @@ pub trait TransactionalStore: StoreWrite {
             }
         }
     }
+}
+
+/// Apply a computed derivation plan inside an open transaction.
+///
+/// Inputs referring to earlier planned products are resolved to the ids issued
+/// by this application in order. Each product and its lineage are written
+/// through [`TransactionWrite::insert_derived_relation`], so a failure aborts
+/// the whole transaction and leaves no product or lineage residue.
+pub fn apply_derivation_plan<T: TransactionWrite>(
+    transaction: &mut T,
+    plan: &DerivationPlan,
+) -> Result<usize, MerosError> {
+    let mut produced: Vec<ObjectId> = Vec::with_capacity(plan.len());
+    for product in plan.products() {
+        let mut inputs = BTreeSet::new();
+        for input in &product.inputs {
+            let id = match input {
+                DerivationInput::Existing(id) => *id,
+                DerivationInput::Planned(index) => *produced
+                    .get(*index)
+                    .ok_or(MerosError::InvalidDerivationPlan)?,
+            };
+            inputs.insert(id);
+        }
+        let bindings = product.binding_refs();
+        let id = transaction.insert_derived_relation(
+            &product.schema_key,
+            &bindings,
+            product.rule.clone(),
+            inputs,
+        )?;
+        produced.push(id.object_id());
+    }
+    Ok(produced.len())
 }

@@ -2,10 +2,10 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use meros_provenance::Provenance;
-use meros_scope::{ScopeMaterializer, ScopeView};
+use meros_scope::{ScopeMaterializer, ScopeView, validate_scope_member, validate_scope_members};
 use meros_types::{MerosError, ObjectId, ScopeId};
 
-use crate::object::{ObjectData, ScopeData};
+use crate::object::{ObjectData, ObjectMapLookup, ScopeData};
 use crate::store::Store;
 
 impl Store {
@@ -51,13 +51,8 @@ impl Store {
     where
         I: IntoIterator<Item = ObjectId>,
     {
-        let mut set = BTreeSet::new();
-        for member in members {
-            if !self.objects.contains_key(&member) {
-                return Err(MerosError::NotFound(member));
-            }
-            set.insert(member);
-        }
+        let lookup = ObjectMapLookup(&self.objects);
+        let set = validate_scope_members(members, &lookup)?;
         if !self.transaction_active {
             self.require_revision_headroom();
         }
@@ -113,9 +108,7 @@ impl Store {
             }
             Some(_) => return Err(MerosError::NotAScope(scope)),
         }
-        if !self.objects.contains_key(&member) {
-            return Err(MerosError::NotFound(member));
-        }
+        validate_scope_member(&ObjectMapLookup(&self.objects), member)?;
         // A set insert reports whether membership actually changed: an
         // existing member is the idempotent no-change case. Check effective
         // change and revision headroom before mutating so overflow cannot
@@ -176,9 +169,7 @@ impl Store {
             }
             Some(_) => return Err(MerosError::NotAScope(scope)),
         }
-        if !self.objects.contains_key(&member) {
-            return Err(MerosError::NotFound(member));
-        }
+        validate_scope_member(&ObjectMapLookup(&self.objects), member)?;
         // A set removal reports whether membership actually changed; check
         // effective change and revision headroom before mutating so overflow
         // cannot leave a partially modified scope.

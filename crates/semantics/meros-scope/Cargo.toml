@@ -1,6 +1,6 @@
 [package]
 name = "meros-scope"
-version = "0.3.0"
+version = "0.4.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -11,7 +11,7 @@ readme = "README.md"
 [dependencies]
 meros-types = { version = "0.2.0", path = "../../foundation/meros-types" }
 meros-provenance = { version = "0.1.0", path = "../meros-provenance" }
-meros-object = { version = "0.1.0", path = "../meros-object" }
+meros-object = { version = "0.2.0", path = "../meros-object" }
 
 [lints]
 workspace = true

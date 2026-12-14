@@ -1,30 +1,42 @@
 # Meros Object Standard
 
-> **Status**: published module standard, version 1.0 (extracted from the frozen v0.1 baseline; no semantic change intended). Language-neutral normative text; Rust APIs are bindings, not the standard itself.
+> **Status**: published module standard, version 1.0. Language-neutral normative text; Rust traits are bindings.
 
 ## Data Model
-Data/Scope/Relation object kinds; Data record = TypeKey + opaque Send+Sync payload handle + Provenance; object metadata and TypeRegistry bijection.
+- `ObjectKind = Data | Scope | Relation`; all share one identity space.
+- `ObjectMeta { id, kind, provenance }`; `ObjectRead` exposes existence, kind, type key (Data), relation schema (Relation), provenance, typed payload access and deterministic object enumeration.
+- `DataRecord { type_key, provenance }` plus opaque payload handle owned by the store.
+- `TypeRegistry`: bijection between stable TypeKey and host Rust type.
 
 ## Operations
-Type registration (bijective, idempotent repeat), object insertion/lookup/update, kind and type-key queries, object lifecycle via Store contract.
+- Register/inspect type keys; read existence/kind/meta; typed `get<T>`; enumerate live IDs ascending.
+- Type registration is idempotent for the same pair; conflicting key/type registration is rejected.
 
 ## Semantics
-Objects share one identity space; Scope and Relation are objects; Data payload is opaque to Core; object kind and TypeKey are immutable after creation.
+- Object metadata is immutable except payload + provenance update on Data objects; Scope/Relation identity and kind never change.
+- Enumeration order is ascending `ObjectId`; iteration order carries no semantic meaning beyond deterministic conformance.
+- Typed access validates existence, Data kind, registered host type and key equality in that priority order.
+- TypeKey strings are the persistence identity; Rust type identity is process-local validation only.
 
 ## Invariants
-Schema/type validity at write time, immutable kind/type, reference integrity via Store Standard, explicit provenance on write.
+1. Every live ID has exactly one kind and one explicit provenance tag.
+2. `ObjectLookup` and `ObjectRead` agree on existence/kind/type/schema for the same live state.
+3. Type registry remains a bijection: at most one key per host type and one host type per key.
+4. Deleting an object removes its lineage and secondary-index footprint together.
 
 ## State
-Object records and TypeRegistry are part of Store state; updates replace payload+provenance atomically under transaction boundary.
+- Object records are owned exclusively by a Store backend; Object contracts are read-only views or validation helpers.
+- Mutations participate in Store/Transaction atomic validation, revision and rollback rules.
 
 ## Failure
-Unregistered type/key conflicts, type mismatch, not-a-data-object, not found, duplicate/invalid keys.
+- Priority for typed reads: `NotFound` → `NotADataObject` → `UnregisteredType` → `TypeMismatch`.
+- Kind/schema errors: `NotAScope`, `NotARelation`; missing objects: `NotFound`.
+- Failed reads/writes never consume an ID or advance Revision.
 
 ## Interoperability
-RoleTarget constraints and Codec persist only stable TypeKey and owned payloads; Scope/Relation modules reference ObjectId.
+- Provenance, Schema, Relation, Scope, Store, Query and Codec standards consume `ObjectRead`/`ObjectMeta`.
+- `ObjectLookup` is the minimal classification surface accepted by schema validation helpers.
 
 ## Conformance
-Conformance suite: object, scope/relation participation, type registry and provenance integration.
-
-## Existing frozen specification mapping
-[`object-model.md`](../object-model.md)
+- `meros-conformance::run_object_conformance` (and the Store suite): kind/type/provenance metadata, typed get mismatch, update + revision, monotonic ids, deterministic enumeration, delete residual checks.
+- Frozen mapping: [`object-model.md`](../object-model.md).

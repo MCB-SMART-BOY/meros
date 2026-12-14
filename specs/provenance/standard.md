@@ -1,30 +1,37 @@
 # Meros Provenance Standard
 
-> **Status**: published module standard, version 1.0 (extracted from the frozen v0.1 baseline; no semantic change intended). Language-neutral normative text; Rust APIs are bindings, not the standard itself.
+> **Status**: published module standard, version 1.0. Language-neutral normative text.
 
 ## Data Model
-Four-state enum `Declared`, `Observed`, `Derived`, `Realized`; every write path supplies a tag explicitly.
+- `Provenance = Declared | Observed | Derived | Realized`; serialized tag values 1..4 in that order.
+- Every live object (Data, Scope, Relation, dynamic Scope as Declared) carries exactly one tag; derived relation products carry optional Lineage separately.
 
 ## Operations
-Read provenance; write entries require a provenance argument; payload update replaces payload and tag together.
+- Supply provenance explicitly on every create/update operation; read provenance of any live object; detect unknown ids.
 
 ## Semantics
-Origin cannot be inferred from content; Core never produces `Realized`; derived products are tagged `Derived` with Lineage.
+- Provenance is never inferred from content, operation name, schema or derivation success; the writer states it.
+- Updating a Data payload replaces the provenance tag together with content; the old tag is never inherited.
+- `Derived` on manually inserted objects means caller-asserted origin; only derivation-engine products carry recorded Lineage. `Realized` is an explicit slot never produced automatically by the engine.
+- Scope membership changes and relation binding immutability never alter provenance; new structures take a new explicit tag.
 
 ## Invariants
-All stored objects have a provenance tag; no silent default; failure/rollback leaves provenance unchanged.
+1. Every live object answers exactly one provenance tag; unknown/removed ids answer none/`NotFound` as applicable.
+2. Tag is part of object state and rolls back atomically with its object/payload update.
+3. Codec persists and validates tags across all four variants.
 
 ## State
-Provenance travels with object state and is persisted/restored verbatim by Codec.
+- Tags live in Store object records; Lineage lives in separate product-keyed storage managed by Store transactions/Codec.
+- Dynamic scope tag is structurally `Declared` (predicate registration is a declaration).
 
 ## Failure
-Missing/invalid tag rejection at Codec boundary; no conversion between variants; caller responsibility for truthful tags.
+- Missing/removed object: `NotFound`. Invalid persisted provenance tag maps to Codec validation failure (`UnknownTag`/`Semantic`).
+- No operation silently defaults provenance.
 
 ## Interoperability
-Scopes/relations/derivation/codec all use the tag; Codec encodes explicit numeric tags and rejects unknown tags.
+- Provenance crate has no external dependencies; used by Object, Relationship/Scope write surfaces, Store, Derivation and Codec.
+- Wire formats may map enum variants to stable tags but must preserve all four semantics.
 
 ## Conformance
-Conformance suite: provenance on all object kinds, explicit tag replacement and codec round-trip/rejection.
-
-## Existing frozen specification mapping
-[`provenance-and-derivation.md`](../provenance-and-derivation.md)
+- `meros-conformance::run_provenance_conformance` and Store suite: tag round-trip for Data/Scope/Relation, update replaces tag, manual Derived has no recorded Lineage, Realized preserved.
+- Frozen mapping: [`provenance-and-derivation.md`](../provenance-and-derivation.md) 裁决 1–2; [`codec-and-identity.md`](../codec-and-identity.md).

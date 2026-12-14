@@ -1,5 +1,10 @@
 # Changelog — meros-query
 
+## 0.2.0
+
+- QueryEngine methods are required contract methods; query algorithms belong to implementation crates.
+
+
 ## 0.1.0
 
 - Initial modular architecture release (MMAS-001).

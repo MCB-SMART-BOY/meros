@@ -6,7 +6,7 @@
 //! `shared.rs`, identical to the plain std implementation.
 
 use meros_core::{
-    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, MerosError, Multiplicity, ObjectId,
+    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, DeriveExt, MerosError, Multiplicity, ObjectId,
     Provenance, RoleTarget, StoreId, Transaction, TypeKey,
 };
 

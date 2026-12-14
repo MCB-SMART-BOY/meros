@@ -21,7 +21,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use meros_core::{
-    AlgebraicAnnotation, Lineage, MerosError, Multiplicity, ObjectId, Provenance, RoleTarget, Store,
+    AlgebraicAnnotation, DeriveExt, DeriveTransactionExt, Lineage, MerosError, Multiplicity,
+    ObjectId, Provenance, RoleTarget, Store,
 };
 
 #[derive(Debug)]

@@ -1,30 +1,41 @@
 # Meros Query Standard
 
-> **Status**: published module standard, version 1.0 (extracted from the frozen v0.1 baseline; no semantic change intended). Language-neutral normative text; Rust APIs are bindings, not the standard itself.
+> **Status**: published module standard, version 1.0. Language-neutral normative text.
 
 ## Data Model
-QueryEngine, StoreRead query view, StoreSnapshot, RoleJoin/RoleJoinExt, query error mapping.
+- `QueryEngine<S: StoreRead>` contract with required methods: `relations_of`, `involving`, `involving_role`, `involving_any`, `find_equivalent`, `bindings_of`, `objects_of_type`.
+- `StoreSnapshot<'a, S>` anchors a read-only view at acquisition revision; `RoleJoinExt`/`RoleJoin` provide lazy role-to-role joins.
+- Default implementation `IndexedQuery` in `meros-query-indexed` owns standard query algorithms over Store read primitives.
 
 ## Operations
-objects_of_type, schemas, relations_of, involving*, find_equivalent, bindings_of, snapshot, RoleJoin, scope query proxy, lineage query.
+- Enumerate schema instances, filter by participation/role, find first content-equivalent instance, read bindings, filter objects by type, take snapshots and compose lazy role joins.
 
 ## Semantics
-All queries are read-only, closed-world over the current committed or RYOW view; snapshot anchors a Revision without history; lazy chains never write or advance Revision; RoleJoin groups left-stream order then instance order without cross-instance dedup.
+- All reads are read-only: querying never advances Revision, issues IDs or mutates state/caches (except documented dynamic-scope resolution caching).
+- Result ordering is deterministic ascending `ObjectId`; `involving`/`involving_any` deduplicate instances binding an object through multiple roles.
+- Error priority: unknown schema → unknown role → unknown object; query methods propagate Store read errors without swallowing.
+- `find_equivalent` validates schema/query items in query order (role then object) before matching and returns the lowest-id equivalent instance.
+- `objects_of_type` preserves store id order unless an engine variant deliberately documents another semantic; conformance expects ascending order.
+- `RoleJoin` is lazy and consumes only existing read primitives; it never materializes a new scope.
 
 ## Invariants
-Unknown schema/role/object errors are explicit; observation never advances Revision; borrowed snapshots keep state consistent; RoleJoin error validation O(1) at construction.
+1. Query results are functions of the captured read state; no state change or revision advance occurs.
+2. QueryEngine can be replaced without changing Store backend internals; third-party engines are black-box tested by the public suite.
+3. Every result id is live in the viewed state at query time.
+4. Snapshot revision is captured at acquisition and reads through the snapshot observe the state bound to that view.
 
 ## State
-Reads target StoreRead contract; snapshots wrap a borrowed read view and Revision; no persistent state is owned by Query.
+- Query owns no authoritative state; snapshots borrow Store read views; caches/indexes belong to Store/dynamic-scope implementation as derived state.
+- Query engine algorithms may use Store's indexed primitives (`involving_role`, sorted relations) but must not depend on concrete backend fields.
 
 ## Failure
-SchemaNotFound, UnknownRole, NotFound, TypeMismatch; no hidden write behavior.
+- `SchemaNotFound`, `UnknownRole`, `NotFound`, `NotARelation`; invalid query structures fail before returning partial results.
+- Failed query has no side effects and does not advance Revision.
 
 ## Interoperability
-Works against any StoreRead implementation; query engine is replaceable via `QueryEngine` trait; snapshot/RoleJoin compose std iterators.
+- Query crate depends on Store/Relation/Derivation/Semantics contracts, not concrete backends or meros-core.
+- `query.base` is required; `query.indexed` marks an engine using store-provided indexed primitives rather than only full scans.
 
 ## Conformance
-Conformance suite: query semantics, snapshot/lazy composition, RoleJoin ordering/errors and replacement engine equivalence.
-
-## Existing frozen specification mapping
-[`query-and-invariants.md`](../query-and-invariants.md), [`snapshot-semantics.md`](../snapshot-semantics.md)
+- `meros-conformance::run_query_conformance` and Store suite: deterministic ordering, participation/role filters, dedup, content-equivalent lookup, error ordering, bindings readback; run against replacement QueryEngine implementations.
+- Frozen mapping: [`query-and-invariants.md`](../query-and-invariants.md); [`snapshot-semantics.md`](../snapshot-semantics.md).

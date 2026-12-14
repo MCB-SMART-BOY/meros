@@ -84,15 +84,7 @@ fn workspace_members_and_dependency_dag_are_frozen_and_acyclic() {
                 "meros-schema",
             ],
         ),
-        (
-            "meros-derivation",
-            vec![
-                "meros-types",
-                "meros-provenance",
-                "meros-schema",
-                "meros-relation",
-            ],
-        ),
+        ("meros-derivation", vec!["meros-types", "meros-schema"]),
         (
             "meros-store",
             vec![
@@ -142,6 +134,7 @@ fn workspace_members_and_dependency_dag_are_frozen_and_acyclic() {
                 "meros-relation",
                 "meros-derivation",
                 "meros-store",
+                "meros-transaction",
             ],
         ),
         (

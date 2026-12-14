@@ -1,30 +1,44 @@
-# Meros Foundation Standard
+# Meros Foundation / Identity & Types Standard
 
-> **Status**: published module standard, version 1.0 (extracted from the frozen v0.1 baseline; no semantic change intended). Language-neutral normative text; Rust APIs are bindings, not the standard itself.
+> **Status**: published module standard, version 1.0. Language-neutral normative text; Rust types are bindings, not the standard itself.
 
 ## Data Model
-`ObjectId`, `ScopeId`, `RelationId`, `SchemaId`, `TypeKey`, `Revision`, `StoreId`, `ObjectRef`, `MerosError`; zero values are unrepresentable.
+- `ObjectId`: strictly positive monotonic identity within one Store namespace; never reused, including after rollback or deletion.
+- `ScopeId`, `RelationId`, `SchemaId`, `TypeKey`: typed wrappers over identity/schema/type-key semantics; `StoreId` is non-empty opaque bytes; `ObjectRef` is the exact pair `(StoreId, ObjectId)`.
+- `Revision`: monotonic non-negative committed-state counter; every effective write batch advances it by exactly one, failed/empty batches advance nothing.
+- `MerosError`: normalized semantic failure categories with deterministic priority per operation.
+- `Capability`: `(standard, version, profiles)` declaration; `CapabilityProvider` exposes it statically.
+- `CodecError` currently lives in this binding layer solely because `StoreId`/`ObjectRef` constructors validate shared identity primitives. The Codec Standard owns the error categories; codec implementations may map them at their boundary.
 
 ## Operations
-Identity/reference/value validation, conversion and error display.
+- Construct/validate `StoreId` (reject empty bytes), `ObjectRef` (pair only, no coercion), `TypeKey` (non-empty), `SchemaId`, and `ObjectId` (non-zero).
+- Compare/order identities deterministically (raw numeric/byte order for canonical enumeration).
+- Provide static capability descriptors for implementations.
 
 ## Semantics
-Object identity is independent of content and position; Revision is a monotonic effective-change counter; StoreId is non-empty byte-exact; ObjectRef always carries StoreId.
+- Identity values are opaque to tables and hashing; numeric ordering is used only for deterministic observable enumeration.
+- Object identity is independent of content, type, version, provenance and tenant store namespace.
+- `Revision` increments only at a state-change boundary; reading never advances it.
+- Capability standard name identifies exactly one owning standard; version is `MAJOR.MINOR` or equivalent; profiles are standard-owned names.
 
 ## Invariants
-Identity uniqueness per store, ID never reused, StoreId non-empty, Revision checked-add overflow boundary, zero object id impossible.
+1. `ObjectId` is non-zero and IDs are never reused.
+2. `StoreId` is non-empty and byte-exact; two different `StoreId`s never authorize cross-namespace coercion.
+3. Revision is monotone and advances at most once per logical write/commit batch.
+4. Errors are plain data with decidable equality; no failure is silently dropped or converted to success.
 
 ## State
-Registration/identity issuance and revision transitions are owned by the Store Standard; persistent identity binding is consumed by Codec.
+- No identity allocation state exists outside a Store backend. High-water marks are Store state and must persist across recovery.
+- Foundation types are value objects; they own no mutable global state.
 
 ## Failure
-Missing object, invalid ID, invalid/empty store id, type key conflicts, schema conflicts, reference blockers, exhausted counter categories.
+- Empty `StoreId`/`TypeKey`/key strings are rejected before mutation.
+- Counter exhaustion (Revision/ObjectId high-water mark) is an explicit panic boundary at write/codec boundaries, never wraparound or reuse.
+- Type-key/Rust-type conflicts map to `KeyConflict`/`TypeConflict`; unknown references map to `NotFound`/`Semantic`.
 
 ## Interoperability
-Used by every semantic and mechanism crate; persistence/cross-process handles use stable TypeKey and ObjectRef, never Rust TypeId.
+- All module standards use these identity/reference keys; serialized formats persist stable string keys and raw ids, never process-local Rust `TypeId`s.
+- Capability declarations are consumed by assembly-time validation and conformance reports.
 
 ## Conformance
-Conformance suite: types, identity, reference, revision and error behavior.
-
-## Existing frozen specification mapping
-[`object-model.md`](../object-model.md), [`codec-and-identity.md`](../codec-and-identity.md)
+- Foundation conformance is exercised transitively by Object, Store, Codec and composition suites: monotonic ids, non-reuse after rollback, revision discipline, identity/ref validation and capability declaration checks.

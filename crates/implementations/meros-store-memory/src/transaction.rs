@@ -124,7 +124,7 @@ impl UndoRecord {
 /// made before the forget persist with no revision advance — the store has
 /// lost its commit-consistency guarantees. Such a store must be discarded or
 /// recovered from a trusted state; it stays read-only usable, but no
-/// correctness promise covers the violated state, and [`begin_transaction`]
+/// correctness promise covers the violated state, and [`Store::begin_transaction`]
 /// rejects new transactions while the forgotten transaction's marker is stuck
 /// (a hard check in every build profile — never silently overwritten). The
 /// active-transaction marker otherwise has a complete lifecycle: set at begin,
@@ -358,37 +358,31 @@ impl<'a> Transaction<'a> {
         }
     }
 
-    /// Transactional [`derive`](Store::derive): the same two-phase batch over
-    /// the RYOW state — uncommitted writes of this transaction are legitimate
-    /// trigger inputs for derivation (裁决 4: 事务内未提交的 Declared 输入是
-    /// derive 的合法触发输入). Every product and its lineage record rides the
-    /// undo log as a generic `Inserted` entry whose replay funnels through
-    /// `apply_remove`: rollback — explicit, drop or unwind — makes products and
-    /// lineage vanish together, 100%, while issued ids are never rewound. A
-    /// commit advances the revision exactly once for the whole batch no matter
-    /// how many products it holds (the frozen "undo log non-empty → +1" rule);
-    /// a derivation that produced nothing leaves no trace and contributes to
-    /// advancing nothing.
-    ///
-    /// In-transaction observation is transient until commit: [`lineage_of`] of
-    /// a product already reports `produced_at` as the boundary **this
-    /// transaction's commit will produce** (the current revision + 1) — that
-    /// version is not committed yet, and a rollback erases product and lineage
-    /// alike. A rejected transaction replays its first error instead of running
-    /// the derivation at all.
-    ///
-    /// [`lineage_of`]: Store::lineage_of
-    pub fn derive(&mut self) -> Result<usize, MerosError> {
+    /// Transactional atomic application of one derived product and its
+    /// Lineage record. The product is written through the same validated
+    /// relation path as `insert_relation`, stamped `Derived`, and the lineage
+    /// `produced_at` names the boundary this transaction's commit will produce.
+    pub fn insert_derived_relation(
+        &mut self,
+        schema_key: &str,
+        bindings: &[(&str, ObjectId)],
+        rule: meros_schema::AlgebraicAnnotation,
+        inputs: BTreeSet<ObjectId>,
+    ) -> Result<RelationId, MerosError> {
         if let Some(error) = self.rejection() {
             return Err(error);
         }
-        match self.store.derive_apply() {
-            Ok(ids) => {
-                let count = ids.len();
-                for id in ids {
-                    self.undo_log.push(UndoRecord::Inserted(id));
-                }
-                Ok(count)
+        let produced_at = self.store.revision().after_one_advance();
+        match self
+            .store
+            .insert_relation_inner(schema_key, bindings, Provenance::Derived)
+        {
+            Ok(id) => {
+                self.store
+                    .lineages
+                    .insert(id, Lineage::new(rule, inputs, produced_at));
+                self.undo_log.push(UndoRecord::Inserted(id));
+                Ok(RelationId::from_object_id(id))
             }
             Err(error) => Err(self.abort_with(error)),
         }

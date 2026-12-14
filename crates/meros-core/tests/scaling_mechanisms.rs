@@ -8,8 +8,8 @@
 use std::time::Instant;
 
 use meros_core::{
-    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, Multiplicity, Provenance,
-    RoleTarget, Store, StoreId,
+    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, DeriveExt, Multiplicity,
+    Provenance, RoleTarget, Store, StoreId,
 };
 
 const DYNAMIC_SCALES: [usize; 2] = [1_000, 5_000];

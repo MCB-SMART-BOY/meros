@@ -1,5 +1,10 @@
 # Changelog — meros-scope
 
+## 0.4.0
+
+- Add `ScopeRead`, `ScopeRecord`, `DynamicScopeWrite` and reusable validation helpers.
+
+
 ## 0.3.0
 
 - Initial modular architecture release (MMAS-001).

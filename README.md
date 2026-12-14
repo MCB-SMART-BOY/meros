@@ -57,7 +57,7 @@ cargo run -p meros-core --example poc    # 六个领域场景：组合模式示�
 | 你想…… | 去这里 |
 | --- | --- |
 | 理解项目的长期设计哲学、三类标准与当前工程约束、新抽象准入检查 | [设计哲学](docs/philosophy.md)（长期指导未来代码；不是冻结契约，不引入新 API） |
-| 理解 Meros 的模块化体系架构：标准归属、Crate 边界、依赖 DAG、Store/Transaction 权威边界与 M1–M5 迁移 | [MMAS-001 模块化架构规范](docs/architecture/mmas-001-modular-architecture.md)（Stage M0–M5 已落地；当前实现为标准契约 + 官方默认实现 + 组合 Facade） |
+| 理解 Meros 的模块化体系架构：标准归属、Crate 边界、依赖 DAG、Store/Transaction 权威边界与 M1–M6 迁移 | [MMAS-001 模块化架构规范](docs/architecture/mmas-001-modular-architecture.md)（Stage M0–M6 已落地：M1–M5 完成物理模块化与初步契约，M6 完成契约完整性与真实替换验收） |
 | 理解「为什么这样设计」与计算思想的前提 | [前提与计算思想](docs/guides/concepts.md) |
 | 学会使用：从空 Store 到可运行程序 | [Getting Started](docs/guides/getting-started.md)（与 `examples/tour.rs` 逐节对应，输出为实测结果） |
 | 看真实组合模式（工作流投影、上下文共享、证据图……） | [配方集](docs/guides/recipes.md)（与 `examples/poc.rs` 对应） |
@@ -70,7 +70,7 @@ cargo run -p meros-core --example poc    # 六个领域场景：组合模式示�
 
 ## 当前实现
 
-**已实现（模块化架构 + P0 及其扩展）**：Meros 已按 MMAS-001 落地为独立 Crate 体系：`meros-types`、语义模块、机制契约、官方默认实现（`meros-store-memory`/`meros-query-indexed`/`meros-derivation-transitive`/`meros-codec-csr`）、组合与兼容 Facade `meros-core`、可选 `meros` 与公共 `meros-conformance`；标准与 Crate 独立 SemVer 版本、兼容矩阵和第三方符合性套件已建立。核心语义包括：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试；P1-3 的全域来源标记（四变体 `Provenance`，写路径一律显式传入）、代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系点查（`lineage_of`）也已落地；受限声明式推导的执行入口（`Store::derive()` / `Transaction::derive()`——两阶段不动点计算、产品带谱系、单调闭包无撤回）随 M-007 落地（实现 `src/derivation.rs`，验收 `tests/derivation.rs`）；可观察状态与事务读一致性（C01–C06 / R01–R06 / B01–B04）已由 P1-R1 裁决并落地（契约见 [`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md)，验收 `tests/read_consistency.rs`）；M-008 Codec 与持久化身份已由 Stage A r2 登记并完成最小实现（`StoreId`/`BoundStore`/`ObjectRef`/`CodecRegistry`、确定性 CSR 导出与全有或全无恢复、恢复/复制/导入边界、Lineage 结构校验；契约见 [`specs/codec-and-identity.md`](specs/codec-and-identity.md)，验收 `tests/codec.rs` 与 `src/codec.rs` 单元测试）；v0.1-R1 已关闭 `BoundStore` 身份绕过、Registry 类型一致性、计数器耗尽边界、ObjectRef 解析与 Codec 幂等/信任契约，并已落地首个持续使用的消费者 `meros-repo-index`（现已移出主仓库独立维护）与功能等价普通 Rust 对照 `benchmarks/meros-equivalent-control`（独立基准工作区）。现状以代码、测试与 `specs/` 为准。
+**已实现（模块化架构 + P0 及其扩展）**：Meros 已按 MMAS-001 落地为独立 Crate 体系：`meros-types`、语义模块、机制契约、官方默认实现（`meros-store-memory`/`meros-query-indexed`/`meros-derivation-transitive`/`meros-codec-csr`）、组合与兼容 Facade `meros-core`、可选 `meros` 与公共 `meros-conformance`；标准与 Crate 独立 SemVer 版本、兼容矩阵和第三方符合性套件已建立。核心语义包括：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试；P1-3 的全域来源标记（四变体 `Provenance`，写路径一律显式传入）、代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系点查（`lineage_of`）也已落地；受限声明式推导由 `meros-derivation-transitive` 独立计算只读 `DerivationPlan`，经 `meros-transaction::apply_derivation_plan` 与 `insert_derived_relation` 原子写入产品与 Lineage（兼容扩展 trait 提供 `derive()` 调用）；可观察状态与事务读一致性（C01–C06 / R01–R06 / B01–B04）已由 P1-R1 裁决并落地（契约见 [`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md)，验收 `tests/read_consistency.rs`）；M-008 Codec 与持久化身份已由 Stage A r2 登记并完成实现（`StoreId`/泛型 `BoundStore<S,C>`/`ObjectRef`/`CodecRegistry`、确定性 CSR 导出与全有或全无恢复、恢复/复制/导入边界、Lineage 结构校验；契约见 [`specs/codec-and-identity.md`](specs/codec-and-identity.md)，验收 `tests/codec.rs` 与 `meros-codec-csr` 单元测试）；v0.1-R1 已关闭 `BoundStore` 身份绕过、Registry 类型一致性、计数器耗尽边界、ObjectRef 解析与 Codec 幂等/信任契约，并落地功能等价普通 Rust 对照 `benchmarks/meros-equivalent-control`（独立基准工作区）；普通消费者 `meros-repo-index` 已移出主仓库独立维护。M6 完成模块契约完整性修复：推导算法离开 Store、Codec/Query/Derivation 可按 Trait 替换并通过独立语义套件验证、Builder 按组件校验标准与 Profile、语义只读契约与模块标准补齐。现状以代码、测试与 `specs/` 为准。
 
 ## 远期方向与参考应用
 
@@ -125,7 +125,7 @@ meros/
 | [engineering/architecture.md](docs/engineering/architecture.md) | 当前工程体系简明指南：标准/实现/编排分层、Xtask、CI、外部组件；历史记录归档于 `docs/archive/engineering/` |
 | [architecture/compatibility.md](docs/architecture/compatibility.md) | 标准版本、Crate 独立 SemVer 版本、Codec 格式版本与能力 Profile 的兼容矩阵 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 维护者与贡献者指南：workspace 布局、本地验证、模块契约、符合性、替换实验与发布前检查 |
-| [architecture/mmas-001-modular-architecture.md](docs/architecture/mmas-001-modular-architecture.md) | MMAS-001 模块化架构规范：开放标准/官方默认实现/第三方生态三层、Crate 清单与命名、标准所有权、公开契约、依赖 DAG、Store/Transaction 边界、替换与符合性、版本矩阵、`meros-core` 组合职责、M0–M5 记录 |
+| [architecture/mmas-001-modular-architecture.md](docs/architecture/mmas-001-modular-architecture.md) | MMAS-001 模块化架构规范：开放标准/官方默认实现/第三方生态三层、Crate 清单与命名、标准所有权、公开契约、依赖 DAG、Store/Transaction 边界、替换与符合性、版本矩阵、`meros-core` 组合职责、M0–M6 记录 |
 | [concepts.md](docs/guides/concepts.md) | 前提与计算思想：八条设计前提（问题/选择/代价/固化位置）+「它不是什么」。想理解模型先读它 |
 | [getting-started.md](docs/guides/getting-started.md) | 教程：十节问题驱动导览，与 `examples/tour.rs` 逐节对应。第一次使用读它 |
 | [recipes.md](docs/guides/recipes.md) | 配方集：六个真实模式 + 组合模式速查，与 `examples/poc.rs` 对应。找「怎么用」的范本读它 |

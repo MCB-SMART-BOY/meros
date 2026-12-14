@@ -4,8 +4,9 @@
 //! export guards, corruption handling and clone/import independence.
 
 use meros_core::{
-    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, MerosError, Multiplicity, ObjectId,
-    ObjectRef, Provenance, RoleTarget, SchemaId, Store, StoreId,
+    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, DeriveExt, DeriveTransactionExt,
+    MerosError, Multiplicity, ObjectId, ObjectRef, Provenance, RoleTarget, SchemaId, Store,
+    StoreId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

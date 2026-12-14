@@ -1,5 +1,10 @@
 # Changelog — meros-core
 
+## 0.3.0
+
+- Component-bound capability/standard/profile validation; StateCodec builder bound; generic BoundStore default alias; derive plan application.
+
+
 ## 0.2.0
 
 - Initial modular architecture release (MMAS-001).

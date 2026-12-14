@@ -69,7 +69,7 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 - **问题**：锁、MVCC、写时复制这些运行时一致性机制各有复杂度与性能成本；在单所有者的内存核心场景里，它们大多是为不存在的需求付费。
 - **选择**：全部查询取 `&self`，全部变更需要 `&mut self`——「查询期间状态被改」在编译期不可表示（AC-09）。`StoreSnapshot` 与 `Transaction` 用同一套借用机制实现读取隔离；`Revision` 只是可观察的版本计数器，观察永不推进它。
 - **代价与边界**：`Store` 含 `RefCell`、因而不是 `Sync`——单所有者模型，不承诺并发访问（并发与持久化属于后续阶段）；快照是时点锚而非历史重建，不存在 `snapshot_at(revision)` 式 API。
-- **固化位置**：[query-and-invariants](../../specs/query-and-invariants.md)「状态视图与快照一致性」节、[snapshot-semantics](../../specs/snapshot-semantics.md)裁决 1–2；源码 `src/store.rs`、`src/transaction.rs`。
+- **固化位置**：[query-and-invariants](../../specs/query-and-invariants.md)「状态视图与快照一致性」节、[snapshot-semantics](../../specs/snapshot-semantics.md)裁决 1–2；源码 `crates/implementations/meros-store-memory/src/store.rs`、`transaction.rs`。
 
 ### 7. 集合代数默认只读，materialize 是唯一身份出口
 
@@ -121,5 +121,5 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 1. [Getting Started](getting-started.md)——从空 Store 到一个可运行程序，每个原语配真实问题；
 2. [配方集](recipes.md)——六个领域场景展示「只有原语、没有引擎」时组合查询长什么样；
 3. `specs/` 核心契约按依赖顺序读：[object-model](../../specs/object-model.md)（身份与种类）→ [scope-semantics](../../specs/scope-semantics.md)（包含）→ [relation-semantics](../../specs/relation-semantics.md)（关联）→ [query-and-invariants](../../specs/query-and-invariants.md)（查询组合与不变量），横切层加读 [snapshot-semantics](../../specs/snapshot-semantics.md)（时点快照与惰性组合）与 [provenance-and-derivation](../../specs/provenance-and-derivation.md)（全域来源与受限推导）；
-4. 源码按公开面读：`src/lib.rs`（导出面）→ `id.rs`/`types.rs`/`object.rs` → `store.rs` → `scope.rs`/`schema.rs`/`relation.rs` → `dynamic.rs`/`transaction.rs`/`index.rs`；
+4. 源码按公开面读：`crates/meros-core/src/lib.rs`（组合与兼容导出）→ `meros-types` → 语义 Crate（object/schema/scope/relation/provenance）→ 机制契约（store/query/transaction/derivation/codec）→ 默认实现 Crate；
 5. 动机与历史的原始出处：[Bootstrap 规范](../architecture/bootstrap.md)（历史设计文档，定位说明见其文首注记）。

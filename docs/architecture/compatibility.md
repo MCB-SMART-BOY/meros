@@ -13,11 +13,11 @@ Standards and Rust crates are versioned independently. A standard version is sem
 | Meros Scope Standard | 1.0 | `scope.base`, `scope.dynamic` |
 | Meros Relation Standard | 1.0 | `relation.base` |
 | Meros Query Standard | 1.0 | `query.base`, `query.indexed` |
-| Meros Store Standard | 1.0 | `store.base`, `store.transactional` |
+| Meros Store Standard | 1.0 | `store.base`, `store.transactional`, `scope.dynamic` |
 | Meros Transaction Standard | 1.0 | `transaction.base` |
 | Meros Derivation Standard | 1.0 | `derivation.base`, `derivation.transitive` |
 | Meros Codec Standard | 1.0 | `codec.base`, `codec.clone-import`; CSR format v1 |
-| Meros Conformance Standard | 1.0 | `conformance.store` |
+| Meros Conformance Standard | 1.0 | `conformance.store`, `conformance.module` |
 
 ## Reference crates
 
@@ -25,30 +25,54 @@ Standards and Rust crates are versioned independently. A standard version is sem
 | --- | --- | --- | --- |
 | `meros-types` | 0.2.0 | Foundation 1.0 | `foundation.base` |
 | `meros-provenance` | 0.1.0 | Provenance 1.0 | `provenance.base` |
-| `meros-object` | 0.1.0 | Object 1.0 | `object.base` |
-| `meros-schema` | 0.1.0 | Schema 1.0 | `schema.base` |
-| `meros-scope` | 0.3.0 | Scope 1.0 | `scope.base`, `scope.dynamic` |
-| `meros-relation` | 0.1.0 | Relation 1.0 | `relation.base` |
-| `meros-store` | 0.2.0 | Store 1.0 | `store.base` |
-| `meros-query` | 0.1.0 | Query 1.0 | `query.base` |
-| `meros-transaction` | 0.1.0 | Transaction 1.0 | `transaction.base` |
-| `meros-derivation` | 0.1.0 | Derivation 1.0 | `derivation.base` |
-| `meros-codec` | 0.1.0 | Codec 1.0 | `codec.base` |
-| `meros-store-memory` | 0.2.0 | Store 1.0 | `store.base`, `store.transactional`, `scope.dynamic` |
-| `meros-query-indexed` | 0.1.0 | Query 1.0 | `query.base`, `query.indexed` |
-| `meros-derivation-transitive` | 0.1.0 | Derivation 1.0 | `derivation.base`, `derivation.transitive` |
+| `meros-object` | 0.2.0 | Object 1.0 | `object.base` |
+| `meros-schema` | 0.2.0 | Schema 1.0 | `schema.base` |
+| `meros-scope` | 0.4.0 | Scope 1.0 | `scope.base`, `scope.dynamic` |
+| `meros-relation` | 0.2.0 | Relation 1.0 | `relation.base` |
+| `meros-store` | 0.3.0 | Store 1.0 | `store.base` |
+| `meros-query` | 0.2.0 | Query 1.0 | `query.base` |
+| `meros-transaction` | 0.2.0 | Transaction 1.0 | `transaction.base` |
+| `meros-derivation` | 0.2.0 | Derivation 1.0 | `derivation.base` |
+| `meros-codec` | 0.2.0 | Codec 1.0 | `codec.base`, `codec.clone-import` |
+| `meros-store-memory` | 0.3.0 | Store 1.0 | `store.base`, `store.transactional`, `scope.dynamic` |
+| `meros-query-indexed` | 0.2.0 | Query 1.0 | `query.base`, `query.indexed` |
+| `meros-derivation-transitive` | 0.2.0 | Derivation 1.0 | `derivation.base`, `derivation.transitive` |
 | `meros-codec-csr` | 0.1.0 | Codec 1.0 | `codec.base`, `codec.clone-import`; CSR v1 |
-| `meros-core` | 0.2.0 | Composition 1.0 | `composition.default` |
-| `meros-conformance` | 0.1.0 | Conformance 1.0 | `conformance.store` |
-| `meros` | 0.1.0 | Facade 1.0 | `facade.default` |
+| `meros-core` | 0.3.0 | Composition 1.0 | `composition.default` |
+| `meros-conformance` | 0.2.0 | Conformance 1.0 | `conformance.store`, `conformance.module` |
+| `meros` | 0.2.0 | Facade 1.0 | `facade.default` |
 
-Independent external workspaces: `benchmarks/meros-equivalent-control` (research/benchmark, depends on `meros-core` 0.2.x) and `tools/meros-uah` (Agent Harness tool, no Meros product dependency). The external repository `meros-repo-index` is a consumer outside this workspace.
+Independent external workspaces: `benchmarks/meros-equivalent-control` (research/benchmark, depends on `meros-core` 0.3.x) and `tools/meros-uah` (Agent Harness tool, no Meros product dependency). The external repository `meros-repo-index` is a consumer outside this workspace.
+
+## Public conformance suites
+
+| Suite | Contract | Default/alternative evidence |
+| --- | --- | --- |
+| `run_object_conformance` | `ObjectRead`/`StoreWrite` | MemoryStore, SnapshotStore |
+| `run_schema_conformance` | Schema declarations + StoreWrite | MemoryStore, SnapshotStore |
+| `run_scope_conformance` | ScopeRead + set/cycle laws | MemoryStore, SnapshotStore |
+| `run_dynamic_scope_conformance` | `DynamicScopeWrite` + `scope.dynamic` | MemoryStore |
+| `run_relation_conformance` | `RelationRead` + binding validation | MemoryStore, SnapshotStore |
+| `run_provenance_conformance` | Provenance tags on all object kinds | MemoryStore, SnapshotStore |
+| `run_transaction_conformance` | `TransactionalStore`/`TransactionWrite` | MemoryStore undo log, SnapshotStore snapshot |
+| `run_query_conformance` | `QueryEngine<S>` | IndexedQuery, custom independent QueryEngine |
+| `run_derivation_conformance` | `Deriver` + transaction plan application | TransitiveDeriver, custom independent Deriver |
+| `run_codec_conformance` | `StateCodec` + `CodecState` fixture | CSR, custom StateCodec wrapper |
+| `run_store_conformance` | Composed Store/transaction suites | Both Store backends |
 
 ## Compatibility rules
 
 - A crate declares the standard module, standard version and capability profiles in `[package.metadata.meros]` and `CapabilityProvider`.
 - Standard SemVer: breaking observable semantics bumps MAJOR; compatible additions/profiles bump MINOR; clarifications bump PATCH.
 - Crate SemVer is independent; a crate can stay `0.x` while implementing Standard `1.0`.
-- `MerosCore::builder().build()` checks required profiles (`store.base`, `store.transactional`, `query.base`, `derivation.base`, `derivation.transitive`, `codec.base`) and standard version `1.0`; missing capabilities fail with `BuildError`.
-- Codec format versions are independent from Codec Standard and crate versions; CSR v1 is the current default format.
-- Third-party implementations need only depend on public contract crates, declare their capability profile, and pass the `meros-conformance` suites.
+- `MerosCore::builder()` validates component ownership and required capabilities:
+  - Store component: standard `Meros Store Standard`, allowed profiles `store.base`, `store.transactional`, `scope.dynamic`.
+  - Query component: standard `Meros Query Standard`, allowed profiles `query.base`, `query.indexed`.
+  - Derivation component: standard `Meros Derivation Standard`, allowed profiles `derivation.base`, `derivation.transitive`.
+  - Codec component: standard `Meros Codec Standard`, allowed profiles `codec.base`, `codec.clone-import`.
+  - Required composition profiles: `store.base`, `store.transactional`, `query.base`, `derivation.base`, `derivation.transitive`, `codec.base`. `scope.dynamic` is optional (default MemoryStore provides it); stores without it reject dynamic scope operations through the optional `DynamicScopeWrite` contract.
+  - Wrong standard, foreign profile, missing capability or unsupported standard version fail with explicit `BuildError` variants.
+- Compile-time Trait bounds bind each component to its contract (`StoreRead+StoreWrite+TransactionalStore`, `QueryEngine`, `Deriver`, `StateCodec`); assembly-time descriptors are not trusted alone.
+- Codec format versions are independent from Codec Standard and crate versions; CSR v1 is the current default format. `BoundStore<S, C>` is generic over Store and Codec, with `meros-core::BoundStore` as the default alias.
+- Derivation engines compute read-only `DerivationPlan`s from `DerivationRead`; products and Lineage are applied atomically through `meros-transaction::apply_derivation_plan` and `TransactionWrite::insert_derived_relation`. StoreWrite owns no derivation algorithm.
+- Third-party implementations need only depend on public contract crates, declare their capability profile, and pass the corresponding `meros-conformance` suite(s).

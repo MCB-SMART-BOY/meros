@@ -7,8 +7,8 @@
 use std::path::PathBuf;
 
 use meros_core::{
-    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, Multiplicity, ObjectId, Provenance,
-    RoleTarget, StoreId,
+    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, DeriveExt, Multiplicity, ObjectId,
+    Provenance, RoleTarget, StoreId,
 };
 
 const CHILD_ENV: &str = "MEROS_CODEC_FILE_CHILD";

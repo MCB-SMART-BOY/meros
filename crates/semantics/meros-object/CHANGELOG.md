@@ -1,5 +1,10 @@
 # Changelog — meros-object
 
+## 0.2.0
+
+- Add `ObjectRead`, `ObjectMeta` and object capability contracts.
+
+
 ## 0.1.0
 
 - Initial modular architecture release (MMAS-001).

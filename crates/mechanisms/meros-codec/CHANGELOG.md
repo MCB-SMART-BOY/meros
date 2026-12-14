@@ -1,5 +1,10 @@
 # Changelog — meros-codec
 
+## 0.2.0
+
+- Move generic `BoundStore<S, C>` into meros-codec and add transaction contract dependency.
+
+
 ## 0.1.0
 
 - Initial modular architecture release (MMAS-001).

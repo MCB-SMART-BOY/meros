@@ -1,30 +1,42 @@
 # Meros Derivation Standard
 
-> **Status**: published module standard, version 1.0 (extracted from the frozen v0.1 baseline; no semantic change intended). Language-neutral normative text; Rust APIs are bindings, not the standard itself.
+> **Status**: published module standard, version 1.0. Language-neutral normative text.
 
 ## Data Model
-Lineage { rule, inputs, produced_at }, Deriver<S> contract, derivation plan/product concepts.
+- `Lineage { rule: AlgebraicAnnotation, inputs: Set<ObjectId>, produced_at: Revision }` attached only to derivation-engine products, stored independently from relation records.
+- `DerivationPlan { products: [DerivationProduct] }`; each product has schema key, ordered role bindings, triggering rule annotation, and ordered trigger input references (`Existing(id)` or `Planned(index)`).
+- `DerivationRead` minimal read-only state surface used by engines (schema definitions, deterministic relation/binding reads).
+- `Deriver` contract computes a read-only plan; `LineageRead` exposes lineage lookup.
+- `TransactionWrite::insert_derived_relation` atomically applies a product + Lineage inside a transaction.
 
 ## Operations
-Compute products for explicitly annotated schemas through StoreWrite/Transaction contract; query Lineage by product.
+- Compute a `DerivationPlan` from a read-only view; apply plan via `meros_transaction::apply_derivation_plan` inside a transaction; query lineage; derive transitive closure for annotated schemas using default `TransitiveDeriver`.
 
 ## Semantics
-Only explicitly declared rules (currently Transitive over two distinct roles) derive; default off; two-phase read-only fixed-point computation then batch application; deterministic; monotone closure with no retraction/TMS; products are Relation objects tagged Derived with Lineage.
+- Planning is pure/read-only: no writes, no ID issuance, no revision advance.
+- Restricted declarative Transitive rule: only explicitly annotated two-role schemas participate; default-off for unannotated schemas; only single-valued (exactly one binding per annotated role) instances trigger or are produced; multi-valued/extra-role instances excluded from triggering.
+- Fixed point is over stored facts plus products created during the same plan; schemas processed in lexicographic key order, instances ascending ID, candidate pairs deterministic; duplicate content-equivalent instances suppress production; no retraction/truth maintenance.
+- Product provenance is `Derived`; Lineage rule is the annotation, inputs are first-production trigger pair (resolved IDs, set semantics), `produced_at` is the revision boundary the product enters (commit boundary +1 inside a transaction). Manual `Derived` inserts carry no recorded Lineage.
+- Standalone derivation applies its nonempty plan in one transaction: revision advances once; empty plan advances nothing; rollback erases products and Lineage together while IDs stay consumed.
 
 ## Invariants
-Rule schema matches annotation; inputs precede product; lineage metadata bounds; duplicate products avoided by content equivalence; no automatic Realized; caller freshness responsibility.
+1. Every engine product has exactly one Lineage; every Lineage belongs to a live product and is deleted with it.
+2. Plan application order resolves `Planned(index)` only to earlier produced products; invalid references fail atomically.
+3. Derivation does not alter StoreWrite contract; stores need not implement derivation algorithms.
+4. Deterministic operation sequence yields identical products, lineage records, and produced_at.
 
 ## State
-Lineage is part of Store state and transactionally applied/rolled back with products; derivation engine itself owns no state.
+- Lineage is Store state persisted by Codec and bound to product lifecycle/transaction undo; plan is transient value; derivation engine holds no state.
+- Store state includes schemas/relations/bindings read during planning; transaction read view includes uncommitted inputs (RYOW).
 
 ## Failure
-IncompatibleAnnotation/SchemaNotFound at declaration; derivation failures propagate as MerosError; Codec validates lineage structure.
+- `MerosError::SchemaNotFound`, `UnknownRole`, `NotFound` etc. propagate from reads/validation; `InvalidDerivationPlan` for broken planned references.
+- Planning errors leave store untouched; application errors abort transaction and roll back all products/lineage.
 
 ## Interoperability
-Deriver is replaceable via trait; default Transitive implementation in `meros-derivation-transitive`; Lineage persisted via Codec.
+- `meros-derivation` depends only on Foundation/Schema; DerivationRead decouples engines from concrete Store. `meros-derivation-transitive` depends on Store/Transaction contracts and applies via public transaction primitives; third-party Deriver implements the same trait and passes the public suite.
+- Lineage wire/restore validation belongs Codec Standard; `produced_at` history remains after input deletion.
 
 ## Conformance
-Conformance suite: declaration/closure/lineage determinism, history/current boundary, transaction atomicity and optional `derivation.transitive` profile.
-
-## Existing frozen specification mapping
-[`provenance-and-derivation.md`](../provenance-and-derivation.md)
+- `meros-conformance::run_derivation_conformance` and reference-closure tests in repository: plan read-only, closure/fixed-point/dedup, Lineage structure, transaction commit/rollback, produced_at boundary, idempotence; run against default and custom Deriver implementations.
+- Frozen mapping: [`provenance-and-derivation.md`](../provenance-and-derivation.md) 裁决 3–5; [`codec-and-identity.md`](../codec-and-identity.md) Lineage validation.

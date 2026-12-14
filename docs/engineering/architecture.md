@@ -30,17 +30,20 @@
 | --- | --- |
 | `cargo fmt --all -- --check` | pass |
 | `cargo clippy --locked --workspace --all-targets -- -D warnings` | pass |
-| `cargo test --locked --workspace` | **218 passed / 0 failed / 3 ignored** |
-| `cargo doc --locked --workspace --no-deps` | pass (18 publishable crates + xtask documented) |
-| `cargo xtask check` / `verify` / `ci` / `docs` / `release-check` | all pass; read-only paths do not mutate repository state |
+| `cargo test --locked --workspace` | **216 passed / 0 failed / 3 ignored** |
+| `cargo doc --locked --workspace --no-deps` | pass (18 publishable crates + xtask documented; non-blocking rustdoc warnings remain in historical comments) |
+| `cargo xtask check` / `verify` / `ci` / `docs` / `release-check` / `run docs-build` | all pass; read-only paths do not mutate repository state |
 | `cargo xtask benchmark` | pass; independent equivalent-control benchmark 6 tests + baseline output |
 | `cargo xtask run package-check` | pass; 18 publishable crates produce valid `cargo package --list` output |
 | `cargo +1.88.0 check --locked --workspace --all-targets` | pass (MSRV 1.88 actual compile) |
 | `cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml` | 6 passed |
 | `cargo run --locked -q --manifest-path tools/meros-uah/Cargo.toml -- check` | `check: ok` |
-| Dependency DAG / classification test (`xtask --test dependencies`) | pass; 19 workspace packages, no cycles/forbidden edges |
+| Dependency DAG / classification test (`xtask --test dependencies`) | pass; 19 workspace packages, no cycles/forbidden edges; docs and code DAG aligned after M6 derivation/codec dependency changes |
 | Markdown link check (`xtask --test docs`) | pass |
 | CI workflow YAML | `.github/workflows/ci.yml` parses; module matrix + workspace job + package verification + independent benchmarks/tools |
-| Standards | eight frozen root specs preserved; 12 module standards under `specs/<module>/standard.md` with all 8 normative sections; compatibility matrix present |
-| Compatibility / metadata | every formal crate has independent SemVer, README, CHANGELOG, `[package.metadata.meros]` standard/version/profiles and workspace lints |
+| Standards | eight frozen root specs preserved; 12 module standards expanded with operations/error-order/state/failure/conformance detail; compatibility matrix present |
+| Compatibility / metadata | every formal crate has independent SemVer (M6 minor bumps applied), README, CHANGELOG, `[package.metadata.meros]` standard/version/profiles and workspace lints |
 | Legacy component disposition | external `meros-repo-index` moved out; `benchmarks/meros-equivalent-control` independent workspace; `tools/meros-uah` independent; PoCs + plain baseline archived under `docs/archive/pocs/`; concise examples retained; engineering docs slimmed to current architecture + `CONTRIBUTING.md`; historical engineering records archived |
+
+| M6 conformance / replacement | public per-module suites (object/schema/scope/dynamic/relation/provenance/transaction/query/derivation/codec) run against MemoryStore, SnapshotStore, independent QueryEngine, Deriver and StateCodec; Builder rejects wrong standard/foreign profile; StoreWrite owns no derivation algorithm |
+| Source cleanup | no uncompiled legacy source files; legacy scope/relation/derivation copies removed |

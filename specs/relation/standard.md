@@ -1,30 +1,40 @@
 # Meros Relation Standard
 
-> **Status**: published module standard, version 1.0 (extracted from the frozen v0.1 baseline; no semantic change intended). Language-neutral normative text; Rust APIs are bindings, not the standard itself.
+> **Status**: published module standard, version 1.0. Language-neutral normative text.
 
 ## Data Model
-Relation instance = ObjectId + SchemaId + ordered name/object binding slice + Provenance; binding semantics are a set of (role, object) pairs.
+- Relation instances are objects with identity, immutable schema key, ordered named-role bindings and provenance.
+- `Binding { role, object }`, `RelationRecord { schema_key, bindings, provenance }`.
+- `RelationRead` exposes instance enumeration, role participation, bindings and record reconstruction; `content_equivalent` defines set semantics per role.
 
 ## Operations
-Insert relation with full pre-validation, read bindings, enumerate by schema, query by participant/role, content-equivalent lookup.
+- Insert relation instance after full schema/object/binding validation; read relations by schema, role/object, bindings and record; compute content equivalence; remove instance subject to strict reference rules.
 
 ## Semantics
-Relation instances are first-class immutable objects; schema declares allowed roles/targets/multiplicity; duplicate (role, object) pairs are rejected; content equivalence is order-independent; no automatic merging.
+- Bindings are an ordered slice interpreted as a set per role: repeating the same `(role, object)` pair is rejected (`DuplicateBinding`), while distinct objects under a multi-valued role are allowed per schema multiplicity.
+- Validation order is fixed by Schema Standard: schema → roles → object existence → duplicate pairs → targets → multiplicity. All validation precedes ID issuance.
+- Instances are immutable: changing bindings requires removing and reinserting within one transaction.
+- Enumeration and role participation return ascending IDs, deduplicated; bindings preserve insertion order on read.
+- Content equivalence compares role-grouped object sets, ignoring binding order and repeated identical query pairs; it does not merge identities automatically.
 
 ## Invariants
-Schema registered, declared roles, existing bound objects, role target, duplicate check, multiplicity check; failed insert consumes no ID and changes no state.
+1. Every binding references a live object and conforms to the declared role target/multiplicity at all times.
+2. Relation identity is independent of content; two content-equivalent instances remain distinct.
+3. Removing a bound object is blocked by every binding relation; removing the relation releases the blocker atomically.
+4. Relation state participates in Revision, transaction undo/rollback and Codec restore validation.
 
 ## State
-Relation records live in Store state; insertion/removal participate in transactions and reference-integrity blocking; relation instance bindings immutable.
+- Relation records are Store-owned; secondary participation indexes are derived state updated in lockstep.
+- Codec persists schema key, binding order and provenance; restore rejects dangling references, unknown schema/role and multiplicity violations.
 
 ## Failure
-SchemaNotFound, UnknownRole, NotFound, NotARelation, DuplicateBinding, MissingRole, MultiplicityViolation, TypeMismatch.
+- `SchemaNotFound`, `UnknownRole`, `NotFound`, `DuplicateBinding`, `MissingRole`, `MultiplicityViolation`, `TypeMismatch`, `NotARelation`, `Referenced`.
+- Failed insert leaves state and high-water ID untouched; failed remove leaves references intact.
 
 ## Interoperability
-Validated via Schema Standard; queried via Query Standard; persisted/restored by Codec preserving binding order.
+- Relation crate depends on Types/Provenance/Object/Schema; Query owns query algorithms/RoleJoin; Store/Codec own persistence; Derivation reads bindings through DerivationRead.
+- Query and derivation never write relation state directly; all writes go through Store/Transaction contracts.
 
 ## Conformance
-Conformance suite: relation insertion, binding order/set semantics, validation errors and transactional atomicity.
-
-## Existing frozen specification mapping
-[`relation-semantics.md`](../relation-semantics.md)
+- `meros-conformance::run_relation_conformance` and Store suite: binding order preservation, record readback, role target rejection, reference blocking, duplicate/missing role validation, content-equivalence queries.
+- Frozen mapping: [`relation-semantics.md`](../relation-semantics.md); [`query-and-invariants.md`](../query-and-invariants.md).

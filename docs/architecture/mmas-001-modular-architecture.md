@@ -1,8 +1,8 @@
 # Meros Modular Architecture Specification — MMAS-001
 
-> **状态**：**Stage M0–M5 已实施完成（2026-12-15，M0 基线 `8b96a77`）**。本文件最初作为 Stage M0 架构裁决，现已按各阶段落地为模块化 Meros 体系；实现记录与验证证据见 §16。标准版本 1.0 与 Crate 兼容矩阵见 [`compatibility.md`](compatibility.md)，贡献与发布流程见 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)。
+> **状态**：**Stage M0–M6 已实施完成（2026-12-15，M0 基线 `8b96a77`）**。M0 为本文件架构裁决；M1–M5 完成物理模块化与初步契约落地（Stage M5 记录见 §16）；**Stage M6（Modular Contract Completion，§17）** 完成模块边界完整性修复与真实可替换性验收：推导算法迁出 Store、BoundStore 泛型化、按组件能力校验、语义读契约补齐、模块符合性套件扩展、源码清理、独立标准补全与发布验证。标准版本 1.0 与 Crate 兼容矩阵见 [`compatibility.md`](compatibility.md)，贡献与发布流程见 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)。
 >
-> **阶段记录**：Stage M0 仅完成架构裁决（不创建/移动 Crate、不改源码或冻结 `specs/`）；M1–M5 已按 §13 门禁实施，结果记录于 §16。现有八份冻结 `specs/*.md` 保持原样，新增 `specs/<module>/standard.md` 模块标准；Core 公开语义通过兼容 Facade 保持。
+> **阶段记录**：Stage M0 仅完成架构裁决（不创建/移动 Crate、不改源码或冻结 `specs/`）；M1–M5 完成目录与 Crate 物理拆分、初步接口抽取与分发基础（§16）；M6 完成语义/接口/实现/组合层级的契约补齐和真实替换验证（§17）。现有八份冻结 `specs/*.md` 保持原样，`specs/<module>/standard.md` 已扩写为可独立实现的模块规范；Core 冻结语义通过兼容 Facade 保持。
 >
 > **与现有文档的关系**：
 > - [设计哲学](../philosophy.md) 继续提供长期计算语义原则；本文件在其下补充“开放标准 + 独立模块 + 默认组合”的模块化产品定位，不修改其九条原则或 `specs/` 冻结条文。
@@ -385,12 +385,12 @@ meros-types
 | `meros-schema` | `meros-types`, `meros-object` | 角色目标/类型/对象种类校验基础 |
 | `meros-scope` | `meros-types`, `meros-provenance`, `meros-object` | 集合/成员/动态谓词语义，不依赖 Store |
 | `meros-relation` | `meros-types`, `meros-provenance`, `meros-object`, `meros-schema` | 绑定校验和内容等价；查询操作留给 Query |
-| `meros-derivation` | `meros-types`, `meros-provenance`, `meros-schema`, `meros-relation` | **特殊裁决**：Lineage 是 Store 状态的一部分，推导**契约/Lineage 数据**必须在 Store 下方；具体闭包算法在 `meros-derivation-transitive` |
+| `meros-derivation` | `meros-types`, `meros-schema` | **特殊裁决**：Lineage/Plan/DerivationRead 契约位于 Store 下方；具体闭包算法在 `meros-derivation-transitive`，经 Transaction 契约应用 |
 | `meros-store` | `meros-types`, `meros-provenance`, `meros-object`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-derivation` | 组合语义数据/能力 Trait，定义状态与原子存储原语；不拥有算法 |
 | `meros-query` | `meros-types`, `meros-object`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-derivation`, `meros-store` | 只读查询/快照/RoleJoin/Lineage 查询；无写接口 |
 | `meros-transaction` | `meros-types`, `meros-object`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-derivation`, `meros-store` | 协调器契约/默认协调逻辑，依赖 Store 事务原语 |
-| `meros-codec` | `meros-types`, `meros-object`, `meros-provenance`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-derivation`, `meros-store` | 编解码契约、BoundStore、恢复/复制/导入；格式实现另 Crate |
-| `meros-store-memory` | `meros-types`, `meros-provenance`, `meros-object`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-derivation`, `meros-store` | 默认内存 Store/索引/回滚原语 |
+| `meros-codec` | `meros-types`, `meros-object`, `meros-provenance`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-derivation`, `meros-store`, `meros-transaction` | 编解码契约、泛型 `BoundStore<S,C>`、恢复/复制/导入；格式实现另 Crate |
+| `meros-store-memory` | `meros-types`, `meros-provenance`, `meros-object`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-derivation`, `meros-store`, `meros-query`, `meros-transaction`, `meros-codec` | 默认内存 Store/索引/回滚原语；另实现 TransactionalStore/CodecState 与 Snapshot 适配，不实现 Query/Derivation 算法 |
 | `meros-query-indexed` | `meros-types`, `meros-object`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-query`, `meros-store` | 默认 Query 实现；不依赖 `meros-core` |
 | `meros-derivation-transitive` | `meros-types`, `meros-provenance`, `meros-schema`, `meros-relation`, `meros-derivation`, `meros-transaction`, `meros-store` | 闭包计算与 Lineage 产线；通过事务契约写入 |
 | `meros-codec-csr` | `meros-types`, `meros-object`, `meros-provenance`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-derivation`, `meros-store`, `meros-codec` | CSR v1 格式实现 |
@@ -496,7 +496,7 @@ Module Operations / Semantic Validators
 | `codec.base` | Codec 必选基础 | 静态状态编解码（Schema/对象/静态 Scope/Relation/Provenance/Lineage/Revision/高水位）、StoreId 绑定、全有或全无恢复、版本/损坏拒绝、拒绝动态 Scope | `meros-codec-csr` 等 |
 | `codec.clone-import` | 可选扩展（默认实现支持） | `clone_as`/`import_as` 身份隔离与独立演化边界 | 默认 CSR Codec |
 
-`MerosCore::builder()` 检查组合所需能力（如默认组合需要 `store.transactional`、`scope.dynamic`、`derivation.transitive`、`codec.base`）以及标准版本兼容性；不满足返回显式 `BuildError`，不静默替换/降级。
+`MerosCore::builder()` 按组件校验标准归属与 Profile：Store 组件只可声明 `store.base`/`store.transactional`/`scope.dynamic`，Query 只可声明 `query.base`/`query.indexed`，Derivation 只可声明 `derivation.base`/`derivation.transitive`，Codec 只可声明 `codec.base`/`codec.clone-import`；标准名必须精确匹配且版本为 `1.0`。组合必需 Profile 为 `store.base`、`store.transactional`、`query.base`、`derivation.base`、`derivation.transitive`、`codec.base`。`scope.dynamic` 是可选 Scope Profile（官方默认 MemoryStore 提供），不是所有第三方 Store 组合的强制项；不支持者使用动态 Scope 时显式拒绝。不满足返回显式 `BuildError`（`MissingCapability`/`WrongStandard`/`UnknownProfile`/`UnsupportedStandard`），不静默替换/降级。
 
 ### 9.4 官方默认与第三方示例
 
@@ -696,6 +696,23 @@ crates/meros-conformance/
 - **边界**：不自动 publish/tag/发布；不创造未验证的第三方实现；不为拆分而拆分 Git 仓库；不把体系变成完整应用平台或运行时。
 - **退出门禁**：所有正式标准有版本与映射记录；参考/默认实现通过 Conformance 并声明标准/能力/兼容矩阵；至少两种 Store 实现与替换路径可复现；模块级与 workspace 级检查通过；第三方只依赖契约的接入样例通过；发布检查/文档/许可证/包清单可复现；Meros Modular Architecture v1 由维护者正式确认。
 
+#### Stage M6 · Modular Contract Completion（已完成）
+
+- **目标**：修正“多 Crate 但接口/实现未真正解耦”的问题；不新增 Crate，补齐每个模块的语义、契约与真实可替换实现，并以符合性套件证明替换成立。
+- **工作包**：
+  - M6-01 Derivation Separation：移除 `StoreWrite::derive`/`TransactionWrite::derive` 与 Store 内算法；`Deriver` 只从 `DerivationRead` 计算只读 `DerivationPlan`，`TransitiveDeriver` 拥有闭包算法，`meros-transaction::apply_derivation_plan` 通过 `insert_derived_relation` 原子应用产品与 Lineage。
+  - M6-02 Codec Independence：`BoundStore<S,C>` 泛型移入 `meros-codec`，Builder 要求 `C: StateCodec`，`meros-core` 仅保留默认类型别名；自定义 Codec 真正参与 encode/decode。
+  - M6-03 Capability Validation：按组件绑定标准名与允许 Profile；拒绝跨标准 Profile 冒充；明确 `scope.dynamic` 可选裁决。
+  - M6-04 Semantic Contracts：补齐 `ObjectRead`/`ObjectMeta`、`SchemaRead`、`ScopeRead`/`ScopeRecord`/`DynamicScopeWrite`、`RelationRead`/`Binding`/`RelationRecord`、`LineageRead`/`DerivationRead`；StoreRead 组合这些模块契约，纯语义函数用于 Store 实现。
+  - M6-05 Transaction Boundary：`meros-transaction` 拥有协调/计划应用/Lineage 写入原语，后端拥有事务会话/日志；`TransactionWrite: StoreRead` 提供 RYOW 读写视图。
+  - M6-06 Conformance Expansion：新增 object/schema/scope/dynamic scope/relation/provenance/transaction/query/derivation/codec 公共套件入口；SnapshotStore 也实现 `CodecState` 并运行 Codec 套件；替换测试使用独立 QueryEngine/Deriver/StateCodec 实现。
+  - M6-07 Query Separation：`QueryEngine` 方法不再由 trait 默认实现；`meros-query-indexed` 拥有查询算法并通过 Store 只读原语执行；Query 与 Store 索引职责分离。
+  - M6-08 Source Cleanup：删除未编译的语义 crate 旧源码副本与 Store 内旧 derivation 文件；旧调用点迁移到显式扩展 trait/契约。
+  - M6-09 Specification Completion：12 份模块标准扩写为包含操作顺序、错误优先级、可观察顺序、不变量、状态/失败边界与符合性映射的独立规范；明确 `CodecError` 的 Foundation 放置边界。
+  - M6-10 Release Validation：Crate 独立版本按破坏性变更递增；运行 workspace/xtask/MSRV/文档/打包/独立工作区全套验证。
+- **边界**：保留 18 个产品/符合性 Crate 布局；不新建空 Crate；不改变八份冻结 specs；不自动发布/tag。
+- **退出条件**：Store 不再拥有推导算法；Codec/Query/Derivation 可由第三方实现经 Builder 替换并运行同一套公共符合性；能力校验拒绝跨标准伪造；无未编译残留源码；标准具备独立实现所需细节；全部验证通过。
+
 ### 13.4 迁移期不变量
 
 - 现有 `meros-core` 公开 API 与冻结语义在 M1–M4 兼容 Facade 下保持；任何行为/语义变更必须另走 Stage A 裁决，不能以“重构”名义改变。
@@ -749,18 +766,18 @@ crates/meros-conformance/
 - [x] M0-09 `meros-core` 默认组合、能力检查与兼容 Facade 职责
 - [x] M0-10 现有源码/应用/工具/规格/PoC 处置与 M0–M5 阶段门禁
 
-## 16. Stage M1–M5 实施与验证记录
+## 16. Stage M1–M5 实施记录（物理模块化与初步契约）
 
-> 完成日期：2026-12-15。以下记录反映当前仓库实际状态；`meros-core` 保留 M1 之前的公开 API/可观察语义兼容 Facade。
+> 完成日期：2026-12-15。M1–M5 完成物理拆分、初步接口抽取与独立分发基础，**不构成完整生态可替换性验收**（该验收在 §17 的 M6 完成）。`meros-core` 保留冻结公开语义兼容 Facade。
 
 ### 16.1 已落地结构
 
-- **Crate 与版本**：根 workspace 为 18 个成员：`crates/foundation/meros-types`、`crates/semantics/{meros-provenance,meros-object,meros-schema,meros-scope,meros-relation}`、`crates/mechanisms/{meros-derivation,meros-store,meros-query,meros-transaction,meros-codec}`、`crates/implementations/{meros-store-memory,meros-query-indexed,meros-derivation-transitive,meros-codec-csr}`、`crates/meros-core`、`crates/meros-conformance`、`crates/meros` 与 `xtask`。每个正式产品 Crate 有独立 SemVer 版本、README、CHANGELOG、`[package.metadata.meros]` 标准/版本/Profile 声明与 workspace lints；`meros-core` 保持无 dev/build 依赖且仅依赖 Meros Crates。
+- **Crate 与版本**：根 workspace 为 19 个成员（18 个产品/符合性 Crate + xtask）：`crates/foundation/meros-types`、`crates/semantics/{meros-provenance,meros-object,meros-schema,meros-scope,meros-relation}`、`crates/mechanisms/{meros-derivation,meros-store,meros-query,meros-transaction,meros-codec}`、`crates/implementations/{meros-store-memory,meros-query-indexed,meros-derivation-transitive,meros-codec-csr}`、`crates/meros-core`、`crates/meros-conformance`、`crates/meros` 与 `xtask`。每个正式产品 Crate 有独立 SemVer 版本、README、CHANGELOG、`[package.metadata.meros]` 标准/版本/Profile 声明与 workspace lints；`meros-core` 保持无 dev/build 依赖且仅依赖 Meros Crates。
 - **标准层**：八份冻结 `specs/*.md` 全部保留；[`specs/README.md`](../../specs/README.md) 建立映射；`specs/{foundation,object,provenance,schema,scope,relation,query,store,transaction,derivation,codec,conformance}/standard.md` 均覆盖 Data Model、Operations、Semantics、Invariants、State、Failure、Interoperability、Conformance 八部分，保持语言无关。标准与 Crate 版本分离见 [compatibility.md](compatibility.md)。
 - **依赖 DAG 与替换**：`xtask/tests/dependencies.rs` 验证 workspace 成员/允许边/禁止边/无环，并由 `xtask` 任务 `dependency-graph` 与 `cargo xtask verify`/CI 运行。公共 Trait 契约位于 `meros-store`/`meros-query`/`meros-transaction`/`meros-derivation`/`meros-codec`；`meros-conformance` 仅依赖契约，不依赖默认实现或 Core。
 - **两个 Store 实现与符合性**：`meros-store-memory`（BTreeMap + 内部二级索引 + undo-log 事务）与 `meros-conformance::SnapshotStore`（Vec 存储 + 整态快照回滚）实现相同 `StoreRead`/`StoreWrite`/`TransactionalStore` 契约，均运行 `run_store_conformance` 同一套测试；`crates/meros-conformance/tests/composition.rs` 验证两个实现均通过并可由 Builder 切换。公共符合性套件覆盖身份/类型注册/Revision、Scope/Relation/Provenance、失败零副作用、跨模块事务提交/回滚、RYOW 与 ID 不复用。
 - **`meros-core` 组合与示例**：`MerosCore::builder()` 组合默认 `MemoryStore`/`IndexedQuery`/`TransitiveDeriver`/`CsrCodec`，支持替换单模块、空能力 Profile 显式失败（`BuildError::MissingCapability`），并保留旧 `Store`/`BoundStore`/`CodecRegistry`/`Transaction` 路由到新契约/默认实现。示例 `crates/meros/examples/modular_architecture.rs` 同时运行默认组合与自定义 `SnapshotStore` 组合并验证事务回滚/提交语义。
-- **Codec/Default implementations**：CSR v1 编码/恢复实现迁至 `meros-codec-csr`，通过 `CodecState`/`StateCodec` 与 `CodecRegistry` 公共契约工作（不访问具体 Store 字段）；`meros-codec` 提供 `CodecRegistry`/状态契约/`StateCodec`；`meros-store-memory` 实现 `CodecState` 与类型/状态重建。`meros-transaction` 提供 `TransactionalStore`/`TransactionWrite`/`TransactionControl` 契约及默认闭包事务语义，默认 `Store` 后端提供具体会话/undo-log 实现；`meros-derivation` 提供 `Lineage`/`Deriver` 契约，`meros-derivation-transitive` 提供默认 `TransitiveDeriver` 实现并通过 `StoreWrite::derive`/`TransitiveDeriver::derive_in_transaction` 接入。
+- **Codec/Default implementations（M6 后状态）**：CSR v1 编码/恢复实现位于 `meros-codec-csr`，通过 `CodecState`/`StateCodec`/`CodecRegistry` 公共契约工作；`meros-codec` 提供 `CodecRegistry`/状态契约/`StateCodec`/泛型 `BoundStore<S,C>`；`meros-store-memory` 实现 `CodecState` 与类型/状态重建。`meros-transaction` 提供 `TransactionalStore`/`TransactionWrite`/`TransactionControl` 与 `apply_derivation_plan`，后端提供会话/undo-log 或快照实现；`meros-derivation` 提供 `Lineage`/`DerivationPlan`/`Deriver` 契约，`meros-derivation-transitive` 独立拥有 Transitive 闭包算法并通过事务原语应用产品与 Lineage。
 - **旧组件处置**：`apps/meros-repo-index` 已移至外部 `meros-repo-index` 目录（不再属于主 workspace）；`benchmarks/meros-equivalent-control` 保留为独立 Cargo workspace（自有 lock）；`tools/meros-uah` 保持独立 workspace；三个跨领域 PoC 与 `plain_baseline` 归档至 `docs/archive/pocs/`，保留 `tour`/`poc` 精简示例；`docs/engineering/` 精简为当前架构说明，历史工程文档归档至 `docs/archive/engineering/`；`.agents/` 保留为可选声明式 Harness。
 - **CI 与发布前检查**：`.github/workflows/ci.yml` 包含模块级 matrix（逐 Crate `cargo test --locked -p`）与 workspace 级 job（`cargo xtask ci`、`cargo xtask run package-check`、独立 benchmark/UAH 检查）；`.github/workflows/performance.yml` 保留独立性能触发。`xtask/tasks.toml` 简化并移除 repo-index 任务；`xtask/tests/packages.rs` 对每个可发布 Crate 运行 `cargo package --locked --offline --allow-dirty --no-verify --list` 验证发布打包清单。发布/打 tag 仍由维护者显式执行。
 
@@ -771,7 +788,7 @@ cargo xtask check
 cargo xtask verify
 cargo xtask ci
 cargo xtask docs
-cargo xtask docs-build
+cargo xtask run docs-build
 cargo xtask benchmark
 cargo xtask release-check
 cargo test --locked --workspace
@@ -781,4 +798,42 @@ cargo run --locked -q --manifest-path tools/meros-uah/Cargo.toml -- check
 
 最终实测结果、测试数量与包清单验证记录在 `docs/engineering/architecture.md` 的当前验证摘要中同步。
 
-**后续**：Stage M0–M5 已按 §13 实施并记录于 §16；后续演进应遵循本规范的 DAG、标准优先、公开契约与符合性规则，新增实现只依赖公开契约并通过 `meros-conformance`。历史 Stage M0 本身不修改代码、Cargo 清单、冻结 `specs/` 或目录布局。
+**后续**：Stage M0–M6 已按 §13/§17 实施；后续演进应遵循本规范的 DAG、标准优先、公开契约与符合性规则，新增实现只依赖公开契约并通过 `meros-conformance`。
+
+
+## 17. Stage M6 实施与验证记录
+
+> 完成日期：2026-12-15。M6 修复了 M1–M5 后“Crate 独立但实现仍集中于 Store/Core”的边界缺口。
+
+### 17.1 工作包落地
+
+- **M6-01 Derivation Separation**：`meros-store` 不再声明 `StoreWrite::derive`；`meros-store-memory` 不再包含推导算法或 `derivation.rs`。`meros-derivation` 定义 `DerivationRead`、`DerivationInput`、`DerivationProduct`、`DerivationPlan`、`Deriver::plan`；`meros-derivation-transitive` 独立实现固定点闭包计算；`meros-transaction::apply_derivation_plan` + `TransactionWrite::insert_derived_relation` 负责原子应用产品与 Lineage。兼容扩展 `DeriveExt`/`DeriveTransactionExt` 显式提供旧式 `derive()` 调用，不在 StoreWrite 契约中。
+- **M6-02 Codec Independence**：泛型 `BoundStore<S, C>` 移入 `meros-codec`，不引用 MemoryStore/CSR；`MerosCore::builder()` 要求 `C: StateCodec`；`meros-core::BoundStore` 仅为 `BoundStore<Store, CsrCodec>` 类型别名。组合测试用自定义 `StateCodec` 实际执行 encode/decode，并验证 Builder 选中实现被调用。
+- **M6-03 Capability Validation**：`BuildError` 增加 `WrongStandard`/`UnknownProfile`；按组件校验标准名与允许 Profile 归属，拒绝 Query 声明 `store.base` 等跨模块伪造；明确 `scope.dynamic` 为可选 Profile（官方默认 MemoryStore 提供，Builder 不强制第三方 Store）。
+- **M6-04 Semantic Contracts**：新增 `ObjectRead`/`ObjectMeta`、`SchemaRead`、`ScopeRead`/`ScopeRecord`/`ScopeMaterializer`/`DynamicScopeWrite`/成员校验纯函数、`RelationRead`/`Binding`/`RelationRecord`/`validate_relation_bindings`、`LineageRead`/`DerivationRead`。`StoreRead` 由这些模块能力 Trait 组合而成；Store 实现复用语义校验函数。
+- **M6-05 Transaction Boundary**：`TransactionWrite: StoreRead`，补充 `insert_derived_relation`；`meros-transaction` 提供跨模块计划应用助手；后端仅提供事务会话/日志原语（内存 undo log 与 SnapshotStore 整态快照两种不同机制）。
+- **M6-06 Conformance Expansion**：`meros-conformance` 公开 `run_object_conformance`、`run_schema_conformance`、`run_scope_conformance`、`run_dynamic_scope_conformance`、`run_relation_conformance`、`run_provenance_conformance`、`run_transaction_conformance`、`run_query_conformance`、`run_derivation_conformance`、`run_codec_conformance` 与既有 `run_store_conformance`；`SnapshotStore` 实现 `CodecState` 并运行 Codec 套件；组合测试使用独立 QueryEngine/Deriver/StateCodec 实现验证真实替换。
+- **M6-07 Query Separation**：`QueryEngine` 方法改为必需，`meros-query-indexed` 真正实现 `relations_of`/`involving*`/`find_equivalent`/`bindings_of`/`objects_of_type` 查询算法；索引仅作为 Store 派生原语，Query 不依赖具体 Store 内部。
+- **M6-08 Source Cleanup**：删除未编译的 `meros-scope/src/scope.rs`、`meros-relation/src/relation.rs` 与 `meros-store-memory/src/derivation.rs`；扫描确认无未引用源码文件。
+- **M6-09 Specification Completion**：12 份 `specs/<module>/standard.md` 扩写并补充错误优先级、可观察排序、边界状态、不变量与符合性套件映射；明确 `CodecError` 作为 Foundation 绑定类型的放置与 Codec 标准所有权；依赖表与 `xtask/tests/dependencies.rs` 对齐。
+- **M6-10 Release Validation**：独立版本按 0.x 破坏性变更递增；兼容矩阵、标准映射、README/CHANGELOG/元数据同步；本地验证见 §17.2。
+
+### 17.2 M6 验证命令与结果
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo doc --locked --workspace --no-deps
+cargo xtask check
+cargo xtask verify
+cargo xtask ci
+cargo xtask docs
+cargo xtask release-check
+cargo xtask benchmark
+cargo +1.88.0 check --locked --workspace --all-targets
+cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
+cargo run --locked -q --manifest-path tools/meros-uah/Cargo.toml -- check
+```
+
+结果记录于 [`docs/engineering/architecture.md`](../engineering/architecture.md) 的当前验证摘要。

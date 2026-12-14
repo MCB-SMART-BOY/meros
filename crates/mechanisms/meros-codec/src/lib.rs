@@ -1,6 +1,9 @@
 //! Meros state codec contracts, explicit type registry and persistent identity boundary.
 #![forbid(unsafe_code)]
 
+mod bound_store;
+pub use bound_store::BoundStore;
+
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;

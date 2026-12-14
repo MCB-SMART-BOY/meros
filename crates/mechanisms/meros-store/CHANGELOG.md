@@ -1,5 +1,10 @@
 # Changelog — meros-store
 
+## 0.3.0
+
+- StoreRead composes module-owned capability traits; remove derivation algorithm method from StoreWrite.
+
+
 ## 0.2.0
 
 - Initial modular architecture release (MMAS-001).

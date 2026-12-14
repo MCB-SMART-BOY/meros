@@ -99,6 +99,8 @@ pub enum MerosError {
     EmptySchema(String),
     /// A registration key or role name is empty.
     EmptyKey(&'static str),
+    /// A derivation plan referenced an absent or out-of-order planned product.
+    InvalidDerivationPlan,
 }
 
 impl fmt::Display for MerosError {
@@ -213,6 +215,9 @@ impl fmt::Display for MerosError {
                 write!(f, "schema '{key}' declares no roles")
             }
             Self::EmptyKey(what) => write!(f, "{what} must not be empty"),
+            Self::InvalidDerivationPlan => {
+                f.write_str("derivation plan contains an invalid planned-input reference")
+            }
         }
     }
 }

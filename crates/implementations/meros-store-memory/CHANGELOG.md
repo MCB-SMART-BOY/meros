@@ -1,5 +1,10 @@
 # Changelog — meros-store-memory
 
+## 0.3.0
+
+- Remove derivation algorithm; implement module read traits, derived-lineage transaction primitive and dynamic scope writer.
+
+
 ## 0.2.0
 
 - Initial modular architecture release (MMAS-001).

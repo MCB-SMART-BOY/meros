@@ -1,20 +1,100 @@
-//! Derivation contracts and Lineage records shared by derivation engines and stores.
+//! Derivation contracts, plans and Lineage records shared by derivation engines and stores.
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
 
-use meros_schema::AlgebraicAnnotation;
-use meros_types::{ObjectId, Revision};
+use meros_schema::{AlgebraicAnnotation, SchemaDef};
+use meros_types::{MerosError, ObjectId, Revision};
+
+/// Minimal read-only state surface used by derivation engines to compute a plan.
+///
+/// `meros-store` provides a blanket implementation for every `StoreRead`, so
+/// derivation engines never depend on a concrete Store backend.
+pub trait DerivationRead {
+    /// Registered schemas in deterministic key order.
+    fn derivation_schema_names(&self) -> Vec<String>;
+    /// Schema declaration by key.
+    fn derivation_schema(&self, key: &str) -> Option<&SchemaDef>;
+    /// Relation instance ids of a schema in deterministic order.
+    fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError>;
+    /// Relation bindings in storage order.
+    fn derivation_bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError>;
+}
 
 /// Explicit derivation engine contract. Default Transitive implementation lives
 /// in `meros-derivation-transitive`.
-pub trait Deriver<S> {
-    /// Compute and apply derivation products through the store contract.
-    fn derive(&self, store: &mut S) -> Result<usize, meros_types::MerosError>;
+///
+/// Planning is read-only and issues no identities. Applying a plan is the
+/// transaction layer's responsibility, which keeps derivation algorithms
+/// independent of any Store backend.
+pub trait Deriver {
+    /// Compute derivation products against a read-only state view.
+    fn plan<R: DerivationRead + ?Sized>(&self, store: &R) -> Result<DerivationPlan, MerosError>;
 }
 
-/// The derivation record Core attaches to every product instance it produces
-/// (`specs/provenance-and-derivation.md` 裁决 4). Three frozen
+/// Reference to an input fact used by a derived product: either an existing
+/// relation instance or an earlier product from the same plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DerivationInput {
+    /// An already committed or in-transaction relation instance id.
+    Existing(ObjectId),
+    /// Index of an earlier product in the same [`DerivationPlan`].
+    Planned(usize),
+}
+
+/// One derived product description in a [`DerivationPlan`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DerivationProduct {
+    /// Registered schema key of the product relation instance.
+    pub schema_key: String,
+    /// Named-role bindings in deterministic order.
+    pub bindings: Vec<(String, ObjectId)>,
+    /// Algebraic rule annotation that triggered this product.
+    pub rule: AlgebraicAnnotation,
+    /// Trigger input references (existing instances or earlier planned products).
+    pub inputs: Vec<DerivationInput>,
+}
+
+impl DerivationProduct {
+    /// Bindings as borrowed slices suitable for transaction write contracts.
+    pub fn binding_refs(&self) -> Vec<(&str, ObjectId)> {
+        self.bindings
+            .iter()
+            .map(|(role, object)| (role.as_str(), *object))
+            .collect()
+    }
+}
+
+/// Ordered batch of products computed by a derivation engine.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DerivationPlan {
+    products: Vec<DerivationProduct>,
+}
+
+impl DerivationPlan {
+    /// Construct a plan from products in application order.
+    pub fn new(products: Vec<DerivationProduct>) -> Self {
+        Self { products }
+    }
+
+    /// Products in application order.
+    pub fn products(&self) -> &[DerivationProduct] {
+        &self.products
+    }
+
+    /// Whether the plan contains no products.
+    pub fn is_empty(&self) -> bool {
+        self.products.is_empty()
+    }
+
+    /// Number of planned products.
+    pub fn len(&self) -> usize {
+        self.products.len()
+    }
+}
+
+/// The derivation record attached to every product instance produced by the
+/// derivation engine (`specs/provenance-and-derivation.md` 裁决 4). Three frozen
 /// elements: the triggering annotation itself — property plus ordered role
 /// pair; the product's schema is the rule's schema — the input instance set,
 /// for Transitive exactly the two trigger instances I₁ and I₂ (the
@@ -24,10 +104,10 @@ pub trait Deriver<S> {
 /// Stored independently of relation records: 裁决 4 rejected方案 (c) — non-
 /// derived instances (the vast majority) would otherwise carry an empty field,
 /// and undo-log granularity would coarsen. Instances inserted manually with
-/// [`Provenance::Derived`] carry no Core lineage;
-/// [`Store::lineage_of`](crate::Store::lineage_of) answers `None` for them
-/// honestly — "no Meros-recorded lineage", not "no origin" (P0 precedent:
-/// upper layers run and record their own derivation).
+/// `Provenance::Derived` instances carry no
+/// recorded lineage; `lineage_of` answers `None` for them honestly — "no
+/// Meros-recorded lineage", not "no origin" (P0 precedent: upper layers run
+/// and record their own derivation).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lineage {
     rule: AlgebraicAnnotation,
@@ -36,10 +116,10 @@ pub struct Lineage {
 }
 
 impl Lineage {
-    /// Crate-internal construction, used by the derivation engine when it
+    /// Construction used by the derivation transaction primitive when it
     /// records a product's lineage at application time (specs/
-    /// provenance-and-derivation.md, 裁决 4). Not part of the public surface:
-    /// lineages are Meros-recorded facts, never caller-supplied.
+    /// provenance-and-derivation.md, 裁决 4). Not caller-supplied:
+    /// lineages are Meros-recorded facts.
     pub fn new(
         rule: AlgebraicAnnotation,
         inputs: BTreeSet<ObjectId>,
@@ -66,7 +146,7 @@ impl Lineage {
     }
 
     /// The version boundary the product entered the store state at: from the
-    /// moment the product exists, this equals [`Store::revision`] — a
+    /// moment the product exists, this equals the committed revision — a
     /// standalone derivation's single advance or a transaction commit's
     /// whole-batch +1 has landed by then.
     pub fn produced_at(&self) -> Revision {
@@ -74,11 +154,8 @@ impl Lineage {
     }
 }
 
-/// Derivation product contract pairing an owned relation record with lineage.
-#[derive(Clone, Debug)]
-pub struct DerivationProduct {
-    /// Product relation record.
-    pub relation: meros_relation::RelationRecord,
-    /// Lineage metadata for the product.
-    pub lineage: Lineage,
+/// Lineage read capability contract shared by stores and query/snapshot views.
+pub trait LineageRead {
+    /// Derivation lineage attached to a product id.
+    fn lineage_of(&self, id: ObjectId) -> Option<Lineage>;
 }

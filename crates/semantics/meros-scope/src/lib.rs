@@ -1,9 +1,9 @@
 //! Scope values, eager set algebra, and the scope backend materializer contract.
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
-use meros_object::ObjectLookup;
+use meros_object::{ObjectLookup, ObjectRead};
 use meros_provenance::Provenance;
 use meros_types::{MerosError, ObjectId, ScopeId};
 
@@ -15,6 +15,106 @@ pub trait ScopeMaterializer {
         members: BTreeSet<ObjectId>,
         provenance: Provenance,
     ) -> Result<ScopeId, MerosError>;
+}
+
+/// Optional write contract for predicate-defined dynamic scopes (`scope.dynamic`).
+pub trait DynamicScopeWrite: ScopeMaterializer {
+    /// Register a pure predicate-defined scope and return its identity.
+    fn create_dynamic_scope<P>(&mut self, predicate: P) -> ScopeId
+    where
+        P: Fn(&Self, ObjectId) -> bool + Send + Sync + 'static;
+}
+
+/// Persisted/observed representation of one scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeRecord {
+    /// Direct or resolved member set.
+    pub members: BTreeSet<ObjectId>,
+    /// Explicit origin marker.
+    pub provenance: Provenance,
+    /// Whether members are predicate-defined.
+    pub dynamic: bool,
+}
+
+/// Read-only scope contract with shared pure semantics.
+pub trait ScopeRead: ObjectRead {
+    /// Resolved direct members of a scope (including dynamic resolution).
+    fn scope_members(&self, scope: ObjectId) -> Result<Vec<ObjectId>, MerosError>;
+
+    /// Whether the scope has predicate-defined membership.
+    fn is_dynamic_scope(&self, scope: ObjectId) -> Result<bool, MerosError> {
+        let _ = self.scope_members(scope)?;
+        Ok(false)
+    }
+
+    /// Captured point-in-time view of the direct members.
+    fn scope_view(&self, scope: ObjectId) -> Result<ScopeView, MerosError> {
+        self.scope_members(scope).map(ScopeView::from_members)
+    }
+
+    /// Aggregate scope record with provenance and dynamic marker.
+    fn scope_record(&self, scope: ObjectId) -> Result<ScopeRecord, MerosError> {
+        let members: BTreeSet<ObjectId> = self.scope_members(scope)?.into_iter().collect();
+        let provenance = self
+            .provenance_of(scope)
+            .ok_or(MerosError::NotFound(scope))?;
+        let dynamic = self.is_dynamic_scope(scope)?;
+        Ok(ScopeRecord {
+            members,
+            provenance,
+            dynamic,
+        })
+    }
+
+    /// Whether `member` is a direct member of `scope`.
+    fn contains_member(&self, scope: ObjectId, member: ObjectId) -> Result<bool, MerosError> {
+        Ok(self.scope_members(scope)?.contains(&member))
+    }
+
+    /// Transitive membership reachability over scope edges only; cycle safe.
+    fn reachable(&self, scope: ObjectId) -> Result<BTreeSet<ObjectId>, MerosError> {
+        let mut reached = BTreeSet::new();
+        let mut queue: VecDeque<ObjectId> = self.scope_members(scope)?.into_iter().collect();
+        while let Some(current) = queue.pop_front() {
+            if !reached.insert(current) {
+                continue;
+            }
+            if self.kind_of(current) == Some(meros_object::ObjectKind::Scope) {
+                queue.extend(self.scope_members(current)?);
+            }
+        }
+        Ok(reached)
+    }
+}
+
+/// Validate and deduplicate an explicit scope member list in input order.
+pub fn validate_scope_members<I>(
+    members: I,
+    objects: &dyn ObjectLookup,
+) -> Result<BTreeSet<ObjectId>, MerosError>
+where
+    I: IntoIterator<Item = ObjectId>,
+{
+    let mut set = BTreeSet::new();
+    for member in members {
+        if !objects.contains_object(member) {
+            return Err(MerosError::NotFound(member));
+        }
+        set.insert(member);
+    }
+    Ok(set)
+}
+
+/// Validate that an object referenced by a membership write exists.
+pub fn validate_scope_member(
+    objects: &dyn ObjectLookup,
+    member: ObjectId,
+) -> Result<(), MerosError> {
+    if objects.contains_object(member) {
+        Ok(())
+    } else {
+        Err(MerosError::NotFound(member))
+    }
 }
 
 /// A read-only, point-in-time snapshot of a scope's direct members with eager

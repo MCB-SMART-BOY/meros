@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::ops::Deref;
 
-use meros_derivation::Lineage;
+use meros_derivation::{DerivationRead, Lineage};
 use meros_object::ObjectKind;
 use meros_provenance::Provenance;
 use meros_schema::SchemaDef;
@@ -60,10 +60,7 @@ impl<S: StoreRead + ?Sized> Deref for StoreSnapshot<'_, S> {
     }
 }
 
-impl<S: StoreRead + ?Sized> StoreRead for StoreSnapshot<'_, S> {
-    fn revision(&self) -> Revision {
-        self.revision
-    }
+impl<S: StoreRead + ?Sized> meros_object::ObjectRead for StoreSnapshot<'_, S> {
     fn exists(&self, id: ObjectId) -> bool {
         self.store.exists(id)
     }
@@ -82,15 +79,30 @@ impl<S: StoreRead + ?Sized> StoreRead for StoreSnapshot<'_, S> {
     fn provenance_of(&self, id: ObjectId) -> Option<Provenance> {
         self.store.provenance_of(id)
     }
+    fn get<T: std::any::Any + 'static>(&self, id: ObjectId) -> Result<&T, MerosError> {
+        self.store.get::<T>(id)
+    }
+}
+
+impl<S: StoreRead + ?Sized> meros_schema::SchemaRead for StoreSnapshot<'_, S> {
     fn schema(&self, key: &str) -> Option<&SchemaDef> {
         self.store.schema(key)
     }
     fn schema_keys(&self) -> Vec<String> {
         self.store.schema_keys()
     }
-    fn get<T: std::any::Any + 'static>(&self, id: ObjectId) -> Result<&T, MerosError> {
-        self.store.get::<T>(id)
+}
+
+impl<S: StoreRead + ?Sized> meros_scope::ScopeRead for StoreSnapshot<'_, S> {
+    fn scope_members(&self, scope: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
+        self.store.scope_members(scope)
     }
+    fn is_dynamic_scope(&self, scope: ObjectId) -> Result<bool, MerosError> {
+        self.store.is_dynamic_scope(scope)
+    }
+}
+
+impl<S: StoreRead + ?Sized> meros_relation::RelationRead for StoreSnapshot<'_, S> {
     fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
         self.store.relations_of(schema_key)
     }
@@ -105,11 +117,17 @@ impl<S: StoreRead + ?Sized> StoreRead for StoreSnapshot<'_, S> {
     fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
         self.store.bindings_of(id)
     }
-    fn scope_members(&self, scope: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
-        self.store.scope_members(scope)
-    }
+}
+
+impl<S: StoreRead + ?Sized> meros_derivation::LineageRead for StoreSnapshot<'_, S> {
     fn lineage_of(&self, id: ObjectId) -> Option<Lineage> {
         self.store.lineage_of(id)
+    }
+}
+
+impl<S: StoreRead + ?Sized> StoreRead for StoreSnapshot<'_, S> {
+    fn revision(&self) -> Revision {
+        self.revision
     }
 }
 
@@ -195,5 +213,20 @@ where
             }
             self.expand_group(a);
         }
+    }
+}
+
+impl<S: StoreRead + ?Sized> DerivationRead for StoreSnapshot<'_, S> {
+    fn derivation_schema_names(&self) -> Vec<String> {
+        self.schema_keys()
+    }
+    fn derivation_schema(&self, key: &str) -> Option<&SchemaDef> {
+        self.schema(key)
+    }
+    fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
+        self.relations_of(schema_key)
+    }
+    fn derivation_bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+        self.bindings_of(id)
     }
 }

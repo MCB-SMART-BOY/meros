@@ -1,5 +1,10 @@
 # Changelog — meros
 
+## 0.2.0
+
+- Re-export M6 facade updates.
+
+
 ## 0.1.0
 
 - Initial modular architecture release (MMAS-001).

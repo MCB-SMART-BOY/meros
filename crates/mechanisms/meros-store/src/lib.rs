@@ -3,54 +3,21 @@
 
 use std::any::Any;
 
-use meros_derivation::Lineage;
-use meros_object::ObjectKind;
 use meros_provenance::Provenance;
-use meros_schema::{AlgebraicAnnotation, Multiplicity, RoleTarget, SchemaDef};
+use meros_schema::{AlgebraicAnnotation, Multiplicity, RoleTarget};
 use meros_types::{MerosError, ObjectId, RelationId, Revision, SchemaId, ScopeId};
 
-/// Read-only state contract implemented by every Meros store backend.
-pub trait StoreRead {
+/// Read-only state contract composed from module-owned capability traits.
+pub trait StoreRead:
+    meros_object::ObjectRead
+    + meros_schema::SchemaRead
+    + meros_scope::ScopeRead
+    + meros_relation::RelationRead
+    + meros_derivation::LineageRead
+    + meros_derivation::DerivationRead
+{
     /// Current committed revision.
     fn revision(&self) -> Revision;
-    /// Whether an object id is alive in this store.
-    fn exists(&self, id: ObjectId) -> bool;
-    /// All live object ids in deterministic ascending order.
-    fn object_ids(&self) -> Vec<ObjectId>;
-    /// Object kind if alive.
-    fn kind_of(&self, id: ObjectId) -> Option<ObjectKind>;
-    /// Registered type key for a data object.
-    fn type_key_of(&self, id: ObjectId) -> Option<&str>;
-    /// Schema key for a relation instance.
-    fn relation_schema_of(&self, id: ObjectId) -> Option<&str>;
-    /// Explicit origin marker for any live object.
-    fn provenance_of(&self, id: ObjectId) -> Option<Provenance>;
-    /// Registered schema by key.
-    fn schema(&self, key: &str) -> Option<&SchemaDef>;
-    /// Deterministic list of registered schema keys.
-    fn schema_keys(&self) -> Vec<String>;
-    /// Typed read of a data payload.
-    fn get<T: Any + 'static>(&self, id: ObjectId) -> Result<&T, MerosError>;
-    /// Relation instances of a schema in ascending id order.
-    fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError>;
-    /// Instances binding an object under a role, ascending id order.
-    fn involving_role(
-        &self,
-        schema_key: &str,
-        role: &str,
-        object: ObjectId,
-    ) -> Result<Vec<ObjectId>, MerosError>;
-    /// Binding pairs of a relation instance in storage insertion order.
-    fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError>;
-    /// Resolved direct members of a scope (including dynamic scope resolution).
-    fn scope_members(&self, scope: ObjectId) -> Result<Vec<ObjectId>, MerosError>;
-    /// Derivation lineage attached to a product id.
-    fn lineage_of(&self, id: ObjectId) -> Option<Lineage>;
-    /// Read a captured scope view over the resolved members.
-    fn scope_view(&self, scope: ObjectId) -> Result<meros_scope::ScopeView, MerosError> {
-        self.scope_members(scope)
-            .map(meros_scope::ScopeView::from_members)
-    }
 }
 
 /// Capability/profile descriptor used by assembly-time checks.
@@ -108,6 +75,4 @@ pub trait StoreWrite: StoreRead {
     fn remove_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError>;
     /// Remove an object if it is not referenced.
     fn remove(&mut self, id: ObjectId) -> Result<(), MerosError>;
-    /// Run the default derivation contract over annotated schemas.
-    fn derive(&mut self) -> Result<usize, MerosError>;
 }
