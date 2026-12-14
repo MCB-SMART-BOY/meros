@@ -1,6 +1,6 @@
 # 快照与惰性查询组合
 
-状态：**语义裁决已冻结（Stage A）；Stage B 实现已落地**。本文件冻结 P1-2 余项两项的语义裁决：基于 Revision 的只读快照、惰性查询组合（Selection / Projection / Join / SetOps）。`StoreSnapshot`、`RoleJoin` 与 `FromIterator<ObjectId> for ScopeView` 已实现于 `src/{store,relation,scope}.rs`，验收测试见 `tests/snapshot_composition.rs`；本文件仍是这两项语义的唯一权威。基线 `c403ae0`（master），工作分支 `MCB-SMART-BOY/meros-p12b-snapshot`。谓词/Dynamic Scope 部分已实现于 `crates/meros-core/src/dynamic.rs`，其契约仍由 [scope-semantics](scope-semantics.md)「Dynamic Scope 边界契约」节管辖，本文件不修改该契约。
+状态：**语义裁决已冻结（Stage A）；Stage B 实现已落地**。本文件冻结 P1-2 余项两项的语义裁决：基于 Revision 的只读快照、惰性查询组合（Selection / Projection / Join / SetOps）。`StoreSnapshot`、`RoleJoin` 与 `FromIterator<ObjectId> for ScopeView` 已实现于 `src/{store,relation,scope}.rs`，验收测试见 `tests/snapshot_composition.rs`；本文件仍是这两项语义的唯一权威。基线 `c403ae0`（master），工作分支 `MCB-SMART-BOY/meros-p12b-snapshot`。谓词/Dynamic Scope 部分已实现于 `crates/meros-core/src/dynamic.rs`，其契约仍由 [scope-semantics](scope-semantics.md)「Dynamic Scope 边界契约」节管辖，本文件不修改该契约。**修订注记（2026-12-14）**：本文件的动态观察条款（裁决 1 规则 2、裁决 3 求值时机精确条款、裁决 5 衔接点 1 及验收映射对应行）已按「可观察状态与事务读一致性」裁决修订——[stage-a-observable-state-read-consistency.md](../docs/architecture/stage-a-observable-state-read-consistency.md)（维护者批准，Stage B 落地），修订处以注记标明。
 
 ## 选型理由（新增文件而非扩展既有 spec）
 
@@ -21,7 +21,7 @@
 **可见性规则（冻结）**：
 
 1. 快照观察取得时刻的全部已提交状态；在事务内取得时同样观察该事务的未提交写入——与 Store 通用 RYOW 读模型一致（`Transaction` 读取经 `Deref<Target = Store>`），快照不为此建立第二套读模型。
-2. 快照内的 Dynamic Scope 观察逐字沿用既有冻结契约：热缓存条目在 Revision 未变时命中（未提交写入不进入求值）；冷求值见 RYOW 状态；提交推进后统一失效。证据：`crates/meros-core/tests/dynamic_scopes.rs` 的 `uncommitted_writes_are_invisible_and_commit_invalidates_once`。
+2. 快照内的 Dynamic Scope 观察沿用修订后的契约（**2026-12-14 修订**，原文「热缓存条目在 Revision 未变时命中（未提交写入不进入求值）；冷求值见 RYOW 状态」的冷热二分被取代）：**事务外**按 revision 键控缓存逐字适用——热条目在 Revision 未变时命中、提交推进统一失效；**活动事务内**共享缓存双向绕过，一切解析对 RYOW 状态新鲜求值且不建立共享条目（C01/C02）。回滚/Drop 后原有有效热条目仍然有效；仅当原本未建缓存时，提交态首个查询才重新求值。证据：`tests/read_consistency.rs` 的 `a1_09_transaction_snapshot_observes_ryow_like_every_read`、`a1_13_cold_in_transaction_evaluation_builds_no_shared_cache_entry`；提交态证据见 `dynamic_scopes.rs::uncommitted_writes_are_visible_within_the_transaction_and_commit_invalidates_once` 与 `snapshot_composition.rs::lazy_chain_dynamic_observation_follows_existing_cache_contract`。
 3. 快照没有「刷新」或「版本选择」入口：它要么存活（借用有效）要么消亡（借用结束），重新取得即得当前 Revision 的新快照。`snapshot_at(revision)` 式历史查询 API 明确不在范围内——P1-4 持久化若带来版本化，属独立设计、另立 spec。
 4. 快照观察不推进 Revision、不触发任何缓存失效（只读观察是 `revision()` 的既有语义）。
 
@@ -66,7 +66,7 @@
 
 - 每级组合子构造 O(1) 且不求值；元素仅在消费者拉取（`collect`/`count`/迭代）时计算；适配器遵循 std 单趟约定，重拉需重建。
 - 整个惰性表面只持 `&Store` 借用：**不写 Store、不建缓存条目、不发 ObjectId、不推进 Revision、不加入任何事务**——全部变更路径需要 `&mut Store`，在借用期间不可表达（与 `DynamicPredicate` 同一保障机制）。
-- 精确条款：链中观察 Dynamic Scope 成员时走既有 resolve 路径，其 revision 键控 memoization 是**既有冻结行为**，不是惰性组合引入的新副作用；失效边界完全归裁决 5。
+- 精确条款：链中观察 Dynamic Scope 成员时走既有 resolve 路径，其 revision 键控 memoization 是**既有冻结行为**，不是惰性组合引入的新副作用；失效边界完全归裁决 5。**修订注记（2026-12-14）**：活动事务内该 resolve 路径走 C01/C02 新鲜求值分支——不读也不写共享缓存，惰性链在事务内同样不建立缓存条目。
 - 与 Dynamic Scope 的分工（冻结）：**惰性组合 = 临时查询行为**（无状态、每次消费重求值）；**Dynamic Scope = 存储身份**（可绑定、可列举、可删除，按 Revision memoize）。需要跨查询记忆化时用 `create_dynamic_scope`；惰性链永不充当缓存替代品。
 - 依赖边界：以上全部只用 std（迭代器适配器、BTreeSet），不引入外部运行时依赖——零依赖原则自 P0.5 起继续有效。
 
@@ -98,7 +98,7 @@
 
 **衔接点（冻结）**：
 
-1. 惰性链观察 Dynamic Scope 成员 → 经 `resolve_scope_members` → revision 键控缓存 → 既有契约逐字适用（热命中不重估、冷求值随 RYOW、提交统一失效、回滚/Drop 不失效）。该路径无需补充条款。
+1. 惰性链观察 Dynamic Scope 成员 → 经 `resolve_scope_members` → **事务外**走 revision 键控缓存，既有契约逐字适用（热命中不重估、提交统一失效、回滚/Drop 不失效）；**活动事务内**由 C01/C02 接管：对 RYOW 状态新鲜求值、共享缓存双向绕过。事务结束后原有有效热条目仍然有效（旁路不是逐出），仅当原本未建缓存时提交态首个查询才重新求值并建立缓存。（**修订注记，2026-12-14**：原「冷求值随 RYOW……该路径无需补充条款」措辞失效——事务内冷热二分不复存在；事务外主干维持。）
 2. 快照捕获的 Revision 与动态缓存是同一单调计数器；`StoreSnapshot::revision()` 与 `Store::revision()` 在单个借用内恒等。
 
 **快照相等性裁决（冻结）**：`StoreSnapshot` **不实现 `PartialEq`/`Eq`**。理由：Revision 是 per-store 版本号而非内容指纹——仅凭 revision 相等会把不同 Store 的巧合同版本快照判为相等，而指针同一性比较没有语言级保证；同时存活于同一 Store 的快照必然观测相同内容（不可变借用冻结状态，这是类型系统事实），一致性论证不需要相等机制。需要「同版本」检查时以 `s1.revision() == s2.revision()` 显式裸比较，并附本告诫。
@@ -142,8 +142,8 @@
 
 | 冻结条款 | 建议验收测试（位置） |
 | --- | --- |
-| 裁决 1：快照观察已提交状态；事务内见 RYOW | 新测试文件：事务内取得的快照与直接读取一致地看到未提交写入；drop 后 Revision 不变 |
-| 裁决 1 规则 2 / 裁决 5 衔接点 1：惰性链中动态观察沿用既有契约 | 链中热缓存命中（谓词计数不变）；提交后重新锚定见新状态 |
+| 裁决 1：快照观察已提交状态；事务内见 RYOW | 新测试文件：事务内取得的快照与直接读取一致地看到未提交写入；drop 后 Revision 不变（落地：`snapshot_composition.rs::transaction_anchor_sees_ryow_and_drop_leaves_revision_untouched`；动态观察强化 `read_consistency.rs::a1_09_transaction_snapshot_observes_ryow_like_every_read`） |
+| 裁决 1 规则 2 / 裁决 5 衔接点 1：惰性链中动态观察沿用既有契约（2026-12-14 修订：事务内走 C01/C02 新鲜求值） | 提交态：链中热缓存命中（谓词计数不变）、提交后重新锚定见新状态（`snapshot_composition.rs::lazy_chain_dynamic_observation_follows_existing_cache_contract`，保留不迁移）；事务内：`read_consistency.rs` a1_09/a1_13 |
 | 裁决 2：`snapshot()` 捕获当前 Revision；与 `store.revision()` 恒等 | 单元测试：取得时刻相等 + 跨查询稳定 |
 | 裁决 2/5：无 Eq、借用隔离 | 审查性结构事实（trait impl 缺席）；如需编译期证据由 Stage B 决定是否引入 compile-fail 设施 |
 | 裁决 3：惰性链无副作用 | 消费长 filter/map/join 链后 `revision()` 不变、注册表无新对象；动态观察场景的 memoization 计数按既有契约单列 |

@@ -45,6 +45,9 @@ P0 全部查询是**封闭世界**的：对 Store 当前内容求值，未找到
 | Mutation Atomicity | 先校验后应用的同步操作 | 失败路径测试断言 Store 不变 |
 | Authority Separation | Core 无任何授权/执行机制，成员与关系不授予权限 | 机制缺席（审查） |
 | Provenance | 全对象域显式来源标记（四变体），不可推导故必须声明；Core 永不产生 `Realized`，推导产物恒为 `Derived` | `tests/provenance.rs` 全域往返、Realized 槽位与事务镜像测试 |
+| Observable Query State（补充 2026-12-14） | CommittedRead ∧ SameStoreRevision ∧ ValidCallerContract ⟹ SameObservableQueryState；活动事务内动态解析统一 RYOW 新鲜求值、共享缓存双向绕过（C01–C06）；首次成功的注册表登记推进 Revision（R01–R06） | `tests/read_consistency.rs`（验收矩阵 A1/A2/标记组 + 边界固定组） |
+
+> **调用者契约前提注记（补充 2026-12-14）**：「同一 Store Revision ⇒ 相同可观察查询状态」在有效调用者契约下成立——载荷逻辑不可变（B01）、谓词纯度与确定性（B02）、求值依赖无环（B03，见 [scope-semantics](scope-semantics.md)）、事务正常生命周期（B04，见 [object-model](object-model.md)「变更原子性」节）。四者均非类型系统可强制；违反任一项时保证在调用者责任层面失效。实测反例、边界分类与不受支持行为的证据口径见 [stage-a-observable-state-read-consistency](../docs/architecture/stage-a-observable-state-read-consistency.md) §3/§4——其中的具体错误结果属历史边界证据，不冻结为公开行为。
 
 ## 验收标准映射（Bootstrap §15）
 

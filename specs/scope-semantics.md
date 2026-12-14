@@ -41,10 +41,10 @@
 
 P1-1 只在规范层闭合该问题；Dynamic/Predicate Scope 的代码实现属于 P1-2，其后已按下列契约条款落地（见本节末「实现状态」注记）。实现必须满足以下已冻结的契约：
 
-- **重解析时机**：动态 Scope 的成员在每次查询时对当前 Store 状态求值；若其结果被缓存，则缓存以 Revision 为键——Revision 未变可复用，任一推进 Revision 的提交即失效。不存在后台自动刷新或跨 Revision 的陈旧命中。未提交事务的写入不属于 Store 状态，不进入动态 Scope 求值；提交推进 Revision 后统一失效。
-- **纯只读谓词边界**：谓词只能经 `&Store` 观察（查询原语与视图运算），不得写入、不得分配身份、不得产生副作用；求值期间 Store 不可变由借用检查保证，谓词不属于任何事务、也不得触发变更。
-- **缓存失效边界**：一切推进 Revision 的提交使全部动态 Scope 缓存失效；回滚/Drop/失败不推进 Revision，因而不触发失效——缓存以"状态确实变过"为唯一失效依据（Revision 语义见 [object-model](object-model.md)）。
-- **实现状态（历史注记，2026-12 文档轮）**：「在 P1-2 落地之前没有实现载体」是 P1-1 冻结期的历史状态陈述；Dynamic Scope 现已按上述契约实现于 `crates/meros-core/src/dynamic.rs`（`Store::create_dynamic_scope`、Revision 键控解析缓存、`DynamicResolutionCycle` 环守卫），验收测试见 `tests/dynamic_scopes.rs`。上述契约条款全部继续有效。
+- **重解析时机**：动态 Scope 的成员在每次查询时对当前 Store 状态求值；若其结果被缓存，则缓存以 Revision 为键——Revision 未变可复用，任一推进 Revision 的提交即失效。不存在后台自动刷新或跨 Revision 的陈旧命中。**（修订 2026-12-14，C01/C02）**活动事务内共享缓存双向绕过：未提交写入不推进 Revision，Revision 键控条目无法完整标识谓词可观察的状态——事务内一切解析对 RYOW 状态新鲜求值、不建立共享条目；回滚/Drop 后原有有效热条目仍然有效（旁路不是逐出），仅当原本未建缓存时提交态首个查询才重新求值。使暂态写入生效的提交推进 Revision 一次并统一失效。证据：`tests/read_consistency.rs`（a1_01–a1_13）。
+- **纯只读谓词边界**：谓词只能经 `&Store` 观察（查询原语与视图运算），不得写入、不得分配身份、不得产生副作用；求值期间 Store 不可变由借用检查保证，谓词不得参与事务、也不得触发变更。**（补充 2026-12-14，B02/B03）**查询可在事务内*触发*求值（新鲜求值分支），但谓词依旧不能写入或加入事务。纯度与确定性是类型系统无法强制的调用者义务——非确定或有副作用的谓词在调用者责任层面破坏可观察状态一致性（B01 载荷逻辑不可变性同理）。**循环动态求值依赖是不受支持的调用者契约边界**：环守卫只提供递归重入检测与终止性，不提供递归方程求解、不保证循环谓词答案良定义或确定（实测反例——否定互递归加吞掉 `DynamicResolutionCycle` 为 false 时，集合成员随首次查询顺序变化；历史证据见 [stage-a-observable-state-read-consistency](../docs/architecture/stage-a-observable-state-read-consistency.md) §4 #7，该具体结果不冻结为公开行为）。第一版要求谓词作者保证实际求值依赖无环——这是对求值依赖的要求，不要求 Scope 结构为 DAG。
+- **缓存失效边界**：一切推进 Revision 的提交使全部动态 Scope 缓存失效；回滚/Drop/失败不推进 Revision，因而不触发失效——缓存以"状态确实变过"为唯一失效依据（Revision 语义见 [object-model](object-model.md)）。**（修订 2026-12-14，R01/R03/R04）**推进 Revision 的事件集合扩展至首次成功的注册表登记（`register_type` / `register_schema` / `declare_algebra`——元数据也是可观察状态）；幂等重复与失败路径维持不推进。失效入口仍唯一：`advance_revision()`，不设第二条失效路径（R06）。活动事务内缓存双向绕过（C02）与本条正交——那是读取路径的隔离，不是新的失效事件。证据：[transaction-read-consistency](transaction-read-consistency.md) §3/§6。
+- **实现状态（历史注记，2026-12 文档轮）**：「在 P1-2 落地之前没有实现载体」是 P1-1 冻结期的历史状态陈述；Dynamic Scope 现已按上述契约实现于 `crates/meros-core/src/dynamic.rs`（`Store::create_dynamic_scope`、Revision 键控解析缓存、`DynamicResolutionCycle` 环守卫），验收测试见 `tests/dynamic_scopes.rs`。上述契约条款全部继续有效。**（2026-12-14 可观察状态裁决轮落地）**事务内新鲜求值路径（活动事务标记）、注册表登记的 Revision 覆盖与 B01–B04 调用者边界按 C01–C06/R01–R06 实现并登记，契约测试见 `tests/read_consistency.rs`。
 
 ## 递归可达性与运行期环
 

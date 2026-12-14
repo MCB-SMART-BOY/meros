@@ -34,9 +34,11 @@ Scope 与 Relation 本身也是对象：它们拥有 `ObjectId`，可被其他�
 - Store 携带单调递增的 `Revision(u64)`，初始为 `Revision(0)`；每次推进恰好 +1（`checked_add(1)`，溢出即 panic，绝不回绕）。Revision 可只读观察，观察不推进。
 - 推进规则：
   - 单步写入成功且实际改变状态 → +1；只读查询与幂等无变化操作（`add_member` 已存在成员、`remove_member` 缺席成员）不推进。
+  - **（修订 2026-12-14，R01–R05）**首次成功的注册表登记同属有效状态变化 → +1：`register_type`（新类型键配对的实际新增）、`register_schema`（新 schema 键——重复键被拒绝，不存在幂等成功路径）、`declare_algebra`（schema 的首个代数注记）。幂等重复注册（相同类型键配对再注册）与一切失败路径不推进。注册表变更是元数据状态变化；动态缓存失效同样以 Revision 为边界，`advance_revision` 仍是唯一失效入口（R06）。
   - `Transaction::commit()` 在事务至少记录了一条实际生效的变更时整笔 +1；空事务或全部步骤均为幂等无变化的提交不推进。判定依据是事务的 Undo Log 是否非空，而非新旧全库比对：净零序列（同一事务内先加后删同一成员）已产生生效变更，仍计 +1。
   - 一切失败、回滚、Drop 都不推进。
-- Revision 是 Store 状态的版本号，与对象身份正交：身份与内容无关（见上），Revision 只回答"状态何时变过"。动态 Scope 的缓存失效以 Revision 为边界（见 [scope-semantics](scope-semantics.md)）。
+- Revision 是 Store 状态的版本号，与对象身份正交：身份与内容无关（见上），Revision 只回答"状态何时变过"。动态 Scope 的缓存失效以 Revision 为边界（见 [scope-semantics](scope-semantics.md)）；**修订注记（2026-12-14，C01/C02）**：活动事务内解析不读也不写共享缓存——Revision 作为唯一缓存键无法标识含未提交写入的可观察状态，该缺口由事务内新鲜求值消除，而非扩展缓存键。
+- **（补充 2026-12-14）调用者契约前提**：「同一 Store Revision ⇒ 相同可观察查询状态」在有效调用者契约下成立——载荷逻辑不可变（B01，内部可变性由类型系统之外的调用者义务约束）、谓词纯度与确定性（B02）、求值依赖无环（B03，见 [scope-semantics](scope-semantics.md)）、事务正常生命周期（B04，见下）。违反任一项时保证在调用者责任层面失效；详见 [stage-a-observable-state-read-consistency](../docs/architecture/stage-a-observable-state-read-consistency.md)。
 
 ## 受控变更
 
@@ -61,6 +63,7 @@ ScopeId/RelationId 句柄在对象存活期间稳定；对象被 remove 后句�
 - **借用隔离**：事务独占 `&'a mut Store`，存活期间其他代码无法触达该 Store（编译期保证）；事务内读取走只读视图，且能看到本事务已写入的内容（RYOW——读己之写）。
 - **增量 Undo Log**：事务内每个实际生效的变更记录其逆操作（受影响对象记录的旧值、各索引键的旧值、旧 Revision），回滚按逆序重放。**禁止每笔事务全库深拷贝**；复制只发生在被触及的对象与索引键上。
 - **回滚触发**：显式 `rollback()`、未 `commit()` 直接 Drop（含 panic 展开）、闭包式事务的闭包返回 `Err`，都必须使对象表、全部正/反向索引与 Revision 100% 恢复原状。事务内已分配的 ObjectId 在回滚后 next_id **不回退复用**（防 ABA 幽灵碰撞）；单步操作在校验期失败则不消耗 next_id。
+- **（补充 2026-12-14，B04）事务析构保证的适用条件**：上述 100% 恢复承诺覆盖正常生命周期内的全部结束方式——显式回滚、Drop、panic 展开与闭包 `Err`（活动事务标记随之完整释放；显式 `rollback()` 不提前释放，句柄保持可用）。`std::mem::forget(Transaction)` 是调用者契约违约：跳过 Drop 使 Undo Log 永不重放，写入留存且 Revision 不推进——Store 由此失去提交一致性保证，**应当废弃或从可信状态恢复**；它仍可只读使用，但任何正确性承诺都不覆盖违约状态（新鲜求值只能读到当前内存中的数据，不能恢复事务原子性）。遗留标记存在期间新事务被硬检查拒绝（release 构建同样生效），绝不静默覆盖。
 - **报错即中止**：事务内任一步报错即进入中止态，后续变更一律拒绝；此时 `commit()` 不应用任何变更，回滚并回放首个错误——禁止带着半残状态静默提交。
 - **批量原子删除** `delete_batch`：待删集合中任一对象不存在 → `NotFound` 并整笔回滚；所有阻断者均位于集合内部时放行（互含环、自环集合可整体删除）；存在集合外引用者（如 S3→S1）时整笔事务失败并 100% 零残留回滚，错误为 `Referenced` 并指名越界阻断对。
 - Relation 实例不可变：关系变更 = 同一事务内删除旧实例 + 新建实例（见 [relation-semantics](relation-semantics.md)）。
