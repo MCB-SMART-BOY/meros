@@ -48,6 +48,9 @@ impl Store {
             .get(schema_key)
             .ok_or_else(|| MerosError::SchemaNotFound(schema_key.to_owned()))?;
         definition.validate(bindings, &self.objects, &self.schemas)?;
+        if !self.transaction_active {
+            self.require_revision_headroom();
+        }
         let id = self.allocate_id();
         let stored = RelationData {
             schema_key: Arc::from(schema_key),

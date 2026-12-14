@@ -1,6 +1,6 @@
 # Codec 与持久化身份契约（Codec & Persistent Identity）
 
-> **状态**：冻结（M-008 Stage A r2 按维护者审查条件修订后登记，2026-12-14；基线 `9ebe36c`）。Stage B 最小实现已落地于 `crates/meros-core/src/codec.rs`，验收测试见 `crates/meros-core/tests/codec.rs` 与 `codec.rs` 内单元测试。本契约是新增的独立契约，不修改既有七份冻结规范的条文；与既有规范冲突时以正式裁决为准。裁决过程、C01–C10 依据与开放决策见 [Stage A 裁决稿](../docs/architecture/stage-a-codec-and-identity.md)。
+> **状态**：冻结（M-008 Stage A r2 登记，2026-12-14；基线 `9ebe36c`）。**R1 修订（2026-12-14，v0.1-R1 正确性收敛）**：移除 `BoundStore` 的 `DerefMut` 并以显式受控写入方法转发变更；增加 Registry/Store 类型一致性校验、`BoundStore::resolve`、耗尽计数器边界与信任/调用者契约，见 [Stage A v0.1-R1 裁决](../docs/architecture/stage-a-v0.1-r1-correctness.md)。Stage B 实现位于 `crates/meros-core/src/codec.rs`；验收测试见 `tests/codec.rs`、`tests/codec_hardening.rs`、`codec.rs` 单元测试与 `BoundStore` 的 compile_fail doctest。本契约是新增的独立契约，不修改既有七份冻结规范的条文；与既有规范冲突时以正式裁决为准。裁决过程、C01–C10 依据与开放决策见 [Stage A 裁决稿](../docs/architecture/stage-a-codec-and-identity.md)。
 >
 > **导读**：触碰持久化身份、对象导出/恢复、跨 Store 引用、TypeKey Codec 注册或 `BoundStore` 之前先读这份。设计动机见 [设计哲学](../docs/philosophy.md)；持久化边界与具体后端分离，本契约不决定 SQLite/文件/JSON 等后端格式，也不实现完整崩溃耐久提交。
 
@@ -18,6 +18,7 @@
 - `BoundStore` 持有不可变 `StoreId` 与 `Store`；建立绑定后**普通导出始终使用该固定身份**，不存在对同一 Store 任选不同 StoreId 导出的普通入口，也没有原地改绑方法。改变身份只能通过显式 `clone_as`/`import_as`。
 - `Store::new()` 保持匿名内存 Store 语义，匿名 Store 不能被 Codec 直接导出。
 - `BoundStore::new(id)` 创建空绑定 Store；`BoundStore::bind(id, store)` 一次性消费匿名 Store 并绑定身份；`recover`/`clone_as`/`import_as` 返回绑定句柄。
+- **可变访问边界（R1）**：`BoundStore` 只实现只读 `Deref<Target=Store>`，**不实现 `DerefMut`**，也不向调用者暴露 `&mut Store`（包括通过闭包）。调用者不能 `mem::take(&mut *bound)` 或替换内部 Store 来绕过身份/Revision 约束；所有写操作通过 `BoundStore` 的显式受控转发方法（与 `Store` 对应方法同名同签名）或 `Transaction` 完成。
 - 同一权威域内两个活跃 Store 不得共享同一 StoreId（由宿主/协调者强制）；Codec 负责身份匹配与不可变，不假装跨进程检测宿主重复。
 
 ## 3. C02 ObjectId 与跨 Store 引用
@@ -25,6 +26,7 @@
 - Core 内部继续使用轻量本地 `ObjectId(NonZeroU64)`；Scope 成员、Relation 绑定、Lineage 输入只允许本地身份，公开类型不变。
 - 交换/协议边界使用 `ObjectRef { store_id: StoreId, object_id: ObjectId }`；相等性包含 StoreId；`ObjectRef` 不是 Core 对象身份，不能直接写入本地结构引用。
 - 来自其他 Store 的 `ObjectRef` 不得剥去 StoreId 按数值本地化；跨 Store 引用只可存在于显式 L2 领域载荷并遵其 Codec 语义。
+- **受控解析（R1）**：`BoundStore::resolve(&ObjectRef) -> Result<ObjectId, CodecError>` 先检查命名空间匹配（不匹配返回 `ForeignReference`，绝不按数值 ID 本地化），再检查本地对象存活（缺失返回 `UnknownReferencedObject`），成功返回本地 `ObjectId`。
 - 克隆/导入后 `ObjectRef(source, id)` 与 `ObjectRef(new, id)` 身份不等价。
 
 ## 4. C03 TypeKey 与显式载荷 Codec
@@ -32,6 +34,7 @@
 - 持久化只使用稳定 `TypeKey` 字符串，不持久化 `TypeId`、Rust 类型名或内存布局。
 - 宿主通过 `CodecRegistry` 显式注册：`register_type_key::<T>(key)` 提供 Rust 类型绑定（无载荷编解码）；`register_payload_codec::<T, _, _>(key, version, encode, decode)` 提供类型绑定 + 版本化编解码器。编解码器使用拥有型数据，不要求 `'static` 借用/泄漏。
 - 注册 Codec 不是 Store 状态变更，不推进 `Revision`。
+- **进程内类型一致性（R1）**：`CodecRegistry` 保留仅供进程内校验的 `TypeId`（**绝不序列化**），并维持与 Store `TypeRegistry` 相同的双射：同一 Rust 类型绑定到另一个 key 返回 `CodecError::RustTypeConflict`；导出前必须校验每个 Store 注册 `TypeKey` 对应的 `TypeId` 与 Registry 一致，不匹配返回 `CodecError::TypeBindingMismatch`（即使该 key 没有 Data 对象），防止导出后恢复时类型表被错误改写。
 - 导出时 Store 的每个已注册 `TypeKey` 都必须有绑定；任何含 Data 对象的键还必须有 payload codec；缺失整笔失败，不得跳过对象或降级。
 - 恢复时每个持久化 `TypeKey` 都必须有宿主 Rust 类型绑定；每个 Data 载荷版本必须与注册 Codec 支持的版本一致，且仅接受该版本；未知键、缺绑定、缺 codec、版本不支持、字节损坏、解码失败、编码类型不匹配均整笔拒绝。
 - 首版不预建载荷迁移钩子链；载荷版本升级不得改变 `ObjectId`、`TypeKey` 或 Core 语义。
@@ -53,6 +56,7 @@
 
 - CSR 保存并原值恢复 `Revision` 与 `next_id` 高水位（`NonZeroU64`）；恢复不推进 Revision、不重新执行注册/写入 API、不消耗 ID。
 - 校验：`next_id != 0`；所有对象 ID 非零、互异且严格 `< next_id`；Lineage `produced_at` 非零且 `<= Revision`。非法值整笔拒绝，不向上修正。
+- **耗尽边界（R1）**：`Revision == u64::MAX` 或 `next_id == u64::MAX` 属于不可再写入的耗尽终态；`export` 与恢复在这些值上显式拒绝（`CodecError::CounterExhausted { counter: "revision" | "next_id" }`），不编码/恢复无头寸快照。临近耗尽但仍有可表示头寸的快照可恢复。原生 Store 保留既有冻结规范的溢出 panic 契约，但所有有效写入在应用变更前预检 Revision 头寸，事务 `commit` 在耗尽时先回滚 undo log 再 panic，保证不留下部分变更。
 - 恢复后从持久化高水位继续；已删除对象与同一 Store 历史上事务回滚消耗的 ID 永不复用。克隆/导入保留 `Revision`/`next_id` 数值（语义等价），不重置为 0/1。
 - **旧快照 ABA 边界**：CSR 字节本身不能证明其是否为同 StoreId 最新状态。① 从最新可信状态恢复保持 `StoreId`（`recover` 的前置条件：调用者/外部权威确认快照未回退）；② 从旧快照建立独立分支必须使用新 `StoreId`（`import_as`/`clone_as`），否则拒绝；③ 同身份灾难恢复若可能来自较旧快照，必须依靠外部耐久高水位/版本权威防止回退，Codec 不无条件承诺跨历史恢复的 ID 不复用。
 - 导出守卫：拒绝 `transaction_active == true` 的 Store（活动事务或 B04 `forget` 残留），匿名 Store 不可导出。
@@ -92,9 +96,9 @@
 
 - `StoreId`：`StoreId::new(bytes)`（非空校验）、`as_bytes()`；`TryFrom<&str>`。
 - `ObjectRef`：`new(StoreId, ObjectId)`、`store_id()`、`object_id()`；相等性含 StoreId。
-- `BoundStore`：`new`、`bind`、`store_id`、`store`、`export`、`recover`、`import_as`、`clone_as`；`Deref`/`DerefMut` 到 `Store`。
-- `CodecRegistry`：`new`、`register_type_key::<T>`、`register_payload_codec::<T, E, D>`。
-- `CodecError`：独立的 `#[non_exhaustive]` 持久化/Codec 边界错误类型，具体变体见 `src/codec.rs`；测试断言失败类别/可观察拒绝与零副作用。
+- `BoundStore`：`new`、`bind`、`store_id`、`store`、`export`、`recover`、`import_as`、`clone_as`、`resolve`；**只读 `Deref` 到 `Store`，无 `DerefMut`**；写操作通过显式转发方法（`register_type`/`register_schema`/`declare_algebra`/`insert`/`update_payload`/`insert_relation`/`create_scope`/`create_dynamic_scope`/`add_member`/`remove_member`/`remove`/`derive`/`materialize`/`transaction`/`begin_transaction`）完成。
+- `CodecRegistry`：`new`、`register_type_key::<T>`、`register_payload_codec::<T, E, D>`；进程内维护 Rust 类型与 key 双射（`TypeId` 不序列化）。
+- `CodecError`：独立的 `#[non_exhaustive]` 持久化/Codec 边界错误类型（含 `RustTypeConflict`、`TypeBindingMismatch`、`CounterExhausted`、`ForeignReference`、`UnknownReferencedObject` 等），具体变体见 `src/codec.rs`；测试断言失败类别/可观察拒绝与零副作用。
 - 既有 `Store`、`ObjectId`、`ScopeId`、`RelationId`、`SchemaId`、`TypeKey`、`Revision`、`StoreSnapshot<'a>`、`ScopeView`、`RoleJoin`、`DynamicPredicate`、`Provenance`、`MerosError` 的公开语义与签名不变。
 
 ## 13. 验收映射
@@ -113,9 +117,28 @@
 | G08 损坏/原子恢复/查询顺序 | `format_corruption_and_version_rejections_are_exhaustive`、`restore_rejects_unknown_tags_duplicates_and_dangling_records`、`round_trip_preserves_state_queries_and_history`（`bindings_of` 顺序逐项一致） |
 | G09 版本边界 | `format_corruption_and_version_rejections_are_exhaustive`、`type_binding_payload_codec_and_version_strictness`；无迁移 API/回调 |
 | G10 恢复/复制/导入 | `round_trip_preserves_state_queries_and_history`（克隆/导入独立演化、同 ID 拒绝、`clone_as` 新 ID）、`rollback_consumed_ids_are_not_reused_after_restore` |
+| R1 身份/注册表/耗尽/ObjectRef 加固 | `codec_hardening.rs` 5 项 + `codec.rs` 单元测试（耗尽导出/恢复拒绝、溢出预检无部分修改）+ `BoundStore` compile_fail doctest |
 
 ## 14. 与既有冻结契约的关系
 
 - 不修改既有七份契约：`object-model.md`、`scope-semantics.md`、`relation-semantics.md`、`query-and-invariants.md`、`snapshot-semantics.md`、`provenance-and-derivation.md`、`transaction-read-consistency.md`。
 - 身份：`ObjectId` 单 Store 规则不变；本契约补充持久化命名空间与 `BoundStore` 绑定。Lineage 历史输入允许已删除，但存活输入新增结构校验；Scope 运行期环保留；Schema 不可变与注记规则复用；恢复不推进 Revision；`StoreSnapshot` 仍是借用视图；活动事务/B04 违约 Store 不得导出。
 - 冲突或需要改写既有冻结条文时，按 Stage A 裁决另行登记，不在本契约中默默覆盖。
+
+## 15. 信任边界与调用者契约（R1）
+
+Codec 明确区分四类保证：
+
+| 保证 | 契约提供方 |
+| --- | --- |
+| 记录结构合法（魔数/版本/标签/长度/UTF-8/尾随字节） | Core Codec 显式校验/拒绝 |
+| 可检查语义不变量（Schema、引用完整性、Provenance、Lineage、高水位、计数器头寸） | Core Codec 隔离暂存 + 全量校验后原子发布 |
+| 字节未被篡改、来源真实 | **不由 Core 保证**：由外部校验和/签名/传输或后端权威机制负责 |
+| 同一 `StoreId` 的最新可信状态（防旧快照 ABA） | **不由 Core 独立保证**：由外部耐久高水位/版本权威负责 |
+
+用户通过 `CodecRegistry` 注册的 `encode`/`decode` 闭包同样受调用者契约约束（类似 `DynamicPredicate` B02）：
+
+- 必须确定性：相同输入产生相同字节/相同 owned Rust 值，不依赖时间、随机、外部可变状态或环境副作用；
+- 必须纯与自包含：不得修改 Store、不得重入 Codec、不得与其他 Store/克隆共享可变状态；解码必须返回拥有型独立值（clone/import 独立性依赖此点）；
+- 必须以 `Result` 报告失败而非 panic（Core 不把闭包 panic 纳入恢复原子性保证），且必须终止；
+- 恢复原子性/校验覆盖范围以注册闭包的这些义务为前提；不可信远程输入与任意 Codec 需要上层隔离与验证，Core 的结构校验不构成对任意外部数据的全面安全保证。

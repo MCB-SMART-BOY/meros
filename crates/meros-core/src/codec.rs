@@ -8,20 +8,22 @@
 //! and not a migration framework; specific file/database/transport adapters
 //! live outside `meros-core` (Stage A r2, C01–C10).
 
-use std::any::Any;
-use std::collections::{BTreeMap, BTreeSet};
+use std::any::{Any, TypeId};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::num::NonZeroU64;
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 use std::sync::Arc;
 
 use crate::error::MerosError;
-use crate::id::{ObjectId, SchemaId};
+use crate::id::{ObjectId, RelationId, SchemaId, ScopeId};
 use crate::index::Indexes;
 use crate::object::{ObjectData, PayloadData, Provenance, RelationData, ScopeData};
 use crate::relation::Lineage;
 use crate::schema::{AlgebraicAnnotation, Multiplicity, RoleSpec, RoleTarget, SchemaDef};
+use crate::scope::ScopeView;
 use crate::store::{Revision, Store};
+use crate::transaction::Transaction;
 use crate::types::TypeKey;
 
 const MAGIC: &[u8; 8] = b"MEROSCSR";
@@ -63,6 +65,23 @@ pub enum CodecError {
     EmptyTypeKey,
     /// A registry entry for this key already exists.
     DuplicateTypeKey(String),
+    /// A Rust type is already registered under another stable key; the host
+    /// registry must preserve the same bijection as Store's TypeRegistry.
+    RustTypeConflict {
+        type_key: String,
+        existing_key: String,
+    },
+    /// The host registry binds this key to a different Rust type than the
+    /// Store's live TypeRegistry (validated in-process; TypeId is never
+    /// serialized).
+    TypeBindingMismatch { type_key: String },
+    /// A persisted counter has no writable headroom (revision or next_id ==
+    /// u64::MAX); exhausted snapshots are not restorable/exportable.
+    CounterExhausted { counter: &'static str },
+    /// An ObjectRef belongs to a different StoreId namespace.
+    ForeignReference { expected: StoreId, actual: StoreId },
+    /// A local ObjectRef points to an object that is not alive in this Store.
+    UnknownReferencedObject(ObjectId),
     /// The byte stream is structurally malformed.
     InvalidFormat(&'static str),
     /// The overall CSR format version is not the one this implementation
@@ -125,6 +144,29 @@ impl fmt::Display for CodecError {
             Self::EmptyStoreId => f.write_str("store id must not be empty"),
             Self::EmptyTypeKey => f.write_str("type key must not be empty"),
             Self::DuplicateTypeKey(key) => write!(f, "type key '{key}' is registered twice"),
+            Self::RustTypeConflict {
+                type_key,
+                existing_key,
+            } => write!(
+                f,
+                "Rust type for '{type_key}' is already bound to type key '{existing_key}'"
+            ),
+            Self::TypeBindingMismatch { type_key } => write!(
+                f,
+                "host codec registry binds '{type_key}' to a different Rust type than the live Store registry"
+            ),
+            Self::CounterExhausted { counter } => write!(
+                f,
+                "persisted {counter} has no writable headroom (u64::MAX is not restorable)"
+            ),
+            Self::ForeignReference { expected, actual } => write!(
+                f,
+                "object reference belongs to store {:?}, expected {:?}",
+                actual, expected
+            ),
+            Self::UnknownReferencedObject(id) => {
+                write!(f, "referenced object {id} is not alive in this store")
+            }
             Self::InvalidFormat(reason) => write!(f, "invalid CSR format: {reason}"),
             Self::UnsupportedFormatVersion(version) => {
                 write!(f, "unsupported CSR format version {version}")
@@ -254,6 +296,9 @@ type Encoder = Box<dyn Fn(&(dyn Any + Send + Sync)) -> Result<Vec<u8>, CodecErro
 type Decoder = Box<dyn Fn(&[u8]) -> Result<Arc<dyn Any + Send + Sync>, CodecError> + Send + Sync>;
 
 struct RegisteredType {
+    /// In-process only: validated against Store's TypeRegistry on export;
+    /// never serialized to CSR.
+    type_id: TypeId,
     binder: Binder,
     codec: Option<(u32, Encoder, Decoder)>,
 }
@@ -261,9 +306,12 @@ struct RegisteredType {
 /// Explicit host registry for persisted TypeKeys: Rust type bindings and,
 /// for keys carrying Data objects, versioned payload encoders/decoders.
 /// Registration is not a Store state change and never advances Revision.
+/// The registry preserves the same in-process bijection as the Store type
+/// registry (one Rust type per key, one key per Rust type).
 #[derive(Default)]
 pub struct CodecRegistry {
     entries: BTreeMap<String, RegisteredType>,
+    by_type: HashMap<TypeId, String>,
 }
 
 fn bind_type<T: Any + Send + Sync>(store: &mut Store, key: &str) -> Result<(), MerosError> {
@@ -292,9 +340,18 @@ impl CodecRegistry {
         if self.entries.contains_key(&key) {
             return Err(CodecError::DuplicateTypeKey(key));
         }
+        let type_id = TypeId::of::<T>();
+        if let Some(existing_key) = self.by_type.get(&type_id) {
+            return Err(CodecError::RustTypeConflict {
+                type_key: key,
+                existing_key: existing_key.clone(),
+            });
+        }
+        self.by_type.insert(type_id, key.clone());
         self.entries.insert(
             key,
             RegisteredType {
+                type_id,
                 binder: bind_type::<T>,
                 codec: None,
             },
@@ -324,6 +381,13 @@ impl CodecRegistry {
         if self.entries.contains_key(&owned_key) {
             return Err(CodecError::DuplicateTypeKey(owned_key));
         }
+        let type_id = TypeId::of::<T>();
+        if let Some(existing_key) = self.by_type.get(&type_id) {
+            return Err(CodecError::RustTypeConflict {
+                type_key: owned_key,
+                existing_key: existing_key.clone(),
+            });
+        }
         let encode_key = owned_key.clone();
         let encoder: Encoder = Box::new(move |value| {
             let typed = (value as &dyn Any).downcast_ref::<T>().ok_or_else(|| {
@@ -336,9 +400,11 @@ impl CodecRegistry {
         let decoder: Decoder = Box::new(move |bytes| {
             decode(bytes).map(|value| Arc::new(value) as Arc<dyn Any + Send + Sync>)
         });
+        self.by_type.insert(type_id, owned_key.clone());
         self.entries.insert(
             owned_key,
             RegisteredType {
+                type_id,
                 binder: bind_type::<T>,
                 codec: Some((version, encoder, decoder)),
             },
@@ -351,6 +417,17 @@ impl CodecRegistry {
 /// export always carries this id; identity can only change through an explicit
 /// clone/import to a different StoreId. `Store::new()` remains anonymous and
 /// cannot be exported directly.
+///
+/// Only immutable access is exposed through [`Deref`]; the whole inner
+/// `Store` is never exposed as `&mut Store`, so callers cannot `mem::take` or
+/// otherwise replace the store and reset identity/Revision. Mutation goes
+/// through the explicit forwarding methods below or a [`Transaction`].
+///
+/// ```compile_fail
+/// use meros_core::{BoundStore, Store, StoreId};
+/// let mut bound = BoundStore::new(StoreId::new("world").unwrap());
+/// let _stolen: Store = std::mem::take(&mut *bound);
+/// ```
 pub struct BoundStore {
     id: StoreId,
     store: Store,
@@ -380,9 +457,145 @@ impl BoundStore {
         &self.store
     }
 
+    /// Resolve an exchange-boundary [`ObjectRef`] against this bound store:
+    /// the namespace must match this StoreId (a foreign ref is never coerced
+    /// by numeric id), and the local object must be alive.
+    pub fn resolve(&self, reference: &ObjectRef) -> Result<ObjectId, CodecError> {
+        if reference.store_id() != &self.id {
+            return Err(CodecError::ForeignReference {
+                expected: self.id.clone(),
+                actual: reference.store_id().clone(),
+            });
+        }
+        if !self.store.exists(reference.object_id()) {
+            return Err(CodecError::UnknownReferencedObject(reference.object_id()));
+        }
+        Ok(reference.object_id())
+    }
+
+    /// Controlled forwarding of [`Store::register_type`].
+    pub fn register_type<T>(&mut self, key: &str) -> Result<(), MerosError>
+    where
+        T: Any + Send + Sync,
+    {
+        self.store.register_type::<T>(key)
+    }
+
+    /// Controlled forwarding of [`Store::register_schema`].
+    pub fn register_schema<'a, I>(&mut self, key: &str, roles: I) -> Result<SchemaId, MerosError>
+    where
+        I: IntoIterator<Item = (&'a str, RoleTarget, Multiplicity)>,
+    {
+        self.store.register_schema(key, roles)
+    }
+
+    /// Controlled forwarding of [`Store::declare_algebra`].
+    pub fn declare_algebra(
+        &mut self,
+        key: &str,
+        annotation: AlgebraicAnnotation,
+    ) -> Result<(), MerosError> {
+        self.store.declare_algebra(key, annotation)
+    }
+
+    /// Controlled forwarding of [`Store::insert`].
+    pub fn insert<T>(&mut self, value: T, provenance: Provenance) -> Result<ObjectId, MerosError>
+    where
+        T: Any + Send + Sync,
+    {
+        self.store.insert(value, provenance)
+    }
+
+    /// Controlled forwarding of [`Store::update_payload`].
+    pub fn update_payload<T>(
+        &mut self,
+        id: ObjectId,
+        value: T,
+        provenance: Provenance,
+    ) -> Result<(), MerosError>
+    where
+        T: Any + Send + Sync,
+    {
+        self.store.update_payload(id, value, provenance)
+    }
+
+    /// Controlled forwarding of [`Store::insert_relation`].
+    pub fn insert_relation(
+        &mut self,
+        schema_key: &str,
+        bindings: &[(&str, ObjectId)],
+        provenance: Provenance,
+    ) -> Result<RelationId, MerosError> {
+        self.store.insert_relation(schema_key, bindings, provenance)
+    }
+
+    /// Controlled forwarding of [`Store::create_scope`].
+    pub fn create_scope<I>(
+        &mut self,
+        members: I,
+        provenance: Provenance,
+    ) -> Result<ScopeId, MerosError>
+    where
+        I: IntoIterator<Item = ObjectId>,
+    {
+        self.store.create_scope(members, provenance)
+    }
+
+    /// Controlled forwarding of [`Store::create_dynamic_scope`].
+    pub fn create_dynamic_scope<P>(&mut self, predicate: P) -> ScopeId
+    where
+        P: Fn(&Store, ObjectId) -> bool + Send + Sync + 'static,
+    {
+        self.store.create_dynamic_scope(predicate)
+    }
+
+    /// Controlled forwarding of [`Store::add_member`].
+    pub fn add_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
+        self.store.add_member(scope, member)
+    }
+
+    /// Controlled forwarding of [`Store::remove_member`].
+    pub fn remove_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
+        self.store.remove_member(scope, member)
+    }
+
+    /// Controlled forwarding of [`Store::remove`].
+    pub fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
+        self.store.remove(id)
+    }
+
+    /// Controlled forwarding of [`Store::derive`].
+    pub fn derive(&mut self) -> Result<usize, MerosError> {
+        self.store.derive()
+    }
+
+    /// Materialize a captured view as a new scope in this bound store.
+    pub fn materialize(
+        &mut self,
+        view: ScopeView,
+        provenance: Provenance,
+    ) -> Result<ScopeId, MerosError> {
+        view.materialize(&mut self.store, provenance)
+    }
+
+    /// Closure-style transaction over the inner Store; the undo log/atomicity
+    /// contract is the Store's existing transaction boundary.
+    pub fn transaction<R>(
+        &mut self,
+        f: impl FnOnce(&mut Transaction<'_>) -> Result<R, MerosError>,
+    ) -> Result<R, MerosError> {
+        self.store.transaction(f)
+    }
+
+    /// Statement-style transaction over the inner Store.
+    pub fn begin_transaction(&mut self) -> Transaction<'_> {
+        self.store.begin_transaction()
+    }
+
     /// Export the committed semantic state as a deterministic CSR byte stream.
-    /// Rejects active/unsettled transactions, Dynamic Scopes and missing host
-    /// type bindings/payload codecs; identity is always this store's fixed id.
+    /// Rejects active/unsettled transactions, Dynamic Scopes, exhausted
+    /// counters and missing/mismatched host type bindings or payload codecs;
+    /// identity is always this store's fixed id.
     pub fn export(&self, registry: &CodecRegistry) -> Result<Vec<u8>, CodecError> {
         export_store(self, registry)
     }
@@ -423,14 +636,9 @@ impl BoundStore {
 impl Deref for BoundStore {
     type Target = Store;
 
+    /// Read-only view of the inner Store (queries, snapshots, traversal).
     fn deref(&self) -> &Store {
         &self.store
-    }
-}
-
-impl DerefMut for BoundStore {
-    fn deref_mut(&mut self) -> &mut Store {
-        &mut self.store
     }
 }
 
@@ -577,6 +785,14 @@ fn export_store(bound: &BoundStore, registry: &CodecRegistry) -> Result<Vec<u8>,
     if store.transaction_active {
         return Err(CodecError::TransactionActive);
     }
+    if store.revision().as_u64() == u64::MAX {
+        return Err(CodecError::CounterExhausted {
+            counter: "revision",
+        });
+    }
+    if store.next_id.get() == u64::MAX {
+        return Err(CodecError::CounterExhausted { counter: "next_id" });
+    }
     for (&id, data) in &store.objects {
         if matches!(data, ObjectData::Dynamic(_)) {
             return Err(CodecError::DynamicScopeNotPersistable(id));
@@ -585,8 +801,18 @@ fn export_store(bound: &BoundStore, registry: &CodecRegistry) -> Result<Vec<u8>,
 
     let type_keys: Vec<&str> = store.types.keys().collect();
     for key in &type_keys {
-        if !registry.entries.contains_key(*key) {
-            return Err(CodecError::MissingTypeBinding((*key).to_owned()));
+        let entry = registry
+            .entries
+            .get(*key)
+            .ok_or_else(|| CodecError::MissingTypeBinding((*key).to_owned()))?;
+        let store_type_id = store
+            .types
+            .type_id_of_key(key)
+            .ok_or_else(|| CodecError::MissingTypeBinding((*key).to_owned()))?;
+        if entry.type_id != store_type_id {
+            return Err(CodecError::TypeBindingMismatch {
+                type_key: (*key).to_owned(),
+            });
         }
     }
 
@@ -743,6 +969,14 @@ fn restore_store(
     };
     let revision_raw = reader.u64()?;
     let next_id_raw = reader.u64()?;
+    if revision_raw == u64::MAX {
+        return Err(CodecError::CounterExhausted {
+            counter: "revision",
+        });
+    }
+    if next_id_raw == u64::MAX {
+        return Err(CodecError::CounterExhausted { counter: "next_id" });
+    }
     let next_id = NonZeroU64::new(next_id_raw).ok_or(CodecError::InvalidNextId)?;
 
     let type_count = reader.count()?;
@@ -1670,6 +1904,59 @@ mod tests {
             ),
         );
         assert!(validate_lineages(&lineages, &objects, &schemas, 2, 7).is_err());
+    }
+
+    #[test]
+    fn exhausted_store_export_is_rejected_before_encoding() {
+        let registry = empty_registry();
+        let mut store = Store::new();
+        store.restore_metadata(Revision::from_raw(u64::MAX), NonZeroU64::new(1).unwrap());
+        let bound = BoundStore::bind(StoreId::new("exhaust-rev").unwrap(), store);
+        assert_eq!(
+            bound.export(&registry).unwrap_err(),
+            CodecError::CounterExhausted {
+                counter: "revision"
+            }
+        );
+
+        let mut store = Store::new();
+        store.restore_metadata(Revision::from_raw(0), NonZeroU64::new(u64::MAX).unwrap());
+        let bound = BoundStore::bind(StoreId::new("exhaust-id").unwrap(), store);
+        assert_eq!(
+            bound.export(&registry).unwrap_err(),
+            CodecError::CounterExhausted { counter: "next_id" }
+        );
+    }
+
+    #[test]
+    fn revision_overflow_preflight_never_leaves_partial_mutation() {
+        let mut store = Store::new();
+        store.register_type::<u32>("t.num").unwrap();
+        let first = store.insert(1u32, Provenance::Declared).unwrap();
+        let next_id = store.next_id;
+        store.restore_metadata(Revision::from_raw(u64::MAX), next_id);
+        let before = store.objects.len();
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = store.insert(2u32, Provenance::Declared);
+        }));
+        assert!(
+            result.is_err(),
+            "overflow must retain the frozen panic contract"
+        );
+        assert_eq!(store.objects.len(), before);
+        assert_eq!(store.revision().as_u64(), u64::MAX);
+        assert_eq!(store.get::<u32>(first).unwrap(), &1);
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut tx = store.begin_transaction();
+            tx.insert(3u32, Provenance::Declared).unwrap();
+            let _ = tx.commit();
+        }));
+        assert!(result.is_err());
+        assert_eq!(store.objects.len(), before);
+        assert_eq!(store.revision().as_u64(), u64::MAX);
+        assert!(!store.transaction_active);
     }
 
     #[test]

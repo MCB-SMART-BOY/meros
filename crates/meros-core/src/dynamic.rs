@@ -144,6 +144,7 @@ impl Store {
     where
         P: Fn(&Store, ObjectId) -> bool + Send + Sync + 'static,
     {
+        self.require_revision_headroom();
         let id = self.create_dynamic_scope_inner(predicate);
         // One effective state change: the revision advances (and with it every
         // cached resolution — a new object can qualify under any predicate).

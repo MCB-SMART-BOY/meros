@@ -259,6 +259,18 @@ impl Store {
         self.dynamic_cache.borrow_mut().clear();
     }
 
+    /// Preflight for single-step effective writes: refuse an overflow before
+    /// any mutation is applied so a panic never leaves a partially modified
+    /// store (the frozen `object-model.md` panic contract is preserved, but
+    /// atomically). Transactions perform the same check in `commit` and roll
+    /// back their undo log before panicking.
+    pub(crate) fn require_revision_headroom(&self) {
+        assert!(
+            self.revision.as_u64() != u64::MAX,
+            "revision space exhausted"
+        );
+    }
+
     pub(crate) fn allocate_id(&mut self) -> ObjectId {
         let id = ObjectId(self.next_id);
         // Issuing 2^64 ids is unreachable in practice; silent reuse would
@@ -299,8 +311,10 @@ impl Store {
         if key.is_empty() {
             return Err(MerosError::EmptyKey("type key"));
         }
-        let added = self.types.register::<T>(key)?;
+        let added = self.types.validate_register::<T>(key)?;
         if added {
+            self.require_revision_headroom();
+            self.types.insert_register::<T>(key);
             // R01/R02: only an actual addition is an effective change; the
             // idempotent repeat of an existing pairing left no state behind.
             self.advance_revision();
@@ -373,6 +387,7 @@ impl Store {
         if specs.is_empty() {
             return Err(MerosError::EmptySchema(key.to_owned()));
         }
+        self.require_revision_headroom();
         let id = SchemaId::new(key);
         self.schemas
             .insert(key.to_owned(), SchemaDef::new(key, specs));
@@ -406,7 +421,7 @@ impl Store {
     ) -> Result<(), MerosError> {
         let def = self
             .schemas
-            .get_mut(key)
+            .get(key)
             .ok_or_else(|| MerosError::SchemaNotFound(key.to_owned()))?;
         // Frozen priority: undeclared roles are reported before any structural
         // incompatibility, even on an already-annotated schema. The pattern is
@@ -443,10 +458,10 @@ impl Store {
                 "Transitive requires a schema declaring exactly two distinct roles",
             ));
         }
-        // R04: the already-annotated rejection above guarantees this success
-        // adds the schema's first annotation — an effective state change that
-        // advances the revision through the single invalidation boundary.
-        def.algebra = Some(annotation);
+        self.require_revision_headroom();
+        if let Some(def) = self.schemas.get_mut(key) {
+            def.algebra = Some(annotation);
+        }
         self.advance_revision();
         Ok(())
     }
@@ -488,6 +503,9 @@ impl Store {
             .key_of::<T>()
             .ok_or_else(|| MerosError::UnregisteredType(type_name::<T>().to_owned()))?
             .clone();
+        if !self.transaction_active {
+            self.require_revision_headroom();
+        }
         let id = self.allocate_id();
         self.objects.insert(
             id,
@@ -609,6 +627,9 @@ impl Store {
         // The checks above prove this record is a data object carrying T's
         // key; the replacement keeps identity, TypeKey and every external
         // reference intact. Payload and tag move together (裁决 2).
+        if !self.transaction_active {
+            self.require_revision_headroom();
+        }
         match self.objects.get_mut(&id) {
             Some(ObjectData::Payload(data)) => {
                 let previous = std::mem::replace(&mut data.payload, Arc::new(value));
@@ -747,6 +768,9 @@ impl Store {
     /// never reused.
     pub fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
         self.check_removable(id)?;
+        if !self.transaction_active {
+            self.require_revision_headroom();
+        }
         self.apply_remove(id);
         self.advance_revision();
         Ok(())

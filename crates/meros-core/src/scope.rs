@@ -178,6 +178,9 @@ impl Store {
             }
             set.insert(member);
         }
+        if !self.transaction_active {
+            self.require_revision_headroom();
+        }
         let id = self.allocate_id();
         self.indexes.scope_inserted(id, &set);
         self.objects.insert(
@@ -234,8 +237,19 @@ impl Store {
             return Err(MerosError::NotFound(member));
         }
         // A set insert reports whether membership actually changed: an
-        // existing member is the idempotent no-change case. The record was
-        // proven a scope above, so the fallback arm cannot be reached.
+        // existing member is the idempotent no-change case. Check effective
+        // change and revision headroom before mutating so overflow cannot
+        // leave a partially modified scope.
+        let already_member = match self.objects.get(&scope) {
+            Some(ObjectData::Scope(data)) => data.members.contains(&member),
+            _ => unreachable!("add_member validated this record as a scope"),
+        };
+        if already_member {
+            return Ok(false);
+        }
+        if !self.transaction_active {
+            self.require_revision_headroom();
+        }
         let added = match self.objects.get_mut(&scope) {
             Some(ObjectData::Scope(data)) => data.members.insert(member),
             _ => unreachable!("add_member validated this record as a scope"),
@@ -285,8 +299,19 @@ impl Store {
         if !self.objects.contains_key(&member) {
             return Err(MerosError::NotFound(member));
         }
-        // A set removal reports whether membership actually changed; the
-        // fallback arm cannot be reached (record proven a scope above).
+        // A set removal reports whether membership actually changed; check
+        // effective change and revision headroom before mutating so overflow
+        // cannot leave a partially modified scope.
+        let present = match self.objects.get(&scope) {
+            Some(ObjectData::Scope(data)) => data.members.contains(&member),
+            _ => unreachable!("remove_member validated this record as a scope"),
+        };
+        if !present {
+            return Ok(false);
+        }
+        if !self.transaction_active {
+            self.require_revision_headroom();
+        }
         let removed = match self.objects.get_mut(&scope) {
             Some(ObjectData::Scope(data)) => data.members.remove(&member),
             _ => unreachable!("remove_member validated this record as a scope"),

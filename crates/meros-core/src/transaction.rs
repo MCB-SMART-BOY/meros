@@ -495,15 +495,22 @@ impl<'a> Transaction<'a> {
     /// effective step and replays the first error. Consuming `self` makes any
     /// post-commit use a compile-time error.
     pub fn commit(mut self) -> Result<(), MerosError> {
-        // Whatever the outcome, Drop must not roll back afterwards.
-        self.committed = true;
         if let Some(error) = self.aborted.take() {
+            self.committed = true;
             self.restore();
             return Err(error);
         }
         if !self.undo_log.is_empty() {
+            if self.store.revision().as_u64() == u64::MAX {
+                // Roll back first: overflow must never leave applied steps
+                // without the promised revision advance.
+                self.restore();
+                panic!("revision space exhausted");
+            }
             self.store.advance_revision();
         }
+        // Whatever the outcome, Drop must not roll back afterwards.
+        self.committed = true;
         self.undo_log.clear();
         Ok(())
     }

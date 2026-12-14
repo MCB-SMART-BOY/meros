@@ -194,6 +194,9 @@ impl Store {
         // annotated schema, structurally valid cardinalities); should one ever
         // surface it is a Core defect, propagated as-is — inside a transaction
         // the whole batch rolls back.
+        if !self.transaction_active && !batches.is_empty() {
+            self.require_revision_headroom();
+        }
         let produced_at = self.revision().after_one_advance();
         let mut all_ids: Vec<ObjectId> = Vec::new();
         for batch in batches {
