@@ -1273,26 +1273,65 @@ fn is_prefixed_sha256(s: &str) -> bool {
     s.strip_prefix("sha256:").is_some_and(is_sha256_hex)
 }
 
+fn parse_digits(bytes: &[u8], start: usize, len: usize) -> Option<u32> {
+    let slice = bytes.get(start..start + len)?;
+    if !slice.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Some(
+        slice
+            .iter()
+            .fold(0u32, |value, byte| value * 10 + u32::from(byte - b'0')),
+    )
+}
+
+fn is_leap_year(year: u32) -> bool {
+    (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
+}
+
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
 fn is_date(s: &str) -> bool {
     let bytes = s.as_bytes();
-    bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let Some(year) = parse_digits(bytes, 0, 4) else {
+        return false;
+    };
+    let Some(month) = parse_digits(bytes, 5, 2) else {
+        return false;
+    };
+    let Some(day) = parse_digits(bytes, 8, 2) else {
+        return false;
+    };
+    (1..=12).contains(&month) && day >= 1 && day <= days_in_month(year, month)
 }
 
 fn is_clock_time(s: &str) -> bool {
     let bytes = s.as_bytes();
-    bytes.len() == 8
-        && bytes[2] == b':'
-        && bytes[5] == b':'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(i, b)| i == 2 || i == 5 || b.is_ascii_digit())
+    if bytes.len() != 8 || bytes[2] != b':' || bytes[5] != b':' {
+        return false;
+    }
+    let Some(hour) = parse_digits(bytes, 0, 2) else {
+        return false;
+    };
+    let Some(minute) = parse_digits(bytes, 3, 2) else {
+        return false;
+    };
+    let Some(second) = parse_digits(bytes, 6, 2) else {
+        return false;
+    };
+    // Contract v1 declares no leap-second semantics; accept 00..=59 only.
+    hour <= 23 && minute <= 59 && second <= 59
 }
 
 fn is_timestamp(s: &str) -> bool {
@@ -1321,16 +1360,19 @@ fn is_timestamp(s: &str) -> bool {
     if rest == "Z" {
         return true;
     }
-    let sign = rest.as_bytes().first().copied();
-    if matches!(sign, Some(b'+') | Some(b'-')) && rest.len() == 6 {
-        let rb = rest.as_bytes();
-        return (rb[3] == b':')
-            && rb[1].is_ascii_digit()
-            && rb[2].is_ascii_digit()
-            && rb[4].is_ascii_digit()
-            && rb[5].is_ascii_digit();
+    let rb = rest.as_bytes();
+    if rb.len() != 6 || !matches!(rb[0], b'+' | b'-') || rb[3] != b':' {
+        return false;
     }
-    false
+    let Some(offset_hour) = parse_digits(rb, 1, 2) else {
+        return false;
+    };
+    let Some(offset_minute) = parse_digits(rb, 4, 2) else {
+        return false;
+    };
+    // RFC 3339 numeric offsets use a two-digit hour and minute; reject
+    // out-of-range values such as +24:00, +99:99 or -25:00.
+    offset_hour <= 23 && offset_minute <= 59
 }
 
 fn is_utc_timestamp(s: &str) -> bool {

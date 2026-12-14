@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use projection_prototype::consumer::{self, ExternalRef};
 use projection_prototype::contract::{self, Manifest};
-use projection_prototype::model::{Availability, EntityKind, ReminderSchedule};
+use projection_prototype::model::{Availability, Deadline, EntityKind, ReminderSchedule};
 use projection_prototype::{ExternalKey, ImportOptions, ImportOutcome, ProjectionConsumer};
 use sha2::{Digest, Sha256};
 
@@ -616,4 +616,179 @@ fn prototype_does_not_depend_on_mcbtodo_code_or_crate() {
         files.keys().cloned().collect::<Vec<_>>(),
         vec!["manifest.json".to_owned(), "records.ndjson".to_owned()]
     );
+}
+
+#[test]
+fn temporal_ranges_are_validated_across_manifest_and_records() {
+    let base_dir = fixture_dir("complete-snapshot");
+    let base_manifest = fixture_manifest(&base_dir);
+    let base_records = fixture_records(&base_dir);
+    let temp = TempDir::new("temporal");
+
+    // Manifest observed_at: reject invalid calendar dates, clock fields and
+    // non-UTC offsets even when the shape looks plausible.
+    let invalid_manifest_times = [
+        "2026-99-99T00:00:00Z",
+        "2026-02-30T00:00:00Z",
+        "2025-02-29T00:00:00Z",
+        "2026-13-01T00:00:00Z",
+        "2026-01-01T99:99:99Z",
+        "2026-01-01T24:00:00Z",
+        "2026-01-01T00:60:00Z",
+        "2026-01-01T00:00:60Z",
+        "2026-01-01T00:00:00+00:00",
+    ];
+    for (index, observed_at) in invalid_manifest_times.into_iter().enumerate() {
+        let mut manifest = base_manifest.clone();
+        manifest.observed_at = observed_at.to_owned();
+        let dir = temp.path().join(format!("manifest-{index}"));
+        write_snapshot(&dir, &manifest, &base_records);
+        let error = contract::read_snapshot_dir(&dir).unwrap_err();
+        assert_eq!(
+            error.code, "invalid_manifest",
+            "manifest observed_at {observed_at:?}: {error}"
+        );
+    }
+
+    // Record paths: date spans, deadlines, date-time spans, time blocks,
+    // reminder schedules and captured_at all share the temporal validators.
+    let recurring_invalid_date = r#"{"kind":"recurring","rule":{"start":"2026-02-30","through":null,"time":"09:00:00","timezone":"UTC","frequency":"weekly","interval":1,"dst":{"gap":"skip","fold":"earlier"}}}"#;
+    let recurring_invalid_time = r#"{"kind":"recurring","rule":{"start":"2026-01-01","through":null,"time":"24:00:00","timezone":"UTC","frequency":"weekly","interval":1,"dst":{"gap":"skip","fold":"earlier"}}}"#;
+    let once_schedule = r#"{"kind":"once","at":{"value":"2026-11-21T09:00:00Z","timezone":"UTC"}}"#;
+    let bad_minute_schedule =
+        r#"{"kind":"once","at":{"value":"2026-11-21T09:60:00Z","timezone":"UTC"}}"#;
+
+    let record_cases: Vec<(&str, String, String)> = vec![
+        (
+            "calendar-date-span",
+            "\"start\":\"2026-11-25\"".to_owned(),
+            "\"start\":\"2026-02-30\"".to_owned(),
+        ),
+        (
+            "project-active-period-through",
+            "\"through\":\"2026-12-31\"".to_owned(),
+            "\"through\":\"2026-99-99\"".to_owned(),
+        ),
+        (
+            "project-deadline-non-leap",
+            r#"{"kind":"date","value":"2026-12-31"}"#.to_owned(),
+            r#"{"kind":"date","value":"2025-02-29"}"#.to_owned(),
+        ),
+        (
+            "task-active-period-hour",
+            "\"start\":\"2026-11-21T09:00:00Z\"".to_owned(),
+            "\"start\":\"2026-11-21T99:00:00Z\"".to_owned(),
+        ),
+        (
+            "task-deadline-minute",
+            r#"{"kind":"date_time","value":"2026-11-21T18:00:00Z","timezone":"UTC"}"#.to_owned(),
+            r#"{"kind":"date_time","value":"2026-11-21T18:60:00Z","timezone":"UTC"}"#.to_owned(),
+        ),
+        (
+            "reminder-once-offset",
+            once_schedule.to_owned(),
+            r#"{"kind":"once","at":{"value":"2026-11-21T09:00:00+99:99","timezone":"UTC"}}"#
+                .to_owned(),
+        ),
+        (
+            "reminder-once-minute",
+            once_schedule.to_owned(),
+            bad_minute_schedule.to_owned(),
+        ),
+        (
+            "reminder-recurring-date",
+            once_schedule.to_owned(),
+            recurring_invalid_date.to_owned(),
+        ),
+        (
+            "reminder-recurring-time",
+            once_schedule.to_owned(),
+            recurring_invalid_time.to_owned(),
+        ),
+        (
+            "work-unit-time-block-offset-hour",
+            "\"start\":\"2026-11-20T09:00:00+08:00\"".to_owned(),
+            "\"start\":\"2026-11-20T09:00:00-25:00\"".to_owned(),
+        ),
+        (
+            "work-unit-time-block-offset-minute",
+            "\"start\":\"2026-11-20T09:00:00+08:00\"".to_owned(),
+            "\"start\":\"2026-11-20T09:00:00+12:60\"".to_owned(),
+        ),
+        (
+            "work-unit-time-block-hour",
+            "\"end\":\"2026-11-20T11:00:00+08:00\"".to_owned(),
+            "\"end\":\"2026-11-20T24:00:00+08:00\"".to_owned(),
+        ),
+        (
+            "inbox-captured-at-second",
+            "\"captured_at\":\"2026-11-20T01:02:03Z\"".to_owned(),
+            "\"captured_at\":\"2026-11-20T01:02:60Z\"".to_owned(),
+        ),
+        (
+            "inbox-captured-at-offset",
+            "\"captured_at\":\"2026-11-20T01:02:03Z\"".to_owned(),
+            "\"captured_at\":\"2026-11-20T01:02:03+24:00\"".to_owned(),
+        ),
+    ];
+    for (name, from, to) in record_cases {
+        let records = base_records.replacen(&from, &to, 1);
+        assert_ne!(records, base_records, "mutation for {name} did not match");
+        let dir = temp.path().join(name);
+        write_snapshot(&dir, &base_manifest, &records);
+        let error = contract::read_snapshot_dir(&dir).unwrap_err();
+        assert_eq!(error.code, "invalid_record", "{name}: {error}");
+    }
+
+    // Valid leap day, fractional seconds, and maximum RFC 3339 clock/offset
+    // boundaries remain accepted.
+    let mut leap_manifest = base_manifest.clone();
+    leap_manifest.observed_at = "2024-02-29T23:59:59.123Z".to_owned();
+    let leap_records = base_records
+        .replacen("\"start\":\"2026-11-25\"", "\"start\":\"2024-02-29\"", 1)
+        .replacen(
+            "\"through\":\"2026-11-27\"",
+            "\"through\":\"2024-02-29\"",
+            1,
+        )
+        .replacen(
+            r#"{"kind":"date","value":"2026-12-31"}"#,
+            r#"{"kind":"date","value":"2024-02-29"}"#,
+            1,
+        )
+        .replacen(
+            "\"captured_at\":\"2026-11-20T01:02:03Z\"",
+            "\"captured_at\":\"2024-02-29T23:59:59.999+23:59\"",
+            1,
+        )
+        .replacen(
+            once_schedule,
+            r#"{"kind":"once","at":{"value":"2024-02-29T23:59:59.999-23:59","timezone":"UTC"}}"#,
+            1,
+        );
+    assert_ne!(
+        leap_records, base_records,
+        "valid leap mutation did not apply"
+    );
+    let leap_dir = temp.path().join("valid-leap-boundaries");
+    write_snapshot(&leap_dir, &leap_manifest, &leap_records);
+    let snapshot = contract::read_snapshot_dir(&leap_dir).unwrap();
+    assert_eq!(snapshot.manifest.observed_at, "2024-02-29T23:59:59.123Z");
+    let mut consumer = ProjectionConsumer::new();
+    consumer.import_snapshot_dir(&leap_dir).unwrap();
+    assert!(matches!(
+        consumer
+            .project("10000000-0000-4000-8000-000000000001")
+            .unwrap()
+            .deadline,
+        Some(Deadline::Date(ref deadline)) if deadline.value == "2024-02-29"
+    ));
+    assert!(matches!(
+        consumer
+            .reminder("50000000-0000-4000-8000-000000000001")
+            .unwrap()
+            .schedule,
+        ReminderSchedule::Once { ref value, .. }
+            if value == "2024-02-29T23:59:59.999-23:59"
+    ));
 }
