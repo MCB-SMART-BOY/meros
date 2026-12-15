@@ -16,7 +16,7 @@
 - **Reference implementation**: modular crates under `crates/` (foundation, semantics, mechanisms, implementations, integration) — see [MMAS-001](../architecture/mmas-001-modular-architecture.md) and [compatibility matrix](../architecture/compatibility.md).
 - **Build tasks**: `xtask/tasks.toml`; commands: `cargo xtask help/list/doctor/check/verify/ci/docs/.../release-check`; `cargo xtask run <task-id>... [--dry-run]`.
 - **CI**: `.github/workflows/ci.yml` provides module-level and workspace-level validation; it does not duplicate task definitions.
-- **External consumers/tools**: `meros-repo-index` lives outside the product workspace; `benchmarks/meros-equivalent-control` is an independent research workspace; `tools/meros-uah` is an independent Agent Harness tool; concise examples remain in `crates/meros-core/examples/` and archived PoC material is in `docs/archive/pocs/`.
+- **External consumers/tools**: `meros-repo-index` lives outside the product workspace; `benchmarks/meros-equivalent-control` is an independent research workspace; `tools/meros-uah` is an independent Agent Harness tool; `tools/projection-prototype` is an independent L2 mcbtodo projection consumer workspace depending only on published `meros-core = "0.3.0"` (see [L2 validation](../../tools/projection-prototype/docs/l2-validation.md)); concise examples remain in `crates/meros-core/examples/` and archived PoC material is in `docs/archive/pocs/`.
 
 ## Historical archive
 
@@ -52,3 +52,4 @@
 | License | code `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`); specs/docs `CC-BY-4.0` (`specs/LICENSE`); DCO contribution policy in `CONTRIBUTING.md`; name/marks policy in `TRADEMARK.md` |
 | Generated evidence | `cargo build --locked -p xtask && ./target/debug/xtask evidence --write` updates [verification.generated.md](verification.generated.md), test counts and crate-version rows; `evidence --check` is enforced in CI |
 | Reliability | CSR v1 resource limits (`MAX_STREAM_BYTES`, `MAX_STRING_BYTES`, `MAX_PAYLOAD_BYTES`, `MAX_SEQUENCE_ITEMS`), truncation-prefix/fuzz/malicious-header tests, seeded random transaction state-machine property tests, and Miri CSR codec run |
+| L2 vertical consumer | `tools/projection-prototype`: real mcbtodo Vault export → snapshot validation → Meros import → relation query → incremental transaction update → JSON/CSR export → new-process recovery → drift detection; 24 tests pass; metrics and API friction recorded in [l2-validation.md](../../tools/projection-prototype/docs/l2-validation.md) |

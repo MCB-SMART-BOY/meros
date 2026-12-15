@@ -1,6 +1,7 @@
 # Cargo build artifacts (root workspace and independent tool workspaces).
 /target
 /tools/meros-uah/target/
+/tools/projection-prototype/target/
 
 # OS and editor temporary files.
 .DS_Store
