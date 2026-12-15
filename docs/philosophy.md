@@ -40,7 +40,7 @@ Meros 不重写这些系统，而是试图回答：
 **当前工程约束（非永久哲学，随真实需求与裁决演进）**：
 
 - 当前 Core 的身份保证以单个 `Store` 生命周期为边界；跨进程/跨设备身份、持久化与交换由 M-008 等独立契约解决。
-- `meros-core` 当前保持零外部依赖、Safe Rust、无异步/网络运行时；这服务于最小可审查语义核，不禁止未来以独立机制或上层组件扩展。
+- `meros-core` 当前保持零第三方外部依赖（仅组合 Meros 内部 Crate）、Safe Rust、无异步/网络运行时；这服务于最小可审查语义核，不禁止未来以独立机制或上层组件扩展。
 - 当前 `derive()` 仅支持显式注记的 `Transitive` 规则、单调闭包、无撤回、无 TMS；这是 v0.1 的冻结语义契约边界，不是对 Meros 未来全部推导机制的限制。若真实需求要求其他推导或真值维护，应以新契约而非修改既有产品语义的方式演进。
 - 文档治理、Stage A/B、红先测试、检查注册表与 `v0.1` 封版前不建空上层 crate 属于当前工程纪律；它们服务于构造式正确性，不取代哲学本身。
 
@@ -220,3 +220,33 @@ Meros 最终要实现的不是把整个计算世界纳入一个软件的控制�
 - 可选运行时/编译器路线见 [运行时与编译器架构](architecture/runtime-and-compiler.md)；协作系统作为参考应用方向见 [SRS-001](architecture/meros-dynamic-requirements.md) 与 [SAD-001](architecture/meros-dynamic-engineering.md)。
 - 持久化身份与 Codec 边界见 M-008 [Stage A 提议稿](architecture/stage-a-codec-and-identity.md)；跨领域验证见 [M-009 计划](architecture/m-009-cross-domain-validation.md)。
 - 当前工程规则与验证入口见 [AGENTS.md](../AGENTS.md) 与 [`.agents/context/index.md`](../.agents/context/index.md)。
+
+## 十、边界原则与分层（v0.1 审定）
+
+以下内容不改变前述九条原则，而是把实现边界与协作层次写清楚，避免把长期愿景误读为当前已实现能力。
+
+### 1. 收窄核心定位
+
+> Meros 为异构对象提供稳定身份、显式关系、可验证变更和可组合查询。它不夺取领域的执行权、授权权和资源管理权。
+
+统一 `ObjectId` 只说明引用基础相同，不表示 Data、Scope、Relation 具有相同语义：Data 是载荷对象，Scope 是集合对象，Relation 是断言对象，Schema 与注册表是元数据；它们共享身份空间，但各有独立不变量，不能混成无差别的 “Universal Object Soup”。
+
+### 2. Core 不执行，项目可以有执行层
+
+> Meros Core 不从关系、Scope 或查询结果中隐含推导执行行为。执行能力可以通过独立、显式、可审计的上层机制接入。
+
+建议的职责分层：
+
+| 层次 | 职责 | 例子 |
+| --- | --- | --- |
+| **L1 关系语义核** | 身份、Scope、Relation、Schema、事务、查询、Provenance、受限推导、确定性状态交换 | `meros-core` 与各标准契约 Crate |
+| **L2 领域适配与应用** | 领域模型、快照/文件/数据库适配、应用查询与事务流程 | mcbtodo、知识/证据、仓库索引、projection consumer |
+| **L3 运行时与系统能力** | 事件、执行、资源、授权、Lease/Attempt/Permit、外部副作用、分布式一致性、崩溃恢复 | 独立 `meros-runtime` 或应用服务 |
+
+v0.1 只冻结并发布 L1；Runtime、Workflow、Agent 与分布式能力不进入 Core。
+
+### 3. 三条补充原则
+
+- **Evidence before generality（证据先于通用性）**：没有真实消费者证据，不新增通用抽象、Crate 或 DSL。
+- **Trust and computability boundaries（信任与可计算边界）**：Core 能证明结构和不变量，但不能证明闭包谓词的纯度/确定性/终止性、外部事实的真实性、恶意输入的安全或调用者不违反对抗性契约；这些边界必须显式说明。Dynamic Scope 是可信进程内的扩展能力，`scope.dynamic` 是显式 Profile；任意 Rust 闭包不可持久化。`Provenance::Realized` 只是兼容槽位，不表示已经授权或执行成功，未来执行状态应独立建模为 EffectStatus。
+- **Semantic stability before modular expansion（语义稳定先于模块扩张）**：语义稳定性、用户入口和跨版本兼容性优先于继续增加模块数量。

@@ -1,4 +1,6 @@
 # Stage A 裁决稿：Codec 与持久化身份（Codec & Persistent Identity）
+> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
+
 
 > **状态**：**Stage A r2（2026-12-14 修订，基线 `9ebe36c`）已按维护者审查条件修订并登记；Stage B 最小实现已落地**。r2 关闭五项审查条件（StoreId 绑定闭合、旧快照恢复 ABA、Lineage 结构校验、可观察查询顺序保留、首版不建设通用迁移框架，见 §10.1）；正式契约登记于 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)，实现于 `crates/meros-core/src/codec.rs`，契约测试见 `crates/meros-core/tests/codec.rs` 与 `src/codec.rs` 单元测试；实施记录见 §10.2。既有七份冻结契约未修改。
 >

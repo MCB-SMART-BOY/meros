@@ -1,4 +1,6 @@
 # M-009 Common Mechanism Review（跨领域 PoC 共性机制审查）
+> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
+
 
 > **状态**：审查记录（2026-12-14，真实文件接入 + Codec 保存/恢复改造之后）。**结论：证据不足以新增 Core 通用抽象或新 crate；不修改 `specs/` 冻结语义契约，不扩大公共 API。** 本文件只记录实测代码成本、重复模式与与普通 Rust 对照的结论，供后续真实消费者驱动演进。
 

@@ -1,4 +1,6 @@
 # Stage A 裁决稿：可观察状态与事务读一致性（Observable State & Transaction Read Consistency）
+> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
+
 
 > **状态**：**已批准（维护者，2026-12-14）· Stage B 实现与测试登记已落地**。本文档是工作包 M-001/M-002 的裁决稿，基线 `ec5d3fa`（知识登记 `aa50787`），2026-12-14 起草。批准后已按 §9 登记为 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)（C01–C06/R01–R06/B01–B04 语义的唯一权威），并按 §6 处置清单修订受影响条款；本文档保留裁决过程、证据与治理记录，契约语义以 specs 文件为准。
 >

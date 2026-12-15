@@ -498,7 +498,7 @@ Module Operations / Semantic Validators
 | `codec.base` | Codec 必选基础 | 静态状态编解码（Schema/对象/静态 Scope/Relation/Provenance/Lineage/Revision/高水位）、StoreId 绑定、全有或全无恢复、版本/损坏拒绝、拒绝动态 Scope | `meros-codec-csr` 等 |
 | `codec.clone-import` | 可选扩展（默认实现支持） | `clone_as`/`import_as` 身份隔离与独立演化边界 | 默认 CSR Codec |
 
-`MerosCore::builder()` 按组件校验标准归属与 Profile：Store 组件只可声明 `Meros Store Standard` 的 `store.base`/`store.transactional` 与 Scope 能力 `scope.dynamic`；Query 只可声明 `Meros Query Standard` 的 `query.base`/`query.indexed`；组装校验层还登记 `Meros Transaction Standard` 的 `transaction.base`（由 `StoreTransaction`/`TransactionalStore` 协调边界实现）；Derivation 只可声明 `Meros Derivation Standard` 的 `derivation.base`/`derivation.transitive`；Codec 只可声明 `Meros Codec Standard` 的 `codec.base`/`codec.clone-import`。标准名必须精确匹配且版本为 `1.0`，任何跨标准 Profile 声明被 `WrongStandard`/`UnknownProfile` 拒绝。组合必需 Profile 为 `store.base`、`store.transactional`、`scope.dynamic`、`query.base`、`derivation.base`、`derivation.transitive`、`codec.base`（`REQUIRED_PROFILES` 与本节一致）；`scope.dynamic` 对单个第三方实现仍是可选能力，但官方默认组合（以及 Builder 的必需 Profile 校验）要求它存在，官方 `SnapshotStore` 夹具同样实现动态 Scope 以满足替换测试。不满足返回显式 `BuildError`（`MissingCapability`/`WrongStandard`/`UnknownProfile`/`UnsupportedStandard`），不静默替换/降级。
+`MerosCore::builder()` 按组件校验标准归属与 Profile：Store 组件只可声明 `Meros Store Standard` 的 `store.base`/`store.transactional` 与 Scope 能力 `scope.dynamic`；Query 只可声明 `Meros Query Standard` 的 `query.base`/`query.indexed`；`Meros Transaction Standard` 的 `transaction.base` 由 Store Backend 的 `StoreTransaction`/`TransactionalStore` 能力承载（`ComponentKind::Transaction` 仅用于独立标准描述校验；v0.1 Builder 不设第五个 Transaction 泛型参数）；Derivation 只可声明 `Meros Derivation Standard` 的 `derivation.base`/`derivation.transitive`；Codec 只可声明 `Meros Codec Standard` 的 `codec.base`/`codec.clone-import`。标准名必须精确匹配且版本为 `1.0`，任何跨标准 Profile 声明被 `WrongStandard`/`UnknownProfile` 拒绝。组合必需 Profile 为 `store.base`、`store.transactional`、`scope.dynamic`、`query.base`、`derivation.base`、`derivation.transitive`、`codec.base`（`REQUIRED_PROFILES` 与本节一致）；`scope.dynamic` 对单个第三方实现仍是可选能力，但官方默认组合（以及 Builder 的必需 Profile 校验）要求它存在，官方 `SnapshotStore` 夹具同样实现动态 Scope 以满足替换测试。不满足返回显式 `BuildError`（`MissingCapability`/`WrongStandard`/`UnknownProfile`/`UnsupportedStandard`），不静默替换/降级。
 
 ### 9.4 官方默认与第三方示例
 
@@ -839,3 +839,17 @@ cargo run --locked -q --manifest-path tools/meros-uah/Cargo.toml -- check
 ```
 
 结果记录于 [`docs/engineering/architecture.md`](../engineering/architecture.md) 的当前验证摘要。
+
+
+## 18. v0.1 冻结、发布边界与文档同步（2026-12-15）
+
+本轮评审后对 v0.1 的发布边界作如下裁决并同步代码、规范与发布记录：
+
+1. **L1 语义核冻结**：Object、Scope、Relation、Schema、Transaction、Query、Provenance、受限 Transitive Derivation、CSR v1、StoreId/ObjectRef 进入 bug-fix 与安全修复期；后续新增基础抽象须以真实消费者证据另立 Stage A 裁决。
+2. **Transaction 归属**：v0.1 明确 Transaction 属于 Store Backend 能力，而不是独立 Builder 组件。`MerosCoreBuilder` 只有 Store、Query、Derivation、Codec 四个泛型组件；Store 组件必须实现 `TransactionalStore` 并声明 `store.transactional`。`meros-store::StoreTransaction` 是后端会话原语，`meros-transaction` 提供协调契约与计划应用；`ComponentKind::Transaction` 与 `transaction.base` 仅用于标准描述校验，不加入 `REQUIRED_PROFILES`，也不承诺独立 Transaction 后端替换。
+3. **Dynamic Scope 语义边界**：Dynamic Scope 是可信进程内扩展能力（现有 `scope.dynamic` profile 由默认 Store/Query 实现），依赖调用者保证谓词纯度、确定性、终止性与无环依赖；静态外延集合与动态内涵查询在文档中区分。任意 Rust 闭包不持久化；CSR 拒绝包含 Dynamic Scope 的 Store。未来持久化只能通过显式 `PredicateKey + Version + Parameters` 描述子另立契约，不序列化闭包、不提前引入通用 DSL。
+4. **Provenance 语义边界**：`Realized` 保留为兼容槽位，Core 不解释其现实执行/授权含义，也不从 `Derived` 推导当前有效性；未来若引入执行状态模型，应拆分为独立维度（Origin 与 EffectStatus）而非复用 Core Provenance。
+5. **状态格式边界**：CSR v1 是官方默认的内部状态快照交换格式（snapshot/codec format v1），不是公共 WAL、崩溃耐久存储或跨语言开放互操作协议；耐久后端与开放交换格式待真实需求出现后另立标准。
+6. **发布边界**：v0.1 是 L1 关系语义核候选/冻结版本，不包含 Runtime、Workflow、Agent 编排、事件/调度、授权或分布式一致性能力。正式 tag 为 `v0.1.0`，发布记录见 [`docs/releases/v0.1.md`](../releases/v0.1.md)；独立 Crate 版本以 [`compatibility.md`](compatibility.md) 为准。
+7. **文档/证据治理**：冻结规范保持原样；旧路径（如 `crates/meros-core/src/*.rs`）在 [`specs/README.md`](../../specs/README.md) 给出到当前模块 Crate 的映射。历史 Stage A/M-009/Release Gate 文档标注为历史时点记录；当前验证摘要由 `docs/engineering/architecture.md` 维护并在 CI 中实际运行 MSRV 1.88。
+8. **发布后优先级**：以真实消费者（mcbtodo 投影消费者）验证 L1，补齐 CSR 资源限制/fuzz/状态机与文档证据同步；ChangeSet、开放格式、Durable Backend、Dynamic Scope 持久化与 L3 Runtime 均在真实需求出现后再建设。

@@ -1,4 +1,6 @@
 # Meros 动态关系计算系统——软件工程与架构设计说明书
+> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
+
 
 - 文档编号：MEROS-SAD-001
 - 状态：提议稿（Proposal / Stage A），待审查与语义冻结

@@ -4,7 +4,7 @@
 
 ## 项目定位
 
-Meros 把数据、集合、具名关系放进同一个对象身份空间，让「有什么、由什么组成、谁和谁怎么关联」都能用同一套 API 表达与查询。以统一身份、逻辑范围、显式关系及可组合的计算机制，为异构计算环境提供共同的语义基础，同时保持计算主体、执行机制与应用领域的独立性。它只提供组织与查询原语：不执行工作流、不调度资源、不调用模型——领域类型完全活在你的代码里，核心对它们一无所知。长期设计原则、三类标准与当前工程约束的区分见[设计哲学](docs/philosophy.md)；开放标准、官方默认实现与第三方可替换生态层的模块化体系、依赖 DAG、兼容矩阵与迁移记录见 [MMAS-001](docs/architecture/mmas-001-modular-architecture.md) 及 [兼容矩阵](docs/architecture/compatibility.md)。
+Meros 把数据、集合、具名关系放进同一个对象身份空间，让「有什么、由什么组成、谁和谁怎么关联」都能用同一套 API 表达与查询。以统一身份、逻辑范围、显式关系及可组合的计算机制，为异构计算环境提供共同的语义基础，同时保持计算主体、执行机制与应用领域的独立性。它只提供组织与查询原语：不执行工作流、不调度资源、不调用模型——领域类型完全活在你的代码里，核心对它们一无所知。长期设计原则、三类标准与当前工程约束的区分见[设计哲学](docs/philosophy.md)；开放标准、官方默认实现与第三方可替换生态层的模块化体系、依赖 DAG、兼容矩阵与迁移记录见 [MMAS-001](docs/architecture/mmas-001-modular-architecture.md) 及 [兼容矩阵](docs/architecture/compatibility.md)。当前正式发布基线为 **v0.1.0 L1 关系语义核**（见 [发布说明](docs/releases/v0.1.md)）；Runtime、Workflow、Agent 编排与分布式能力不属于 v0.1 Core。
 
 ## 30 秒看全貌
 
@@ -39,7 +39,7 @@ fn main() -> Result<(), meros_core::MerosError> {
 
 ## 它不是什么
 
-不是 Todo 软件、工作流引擎或 AI Agent 框架；不是图数据库的简单封装、分布式资源调度器，也不是对 Kubernetes/Ray/Temporal 的 Rust 重写。API 层面的对应事实：无执行语义（成员与查询结果不授予权限、不触发任何机制）、无遍历/查询引擎（组合活在调用方）、封闭世界查询、零外部依赖 + `#![forbid(unsafe_code)]`。完整排除清单与设计前提见[《前提与计算思想》](docs/guides/concepts.md)。
+不是 Todo 软件、工作流引擎或 AI Agent 框架；不是图数据库的简单封装、分布式资源调度器，也不是对 Kubernetes/Ray/Temporal 的 Rust 重写。API 层面的对应事实：无执行语义（成员与查询结果不授予权限、不触发任何机制）、无遍历/查询引擎（组合活在调用方）、封闭世界查询、产品 Crate 零第三方依赖 + `#![forbid(unsafe_code)]`。完整排除清单与设计前提见[《前提与计算思想》](docs/guides/concepts.md)。
 
 ## 快速开始
 
@@ -70,7 +70,7 @@ cargo run -p meros-core --example poc    # 六个领域场景：组合模式示�
 
 ## 当前实现
 
-**已实现（模块化架构 + P0 及其扩展）**：Meros 已按 MMAS-001 落地为独立 Crate 体系：`meros-types`、语义模块、机制契约、官方默认实现（`meros-store-memory`/`meros-query-indexed`/`meros-derivation-transitive`/`meros-codec-csr`）、组合与兼容 Facade `meros-core`、可选 `meros` 与公共 `meros-conformance`；标准与 Crate 独立 SemVer 版本、兼容矩阵和第三方符合性套件已建立。核心语义包括：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试；P1-3 的全域来源标记（四变体 `Provenance`，写路径一律显式传入）、代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系点查（`lineage_of`）也已落地；受限声明式推导由 `meros-derivation-transitive` 独立计算只读 `DerivationPlan`，经 `meros-transaction::apply_derivation_plan` 与 `insert_derived_relation` 原子写入产品与 Lineage（兼容扩展 trait 提供 `derive()` 调用）；可观察状态与事务读一致性（C01–C06 / R01–R06 / B01–B04）已由 P1-R1 裁决并落地（契约见 [`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md)，验收 `tests/read_consistency.rs`）；M-008 Codec 与持久化身份已由 Stage A r2 登记并完成实现（`StoreId`/泛型 `BoundStore<S,C>`/`ObjectRef`/`CodecRegistry`、确定性 CSR 导出与全有或全无恢复、恢复/复制/导入边界、Lineage 结构校验；契约见 [`specs/codec-and-identity.md`](specs/codec-and-identity.md)，验收 `tests/codec.rs` 与 `meros-codec-csr` 单元测试）；v0.1-R1 已关闭 `BoundStore` 身份绕过、Registry 类型一致性、计数器耗尽边界、ObjectRef 解析与 Codec 幂等/信任契约，并落地功能等价普通 Rust 对照 `benchmarks/meros-equivalent-control`（独立基准工作区）；普通消费者 `meros-repo-index` 已移出主仓库独立维护。M6 完成模块契约完整性修复：推导算法离开 Store、Codec/Query/Derivation 可按 Trait 替换并通过独立语义套件验证、Builder 按组件校验标准与 Profile、语义只读契约与模块标准补齐。现状以代码、测试与 `specs/` 为准。
+**已实现（模块化架构 + P0 及其扩展）**：Meros 已按 MMAS-001 落地为独立 Crate 体系：`meros-types`、语义模块、机制契约、官方默认实现（`meros-store-memory`/`meros-query-indexed`/`meros-derivation-transitive`/`meros-codec-csr`）、组合与兼容 Facade `meros-core`、可选 `meros` 与公共 `meros-conformance`；标准与 Crate 独立 SemVer 版本、兼容矩阵和第三方符合性套件已建立。核心语义包括：统一对象身份与类型注册；Scope 集合语义与递归可达；n 元具名角色 Relation 与提交时 Schema 校验；引用完整性删除；借用检查保障的只读查询。在此之上，受控变更（`update_payload` / `add_member` / `remove_member`）、多对象事务（`Transaction`、`delete_batch`）、时点快照与惰性组合（`StoreSnapshot`、`RoleJoin`）、动态 Scope（谓词定义成员）均已落地并各有专门契约与测试；P1-3 的全域来源标记（四变体 `Provenance`，写路径一律显式传入）、代数注记声明（`declare_algebra`，当前仅 `Transitive`）与谱系点查（`lineage_of`）也已落地；受限声明式推导由 `meros-derivation-transitive` 独立计算只读 `DerivationPlan`，经 `meros-transaction::apply_derivation_plan` 与 `insert_derived_relation` 原子写入产品与 Lineage（兼容扩展 trait 提供 `derive()` 调用）；可观察状态与事务读一致性（C01–C06 / R01–R06 / B01–B04）已由 P1-R1 裁决并落地（契约见 [`specs/transaction-read-consistency.md`](specs/transaction-read-consistency.md)，验收 `tests/read_consistency.rs`）；M-008 Codec 与持久化身份已由 Stage A r2 登记并完成实现（`StoreId`/泛型 `BoundStore<S,C>`/`ObjectRef`/`CodecRegistry`、确定性 CSR 导出与全有或全无恢复、恢复/复制/导入边界、Lineage 结构校验；契约见 [`specs/codec-and-identity.md`](specs/codec-and-identity.md)，验收 `tests/codec.rs` 与 `meros-codec-csr` 单元测试）；v0.1-R1 已关闭 `BoundStore` 身份绕过、Registry 类型一致性、计数器耗尽边界、ObjectRef 解析与 Codec 幂等/信任契约，并落地功能等价普通 Rust 对照 `benchmarks/meros-equivalent-control`（独立基准工作区）；普通消费者 `meros-repo-index` 已移出主仓库独立维护。M6 完成模块契约完整性修复：推导算法离开 Store、Codec/Query/Derivation 可按 Trait 替换并通过独立语义套件验证、Builder 按组件校验标准与 Profile、语义只读契约与模块标准补齐。**v0.1 定位边界**：`MerosCoreBuilder` 组合 Store、Query、Derivation、Codec 四个组件；Transaction 是 Store Backend 的事务会话/协调能力（`StoreTransaction`/`TransactionalStore` + `store.transactional` profile），不是独立泛型参数。v0.1 是 L1 关系语义核候选版本，不包含 Runtime、Workflow、Agent 编排、事件/调度或分布式能力；CSR v1 是官方默认的内部状态快照交换格式，不是 WAL 或崩溃耐久存储。现状以代码、测试与 `specs/` 为准。
 
 ## 远期方向与参考应用
 
@@ -129,6 +129,7 @@ meros/
 | 文档 | 定位（谁在什么时候读） |
 | --- | --- |
 | [philosophy.md](docs/philosophy.md) | 根本设计哲学：关系优先、身份独立、递归可组合、正交性、最小声明、行为涌现、主体自治、机制与策略分离、构造式正确性；区分三类标准与当前工程约束，并给出新抽象准入检查与宣言。做设计取舍或判断某份文档是否有约束力时先读；不是冻结契约、不引入新 API |
+| [releases/v0.1.md](docs/releases/v0.1.md) | v0.1.0 L1 关系语义核发布说明：冻结语义、Transaction 归属、CSR v1 内部快照边界、Dynamic Scope/Realized 边界、发布 Crate 版本矩阵与排除项 |
 | [engineering/architecture.md](docs/engineering/architecture.md) | 当前工程体系简明指南：标准/实现/编排分层、Xtask、CI、外部组件；历史记录归档于 `docs/archive/engineering/` |
 | [architecture/compatibility.md](docs/architecture/compatibility.md) | 标准版本、Crate 独立 SemVer 版本、Codec 格式版本与能力 Profile 的兼容矩阵 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 维护者与贡献者指南：workspace 布局、本地验证、模块契约、符合性、替换实验与发布前检查 |

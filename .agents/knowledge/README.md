@@ -15,7 +15,7 @@ Meros 的发布通道由 rustup 的 `stable` 决定，且 stable 是默认工具
 Meros 的核心定位是**异构执行部件之上的语义控制层**（覆盖 Agent 框架、Durable Workflow、事件系统、资源调度器与外部应用连接器），而非“另一个 Agent 框架”。完整演进规范见 [运行时与编译器架构](../../docs/architecture/runtime-and-compiler.md)。
 
 - **三阶段对应关系**：
-  - **`v0.1` 语义核**：对应当前 `meros-core` 的 `P0 + P0.5 + P1`（`Object–Scope–Relation`、事务快照、动态 Scope、全域 Provenance、有限推导、单机 `Codec`）与最小 L2 Schema 示例；其中 `derive()` 已随 M-007 落地；单机 Codec 最小实现已随 M-008 Stage B 落地（`specs/codec-and-identity.md`，`src/codec.rs`，`tests/codec.rs`，2026-12-14），真实耐久后端与故障注入仍属后续；严守 `AC-10`，`v0.1` 封版前不建空上层 crate。
+  - **`v0.1` 语义核**：对应当前 `meros-core` 的 `P0 + P0.5 + P1`（`Object–Scope–Relation`、事务快照、动态 Scope、全域 Provenance、有限推导、单机 `Codec`）与最小 L2 Schema 示例；其中 `derive()` 已随 M-007 落地；单机 Codec 最小实现已随 M-008 Stage B 落地（`specs/codec-and-identity.md`，`crates/mechanisms/meros-codec`/`crates/implementations/meros-codec-csr`，`tests/codec.rs`，2026-12-14），真实耐久后端与故障注入仍属后续；严守 `AC-10`，`v0.1` 封版前不建空上层 crate。
   - **`v0.2` 单机执行与上下文编译**：落地 `ExecutionPlan` / `ContextPlan` / `ResourcePlan`、Local Runtime、SQLite Event Log & Artifact Store、10 步 `ContextPipeline`、Shell + LLM/Agent Adapter，并以 Rust Coding Agent 8 项指标做四对照组基准实验。
   - **`v1.0` 增量失效与异构资源规划**：版本传播、Artifact Invalidation、增量重编译、本地/云端路由、GPU 调度、外部事件与 Temporal/Inngest/Kestra/MCP/A2A 适配及完整 Policy 编译。
 - **八类竞品核心吸收点**：
@@ -47,11 +47,11 @@ Meros 的核心定位是**异构执行部件之上的语义控制层**（覆盖 
 
 ## Codec 落地要点与恢复陷阱（M-008，2026-12-14）
 
-M-008 Codec 最小实现（`specs/codec-and-identity.md`、`src/codec.rs`、`tests/codec.rs`，203 项全仓测试通过）记录了四条对后续持久化/恢复工作有约束力的实测边界：① **身份由 `BoundStore` 强制绑定**——普通导出只接受 `&BoundStore` 并固定使用其不可变 `StoreId`，匿名 `Store` 不可导出，改身份只能 `clone_as`/`import_as` 到新 `StoreId`；② **旧快照 ABA 不能靠保存 `next_id` 独自解决**——`recover` 的同一 `StoreId` 只面向最新可信状态，旧快照建分支必须新 `StoreId`，同身份灾难恢复须依赖外部耐久高水位/版本权威前置条件；③ **Lineage 恢复必须区分可核验与不可核验**——存活触发输入须同 schema/角色且按 `Transitive` 复合出产品，输入 ID 必须严格小于产品 ID（同时拒绝自引用/后创建与谱系环），输入谱系 `produced_at ≤` 产品；已删除历史输入只校验 ID/元数据边界并明确为不可核验历史元数据；④ **搜索/查询顺序是可观察契约**——Relation 绑定切片必须按原始顺序恢复，禁止隐式规范排序，否则 `bindings_of`/`RoleJoin` 顺序会与源不一致。另：首版不做通用迁移钩子系统，仅显式 `format_version` + 严格拒绝其他版本与独立载荷版本。
+M-008 Codec 最小实现（`specs/codec-and-identity.md`、`crates/mechanisms/meros-codec`/`crates/implementations/meros-codec-csr`、`tests/codec.rs`，203 项全仓测试通过）记录了四条对后续持久化/恢复工作有约束力的实测边界：① **身份由 `BoundStore` 强制绑定**——普通导出只接受 `&BoundStore` 并固定使用其不可变 `StoreId`，匿名 `Store` 不可导出，改身份只能 `clone_as`/`import_as` 到新 `StoreId`；② **旧快照 ABA 不能靠保存 `next_id` 独自解决**——`recover` 的同一 `StoreId` 只面向最新可信状态，旧快照建分支必须新 `StoreId`，同身份灾难恢复须依赖外部耐久高水位/版本权威前置条件；③ **Lineage 恢复必须区分可核验与不可核验**——存活触发输入须同 schema/角色且按 `Transitive` 复合出产品，输入 ID 必须严格小于产品 ID（同时拒绝自引用/后创建与谱系环），输入谱系 `produced_at ≤` 产品；已删除历史输入只校验 ID/元数据边界并明确为不可核验历史元数据；④ **搜索/查询顺序是可观察契约**——Relation 绑定切片必须按原始顺序恢复，禁止隐式规范排序，否则 `bindings_of`/`RoleJoin` 顺序会与源不一致。另：首版不做通用迁移钩子系统，仅显式 `format_version` + 严格拒绝其他版本与独立载荷版本。
 
 ## derive() 落地要点与谱系顺序陷阱（M-007，2026-12-14）
 
-`Store::derive()` / `Transaction::derive()` 已按 [provenance-and-derivation](../../specs/provenance-and-derivation.md) 裁决 3–5 落地（`src/derivation.rs`，验收 `tests/derivation.rs` 15 项）。两条对后续工程判断有约束力的实测要点：① **`Lineage::inputs()` 是 `BTreeSet<ObjectId>`，按 id 排序、不保留 (I₁, I₂) 触发顺序**——当后创建的产物再触发更早的基础边时集合交回 [I₂, I₁]；本轮两项验收测试曾因此误判引擎谱系错误（实测复核：引擎记录正确）。任何消费谱系的代码与测试必须做顺序无关的复合断言（共享中间对象 + 端点在一个读序下一致），不得按插入序读取。② **创建顺序即拓扑序**：工作队列传播中产物只与「弹出时已存在」的边复合，故按创建顺序应用即可解析全部谱系引用（基础实例 id 或更早产物的索引），无需深度排序——扩展新注记字母表（Symmetric 等）时应保持该不变量。红先证据：占位实现下 13 failed / 2 passed，实现后 15/15；全仓 183 passed / 0 failed。
+`derive()` 兼容扩展 `DeriveExt` / `DeriveTransactionExt` 已按 [provenance-and-derivation](../../specs/provenance-and-derivation.md) 裁决 3–5 落地（`crates/implementations/meros-derivation-transitive`，验收 `tests/derivation.rs` 15 项）。两条对后续工程判断有约束力的实测要点：① **`Lineage::inputs()` 是 `BTreeSet<ObjectId>`，按 id 排序、不保留 (I₁, I₂) 触发顺序**——当后创建的产物再触发更早的基础边时集合交回 [I₂, I₁]；本轮两项验收测试曾因此误判引擎谱系错误（实测复核：引擎记录正确）。任何消费谱系的代码与测试必须做顺序无关的复合断言（共享中间对象 + 端点在一个读序下一致），不得按插入序读取。② **创建顺序即拓扑序**：工作队列传播中产物只与「弹出时已存在」的边复合，故按创建顺序应用即可解析全部谱系引用（基础实例 id 或更早产物的索引），无需深度排序——扩展新注记字母表（Symmetric 等）时应保持该不变量。红先证据：占位实现下 13 failed / 2 passed，实现后 15/15；全仓 183 passed / 0 failed。
 
 ## §3 补充核验轮：四项边界实测（2026-12-14，基线 ec5d3fa）
 

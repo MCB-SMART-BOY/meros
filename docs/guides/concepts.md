@@ -62,7 +62,7 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 - **问题**：级联删除会静默造成大范围数据丢失，而且丢什么是「策略」决定的、不是语义决定的；墓碑或失效标记则让「未经定义的引用状态」在系统里保持可表示。
 - **选择**：对象被任一 Scope 的直接成员集合或任一 Relation 绑定引用时，`remove` 返回 `Referenced` 错误并列出全部阻断者（id 升序、确定性）；删除容器时其内部成员关系随记录消失，不产生悬空状态；成组互含对象的批量删除走事务的 `delete_batch`。
 - **代价与边界**：想删被引用对象，调用方必须显式拆解引用——`Referenced` 是正常控制流而不是异常，它精确告诉你还差哪些结构。Core 没有级联、墓碑或失效标记。
-- **固化位置**：[object-model](../../specs/object-model.md)「删除与引用完整性」节；源码 `src/store.rs`。
+- **固化位置**：[object-model](../../specs/object-model.md)「删除与引用完整性」节；源码 `crates/implementations/meros-store-memory/src/store.rs`。
 
 ### 6. 借用检查器就是一致性机制
 
@@ -76,7 +76,7 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 - **问题**：如果查询把中间结果随手写回存储，Store 会积累垃圾对象；如果计算结果自动成为新实体，身份发放就失控了。
 - **选择**：`view`/`union`/`intersection`/`difference`/`filter` 全部在只读 `ScopeView` 上组合——不写 Store、不发 id、可链式调用；只有显式 `materialize` 才创建新 Scope。惰性流（迭代器上的 filter/map/join 链）经 `FromIterator<ObjectId> for ScopeView` 这座唯一的桥进入集合代数，转换后结果是计算时刻的拥有值，在后续变更下稳定。
 - **代价与边界**：「临时查询」与「存储身份」是两层不同的东西，调用方必须有意识地选择结果属于哪一层；动态 Scope 在事务外按 Revision 记忆化求值结果、活动事务内改走 RYOW 新鲜求值（共享缓存双向绕过），惰性链永远不充当缓存替代品。
-- **固化位置**：[scope-semantics](../../specs/scope-semantics.md)「集合运算」节、[snapshot-semantics](../../specs/snapshot-semantics.md)裁决 3–4；源码 `src/scope.rs`、`src/dynamic.rs`。
+- **固化位置**：[scope-semantics](../../specs/scope-semantics.md)「集合运算」节、[snapshot-semantics](../../specs/snapshot-semantics.md)裁决 3–4；源码 `crates/semantics/meros-scope/src/lib.rs`、`crates/implementations/meros-store-memory/src/scope.rs`、`dynamic.rs`。
 
 ### 8. 需求驱动抽象（元前提）
 
@@ -98,7 +98,7 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 1. **无执行语义**：成员关系与查询结果不触发任何机制（前提 4）；
 2. **无通用遍历/查询引擎**：通用 traversal、不动点与投影仍由调用方用迭代器对原语组合（见 [配方集](recipes.md)）；唯一受限例外是显式注记规则的 `derive()` 闭合计算，它不是通用推理引擎；
 3. **封闭世界查询**：对 Store 当前内容求值，未找到即不存在；关于外部世界的「未知与假」不在表达范围；
-4. **零外部依赖 + `#![forbid(unsafe_code)]`**：核心逻辑与公开 API 不含领域词汇，也不含 AI 接口——AI 是可选能力（Bootstrap §2.6），Meros 必须能在完全不使用 AI 的情况下独立运行。
+4. **零第三方外部依赖 + `#![forbid(unsafe_code)]`**：核心逻辑与公开 API 不含领域词汇，也不含 AI 接口——AI 是可选能力（Bootstrap §2.6），Meros 必须能在完全不使用 AI 的情况下独立运行。
 
 那它负责什么？一句话：**组织、校验、查询**。以「规划校园事务」为例——任务、人、批次（「本周计划」）都是同一身份空间里的对象，包含与负责关联可以互相引用（组织）；任何写入先过 Schema 契约与引用完整性检查，批量变更有原子边界（校验）；「我该做什么」是角色反查、「所有高优先级任务」是动态谓词、「按早上的清单做决定」是时点快照（查询）。但它不提醒下一步、不调度时间、不执行任何任务——规划策略活在你的代码里，由这些原语组合而成。底座只负责让事实可信；这是它的价值，也是它的边界。
 

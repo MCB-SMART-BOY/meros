@@ -20,7 +20,7 @@ Meros 明确不做的事：提醒、调度算法、自动执行、推导——�
 
 ## 0. 环境与运行方式
 
-需要 rustup 管理的 stable 工具链（edition 2024）；仓库零外部依赖、`#![forbid(unsafe_code)]`，没有工具链覆盖文件，不使用 `+nightly`。
+需要 rustup 管理的 stable 工具链（edition 2024）；产品 Crate 不依赖第三方外部库、`#![forbid(unsafe_code)]`（`meros-core` 仅依赖 Meros 内部契约/默认实现 Crate），没有工具链覆盖文件，不使用 `+nightly`。
 
 ```sh
 cargo build -p meros-core          # 构建核心库

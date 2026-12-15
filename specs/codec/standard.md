@@ -30,7 +30,7 @@
 
 ## State
 - Codec owns no live Store state; operates on a committed snapshot or constructs a new store during staged restore.
-- CSR format version is independently versioned (`1`); changing format does not require changing Codec Standard version automatically.
+- CSR format version is independently versioned (`1`); changing format does not require changing Codec Standard version automatically. CSR v1 is the official default **internal state snapshot** format; it is not a WAL, durable storage engine, or public cross-language interoperability protocol.
 
 ## Failure
 - Categories: empty StoreId/type key, duplicate type key, Rust type conflict, type binding mismatch, counter exhausted, foreign reference, unknown referenced object, invalid format/version/tag, truncated/trailing bytes, invalid UTF-8, StoreId/SameStoreId mismatch, transaction active, dynamic not persistable, missing type binding/payload codec, unsupported payload version, payload encode/decode/type mismatch, duplicate object id, invalid next_id/out-of-range id, dangling reference, missing type key, invalid schema, invalid lineage, semantic validation.

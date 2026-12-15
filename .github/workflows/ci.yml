@@ -67,3 +67,18 @@ jobs:
         run: |
           cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
           cargo run --locked -q --manifest-path tools/meros-uah/Cargo.toml -- check
+
+  msrv:
+    name: MSRV 1.88 verification
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.88.0"
+          components: rustfmt, clippy
+      - name: Run workspace tests on Rust 1.88
+        run: cargo test --locked --workspace --all-targets
+

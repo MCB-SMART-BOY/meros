@@ -10,3 +10,5 @@ Official CSR v1 state codec implementation with strict recovery validation.
 - **Conformance**: official implementations run `meros-conformance`; third-party implementations may depend only on public contract crates and run the same suite.
 
 See the repository [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) for build, test, conformance and release commands.
+
+CSR v1 is the official default internal state snapshot format; it is not a WAL, crash-durable storage engine, or public cross-language interoperability protocol.
