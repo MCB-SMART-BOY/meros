@@ -64,7 +64,7 @@ jobs:
       - name: Build xtask binary for evidence check
         run: cargo build --locked -p xtask
       - name: Verify documentation evidence
-        run: "${CARGO_TARGET_DIR:-target}/debug/xtask" evidence --check
+        run: '"${CARGO_TARGET_DIR:-target}/debug/xtask" evidence --check'
       - name: Package verification
         run: cargo xtask run package-check
       - name: Independent benchmark and developer tool workspaces
