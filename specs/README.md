@@ -28,16 +28,16 @@ All 12 module standards include clause-level mappings to the eight preserved fro
 
 The eight frozen specifications and the early Stage A/M-009/Release Gate records preserve historical references to the pre-M6 single-crate layout. Those paths map to the current modular crates as follows; frozen normative semantics are unchanged:
 
-| Historical path (pre-M6) | Current location |
+| Pre-M6 monolithic module (historical) | Current location |
 | --- | --- |
-| `crates/meros-core/src/types.rs`, `error.rs`, `id.rs` | `crates/foundation/meros-types` |
-| `crates/meros-core/src/object.rs` | `crates/semantics/meros-object` (+ `meros-provenance`) |
-| `crates/meros-core/src/schema.rs` | `crates/semantics/meros-schema` |
-| `crates/meros-core/src/scope.rs`, `dynamic.rs` | `crates/semantics/meros-scope` + `crates/implementations/meros-store-memory` |
-| `crates/meros-core/src/relation.rs` | `crates/semantics/meros-relation` + `meros-query`/`meros-store-memory` |
-| `crates/meros-core/src/store.rs`, `transaction.rs`, `index.rs` | `crates/implementations/meros-store-memory` + `meros-store`/`meros-transaction` contracts |
-| `crates/meros-core/src/derivation.rs` | `crates/mechanisms/meros-derivation` + `crates/implementations/meros-derivation-transitive` |
-| `crates/meros-core/src/codec.rs` | `crates/mechanisms/meros-codec` + `crates/implementations/meros-codec-csr` (+ `CodecError`/identity in `meros-types`) |
+| identity / type keys / errors / revision | `crates/foundation/meros-types` |
+| object model and provenance | `crates/semantics/meros-object` (+ `meros-provenance`) |
+| schema declarations and validation | `crates/semantics/meros-schema` |
+| scope views, set algebra, dynamic scope semantics | `crates/semantics/meros-scope` + `crates/implementations/meros-store-memory` |
+| relation records, bindings, and validation | `crates/semantics/meros-relation` + `meros-query`/`meros-store-memory` |
+| store state, transactions, indexes | `crates/implementations/meros-store-memory` + `meros-store`/`meros-transaction` contracts |
+| derivation engine and lineage | `crates/mechanisms/meros-derivation` + `crates/implementations/meros-derivation-transitive` |
+| codec registry/state and CSR format | `crates/mechanisms/meros-codec` + `crates/implementations/meros-codec-csr` (+ `CodecError`/identity in `meros-types`) |
 
 `Store::derive()` / `Transaction::derive()` historically described the frozen derivation execution entry; after M6 the algorithm lives in `meros-derivation-transitive` and the compatibility extension traits `DeriveExt` / `DeriveTransactionExt` provide the same call surface without putting derivation into `StoreWrite`. `MerosCore` has four composed components (Store/Query/Derivation/Codec); Transaction is a Store Backend capability in v0.1.
 

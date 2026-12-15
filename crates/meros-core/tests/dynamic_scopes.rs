@@ -619,3 +619,12 @@ fn transactional_dynamic_creation_commits_and_rolls_back() {
     let extra = store.insert(Tag(5), Provenance::Declared).unwrap();
     assert_eq!(resolved(&store, committed), vec![tags[1], tags[2], extra]);
 }
+
+#[test]
+fn dynamic_scope_profile_is_optional_and_advertised_by_default_store() {
+    use meros_core::CapabilityProvider;
+    assert!(!meros_core::REQUIRED_PROFILES.contains(&"scope.dynamic"));
+    assert!(!meros_core::REQUIRED_PROFILES.contains(&"transaction.base"));
+    let cap = <Store as CapabilityProvider>::capability();
+    assert!(cap.profiles.contains(&"scope.dynamic"));
+}

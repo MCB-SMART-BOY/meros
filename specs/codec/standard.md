@@ -33,6 +33,7 @@
 - CSR format version is independently versioned (`1`); changing format does not require changing Codec Standard version automatically. CSR v1 is the official default **internal state snapshot** format; it is not a WAL, durable storage engine, or public cross-language interoperability protocol.
 
 ## Failure
+- Resource budgets (implementation must enforce before allocation/loops): stream size, string field length, payload length, and sequence/count limits; violations return `ResourceLimit` rather than unbounded allocation. Default CSR budgets: `MAX_STREAM_BYTES=16 MiB`, `MAX_STRING_BYTES=256 KiB`, `MAX_PAYLOAD_BYTES=8 MiB`, `MAX_SEQUENCE_ITEMS=1_000_000`.
 - Categories: empty StoreId/type key, duplicate type key, Rust type conflict, type binding mismatch, counter exhausted, foreign reference, unknown referenced object, invalid format/version/tag, truncated/trailing bytes, invalid UTF-8, StoreId/SameStoreId mismatch, transaction active, dynamic not persistable, missing type binding/payload codec, unsupported payload version, payload encode/decode/type mismatch, duplicate object id, invalid next_id/out-of-range id, dangling reference, missing type key, invalid schema, invalid lineage, semantic validation.
 - Decode failure leaves no restore target half-modified; export failure returns no bytes.
 

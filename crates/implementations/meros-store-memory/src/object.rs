@@ -38,7 +38,7 @@ pub(crate) struct RelationData {
 /// The stored form of a predicate-defined ("dynamic") scope: the pure
 /// read-only predicate that computes its members. There is no member set —
 /// the predicate over the current store state is the single source of truth,
-/// evaluated at every query and memoized per revision (see `src/dynamic.rs`
+/// evaluated at every query and memoized per revision (see `crates/implementations/meros-store-memory/src/dynamic.rs`
 /// and `specs/scope-semantics.md`, Dynamic Scope 边界契约).
 ///
 /// No provenance field is stored: creating a dynamic scope *is* an explicit

@@ -289,7 +289,7 @@ poc_analysis: recovered state verified
 | 0 | M-009 验证计划 + PoC A | 已完成；真实 specs/tests 接入 + Codec save/load |
 | 1 | PoC B 协作世界 | 已完成；真实 `.agents/` JSON/TOML/README 接入 + Codec save/load |
 | 2 | PoC C 语义分析 | 已完成；实时仓库解析 + Codec save/load |
-| 3 | M-008 Codec r2 与最小实现 | 已完成；`specs/codec-and-identity.md`、`src/codec.rs`、`tests/codec.rs`、`tests/codec_file_recovery.rs` |
+| 3 | M-008 Codec r2 与最小实现 | 已完成；`specs/codec-and-identity.md`、`crates/implementations/meros-codec-csr/src/lib.rs`、`tests/codec.rs`、`tests/codec_file_recovery.rs` |
 | 4 | 三 PoC 跨领域对照审查 | 已完成；[Common Mechanism Review](m-009-common-mechanism-review.md)，结论不新增抽象 |
 | 5 | 使用落地 Codec 补全保存/恢复最终验收 | 已完成；三个 PoC 独立进程 `--save`/`--load` 实测通过；完整耐久后端/故障注入另属后续 |
 

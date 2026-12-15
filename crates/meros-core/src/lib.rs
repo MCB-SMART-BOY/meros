@@ -53,12 +53,14 @@ pub use meros_types::{MerosError, ObjectId, Revision};
 
 /// Implementation profiles required by the official default composition.
 ///
-/// `scope.dynamic` is included per MMAS-001 §9.3: implementations that claim
-/// the default composition must support predicate-defined dynamic scopes.
+/// `scope.dynamic` is an explicit optional capability profile (trusted
+/// in-process dynamic scopes) and is deliberately **not** required by the
+/// default Builder composition. The default `Store`/`Query` provide it, while
+/// third-party stores without it compose normally and reject dynamic-scope
+/// operations through the optional `DynamicScopeWrite` contract.
 pub const REQUIRED_PROFILES: &[&str] = &[
     "store.base",
     "store.transactional",
-    "scope.dynamic",
     "query.base",
     "derivation.base",
     "derivation.transitive",

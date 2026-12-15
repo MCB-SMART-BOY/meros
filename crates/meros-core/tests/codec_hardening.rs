@@ -116,3 +116,41 @@ fn codec_rejects_exhausted_counter_snapshots() {
         "exhausted persisted next_id must be rejected, got {error:?}"
     );
 }
+
+#[test]
+fn malicious_csr_headers_are_rejected_before_allocation() {
+    let registry = CodecRegistry::new();
+    let store = BoundStore::new(sid("malicious"));
+    let bytes = store.export(&registry).unwrap();
+
+    let mut oversized_length = bytes.clone();
+    oversized_length[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+    let error = BoundStore::recover(&oversized_length, &sid("malicious"), &registry).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            CodecError::ResourceLimit {
+                kind: "store_id",
+                ..
+            }
+        ),
+        "oversized string length must hit explicit resource limit, got {error:?}"
+    );
+
+    let id_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let type_count_offset = 16 + id_len + 8 + 8;
+    let mut oversized_count = bytes.clone();
+    oversized_count[type_count_offset..type_count_offset + 4]
+        .copy_from_slice(&u32::MAX.to_le_bytes());
+    let error = BoundStore::recover(&oversized_count, &sid("malicious"), &registry).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            CodecError::ResourceLimit {
+                kind: "type_keys",
+                ..
+            }
+        ),
+        "oversized sequence count must hit explicit resource limit, got {error:?}"
+    );
+}

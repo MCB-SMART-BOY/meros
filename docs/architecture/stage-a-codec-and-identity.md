@@ -2,7 +2,7 @@
 > **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
 
 
-> **状态**：**Stage A r2（2026-12-14 修订，基线 `9ebe36c`）已按维护者审查条件修订并登记；Stage B 最小实现已落地**。r2 关闭五项审查条件（StoreId 绑定闭合、旧快照恢复 ABA、Lineage 结构校验、可观察查询顺序保留、首版不建设通用迁移框架，见 §10.1）；正式契约登记于 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)，实现于 `crates/meros-core/src/codec.rs`，契约测试见 `crates/meros-core/tests/codec.rs` 与 `src/codec.rs` 单元测试；实施记录见 §10.2。既有七份冻结契约未修改。
+> **状态**：**Stage A r2（2026-12-14 修订，基线 `9ebe36c`）已按维护者审查条件修订并登记；Stage B 最小实现已落地**。r2 关闭五项审查条件（StoreId 绑定闭合、旧快照恢复 ABA、Lineage 结构校验、可观察查询顺序保留、首版不建设通用迁移框架，见 §10.1）；正式契约登记于 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)，实现于 `crates/implementations/meros-codec-csr/src/lib.rs`，契约测试见 `crates/meros-core/tests/codec.rs` 与 `crates/implementations/meros-codec-csr/src/lib.rs` 单元测试；实施记录见 §10.2。既有七份冻结契约未修改。
 >
 > **范围**：在「控制状态表示（Controlled State Representation）与具体存储后端分离」的前提下，裁决 Meros 语义状态的持久化身份、对象引用边界、显式类型 Codec、Schema/Scope/Relation/Provenance/Lineage 的编码与恢复语义、Revision 与 ID 高水位（含旧快照恢复/分支语义）、损坏数据与版本拒绝边界，以及恢复（recover）、复制/克隆（clone）与导入（import）的语义区别。首版只做显式版本号、载荷版本与不兼容拒绝，不提前建设通用迁移系统。
 >
@@ -55,20 +55,20 @@
 
 | 事实 | 源码依据 | 对 Codec 裁决的含义 |
 | --- | --- | --- |
-| `Store` 是单所有者内存结构，字段含 `next_id`、`objects`、`indexes`、`types`、`schemas`、`lineages`、`dynamic_cache`、`resolving`、`transaction_active`、`revision`；没有 `StoreId`。 | `crates/meros-core/src/store.rs:30–80` | CSR 必须区分权威记录与派生/瞬时字段；持久化身份必须作为新边界引入，不能从现有字段推导。 |
-| `Store::new()` 无参，`next_id` 初始为 `ObjectId::FIRST`（1），`revision` 初始 `Revision(0)`。 | `crates/meros-core/src/store.rs:192–213` | 保持 `Store::new()` 的匿名内存语义；持久化身份绑定发生在 Codec 生命周期边界。 |
-| `ObjectId` 是不透明 `NonZeroU64`，从 1 单调发放，删除后不复用；`from_raw(0)==None`。 | `crates/meros-core/src/id.rs:7–32` | Core 内部继续使用轻量本地 ID；`StoreId` 只存在于持久化/交换边界。 |
-| `allocate_id` 先发当前 `next_id` 再 `checked_add(1)`；校验期失败不消耗 ID；事务回滚不回退 `next_id`。 | `crates/meros-core/src/store.rs:256–265`；`crates/meros-core/src/transaction.rs:143–147, 515–529` | 高水位不能由现存对象最大 ID 重算；必须持久化 `next_id`，且回滚消耗的 ID 在恢复后也不得复用。 |
-| `Revision` 单调递增；有效写入/提交与首次成功注册表登记 +1；失败、只读观察、回滚、幂等无变化不推进。 | `crates/meros-core/src/store.rs:82–120, 246–254, 280–437`；`specs/transaction-read-consistency.md` §1/§3 | 恢复必须原值保留 Revision，不能把「重建对象/重新注册」当成新的有效变更而额外推进。 |
-| `TypeKey` 是稳定字符串键；`TypeRegistry` 内部以 `TypeId`/`type_name` 做进程内双射与错误信息；`register_type` 配对绑定 `TypeKey` 与 Rust 类型。 | `crates/meros-core/src/types.rs:10–107` | CSR 只能持久化稳定 `TypeKey`（及其声明），不得把 `TypeId`/`type_name` 当稳定标识；载荷需显式 Codec 注册。 |
-| `PayloadData` 持有 `Arc<dyn Any + Send + Sync>`；`DynamicScopeData` 持有 `Arc<DynamicPredicate>`（`dyn Fn(&Store, ObjectId) -> bool + Send + Sync`）。 | `crates/meros-core/src/object.rs:57–108`；`crates/meros-core/src/dynamic.rs:87–96` | 任意 Rust 载荷不可由通用序列化器无条件导出；任意闭包不可序列化，必须显式拒绝或由外部注册的可重建描述子替代，不得静默丢弃行为。 |
-| 显式 Scope 成员是 `BTreeSet<ObjectId>`，创建/增删时校验成员存在，但运行期允许自环、互含环与多元环。 | `crates/meros-core/src/object.rs:64–70`；`specs/scope-semantics.md` 递归可达性与运行期环；`crates/meros-core/src/scope.rs:204–297` | 恢复校验证书必须允许结构环；不能擅自要求 Scope 成员图无环。动态谓词的求值依赖无环边界（B03）不等于 Scope 结构无环。 |
-| Relation 实例持有 schema 键、有序绑定切片与 Provenance；提交时按 Schema 校验角色、对象存在、目标约束、重复绑定与基数；实例不可变。 | `crates/meros-core/src/relation.rs:25–64`；`crates/meros-core/src/schema.rs:213–287` | 恢复必须重跑全部语义校验，不能信任记录中的关系绑定；角色/多重性/代数注记需完整编码。 |
-| `SchemaDef` 以不可变字符串键存储角色列表与可选代数注记；`SchemaId` 是键句柄，不在对象身份空间。 | `crates/meros-core/src/schema.rs:14–68, 128–183`；`crates/meros-core/src/id.rs:86–121` | Schema 编码以稳定键为主，不分配对象 ID；演化仍靠新键，不引入原地 Schema 迁移。 |
-| `Provenance` 四变体 `Declared/Observed/Derived/Realized`；Dynamic Scope 无存储字段，结构上恒为 `Declared`；所有记录显式携带标记。 | `crates/meros-core/src/object.rs:20–38, 79–93`；`crates/meros-core/src/store.rs:665–683` | 来源标记必须显式逐记录编码与校验；缺省/未知 tag 一律拒绝，不得用 `Declared` 兜底。 |
-| `Lineage` 独立表按产品 ID 存储 `{ rule, inputs: BTreeSet<ObjectId>, produced_at: Revision }`；仅 `derive()` 写入；删除产品时清除谱系，但删除输入实例不会清除产品谱系。 | `crates/meros-core/src/relation.rs:273–317`；`crates/meros-core/src/derivation.rs:188–235`；`crates/meros-core/src/store.rs:768–786` | Lineage 的输入可以是已删除的历史对象身份：恢复不能要求 inputs 全部存活；但产品不存在时不得残留谱系，`produced_at` 必须与 Revision 自洽。 |
-| `Indexes` 是派生状态，仅加速参与查询与删除检查；动态缓存/环守卫集合是瞬时状态；`transaction_active` 标记活动事务或 B04 违约后的遗留状态。 | `crates/meros-core/src/index.rs:1–39`；`crates/meros-core/src/store.rs:47–77`；`specs/transaction-read-consistency.md` §5 | CSR 不持久化索引、缓存、环守卫、活动标记；恢复时重建索引并清空缓存。导出必须拒绝仍有活动事务标记（含 B04 违约 Store）的状态。 |
-| `StoreSnapshot<'a>` 只是借用视图，不保留历史；`Store` 是 `!Sync`，事务通过 `&mut Store` 独占借用。 | `crates/meros-core/src/store.rs:122–190`；`specs/snapshot-semantics.md` 裁决 1–2 | 持久化不能依赖 `StoreSnapshot` 跨进程/跨线程；但事务借用隔离使「已提交状态导出」有类型级天然入口，除经 `Deref` 读取暂态外须显式拒绝活动事务标记。 |
+| `Store` 是单所有者内存结构，字段含 `next_id`、`objects`、`indexes`、`types`、`schemas`、`lineages`、`dynamic_cache`、`resolving`、`transaction_active`、`revision`；没有 `StoreId`。 | `crates/implementations/meros-store-memory/src/store.rs:30–80` | CSR 必须区分权威记录与派生/瞬时字段；持久化身份必须作为新边界引入，不能从现有字段推导。 |
+| `Store::new()` 无参，`next_id` 初始为 `ObjectId::FIRST`（1），`revision` 初始 `Revision(0)`。 | `crates/implementations/meros-store-memory/src/store.rs:192–213` | 保持 `Store::new()` 的匿名内存语义；持久化身份绑定发生在 Codec 生命周期边界。 |
+| `ObjectId` 是不透明 `NonZeroU64`，从 1 单调发放，删除后不复用；`from_raw(0)==None`。 | `crates/foundation/meros-types/src/id.rs:7–32` | Core 内部继续使用轻量本地 ID；`StoreId` 只存在于持久化/交换边界。 |
+| `allocate_id` 先发当前 `next_id` 再 `checked_add(1)`；校验期失败不消耗 ID；事务回滚不回退 `next_id`。 | `crates/implementations/meros-store-memory/src/store.rs:256–265`；`crates/implementations/meros-store-memory/src/transaction.rs:143–147, 515–529` | 高水位不能由现存对象最大 ID 重算；必须持久化 `next_id`，且回滚消耗的 ID 在恢复后也不得复用。 |
+| `Revision` 单调递增；有效写入/提交与首次成功注册表登记 +1；失败、只读观察、回滚、幂等无变化不推进。 | `crates/implementations/meros-store-memory/src/store.rs:82–120, 246–254, 280–437`；`specs/transaction-read-consistency.md` §1/§3 | 恢复必须原值保留 Revision，不能把「重建对象/重新注册」当成新的有效变更而额外推进。 |
+| `TypeKey` 是稳定字符串键；`TypeRegistry` 内部以 `TypeId`/`type_name` 做进程内双射与错误信息；`register_type` 配对绑定 `TypeKey` 与 Rust 类型。 | `crates/foundation/meros-types/src/lib.rs:10–107` | CSR 只能持久化稳定 `TypeKey`（及其声明），不得把 `TypeId`/`type_name` 当稳定标识；载荷需显式 Codec 注册。 |
+| `PayloadData` 持有 `Arc<dyn Any + Send + Sync>`；`DynamicScopeData` 持有 `Arc<DynamicPredicate>`（`dyn Fn(&Store, ObjectId) -> bool + Send + Sync`）。 | `crates/semantics/meros-object/src/lib.rs:57–108`；`crates/implementations/meros-store-memory/src/dynamic.rs:87–96` | 任意 Rust 载荷不可由通用序列化器无条件导出；任意闭包不可序列化，必须显式拒绝或由外部注册的可重建描述子替代，不得静默丢弃行为。 |
+| 显式 Scope 成员是 `BTreeSet<ObjectId>`，创建/增删时校验成员存在，但运行期允许自环、互含环与多元环。 | `crates/semantics/meros-object/src/lib.rs:64–70`；`specs/scope-semantics.md` 递归可达性与运行期环；`crates/semantics/meros-scope/src/lib.rs:204–297` | 恢复校验证书必须允许结构环；不能擅自要求 Scope 成员图无环。动态谓词的求值依赖无环边界（B03）不等于 Scope 结构无环。 |
+| Relation 实例持有 schema 键、有序绑定切片与 Provenance；提交时按 Schema 校验角色、对象存在、目标约束、重复绑定与基数；实例不可变。 | `crates/semantics/meros-relation/src/lib.rs:25–64`；`crates/semantics/meros-schema/src/lib.rs:213–287` | 恢复必须重跑全部语义校验，不能信任记录中的关系绑定；角色/多重性/代数注记需完整编码。 |
+| `SchemaDef` 以不可变字符串键存储角色列表与可选代数注记；`SchemaId` 是键句柄，不在对象身份空间。 | `crates/semantics/meros-schema/src/lib.rs:14–68, 128–183`；`crates/foundation/meros-types/src/id.rs:86–121` | Schema 编码以稳定键为主，不分配对象 ID；演化仍靠新键，不引入原地 Schema 迁移。 |
+| `Provenance` 四变体 `Declared/Observed/Derived/Realized`；Dynamic Scope 无存储字段，结构上恒为 `Declared`；所有记录显式携带标记。 | `crates/semantics/meros-object/src/lib.rs:20–38, 79–93`；`crates/implementations/meros-store-memory/src/store.rs:665–683` | 来源标记必须显式逐记录编码与校验；缺省/未知 tag 一律拒绝，不得用 `Declared` 兜底。 |
+| `Lineage` 独立表按产品 ID 存储 `{ rule, inputs: BTreeSet<ObjectId>, produced_at: Revision }`；仅 `derive()` 写入；删除产品时清除谱系，但删除输入实例不会清除产品谱系。 | `crates/semantics/meros-relation/src/lib.rs:273–317`；`crates/implementations/meros-derivation-transitive/src/lib.rs:188–235`；`crates/implementations/meros-store-memory/src/store.rs:768–786` | Lineage 的输入可以是已删除的历史对象身份：恢复不能要求 inputs 全部存活；但产品不存在时不得残留谱系，`produced_at` 必须与 Revision 自洽。 |
+| `Indexes` 是派生状态，仅加速参与查询与删除检查；动态缓存/环守卫集合是瞬时状态；`transaction_active` 标记活动事务或 B04 违约后的遗留状态。 | `crates/implementations/meros-store-memory/src/index.rs:1–39`；`crates/implementations/meros-store-memory/src/store.rs:47–77`；`specs/transaction-read-consistency.md` §5 | CSR 不持久化索引、缓存、环守卫、活动标记；恢复时重建索引并清空缓存。导出必须拒绝仍有活动事务标记（含 B04 违约 Store）的状态。 |
+| `StoreSnapshot<'a>` 只是借用视图，不保留历史；`Store` 是 `!Sync`，事务通过 `&mut Store` 独占借用。 | `crates/implementations/meros-store-memory/src/store.rs:122–190`；`specs/snapshot-semantics.md` 裁决 1–2 | 持久化不能依赖 `StoreSnapshot` 跨进程/跨线程；但事务借用隔离使「已提交状态导出」有类型级天然入口，除经 `Deref` 读取暂态外须显式拒绝活动事务标记。 |
 
 ---
 
@@ -735,16 +735,16 @@ CSR 记录 ──► [1] 解码信封/版本/StoreId；核对 recover 预期 ID 
 ## 10. 治理与状态说明
 
 - 本文档为 M-008 的 **Stage A r2**，基线 `9ebe36c`，按维护者审查意见修订；原审查结论为「修订后批准」，r2 已关闭审查列出的五项修订条件（§10.1），并登记为新的正式 Codec/持久化身份契约 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)（既有七份旧 spec 未修改）。
-- 治理路径：Stage A r2 修订与默认决策（§9）→ 正式契约登记为 `specs/codec-and-identity.md` → Stage B 在 `src/codec.rs` 落地最小实现与契约测试 → 全量验证与登记证据（§10.2）；Stage A/B 与产品阶段 A–F 字母含义保持区分。
+- 治理路径：Stage A r2 修订与默认决策（§9）→ 正式契约登记为 `specs/codec-and-identity.md` → Stage B 在 `crates/implementations/meros-codec-csr/src/lib.rs` 落地最小实现与契约测试 → 全量验证与登记证据（§10.2）；Stage A/B 与产品阶段 A–F 字母含义保持区分。
 - 本稿源码观察来自基线 `9ebe36c` 只读核对；r2 修订后已进入最小实现，实测记录见 §10.2。Rust 工具链与仓库检查入口维持既有规则；本稿不新增依赖、不新增 crate、不修改 Harness。
 
 ### 10.2 Stage B 最小实现记录（2026-12-14）
 
-- **实现**：`crates/meros-core/src/codec.rs`（std-only，零外部依赖，Safe Rust）新增 `StoreId`、`ObjectRef`、`BoundStore`、`CodecRegistry`、`CodecError`；`src/lib.rs` 导出；`src/store.rs` 增加恢复元数据内部入口（`Revision::from_raw`、`restore_metadata`）；`src/types.rs` 增加确定性 `keys()` 迭代。
+- **实现**：`crates/implementations/meros-codec-csr/src/lib.rs`（std-only，零外部依赖，Safe Rust）新增 `StoreId`、`ObjectRef`、`BoundStore`、`CodecRegistry`、`CodecError`；`src/lib.rs` 导出；`crates/implementations/meros-store-memory/src/store.rs` 增加恢复元数据内部入口（`Revision::from_raw`、`restore_metadata`）；`crates/foundation/meros-types/src/lib.rs` 增加确定性 `keys()` 迭代。
 - **CSR 格式**：确定性小端二进制流，显式 magic + `format_version = 1`，按类别标签记录 TypeKeys / Schemas / Objects / Lineages；仅接受当前版本，不实现迁移 API/钩子；对象记录按 id 升序、Schema/类型键确定性排序、关系绑定切片保持原始顺序；Scope 成员/谱系输入升序编码并在解码时拒绝非严格升序。
 - **恢复守卫**：隔离解码 → 类型绑定与载荷解码 → Schema/对象/引用校验 → Lineage 结构与版本校验（r2：输入 ID < 产品 ID、存活输入复合一致、历史已删输入边界、输入谱系 `produced_at ≤` 产品）→ 重建索引（不信任持久化索引）→ 构造 `BoundStore` 发布；失败零泄漏。
 - **导出守卫**：仅 `&BoundStore` 可导出且固定使用绑定 `StoreId`；拒绝 `transaction_active`（含 B04 `forget` 残留）与任意 Dynamic Scope；要求所有已注册 `TypeKey` 的宿主类型绑定与 Data 对象的 payload codec。
-- **契约测试**：`crates/meros-core/tests/codec.rs` 9 项集成测试（G01–G10 覆盖：往返身份/对象/Scope 环/关系绑定顺序/谱系历史、高水位与回滚消耗 ID、动态与事务导出守卫、类型绑定/缺 codec/版本不支持/解码失败、损坏/截断/尾随/版本/`next_id=0`、空 Store、Schema 角色顺序、多层归属与事务推导）+ `src/codec.rs` 5 项结构校验单元测试（未知标签/重复 ID/悬空引用/越界 ID、非法 Schema、Lineage 伪造/越界、`RelationOf` 环）+ `tests/codec_file_recovery.rs` 1 项测试二进制自旋独立 OS 进程保存→恢复/修改→二次恢复测试。
+- **契约测试**：`crates/meros-core/tests/codec.rs` 9 项集成测试（G01–G10 覆盖：往返身份/对象/Scope 环/关系绑定顺序/谱系历史、高水位与回滚消耗 ID、动态与事务导出守卫、类型绑定/缺 codec/版本不支持/解码失败、损坏/截断/尾随/版本/`next_id=0`、空 Store、Schema 角色顺序、多层归属与事务推导）+ `crates/implementations/meros-codec-csr/src/lib.rs` 5 项结构校验单元测试（未知标签/重复 ID/悬空引用/越界 ID、非法 Schema、Lineage 伪造/越界、`RelationOf` 环）+ `tests/codec_file_recovery.rs` 1 项测试二进制自旋独立 OS 进程保存→恢复/修改→二次恢复测试。
 - **实测**：`cargo test --workspace` 204 passed / 0 failed / 3 ignored；`fmt`、`clippy -D warnings`、全部示例、UAH check 与文档链接检查全部通过。**边界**：这是最小 Codec 与恢复语义，不是崩溃耐久提交/日志/原子写后端；真实 `.agents/` 记录接入与跨进程保存恢复验收已在 M-009 三 PoC 与 `tests/codec_file_recovery.rs` 完成，见 [M-009 验证记录](m-009-cross-domain-validation.md) 与 [v0.1 Release Gate](v0.1-release-gate.md)。
 
 ### 10.1 r2 审查条件关闭记录

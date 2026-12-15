@@ -36,7 +36,7 @@
 
 ## Interoperability
 - Contract crate depends only on semantic contracts and Derivation Lineage/plan contracts; any backend (`meros-store-memory` default, third-party/SQL/embedded) may implement it.
-- Default memory store additionally implements optional `scope.dynamic` and supplies transaction/codec/query adapters; these are implementation capabilities, not requirements on every backend.
+- Default memory store additionally implements optional `scope.dynamic` and supplies transaction/codec/query adapters; these are implementation capabilities, not requirements on every backend. The default Builder does not require `scope.dynamic`; stores without it reject dynamic scope creation/use.
 - Codec state contract (`CodecState`) is separate from StoreWrite; Store may implement it without format knowledge.
 
 ## Conformance

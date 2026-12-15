@@ -61,6 +61,10 @@ jobs:
           components: rustfmt, clippy
       - name: Workspace profile
         run: cargo xtask ci
+      - name: Build xtask binary for evidence check
+        run: cargo build --locked -p xtask
+      - name: Verify documentation evidence
+        run: "${CARGO_TARGET_DIR:-target}/debug/xtask" evidence --check
       - name: Package verification
         run: cargo xtask run package-check
       - name: Independent benchmark and developer tool workspaces
@@ -81,4 +85,17 @@ jobs:
           components: rustfmt, clippy
       - name: Run workspace tests on Rust 1.88
         run: cargo test --locked --workspace --all-targets
+
+  miri:
+    name: Miri memory boundary check
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri, rust-src
+      - name: Run Miri on CSR codec resource/fuzz tests
+        run: cargo miri test --locked -p meros-codec-csr
 

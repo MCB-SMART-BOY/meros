@@ -34,14 +34,14 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 - **问题**：传统技术栈里，「数据」在表或结构体里、「集合」在文件夹或标签里、「关联」在外键或边表里——三套机制、三套身份系统，把它们组合起来要靠人工翻译，翻译规则散落在应用代码里。
 - **选择**：Data、Scope、Relation 从同一个单调空间发放 `ObjectId`（从 1 起、永不复用）；`ScopeId`/`RelationId` 是零开销强类型句柄。于是「包含」与「关联」成为正交的一等语义，任何结构都能被同一套查询原语触及。
 - **代价与边界**：P0/P1 当前没有跨 Store 或持久化身份（持久 ID 方案属于后续阶段）；「一切皆对象」意味着种类区分靠运行时检查（`is_scope`、`get::<T>` 的错误契约），类型系统不替你区分 Data 和 Relation。
-- **固化位置**：[object-model](../../specs/object-model.md)「身份」「种类」节；源码 `src/id.rs`、`src/object.rs`。
+- **固化位置**：[object-model](../../specs/object-model.md)「身份」「种类」节；源码 `crates/foundation/meros-types/src/id.rs`、`crates/semantics/meros-object/src/lib.rs`。
 
 ### 2. Schema 先行，契约一经注册不可改写
 
 - **问题**：如果关联结构由调用方临场约定，脏数据只能在事后发现；如果契约可以随意修改，已提交的实例就再也无法信任——你不知道它是按哪个版本的结构校验的。
 - **选择**：`register_schema` 声明角色、目标约束（`RoleTarget`）与基数（`Multiplicity`），注册时即校验引用完整性（目标类型/Schema 必须已注册）；`insert_relation` 在写入前完成全量校验，任一失败则 Store 零痕迹。Schema 键一经注册不可改写：演进契约 = 声明新键。
 - **代价与边界**：没有追溯性的契约变更，也没有旧实例的「软迁移」——这是有意的：既有实例永远对应它被校验时的契约。
-- **固化位置**：[relation-semantics](../../specs/relation-semantics.md)「Schema 契约」「提交时验证」节；源码 `src/schema.rs`、`src/relation.rs`。
+- **固化位置**：[relation-semantics](../../specs/relation-semantics.md)「Schema 契约」「提交时验证」节；源码 `crates/semantics/meros-schema/src/lib.rs`、`crates/semantics/meros-relation/src/lib.rs`。
 
 ### 3. 只声明无法可靠推导的信息（Minimal Declaration）
 

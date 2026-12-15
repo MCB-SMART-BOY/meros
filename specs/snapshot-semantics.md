@@ -1,6 +1,6 @@
 # 快照与惰性查询组合
 
-状态：**语义裁决已冻结（Stage A）；Stage B 实现已落地**。本文件冻结 P1-2 余项两项的语义裁决：基于 Revision 的只读快照、惰性查询组合（Selection / Projection / Join / SetOps）。`StoreSnapshot`、`RoleJoin` 与 `FromIterator<ObjectId> for ScopeView` 已实现于 `src/{store,relation,scope}.rs`，验收测试见 `tests/snapshot_composition.rs`；本文件仍是这两项语义的唯一权威。基线 `c403ae0`（master），工作分支 `MCB-SMART-BOY/meros-p12b-snapshot`。谓词/Dynamic Scope 部分已实现于 `crates/meros-core/src/dynamic.rs`，其契约仍由 [scope-semantics](scope-semantics.md)「Dynamic Scope 边界契约」节管辖，本文件不修改该契约。**修订注记（2026-12-14）**：本文件的动态观察条款（裁决 1 规则 2、裁决 3 求值时机精确条款、裁决 5 衔接点 1 及验收映射对应行）已按「可观察状态与事务读一致性」裁决修订——[stage-a-observable-state-read-consistency.md](../docs/architecture/stage-a-observable-state-read-consistency.md)（维护者批准，Stage B 落地），修订处以注记标明。
+状态：**语义裁决已冻结（Stage A）；Stage B 实现已落地**。本文件冻结 P1-2 余项两项的语义裁决：基于 Revision 的只读快照、惰性查询组合（Selection / Projection / Join / SetOps）。`StoreSnapshot`、`RoleJoin` 与 `FromIterator<ObjectId> for ScopeView` 已实现于 `crates/implementations/meros-store-memory/src/{store,relation,scope}.rs`，验收测试见 `tests/snapshot_composition.rs`；本文件仍是这两项语义的唯一权威。基线 `c403ae0`（master），工作分支 `MCB-SMART-BOY/meros-p12b-snapshot`。谓词/Dynamic Scope 部分已实现于 `crates/implementations/meros-store-memory/src/dynamic.rs`，其契约仍由 [scope-semantics](scope-semantics.md)「Dynamic Scope 边界契约」节管辖，本文件不修改该契约。**修订注记（2026-12-14）**：本文件的动态观察条款（裁决 1 规则 2、裁决 3 求值时机精确条款、裁决 5 衔接点 1 及验收映射对应行）已按「可观察状态与事务读一致性」裁决修订——[stage-a-observable-state-read-consistency.md](../docs/architecture/stage-a-observable-state-read-consistency.md)（维护者批准，Stage B 落地），修订处以注记标明。
 
 ## 选型理由（新增文件而非扩展既有 spec）
 

@@ -29,7 +29,7 @@
 
 ### 2.1 A1：事务内冷求值污染已提交缓存
 
-- **机制**：`resolve_dynamic`（`src/dynamic.rs`）按当前 Revision 键控记忆化。事务内**冷**求值把 RYOW 状态（含未提交写入）缓存到已提交 revision 下；回滚不推进 Revision、因而永不清缓存——其后的提交态查询返回幽灵成员（`members()` 报出 `exists()` 为 false 的 id）。
+- **机制**：`resolve_dynamic`（`crates/implementations/meros-store-memory/src/dynamic.rs`）按当前 Revision 键控记忆化。事务内**冷**求值把 RYOW 状态（含未提交写入）缓存到已提交 revision 下；回滚不推进 Revision、因而永不清缓存——其后的提交态查询返回幽灵成员（`members()` 报出 `exists()` 为 false 的 id）。
 - **镜像面**：缓存**热**时事务内动态查询看不到自己的写入，而其他读取原语看得到——同一 revision 下两种读路径因缓存冷热给出不同答案。
 - **证据**：`tests/repro.rs::cold_dynamic_cache_does_not_leak_rolled_back_ids`、`warm_cache_hides_transaction_writes_from_dynamic_queries`（演示式断言固定观测行为，均通过）。现有仓库测试 `crates/meros-core/tests/dynamic_scopes.rs::uncommitted_writes_are_invisible_and_commit_invalidates_once` 只覆盖热路径；冷求值→回滚是未测盲区。
 - **最小修复方向**（维护者已定调）：事务内统一 RYOW、直接新鲜求值、隔离已提交共享解析缓存；暂不引入事务级缓存、MVCC 或新公开 API。「仅回滚清缓存」被否决（热缓存面仍不一致）。
@@ -75,7 +75,7 @@
 - **B01 载荷逻辑不可变性**：两次 `update_payload` 之间，载荷的逻辑内容不得经共享引用改变（禁止内部可变性如 `AtomicU64` 穿透只读访问）。Core 无法在类型层面强制（`T: Any + Send + Sync` 容纳任意内部可变类型），此为**可信 Core 调用者的契约责任**。服务层（L2+）必须仅接受受控领域类型与谓词描述，不允许远程用户注入任意闭包或载荷。
 - **B02 谓词纯性与确定性**：`DynamicPredicate` 必须无副作用、对相同可观察状态确定、且终止。类型系统无法表达这些义务（既有测试套件自身以计数谓词作为缓存命中观测工具，证明纯性只能靠约定）。**调用者责任**；服务层不得接受不可信来源的任意闭包。
 - **B03 循环求值依赖是不受支持的边界**：支持任意合法的 Scope 成员环（`reachable` 有明确的集合闭包语义），但**不承诺支持循环的 DynamicPredicate 求值依赖**。环守卫只提供递归重入检测，不提供递归方程求解，也不保证任意用户代码终止；谓词调用者必须保证求值依赖具有良定义语义，不得将吞掉 `DynamicResolutionCycle` 后的结果普遍视为确定、有效的数学答案。**实测坐实反例**（§4 #7）：否定互递归 P_A(x)=¬Contains(B,x)、P_B(x)=¬Contains(A,x)，Cycle 错误解释为 false——先查询 A 得 (A=∅, B=全部对象)，先查询 B 得镜像结果：**相同可观察状态、相同谓词定义，集合成员随首次查询顺序变化**，违反 Meros 的基本数学承诺。第一版契约边界：**动态谓词求值依赖必须无环**——这是对实际求值依赖的要求，不要求 Scope 结构为 DAG。不改变 `DynamicPredicate` 公开签名、不引入不动点求解机制；未来确有递归谓词需求时单独裁决。
-- **B04 `mem::forget(Transaction)` 是契约违约，不是性能退化**：实测——`forget` 跳过 undo 重放，未提交写入留存且 Revision 不推进，**已破坏事务原子性与提交状态语义**；新鲜求值只能保证读取当前内存中的数据，不能保证这些数据属于合法的已提交状态。边界定义：(i) 跳过 Transaction 析构属调用者契约违约行为，此后 Store 不再具有正常的提交一致性保证，**应当废弃或从可信状态恢复**——不得将已失去提交一致性的 Store 描述为仍然正确，也不得宣称恒新鲜求值能够恢复事务原子性。(ii) Stage B 若采用活动事务运行时标记，必须防止后续 `begin_transaction`/`commit` 静默覆盖遗留标记——静态反例（针对候选实现，**未实测**）：forget 留存写入后重新开启并提交一个空事务，标记被新事务清除，旧 Revision 下的陈旧缓存条目可能重新生效。(iii) 上层可信服务优先使用闭包式事务入口，不向外部调用者暴露任意 Transaction 所有权。(iv) `src/transaction.rs` 模块文档「nothing can bypass the undo log or the abort state」的断言在该路径下为假，须按本节修正表述。本轮不要求重写事务系统或提供完整遗忘恢复机制；但不得对违约状态作出无法兑现的正确性承诺。
+- **B04 `mem::forget(Transaction)` 是契约违约，不是性能退化**：实测——`forget` 跳过 undo 重放，未提交写入留存且 Revision 不推进，**已破坏事务原子性与提交状态语义**；新鲜求值只能保证读取当前内存中的数据，不能保证这些数据属于合法的已提交状态。边界定义：(i) 跳过 Transaction 析构属调用者契约违约行为，此后 Store 不再具有正常的提交一致性保证，**应当废弃或从可信状态恢复**——不得将已失去提交一致性的 Store 描述为仍然正确，也不得宣称恒新鲜求值能够恢复事务原子性。(ii) Stage B 若采用活动事务运行时标记，必须防止后续 `begin_transaction`/`commit` 静默覆盖遗留标记——静态反例（针对候选实现，**未实测**）：forget 留存写入后重新开启并提交一个空事务，标记被新事务清除，旧 Revision 下的陈旧缓存条目可能重新生效。(iii) 上层可信服务优先使用闭包式事务入口，不向外部调用者暴露任意 Transaction 所有权。(iv) `crates/implementations/meros-store-memory/src/transaction.rs` 模块文档「nothing can bypass the undo log or the abort state」的断言在该路径下为假，须按本节修正表述。本轮不要求重写事务系统或提供完整遗忘恢复机制；但不得对违约状态作出无法兑现的正确性承诺。
 
 ## 4. §3 补充核验结果（六项实测 + 分类）
 
@@ -121,9 +121,9 @@
 | `specs/snapshot-semantics.md` 相关验收映射 | 裁决 5 及快照相等性裁决引用的动态观察证据 | **复核**：Stage B 登记时同步核对映射行，涉及事务内动态观察的条目按新契约改写 |
 | `specs/object-model.md` 版本（Revision）节；变更原子性节 | 「Revision 只回答『状态何时变过』」；回滚触发与 100% 恢复条款 | **修订**：明确「有效状态变化」涵盖成功注册表登记（R01/R03/R04，元数据变化）；缓存边界引用维持、键语义按 C02/R06；补充 B01 载荷逻辑不可变性的调用者义务与 B04 事务析构保证的适用条件（forget 违约 → Store 应废弃或从可信状态恢复） |
 | `specs/query-and-invariants.md` | 不变量清单与 Snapshot Consistency 条目（正文复核：无 Revision/缓存直接断言，L58 为 P0 历史注记） | **补充**（非取代）：登记调用者契约前提（B01–B04）与动态读取不变量；既有条文无需文字修订，增补前提引用即可 |
-| `src/transaction.rs` 模块文档 | 「nothing can bypass the undo log or the abort state」 | **修订**（B04）：显式声明 `mem::forget` 为调用者违约边界及其后果（Store 应废弃或恢复），不得作出无法兑现的正确性承诺 |
-| `src/dynamic.rs` resolve_dynamic 文档 | 「memoized under the current revision」「a surviving entry always matches the live revision」等每 Revision 求值/缓存保证表述 | **修订**（Stage B 同步）：补充事务内新鲜求值路径与共享缓存隔离语义 |
-| `src/scope.rs` 动态查询文档 | L302–350「resolved (and revision-keyed cached)」「iterates its cached resolution」等说明 | **修订**（Stage B 同步）：区分提交态缓存读取与事务内新鲜求值两种路径 |
+| `crates/implementations/meros-store-memory/src/transaction.rs` 模块文档 | 「nothing can bypass the undo log or the abort state」 | **修订**（B04）：显式声明 `mem::forget` 为调用者违约边界及其后果（Store 应废弃或恢复），不得作出无法兑现的正确性承诺 |
+| `crates/implementations/meros-store-memory/src/dynamic.rs` resolve_dynamic 文档 | 「memoized under the current revision」「a surviving entry always matches the live revision」等每 Revision 求值/缓存保证表述 | **修订**（Stage B 同步）：补充事务内新鲜求值路径与共享缓存隔离语义 |
+| `crates/semantics/meros-scope/src/lib.rs` 动态查询文档 | L302–350「resolved (and revision-keyed cached)」「iterates its cached resolution」等说明 | **修订**（Stage B 同步）：区分提交态缓存读取与事务内新鲜求值两种路径 |
 | `docs/guides/concepts.md` 面向用户表述 | L78「动态 Scope 按 Revision 记忆化求值结果」、L114「环守卫保证查询终止」 | **修订**（Stage B 同步）：终止性表述限定为递归重入检测；补充循环求值依赖边界与事务内语义说明 |
 | `specs/relation-semantics.md`、`specs/provenance-and-derivation.md` | — | **不受影响**（#6 核验确认 Core 删除阻断行为符合既有契约） |
 
@@ -175,9 +175,9 @@
 
 ## 9. Stage B 实现缺口（批准后执行，先红后绿）
 
-- `src/dynamic.rs`：`resolve_dynamic` 增加事务模式路径——新鲜求值、不读写共享缓存、环守卫保留；事务内标记方案实现并满足 B04 约束：防止后续 `begin_transaction`/`commit` 静默覆盖遗留标记，违约状态不作正确性承诺（标记覆盖反例在 Stage B 实现后实测验证）。
-- `src/store.rs`：三个注册方法成功后调用 `advance_revision()`；R02 按审查建议实现——内部注册接口改返 `Result<bool>`（Ok(true)=实际新增 / Ok(false)=已存在相同注册 / Err=失败），外层 `Store::register_type()` 等公开签名不变、仅在实际新增时推进；更新 `revision()` 与注册方法文档注释。
-- `src/transaction.rs`：模块文档按 B04 修正 forget 边界断言（违约 → Store 应废弃或从可信状态恢复）；与标记方案协同（Drop/commit/rollback/panic unwind 全生命周期正确结束事务状态）。
+- `crates/implementations/meros-store-memory/src/dynamic.rs`：`resolve_dynamic` 增加事务模式路径——新鲜求值、不读写共享缓存、环守卫保留；事务内标记方案实现并满足 B04 约束：防止后续 `begin_transaction`/`commit` 静默覆盖遗留标记，违约状态不作正确性承诺（标记覆盖反例在 Stage B 实现后实测验证）。
+- `crates/implementations/meros-store-memory/src/store.rs`：三个注册方法成功后调用 `advance_revision()`；R02 按审查建议实现——内部注册接口改返 `Result<bool>`（Ok(true)=实际新增 / Ok(false)=已存在相同注册 / Err=失败），外层 `Store::register_type()` 等公开签名不变、仅在实际新增时推进；更新 `revision()` 与注册方法文档注释。
+- `crates/implementations/meros-store-memory/src/transaction.rs`：模块文档按 B04 修正 forget 边界断言（违约 → Store 应废弃或从可信状态恢复）；与标记方案协同（Drop/commit/rollback/panic unwind 全生命周期正确结束事务状态）。
 - `tests/`：先落 §8 矩阵的红先回归测试（含 §7 清单①②改写、lazy_chain 保留确认、store.rs 白盒绝对断言相对化），再实现修复转绿。
 - 文档同步（Stage B 同批，按 §6 清单）：`dynamic.rs` resolve 文档、`scope.rs` 动态查询说明、`concepts.md` L78/L114 面向用户表述。
 - 登记动作：新增 `specs/transaction-read-consistency.md`；按 §6 修订 scope-semantics / snapshot-semantics / object-model 条款与 transaction.rs 文档；更新知识库、上下文导航与检查注册表状态。

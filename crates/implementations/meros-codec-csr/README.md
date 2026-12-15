@@ -12,3 +12,5 @@ Official CSR v1 state codec implementation with strict recovery validation.
 See the repository [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) for build, test, conformance and release commands.
 
 CSR v1 is the official default internal state snapshot format; it is not a WAL, crash-durable storage engine, or public cross-language interoperability protocol.
+
+Resource limits: `MAX_STREAM_BYTES=16 MiB`, `MAX_STRING_BYTES=256 KiB`, `MAX_PAYLOAD_BYTES=8 MiB`, `MAX_SEQUENCE_ITEMS=1_000_000`; oversized/truncated/malicious input returns explicit `CodecError::ResourceLimit`/`Truncated` before unbounded allocation.

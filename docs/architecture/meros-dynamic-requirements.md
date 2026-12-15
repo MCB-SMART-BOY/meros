@@ -11,7 +11,7 @@
 
 > 本文区分当前代码事实、候选需求、验收指标与远期愿景。现有 `specs/` 是 L1 Core 的正式契约；本文不直接覆盖已冻结条款。MUST 表示拟议的阶段验收要求，SHOULD 表示推荐要求，MAY 表示可选能力；它们均需经过维护者确认。
 >
-> **定位与状态更新（2026-12 文档轮注记）**：本文是「动态关系计算与协作系统」方向的**参考应用提案**，不是项目全部，也不定义 Core 的唯一演进形态。长期设计原则见 [设计哲学](../philosophy.md)；[`specs/`](../../specs/) 是唯一冻结的 Core 语义契约。§0.2 的基线事实是原审查时点记录：其中 `derive()` 执行入口已按 M-007 落地（`src/derivation.rs`、`tests/derivation.rs`），可观察状态与事务读一致性已由 P1-R1 裁决并落地（[specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)）。协作系统方向继续作为参考应用与小范围验证目标；M-009 建议扩展为跨领域验证（知识/证据、协作世界、语义分析），避免把单一协作服务形态当作项目终局。`v0.2` 不预设为单机执行与上下文编译（那是 [runtime-and-compiler.md](runtime-and-compiler.md) 的历史演进提案之一），正式方向以 [设计哲学](../philosophy.md) 与维护者裁决为准；其余正文保留原审查时点的提案原文。
+> **定位与状态更新（2026-12 文档轮注记）**：本文是「动态关系计算与协作系统」方向的**参考应用提案**，不是项目全部，也不定义 Core 的唯一演进形态。长期设计原则见 [设计哲学](../philosophy.md)；[`specs/`](../../specs/) 是唯一冻结的 Core 语义契约。§0.2 的基线事实是原审查时点记录：其中 `derive()` 执行入口已按 M-007 落地（`crates/implementations/meros-derivation-transitive/src/lib.rs`、`tests/derivation.rs`），可观察状态与事务读一致性已由 P1-R1 裁决并落地（[specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)）。协作系统方向继续作为参考应用与小范围验证目标；M-009 建议扩展为跨领域验证（知识/证据、协作世界、语义分析），避免把单一协作服务形态当作项目终局。`v0.2` 不预设为单机执行与上下文编译（那是 [runtime-and-compiler.md](runtime-and-compiler.md) 的历史演进提案之一），正式方向以 [设计哲学](../philosophy.md) 与维护者裁决为准；其余正文保留原审查时点的提案原文。
 
 ## 0. 执行摘要
 

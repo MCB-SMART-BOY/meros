@@ -772,7 +772,7 @@ fn a2_05_snapshot_anchors_differ_across_registry_change() {
 
 /// A2-6 (absolute increments): each registration interface advances by exactly
 /// one on first success — and only then. Idempotent repeats and failures add
-/// nothing. (The data-write white-box tests in `src/store.rs` move to relative
+/// nothing. (The data-write white-box tests in `crates/implementations/meros-store-memory/src/store.rs` move to relative
 /// baselines under the same ruling; they must not be weakened.)
 #[test]
 fn registry_interfaces_each_advance_by_exactly_one_on_first_success() {

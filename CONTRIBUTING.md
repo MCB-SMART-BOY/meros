@@ -34,6 +34,8 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo doc --locked --workspace --no-deps
 cargo xtask benchmark      # independent performance baselines
 cargo xtask release-check  # release preflight; never tags or publishes
+cargo build --locked -p xtask && ./target/debug/xtask evidence --check  # verify generated test/count/version evidence
+cargo +nightly miri test --locked -p meros-codec-csr  # Miri memory-boundary check (nightly + miri component)
 ```
 
 The external benchmark workspace can be run with `cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml`. UAH remains independent: `cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- check`.
