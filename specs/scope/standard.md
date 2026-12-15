@@ -33,11 +33,17 @@
 
 ## Interoperability
 - Scope crate depends on Types/Object/Provenance; Query exposes scope reads; Store implements `ScopeRead`/`ScopeMaterializer` and optional `DynamicScopeWrite`; Codec persists only static scopes and rejects dynamic scopes.
-- Profile `scope.dynamic` is optional for a standalone third-party store but required by the official default composition (`REQUIRED_PROFILES` includes it per MMAS-001 §9.3); unsupported stores reject dynamic operations explicitly.
+- Profile `scope.dynamic` is an explicit **optional** capability profile (trusted in-process extension), not required by the default Builder composition; default Store/Query and the conformance `SnapshotStore` fixture provide it, and unsupported stores reject dynamic operations explicitly.
 
 ## Conformance
 - `meros-conformance::run_scope_conformance`, `run_dynamic_scope_conformance` and Store suite: dedup membership, view algebra, idempotence/revision, nested cycles/reachability, missing member rejection, dynamic marker/predicate/mutation rejection.
 - Frozen mapping: [`scope-semantics.md`](../scope-semantics.md); [`snapshot-semantics.md`](../snapshot-semantics.md).
+
+### Dynamic scope trust and persistence boundary
+- **Static extensional sets vs dynamic intensional queries**: explicit scopes store an enumerable member set; dynamic scopes store a predicate that intensionaly computes members at query time. They share scope identity/kind and `ScopeView` results, but are not interchangeable in persistence or trust models.
+- **Trusted in-process extension**: `scope.dynamic` is an explicit optional Profile, not a default core requirement. Predicates are arbitrary Rust closures (`ScopePredicate`/`DynamicScopeWrite`); the caller guarantees purity, determinism, acyclic evaluation dependencies, and no ambient side effects. `Fn(&Store, ObjectId)` is only available inside the owning process.
+- **Termination vs semantics**: visited/cycle guard guarantees resolution terminates and reports `DynamicResolutionCycle`; it does not make cyclic predicate dependencies semantically well-defined. Cyclic evaluation dependencies remain an unsupported caller-contract boundary.
+- **Persistence**: arbitrary Rust closures cannot be serialized, versioned, or recovered in another process. CSR export rejects any Store containing a Dynamic Scope (`DynamicScopeNotPersistable`). Future persistence may only store an explicit `PredicateKey + Version + Parameters` descriptor behind a new contract; it must not serialize closures or introduce a general DSL prematurely.
 
 ### Clause-level mapping to original specifications
 - [`scope-semantics.md`](../scope-semantics.md)「成员资格」→ direct membership set dedup/existence; 「∈ 与 ⊆ 的区分」→ contains_member vs subset/view; 「集合运算」→ union/intersection/difference/filter laws; 「Explicit / Derived / Predicate 的统一」→ ScopeRead/view across forms; 「Dynamic Scope 边界契约」→ pure read-only predicate, revision-keyed cache/invalidation, RYOW in transactions, cycle guard; 「递归可达性与运行期环」→ visited-set reachable following only membership edges.

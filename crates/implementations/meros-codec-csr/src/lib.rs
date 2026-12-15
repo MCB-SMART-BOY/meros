@@ -15,6 +15,16 @@ use meros_schema::{AlgebraicAnnotation, Multiplicity, RoleSpec, RoleTarget, Sche
 use meros_types::{ObjectId, Revision, SchemaId, StoreId, TypeKey};
 
 pub const FORMAT_VERSION: u32 = 1;
+
+/// Maximum accepted/emitted CSR stream size in bytes (resource budget).
+pub const MAX_STREAM_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum length of a UTF-8 string field (store id, type key, schema/role names).
+pub const MAX_STRING_BYTES: usize = 256 * 1024;
+/// Maximum length of one encoded payload field in bytes.
+pub const MAX_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum number of elements in any decoded sequence/count field.
+pub const MAX_SEQUENCE_ITEMS: usize = 1_000_000;
+
 const MAGIC: &[u8; 8] = b"MEROSCSR";
 const KIND_DATA: u8 = 1;
 const KIND_SCOPE: u8 = 2;
@@ -78,7 +88,7 @@ impl CsrCodec {
         let mut writer = Writer::new();
         writer.raw(MAGIC);
         writer.u32(FORMAT_VERSION);
-        writer.bytes(store_id.as_bytes())?;
+        writer.bytes_limited(store_id.as_bytes(), "store_id", MAX_STRING_BYTES)?;
         writer.u64(revision_raw);
         writer.u64(next_id_raw);
         writer.count(type_keys.len())?;
@@ -136,7 +146,7 @@ impl CsrCodec {
                     let (version, encoded) =
                         registry.encode_payload(type_key.as_str(), payload.as_ref())?;
                     writer.u32(version);
-                    writer.bytes(&encoded)?;
+                    writer.bytes_limited(&encoded, "payload", MAX_PAYLOAD_BYTES)?;
                 }
                 CodecObject::Scope {
                     members,
@@ -182,6 +192,12 @@ impl CsrCodec {
             }
             writer.u64(lineage.produced_at().as_u64());
         }
+        if writer.bytes.len() > MAX_STREAM_BYTES {
+            return Err(CodecError::ResourceLimit {
+                kind: "stream",
+                limit: MAX_STREAM_BYTES as u64,
+            });
+        }
         Ok(writer.bytes)
     }
 
@@ -191,6 +207,12 @@ impl CsrCodec {
         bytes: &[u8],
         registry: &CodecRegistry,
     ) -> Result<DecodedCodecState, CodecError> {
+        if bytes.len() > MAX_STREAM_BYTES {
+            return Err(CodecError::ResourceLimit {
+                kind: "stream",
+                limit: MAX_STREAM_BYTES as u64,
+            });
+        }
         let mut reader = Reader::new(bytes);
         let magic = reader.take(MAGIC.len())?;
         if magic != MAGIC {
@@ -200,7 +222,7 @@ impl CsrCodec {
         if version != FORMAT_VERSION {
             return Err(CodecError::UnsupportedFormatVersion(version));
         }
-        let store_id = StoreId::new(reader.bytes()?)?;
+        let store_id = StoreId::new(reader.bytes_limited("store_id", MAX_STRING_BYTES)?)?;
         let revision_raw = reader.u64()?;
         let next_id_raw = reader.u64()?;
         if revision_raw == u64::MAX {
@@ -215,7 +237,7 @@ impl CsrCodec {
             return Err(CodecError::InvalidNextId);
         }
 
-        let type_count = reader.count()?;
+        let type_count = reader.count("type_keys")?;
         let mut type_keys: BTreeSet<String> = BTreeSet::new();
         for _ in 0..type_count {
             let key = reader.string()?;
@@ -227,7 +249,7 @@ impl CsrCodec {
             }
         }
 
-        let schema_count = reader.count()?;
+        let schema_count = reader.count("schemas")?;
         let mut schema_defs: BTreeMap<String, SchemaDef> = BTreeMap::new();
         for _ in 0..schema_count {
             let key = reader.string()?;
@@ -237,7 +259,7 @@ impl CsrCodec {
                     reason: "empty or duplicate schema key",
                 });
             }
-            let role_count = reader.count()?;
+            let role_count = reader.count("roles")?;
             if role_count == 0 {
                 return Err(CodecError::InvalidSchema {
                     key,
@@ -304,7 +326,7 @@ impl CsrCodec {
         }
         validate_schemas(&schema_defs, &type_keys)?;
 
-        let object_count = reader.count()?;
+        let object_count = reader.count("objects")?;
         let mut objects: BTreeMap<ObjectId, CodecObject> = BTreeMap::new();
         for _ in 0..object_count {
             let raw_id = reader.u64()?;
@@ -328,7 +350,7 @@ impl CsrCodec {
                         return Err(CodecError::MissingTypeKey(type_key));
                     }
                     let payload_version = reader.u32()?;
-                    let payload_bytes = reader.bytes()?;
+                    let payload_bytes = reader.bytes_limited("payload", MAX_PAYLOAD_BYTES)?;
                     let payload =
                         registry.decode_payload(&type_key, payload_version, payload_bytes)?;
                     CodecObject::Data {
@@ -338,7 +360,7 @@ impl CsrCodec {
                     }
                 }
                 KIND_SCOPE => {
-                    let member_count = reader.count()?;
+                    let member_count = reader.count("scope_members")?;
                     let mut members = BTreeSet::new();
                     let mut previous: Option<u64> = None;
                     for _ in 0..member_count {
@@ -360,7 +382,7 @@ impl CsrCodec {
                 }
                 KIND_RELATION => {
                     let schema_key = reader.string()?;
-                    let binding_count = reader.count()?;
+                    let binding_count = reader.count("relation_bindings")?;
                     let mut bindings = Vec::new();
                     for _ in 0..binding_count {
                         let role = reader.string()?;
@@ -422,7 +444,7 @@ impl CsrCodec {
             }
         }
 
-        let lineage_count = reader.count()?;
+        let lineage_count = reader.count("lineages")?;
         let mut lineages: BTreeMap<ObjectId, Lineage> = BTreeMap::new();
         for _ in 0..lineage_count {
             let raw_product = reader.u64()?;
@@ -444,7 +466,7 @@ impl CsrCodec {
                     });
                 }
             };
-            let input_count = reader.count()?;
+            let input_count = reader.count("lineage_inputs")?;
             let mut inputs = BTreeSet::new();
             let mut previous: Option<u64> = None;
             for _ in 0..input_count {
@@ -578,7 +600,18 @@ impl Writer {
         self.bytes.extend_from_slice(&value.to_le_bytes());
     }
 
-    fn bytes(&mut self, data: &[u8]) -> Result<(), CodecError> {
+    fn bytes_limited(
+        &mut self,
+        data: &[u8],
+        kind: &'static str,
+        limit: usize,
+    ) -> Result<(), CodecError> {
+        if data.len() > limit {
+            return Err(CodecError::ResourceLimit {
+                kind,
+                limit: limit as u64,
+            });
+        }
         let len = u32::try_from(data.len())
             .map_err(|_| CodecError::InvalidFormat("length exceeds u32 range"))?;
         self.u32(len);
@@ -587,10 +620,16 @@ impl Writer {
     }
 
     fn str(&mut self, value: &str) -> Result<(), CodecError> {
-        self.bytes(value.as_bytes())
+        self.bytes_limited(value.as_bytes(), "string", MAX_STRING_BYTES)
     }
 
     fn count(&mut self, count: usize) -> Result<(), CodecError> {
+        if count > MAX_SEQUENCE_ITEMS {
+            return Err(CodecError::ResourceLimit {
+                kind: "sequence",
+                limit: MAX_SEQUENCE_ITEMS as u64,
+            });
+        }
         let count = u32::try_from(count)
             .map_err(|_| CodecError::InvalidFormat("item count exceeds u32 range"))?;
         self.u32(count);
@@ -640,19 +679,32 @@ impl<'a> Reader<'a> {
         Ok(u64::from_le_bytes(array))
     }
 
-    fn bytes(&mut self) -> Result<&'a [u8], CodecError> {
+    fn bytes_limited(&mut self, kind: &'static str, limit: usize) -> Result<&'a [u8], CodecError> {
         let len = self.u32()? as usize;
+        if len > limit {
+            return Err(CodecError::ResourceLimit {
+                kind,
+                limit: limit as u64,
+            });
+        }
         self.take(len)
     }
 
     fn string(&mut self) -> Result<String, CodecError> {
-        let bytes = self.bytes()?;
+        let bytes = self.bytes_limited("string", MAX_STRING_BYTES)?;
         let text = std::str::from_utf8(bytes).map_err(|_| CodecError::InvalidUtf8)?;
         Ok(text.to_owned())
     }
 
-    fn count(&mut self) -> Result<usize, CodecError> {
-        Ok(self.u32()? as usize)
+    fn count(&mut self, kind: &'static str) -> Result<usize, CodecError> {
+        let count = self.u32()? as usize;
+        if count > MAX_SEQUENCE_ITEMS {
+            return Err(CodecError::ResourceLimit {
+                kind,
+                limit: MAX_SEQUENCE_ITEMS as u64,
+            });
+        }
+        Ok(count)
     }
 }
 
@@ -939,5 +991,184 @@ fn single_role_bindings(
             product: id,
             reason: "lineage participant missing an annotated role binding",
         }),
+    }
+}
+
+#[cfg(test)]
+mod resource_limit_and_fuzz_tests {
+    use super::*;
+    use std::any::TypeId;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct TestState;
+
+    impl CodecState for TestState {
+        fn next_id_raw(&self) -> u64 {
+            1
+        }
+        fn transaction_active(&self) -> bool {
+            false
+        }
+        fn type_keys(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn type_id_for_key(&self, _key: &str) -> Option<TypeId> {
+            None
+        }
+        fn schema_defs(&self) -> BTreeMap<String, SchemaDef> {
+            BTreeMap::new()
+        }
+        fn codec_objects(&self) -> BTreeMap<ObjectId, CodecObject> {
+            BTreeMap::new()
+        }
+        fn codec_lineages(&self) -> BTreeMap<ObjectId, Lineage> {
+            BTreeMap::new()
+        }
+        fn from_codec_state(
+            _data: CodecStateData,
+            _type_registry: TypeRegistry,
+        ) -> Result<Self, CodecError> {
+            Ok(Self)
+        }
+    }
+
+    fn valid_bytes() -> Vec<u8> {
+        CsrCodec
+            .encode_store(
+                &StoreId::new("resource-test").unwrap(),
+                &TestState,
+                Revision::from_raw(0),
+                &CodecRegistry::new(),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn csr_truncation_at_every_prefix_is_rejected() {
+        let codec = CsrCodec;
+        let registry = CodecRegistry::new();
+        let bytes = valid_bytes();
+        assert!(codec.decode_store(&bytes, &registry).is_ok());
+        for end in 0..bytes.len() {
+            let error = codec.decode_store(&bytes[..end], &registry).err().unwrap();
+            assert!(
+                matches!(
+                    error,
+                    CodecError::Truncated
+                        | CodecError::InvalidFormat(_)
+                        | CodecError::InvalidNextId
+                        | CodecError::ResourceLimit { .. }
+                ),
+                "prefix {end}: unexpected error {error:?}"
+            );
+        }
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(matches!(
+            codec.decode_store(&trailing, &registry),
+            Err(CodecError::TrailingBytes)
+        ));
+    }
+
+    #[test]
+    fn csr_enforces_resource_limits_for_streams_strings_counts_and_payloads() {
+        let codec = CsrCodec;
+        let registry = CodecRegistry::new();
+        let base = valid_bytes();
+
+        let huge_stream = vec![0u8; MAX_STREAM_BYTES + 1];
+        assert!(matches!(
+            codec.decode_store(&huge_stream, &registry),
+            Err(CodecError::ResourceLimit { kind: "stream", .. })
+        ));
+
+        let mut oversized_store_id = base.clone();
+        oversized_store_id[12..16].copy_from_slice(&((MAX_STRING_BYTES as u32) + 1).to_le_bytes());
+        assert!(matches!(
+            codec.decode_store(&oversized_store_id, &registry),
+            Err(CodecError::ResourceLimit {
+                kind: "store_id",
+                ..
+            })
+        ));
+
+        let store_id_len = u32::from_le_bytes(base[12..16].try_into().unwrap()) as usize;
+        let type_count_offset = 16 + store_id_len + 8 + 8;
+        let mut oversized_count = base.clone();
+        oversized_count[type_count_offset..type_count_offset + 4]
+            .copy_from_slice(&((MAX_SEQUENCE_ITEMS as u32) + 1).to_le_bytes());
+        assert!(matches!(
+            codec.decode_store(&oversized_count, &registry),
+            Err(CodecError::ResourceLimit {
+                kind: "type_keys",
+                ..
+            })
+        ));
+
+        let raw = ((MAX_PAYLOAD_BYTES as u32) + 1).to_le_bytes();
+        let mut reader = Reader::new(&raw);
+        assert!(matches!(
+            reader.bytes_limited("payload", MAX_PAYLOAD_BYTES),
+            Err(CodecError::ResourceLimit {
+                kind: "payload",
+                ..
+            })
+        ));
+
+        let mut writer = Writer::new();
+        assert!(matches!(
+            writer.bytes_limited(&vec![0u8; MAX_STRING_BYTES + 1], "string", MAX_STRING_BYTES),
+            Err(CodecError::ResourceLimit { kind: "string", .. })
+        ));
+    }
+
+    #[test]
+    fn csr_random_mutations_and_malicious_bytes_never_panic() {
+        let codec = CsrCodec;
+        let registry = CodecRegistry::new();
+        let valid = valid_bytes();
+        let mut rng = 0x1234_5678_9ABC_DEF0u64;
+        for index in 0..256usize {
+            let mut data = if index % 7 == 0 {
+                vec![0xFFu8; (index * 37 % 160) + 1]
+            } else {
+                valid.clone()
+            };
+            if index % 7 != 0 {
+                let mut next = || {
+                    rng ^= rng >> 12;
+                    rng ^= rng << 25;
+                    rng ^= rng >> 27;
+                    rng
+                };
+                let flips = 1 + (next() as usize % 5);
+                for _ in 0..flips {
+                    let at = next() as usize % data.len();
+                    data[at] ^= (next() as u8) | 1;
+                }
+                if index % 3 == 0 {
+                    let cut = next() as usize % data.len();
+                    data.truncate(cut);
+                }
+            }
+            let result = codec.decode_store(&data, &registry);
+            if let Ok(decoded) = result {
+                assert!(decoded.data.next_id > 0);
+                assert_ne!(decoded.data.revision.as_u64(), u64::MAX);
+                assert!(!decoded.data.transaction_active);
+            }
+        }
+        // Malicious headers with huge counts/lengths must fail fast with an
+        // explicit error rather than allocating unbounded memory.
+        let mut malicious = valid.clone();
+        malicious[type_count_offset_for(&valid)..type_count_offset_for(&valid) + 4]
+            .copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(codec.decode_store(&malicious, &registry).is_err());
+    }
+
+    fn type_count_offset_for(bytes: &[u8]) -> usize {
+        let store_id_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        16 + store_id_len + 8 + 8
     }
 }

@@ -1,6 +1,6 @@
 # Codec 与持久化身份契约（Codec & Persistent Identity）
 
-> **状态**：冻结（M-008 Stage A r2 登记，2026-12-14；基线 `9ebe36c`）。**R1 修订（2026-12-14，v0.1-R1 正确性收敛）**：移除 `BoundStore` 的 `DerefMut` 并以显式受控写入方法转发变更；增加 Registry/Store 类型一致性校验、`BoundStore::resolve`、耗尽计数器边界与信任/调用者契约，见 [Stage A v0.1-R1 裁决](../docs/architecture/stage-a-v0.1-r1-correctness.md)。Stage B 实现位于 `crates/meros-core/src/codec.rs`；验收测试见 `tests/codec.rs`、`tests/codec_hardening.rs`、`codec.rs` 单元测试与 `BoundStore` 的 compile_fail doctest。本契约是新增的独立契约，不修改既有七份冻结规范的条文；与既有规范冲突时以正式裁决为准。裁决过程、C01–C10 依据与开放决策见 [Stage A 裁决稿](../docs/architecture/stage-a-codec-and-identity.md)。
+> **状态**：冻结（M-008 Stage A r2 登记，2026-12-14；基线 `9ebe36c`）。**R1 修订（2026-12-14，v0.1-R1 正确性收敛）**：移除 `BoundStore` 的 `DerefMut` 并以显式受控写入方法转发变更；增加 Registry/Store 类型一致性校验、`BoundStore::resolve`、耗尽计数器边界与信任/调用者契约，见 [Stage A v0.1-R1 裁决](../docs/architecture/stage-a-v0.1-r1-correctness.md)。Stage B 实现位于 `crates/implementations/meros-codec-csr/src/lib.rs`；验收测试见 `tests/codec.rs`、`tests/codec_hardening.rs`、`codec.rs` 单元测试与 `BoundStore` 的 compile_fail doctest。本契约是新增的独立契约，不修改既有七份冻结规范的条文；与既有规范冲突时以正式裁决为准。裁决过程、C01–C10 依据与开放决策见 [Stage A 裁决稿](../docs/architecture/stage-a-codec-and-identity.md)。
 >
 > **导读**：触碰持久化身份、对象导出/恢复、跨 Store 引用、TypeKey Codec 注册或 `BoundStore` 之前先读这份。设计动机见 [设计哲学](../docs/philosophy.md)；持久化边界与具体后端分离，本契约不决定 SQLite/文件/JSON 等后端格式，也不实现完整崩溃耐久提交。
 
@@ -98,12 +98,12 @@
 - `ObjectRef`：`new(StoreId, ObjectId)`、`store_id()`、`object_id()`；相等性含 StoreId。
 - `BoundStore`：`new`、`bind`、`store_id`、`store`、`export`、`recover`、`import_as`、`clone_as`、`resolve`；**只读 `Deref` 到 `Store`，无 `DerefMut`**；写操作通过显式转发方法（`register_type`/`register_schema`/`declare_algebra`/`insert`/`update_payload`/`insert_relation`/`create_scope`/`create_dynamic_scope`/`add_member`/`remove_member`/`remove`/`derive`/`materialize`/`transaction`/`begin_transaction`）完成。
 - `CodecRegistry`：`new`、`register_type_key::<T>`、`register_payload_codec::<T, E, D>`；进程内维护 Rust 类型与 key 双射（`TypeId` 不序列化）。
-- `CodecError`：独立的 `#[non_exhaustive]` 持久化/Codec 边界错误类型（含 `RustTypeConflict`、`TypeBindingMismatch`、`CounterExhausted`、`ForeignReference`、`UnknownReferencedObject` 等），具体变体见 `src/codec.rs`；测试断言失败类别/可观察拒绝与零副作用。
+- `CodecError`：独立的 `#[non_exhaustive]` 持久化/Codec 边界错误类型（含 `RustTypeConflict`、`TypeBindingMismatch`、`CounterExhausted`、`ForeignReference`、`UnknownReferencedObject` 等），具体变体见 `crates/implementations/meros-codec-csr/src/lib.rs`；测试断言失败类别/可观察拒绝与零副作用。
 - 既有 `Store`、`ObjectId`、`ScopeId`、`RelationId`、`SchemaId`、`TypeKey`、`Revision`、`StoreSnapshot<'a>`、`ScopeView`、`RoleJoin`、`DynamicPredicate`、`Provenance`、`MerosError` 的公开语义与签名不变。
 
 ## 13. 验收映射
 
-实现与契约测试位于 `crates/meros-core/src/codec.rs`（含结构校验单元测试）与 `crates/meros-core/tests/codec.rs`：
+实现与契约测试位于 `crates/implementations/meros-codec-csr/src/lib.rs`（含结构校验单元测试）与 `crates/meros-core/tests/codec.rs`：
 
 | 门禁 | 覆盖内容 |
 | --- | --- |

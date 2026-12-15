@@ -1895,3 +1895,30 @@ fn transaction_aware_fuzz_snapshot_vs_rollback() {
     let mut checker = Rng::new(1);
     assert_store_matches_model(&store, &model, &models, &mut checker);
 }
+
+#[test]
+fn property_seeded_random_transactions_preserve_rollback_and_commit_invariants() {
+    for seed in [
+        0x1111_2222_3333_4444u64,
+        0x5555_6666_7777_8888,
+        0x9999_AAAA_BBBB_CCCC,
+        0xDDDD_EEEE_FFFF_0001,
+        0x1234_5678_9ABC_DEF0,
+    ] {
+        let (mut store, models) = setup();
+        let mut model = Model::new();
+        let mut rng = Rng::new(seed);
+        let mut failures = 0usize;
+        for step in 0..60u64 {
+            let force_fail = step % 4 == 0;
+            let report =
+                run_random_transaction(&mut store, &mut model, &models, &mut rng, force_fail, true);
+            if report.failed {
+                failures += 1;
+            }
+        }
+        assert!(failures >= 1, "seed {seed:#x} must exercise rollback");
+        let mut checker = Rng::new(seed ^ 0xA5A5_A5A5_A5A5_A5A5);
+        assert_store_matches_model(&store, &model, &models, &mut checker);
+    }
+}

@@ -488,7 +488,7 @@ Module Operations / Semantic Validators
 | Profile | 归属判断 | 最小要求 | 典型实现 |
 | --- | --- | --- | --- |
 | `scope.base` | Scope 必选 | 显式成员、集合代数、递归可达/环、成员变更校验与存在性不变量 | 所有符合 Store/Scope 的实现 |
-| `scope.dynamic` | 对单实现可选；**官方默认组合必需** | 纯只读谓词动态 Scope、Revision 键控解析/失效、事务内 RYOW 新鲜求值与环守卫；`ScopePredicate`/`DynamicScopeWrite` 契约 | 默认 Store/Query，以及实现该可选能力的第三方 Store；不支持者显式拒绝动态 Scope 创建/使用 |
+| `scope.dynamic` | **显式可选 Profile**（可信进程内扩展；非默认必需） | 纯只读谓词动态 Scope、Revision 键控解析/失效、事务内 RYOW 新鲜求值与环守卫；`ScopePredicate`/`DynamicScopeWrite` 契约；闭包不可持久化/跨进程恢复，CSR 拒绝含动态 Scope 的 Store | 默认 Store/Query 提供；第三方 Store 可按需实现，不支持者显式拒绝动态 Scope 创建/使用 |
 | `query.base` | Query 必选 | 标准查询面与错误契约、Snapshot/惰性组合/RoleJoin、无写入语义 | 任意 `QueryEngine` |
 | `query.indexed` | 可选/实现优化 | 同等可观察结果下的索引加速；不得改变语义 | `meros-query-indexed` |
 | `store.base` | Store 必选 | 单 Store 状态所有权、身份发放、生命周期/引用完整性、单步原子性、Revision 边界 | 任意 Store Backend |
@@ -498,7 +498,7 @@ Module Operations / Semantic Validators
 | `codec.base` | Codec 必选基础 | 静态状态编解码（Schema/对象/静态 Scope/Relation/Provenance/Lineage/Revision/高水位）、StoreId 绑定、全有或全无恢复、版本/损坏拒绝、拒绝动态 Scope | `meros-codec-csr` 等 |
 | `codec.clone-import` | 可选扩展（默认实现支持） | `clone_as`/`import_as` 身份隔离与独立演化边界 | 默认 CSR Codec |
 
-`MerosCore::builder()` 按组件校验标准归属与 Profile：Store 组件只可声明 `Meros Store Standard` 的 `store.base`/`store.transactional` 与 Scope 能力 `scope.dynamic`；Query 只可声明 `Meros Query Standard` 的 `query.base`/`query.indexed`；组装校验层还登记 `Meros Transaction Standard` 的 `transaction.base`（由 `StoreTransaction`/`TransactionalStore` 协调边界实现）；Derivation 只可声明 `Meros Derivation Standard` 的 `derivation.base`/`derivation.transitive`；Codec 只可声明 `Meros Codec Standard` 的 `codec.base`/`codec.clone-import`。标准名必须精确匹配且版本为 `1.0`，任何跨标准 Profile 声明被 `WrongStandard`/`UnknownProfile` 拒绝。组合必需 Profile 为 `store.base`、`store.transactional`、`scope.dynamic`、`query.base`、`derivation.base`、`derivation.transitive`、`codec.base`（`REQUIRED_PROFILES` 与本节一致）；`scope.dynamic` 对单个第三方实现仍是可选能力，但官方默认组合（以及 Builder 的必需 Profile 校验）要求它存在，官方 `SnapshotStore` 夹具同样实现动态 Scope 以满足替换测试。不满足返回显式 `BuildError`（`MissingCapability`/`WrongStandard`/`UnknownProfile`/`UnsupportedStandard`），不静默替换/降级。
+`MerosCore::builder()` 按组件校验标准归属与 Profile：Store 组件只可声明 `Meros Store Standard` 的 `store.base`/`store.transactional` 与 Scope 能力 `scope.dynamic`；Query 只可声明 `Meros Query Standard` 的 `query.base`/`query.indexed`；`Meros Transaction Standard` 的 `transaction.base` 由 Store Backend 的 `StoreTransaction`/`TransactionalStore` 能力承载（`ComponentKind::Transaction` 仅用于独立标准描述校验；v0.1 Builder 不设第五个 Transaction 泛型参数）；Derivation 只可声明 `Meros Derivation Standard` 的 `derivation.base`/`derivation.transitive`；Codec 只可声明 `Meros Codec Standard` 的 `codec.base`/`codec.clone-import`。标准名必须精确匹配且版本为 `1.0`，任何跨标准 Profile 声明被 `WrongStandard`/`UnknownProfile` 拒绝。组合必需 Profile 为 `store.base`、`store.transactional`、`query.base`、`derivation.base`、`derivation.transitive`、`codec.base`（`REQUIRED_PROFILES` 与本节一致）；`scope.dynamic` 是**显式可选 Profile**，默认组合不强制要求；默认 `Store`/`Query` 与官方 `SnapshotStore` 夹具提供它，第三方无此 Profile 的 Store 仍可独立组合并显式拒绝动态 Scope 操作。不满足返回显式 `BuildError`（`MissingCapability`/`WrongStandard`/`UnknownProfile`/`UnsupportedStandard`），不静默替换/降级。
 
 ### 9.4 官方默认与第三方示例
 
@@ -704,7 +704,7 @@ crates/meros-conformance/
 - **工作包**：
   - M6-01 Derivation Separation：移除 `StoreWrite::derive`/`TransactionWrite::derive` 与 Store 内算法；`Deriver` 只从 `DerivationRead` 计算只读 `DerivationPlan`，`TransitiveDeriver` 拥有闭包算法，`meros-transaction::apply_derivation_plan` 通过 `insert_derived_relation` 原子应用产品与 Lineage。
   - M6-02 Codec Independence：`BoundStore<S,C>` 泛型移入 `meros-codec`，Builder 要求 `C: StateCodec`，`meros-core` 仅保留默认类型别名；自定义 Codec 真正参与 encode/decode。
-  - M6-03 Capability Validation：按组件绑定标准名与允许 Profile（含 Transaction Standard 的 `ComponentKind` 校验）；拒绝跨标准 Profile 冒充；`REQUIRED_PROFILES` 纳入 `scope.dynamic` 并与 §9.3 对齐；`SnapshotStore` 夹具实现 `scope.dynamic`。
+  - M6-03 Capability Validation：按组件绑定标准名与允许 Profile（含 Transaction Standard 的 `ComponentKind` 校验）；拒绝跨标准 Profile 冒充；`scope.dynamic` 作为可选 Profile；`SnapshotStore` 夹具实现 `scope.dynamic`。
   - M6-04 Semantic Contracts：补齐 `ObjectRead`/`ObjectMeta`、`SchemaRead`、`ScopeRead`/`ScopeRecord`/`DynamicScopeWrite`、`RelationRead`/`Binding`/`RelationRecord`、`LineageRead`/`DerivationRead`；StoreRead 组合这些模块契约，纯语义函数用于 Store 实现。
   - M6-05 Transaction Boundary：`meros-store::StoreTransaction` 定义后端会话原语；`meros-transaction` 拥有 `TransactionalStore`/`TransactionCoordinator` 协调、计划应用与 Lineage 写入原语；`TransactionWrite: StoreRead` 提供 RYOW 读写视图。
   - M6-06 Conformance Expansion：新增 object/schema/scope/dynamic scope/relation/provenance/transaction/query/derivation/codec 公共套件入口；SnapshotStore 也实现 `CodecState` 并运行 Codec 套件；替换测试使用独立 QueryEngine/Deriver/StateCodec 实现。
@@ -811,7 +811,7 @@ cargo run --locked -q --manifest-path tools/meros-uah/Cargo.toml -- check
 
 - **M6-01 Derivation Separation**：`meros-store` 不再声明 `StoreWrite::derive`；`meros-store-memory` 不再包含推导算法或 `derivation.rs`。`meros-derivation` 定义 `DerivationRead`、`DerivationInput`、`DerivationProduct`、`DerivationPlan`、`Deriver::plan`；`meros-derivation-transitive` 独立实现固定点闭包计算；`meros-transaction::apply_derivation_plan` + `TransactionWrite::insert_derived_relation` 负责原子应用产品与 Lineage。兼容扩展 `DeriveExt`/`DeriveTransactionExt` 显式提供旧式 `derive()` 调用，不在 StoreWrite 契约中。
 - **M6-02 Codec Independence**：泛型 `BoundStore<S, C>` 移入 `meros-codec`，不引用 MemoryStore/CSR；`MerosCore::builder()` 要求 `C: StateCodec`；`meros-core` 仅提供 `DefaultBoundStore = BoundStore<Store, CsrCodec>`（`BoundStore` 为兼容别名）与 `DefaultMerosCore`。组合测试用自定义 `StateCodec` 实际执行 encode 与 decode（计数器验证），并验证 Builder 选中实现被调用。
-- **M6-03 Capability Validation**：`BuildError` 增加 `WrongStandard`/`UnknownProfile`；`validate_capability(ComponentKind, Capability)` 按 Store/Query/Transaction/Derivation/Codec 校验标准名与允许 Profile 归属，拒绝 Query 声明 `store.base` 等跨模块伪造；编译期 Trait 约束、组装期标准版本与 Profile 分别校验；`REQUIRED_PROFILES` 纳入 `scope.dynamic` 并与 §9.3 对齐；`SnapshotStore` 夹具实现 `scope.dynamic` 并运行动态 Scope 套件。
+- **M6-03 Capability Validation**：`BuildError` 增加 `WrongStandard`/`UnknownProfile`；`validate_capability(ComponentKind, Capability)` 按 Store/Query/Transaction/Derivation/Codec 校验标准名与允许 Profile 归属，拒绝 Query 声明 `store.base` 等跨模块伪造；编译期 Trait 约束、组装期标准版本与 Profile 分别校验；v0.1 裁决 `scope.dynamic` 为显式可选 Profile（从默认必需路径降级，默认 Builder 不强制）；`SnapshotStore` 夹具实现 `scope.dynamic` 并运行动态 Scope 套件。
 - **M6-04 Semantic Contracts**：新增 `ObjectRead`/`ObjectMeta`、`SchemaRead`、`ScopeRead`/`ScopeRecord`/`ScopeMaterializer`/`DynamicScopeWrite`/成员校验纯函数、`RelationRead`/`Binding`/`RelationRecord`/`validate_relation_bindings`、`LineageRead`/`DerivationRead`。`StoreRead` 由这些模块能力 Trait 组合而成；Store 实现复用语义校验函数。
 - **M6-05 Transaction Boundary**：`TransactionWrite: StoreRead`，补充 `insert_derived_relation`；`meros-store::StoreTransaction` 定义后端事务会话原语，`meros-transaction` 提供 `TransactionalStore`/`TransactionCoordinator` 协调与跨模块计划应用助手；后端仅提供事务会话/日志原语（内存 undo log 与 SnapshotStore 整态快照两种不同机制）。
 - **M6-06 Conformance Expansion**：`meros-conformance` 公开 `run_object_conformance`、`run_schema_conformance`、`run_scope_conformance`、`run_dynamic_scope_conformance`、`run_relation_conformance`、`run_provenance_conformance`、`run_transaction_conformance`、`run_query_conformance`、`run_derivation_conformance`、`run_codec_conformance` 与既有 `run_store_conformance`；`SnapshotStore` 实现 `CodecState` 并运行 Codec 套件；组合测试使用独立 QueryEngine/Deriver/StateCodec 实现验证真实替换。
@@ -839,3 +839,18 @@ cargo run --locked -q --manifest-path tools/meros-uah/Cargo.toml -- check
 ```
 
 结果记录于 [`docs/engineering/architecture.md`](../engineering/architecture.md) 的当前验证摘要。
+
+
+## 18. v0.1 冻结、发布边界与文档同步（2026-12-15）
+
+本轮评审后对 v0.1 的发布边界作如下裁决并同步代码、规范与发布记录：
+
+1. **L1 语义核冻结**：Object、Scope、Relation、Schema、Transaction、Query、Provenance、受限 Transitive Derivation、CSR v1、StoreId/ObjectRef 进入 bug-fix 与安全修复期；后续新增基础抽象须以真实消费者证据另立 Stage A 裁决。
+2. **Transaction 归属**：v0.1 明确 Transaction 属于 Store Backend 能力，而不是独立 Builder 组件。`MerosCoreBuilder` 只有 Store、Query、Derivation、Codec 四个泛型组件；Store 组件必须实现 `TransactionalStore` 并声明 `store.transactional`。`meros-store::StoreTransaction` 是后端会话原语，`meros-transaction` 提供协调契约与计划应用；`ComponentKind::Transaction` 与 `transaction.base` 仅用于标准描述校验，不加入 `REQUIRED_PROFILES`，也不承诺独立 Transaction 后端替换。
+3. **Dynamic Scope 语义边界**：Dynamic Scope 是可信进程内扩展能力，`scope.dynamic` 是显式可选 Profile（从默认必需路径降级，`REQUIRED_PROFILES` 不包含它；默认组合不再强制要求）。静态外延集合（显式成员）与动态内涵查询（谓词定义成员）必须在文档/API 语义上区分；predicate 依赖调用者保证纯度、确定性、终止性与无环依赖。循环谓词仅保证终止（visited/cycle guard），不保证存在良好数学语义。任意 Rust 闭包不可持久化、不可跨进程恢复；CSR 拒绝包含 Dynamic Scope 的 Store。未来若需持久化，仅允许显式 `PredicateKey + Version + Parameters` 描述子另立契约，绝不序列化闭包、不提前引入通用 DSL。
+4. **Provenance 语义边界**：`Realized` 保留为兼容槽位，Core 不解释其现实执行/授权含义，也不从 `Derived` 推导当前有效性；未来若引入执行状态模型，应拆分为独立维度（Origin 与 EffectStatus）而非复用 Core Provenance。
+5. **状态格式边界**：CSR v1 是官方默认的内部状态快照交换格式（snapshot/codec format v1），不是公共 WAL、崩溃耐久存储或跨语言开放互操作协议；耐久后端与开放交换格式待真实需求出现后另立标准。
+6. **发布边界**：v0.1 是 L1 关系语义核候选/冻结版本，不包含 Runtime、Workflow、Agent 编排、事件/调度、授权或分布式一致性能力。正式 tag 为 `v0.1.0`，发布记录见 [`docs/releases/v0.1.md`](../releases/v0.1.md)；独立 Crate 版本以 [`compatibility.md`](compatibility.md) 为准。
+7. **文档/证据治理**：冻结规范保持原样；旧路径（如 `crates/meros-core/src/*.rs`）在 [`specs/README.md`](../../specs/README.md) 给出到当前模块 Crate 的映射。历史 Stage A/M-009/Release Gate 文档标注为历史时点记录；当前验证摘要由 `docs/engineering/architecture.md` 维护并在 CI 中实际运行 MSRV 1.88。
+8. **发布后优先级**：以真实消费者（mcbtodo 投影消费者）验证 L1；P2 能力（ChangeSet、开放格式、Durable Backend、Dynamic Scope 持久化）与 L3 Runtime 均在真实需求出现后再建设。
+9. **可靠性与证据自动化**：CSR v1 对 stream/string/payload/sequence 强制执行资源预算（超限返回 `ResourceLimit`），新增截断前缀、随机变异/恶意头部与属性测试；随机事务状态机与回滚属性测试保留；Miri 在 CI 与本地运行 CSR codec 关键测试；`cargo build -p xtask && ./target/debug/xtask evidence --check` 在 CI 中核对测试数、版本矩阵与生成证据 `docs/engineering/verification.generated.md`。

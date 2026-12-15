@@ -6,7 +6,7 @@
 - `StoreTransaction` (meros-store) is the backend-owned session primitive (`Session<'a>: StoreRead`, `begin_session`); `TransactionalStore: StoreWrite + StoreTransaction` layers associated `Tx<'a>: StoreRead + TransactionWrite + TransactionControl` and closure commit/rollback; `TransactionCoordinator` exposes the coordinator entry `coordinate`.
 - `TransactionWrite: StoreRead` exposes mutations inside a transaction: insert/update/scope/member/relation/remove plus `insert_derived_relation` (product + Lineage atomic write).
 - `TransactionControl` exposes `commit` and `rollback`.
-- `meros-transaction` owns coordination contracts and helpers (`apply_derivation_plan`, `TransactionCoordinator`); backends supply storage transaction session primitives/journal via `StoreTransaction`.
+- `meros-transaction` owns coordination contracts and helpers (`apply_derivation_plan`, `TransactionCoordinator`); backends supply storage transaction session primitives/journal via `StoreTransaction`. In v0.1 composition, Transaction is a Store Backend capability: `MerosCoreBuilder` composes Store/Query/Derivation/Codec, requires `TransactionalStore` + `store.transactional` on Store, and does not expose a separate Transaction generic parameter.
 
 ## Operations
 - Begin transaction; read own writes (RYOW); mutate objects/scopes/relations/payloads; apply derivation plans; commit once; rollback/abort.

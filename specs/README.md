@@ -24,6 +24,23 @@ Rust contract implementations declare standard versions and capability profiles 
 All 12 module standards include clause-level mappings to the eight preserved frozen specifications; these mappings are normative traceability links and do not modify the frozen texts.
 
 
+## Historical source path mapping
+
+The eight frozen specifications and the early Stage A/M-009/Release Gate records preserve historical references to the pre-M6 single-crate layout. Those paths map to the current modular crates as follows; frozen normative semantics are unchanged:
+
+| Pre-M6 monolithic module (historical) | Current location |
+| --- | --- |
+| identity / type keys / errors / revision | `crates/foundation/meros-types` |
+| object model and provenance | `crates/semantics/meros-object` (+ `meros-provenance`) |
+| schema declarations and validation | `crates/semantics/meros-schema` |
+| scope views, set algebra, dynamic scope semantics | `crates/semantics/meros-scope` + `crates/implementations/meros-store-memory` |
+| relation records, bindings, and validation | `crates/semantics/meros-relation` + `meros-query`/`meros-store-memory` |
+| store state, transactions, indexes | `crates/implementations/meros-store-memory` + `meros-store`/`meros-transaction` contracts |
+| derivation engine and lineage | `crates/mechanisms/meros-derivation` + `crates/implementations/meros-derivation-transitive` |
+| codec registry/state and CSR format | `crates/mechanisms/meros-codec` + `crates/implementations/meros-codec-csr` (+ `CodecError`/identity in `meros-types`) |
+
+`Store::derive()` / `Transaction::derive()` historically described the frozen derivation execution entry; after M6 the algorithm lives in `meros-derivation-transitive` and the compatibility extension traits `DeriveExt` / `DeriveTransactionExt` provide the same call surface without putting derivation into `StoreWrite`. `MerosCore` has four composed components (Store/Query/Derivation/Codec); Transaction is a Store Backend capability in v0.1.
+
 ## License
 
 The normative specification texts in this directory are licensed under the [Creative Commons Attribution 4.0 International License](LICENSE) (CC-BY-4.0), with attribution to "Meros contributors". Source code in the repository's crates and tools is licensed under MIT OR Apache-2.0; see the repository root `LICENSE-MIT` and `LICENSE-APACHE`.

@@ -59,9 +59,9 @@
 | C02 隔离 / A1-10、A1-13 | `a1_10_nested_dynamic_resolution_in_transaction_terminates_without_shared_entries`、`a1_13_cold_in_transaction_evaluation_builds_no_shared_cache_entry`；尾段迁移证据 `tests/dynamic_scopes.rs::evaluation_is_side_effect_free` |
 | A1-11 事务内建 scope 无残留 | `a1_11_dynamic_scope_created_in_transaction_leaves_no_residue`（id 不回退复用契约不变） |
 | C05 / A1-12 空与幂等提交 | `a1_12_empty_and_idempotent_transactions_keep_revision_contract` |
-| R01/R03/R04 + R06 / A2-1 | `a2_01_first_registrations_advance_revision_and_invalidate_all_caches`、`registry_interfaces_each_advance_by_exactly_one_on_first_success`；白盒相对化迁移 `src/store.rs::every_successful_write_advances_the_revision_by_one`、`failed_writes_never_advance_the_revision` |
+| R01/R03/R04 + R06 / A2-1 | `a2_01_first_registrations_advance_revision_and_invalidate_all_caches`、`registry_interfaces_each_advance_by_exactly_one_on_first_success`；白盒相对化迁移 `crates/implementations/meros-store-memory/src/store.rs::every_successful_write_advances_the_revision_by_one`、`failed_writes_never_advance_the_revision` |
 | R02 / A2-2 | `a2_02_idempotent_duplicate_registration_does_not_advance` |
-| R05 失败路径 / A2-3 | `a2_03_failed_registrations_never_advance`、`src/store.rs::failed_writes_never_advance_the_revision`（迁移后） |
+| R05 失败路径 / A2-3 | `a2_03_failed_registrations_never_advance`、`crates/implementations/meros-store-memory/src/store.rs::failed_writes_never_advance_the_revision`（迁移后） |
 | A2-4 只读观察 | `a2_04_read_only_observation_never_advances` |
 | A2-5 快照锚点 / C06 | `a2_05_snapshot_anchors_differ_across_registry_change` |
 | 标记生命周期（B04(ii)） | `marker_explicit_rollback_keeps_handle_and_marker_until_drop`、`marker_commit_failed_commit_and_closure_err_release_it`、`marker_panic_unwind_releases_marker_and_restores_state`、`marker_forgotten_transaction_blocks_new_transactions_store_stays_readable`（forget 违约后新事务被硬拒绝且拒绝不消耗标记；违约状态的具体残留结果属边界证据——裁决稿 §4 #5，按维护者审查 2026-12-14 §3.1 不由契约测试固定） |

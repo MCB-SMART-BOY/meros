@@ -1,4 +1,6 @@
 # Stage A 裁决：变更观测范围（v0.1 / v0.2 边界）
+> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
+
 
 > **状态**：已裁决（Stage A 范围裁决，2026-12-14，基线 `4d4825a`/M-008 之后）。本裁决只界定变更观测在 `v0.1` 与后续版本的范围，不新增公开 API，不修改既有冻结语义契约，也不把完整订阅/事件总线提前写入 Core。长期原则见[设计哲学](../philosophy.md)；当前契约见 [`specs/`](../../specs/)。
 

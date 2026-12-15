@@ -5,7 +5,7 @@
     "task_id": "scope-direct-members",
     "goal": "为 P0 Scope 实现直接成员的插入和查询。",
     "read_paths": ["docs/architecture/bootstrap.md", "crates/meros-core", "xtask/tasks.toml"],
-    "write_paths": ["crates/meros-core/src/lib.rs", "crates/meros-core/src/scope.rs"],
+    "write_paths": ["crates/meros-core/src/lib.rs", "crates/semantics/meros-scope/src/lib.rs"],
     "constraints": ["使用 Safe Rust。递归可达性留在独立查询中。"],
     "depends_on": [
       {
@@ -21,7 +21,7 @@
     "task_id": "scope-direct-members",
     "status": "in-progress",
     "summary": "已实现直接成员存储并接入 Core。成员迭代器仍有类型错误。",
-    "changed_paths": ["crates/meros-core/src/lib.rs", "crates/meros-core/src/scope.rs"],
+    "changed_paths": ["crates/meros-core/src/lib.rs", "crates/semantics/meros-scope/src/lib.rs"],
     "decisions": ["重复插入返回是否新增成员，保持成员集合的幂等性。"],
     "evidence": [
       {
@@ -60,7 +60,7 @@
     "pending": {
       "staged": ["crates/meros-core/src/lib.rs"],
       "unstaged": [],
-      "untracked": ["crates/meros-core/src/scope.rs"]
+      "untracked": ["crates/semantics/meros-scope/src/lib.rs"]
     }
   },
   "next_steps": [

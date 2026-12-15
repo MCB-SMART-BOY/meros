@@ -3,7 +3,7 @@ use crate::manifest::Manifest;
 use crate::runner;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: cargo xtask <help|list|doctor|check|verify|ci|docs|benchmark|release-check|run|profile> [options]";
+const USAGE: &str = "usage: cargo xtask <help|list|doctor|check|verify|ci|docs|benchmark|release-check|evidence|run|profile> [options]";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let Some(command) = args.first().map(String::as_str) else {
@@ -37,6 +37,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         "benchmark" => execute_profile_command("performance", rest),
         "release-check" => execute_profile_command("release", rest),
         "docs" => execute_task_command("docs", rest),
+        "evidence" => {
+            let root = repository_root()?;
+            commands::evidence::run(&root, rest)
+        }
         "run" => run_task(rest),
         "profile" => run_profile(rest),
         other => Err(format!(
@@ -58,6 +62,8 @@ fn print_help() {
     println!("  verify [--dry-run]    Run complete ci profile");
     println!("  ci [--dry-run]        Run complete ci profile (same as verify)");
     println!("  docs [--dry-run]      Run repository documentation check");
+    println!("  evidence [--check|--write]");
+    println!("                        Check or regenerate generated verification evidence");
     println!("  benchmark [--dry-run] Run performance profile");
     println!("  release-check [--dry-run]");
     println!("                        Run release profile (read-only/artifacts, never publishes)");

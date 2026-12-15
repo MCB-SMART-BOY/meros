@@ -570,7 +570,8 @@ fn builder_validates_component_standards_and_profiles() {
     let codec_err = MerosCore::builder().codec(CustomCodec::default()).build();
     assert!(codec_err.is_ok());
     assert!(meros_core::REQUIRED_PROFILES.contains(&"store.transactional"));
-    assert!(meros_core::REQUIRED_PROFILES.contains(&"scope.dynamic"));
+    assert!(!meros_core::REQUIRED_PROFILES.contains(&"scope.dynamic"));
+    assert!(!meros_core::REQUIRED_PROFILES.contains(&"transaction.base"));
     assert!(meros_core::REQUIRED_PROFILES.contains(&"derivation.transitive"));
 
     // Component-kind validation rejects wrong standard/profile ownership for
@@ -981,14 +982,12 @@ impl meros_core::TransactionalStore for NoDynamicStore {
 }
 
 #[test]
-fn builder_rejects_missing_scope_dynamic_profile() {
-    let err = MerosCore::builder()
+fn builder_allows_store_without_optional_scope_dynamic_profile() {
+    let mut core = MerosCore::builder()
         .store(NoDynamicStore(SnapshotStore::default()))
         .build()
-        .err()
-        .expect("missing scope.dynamic must fail");
-    assert!(matches!(
-        err,
-        meros_core::BuildError::MissingCapability("scope.dynamic")
-    ));
+        .expect("scope.dynamic is optional for default composition");
+    assert_eq!(core.revision().as_u64(), 0);
+    register_and_fill(core.store_mut()).expect("non-dynamic store works");
+    assert_eq!(core.objects_of_type("mod.tag").len(), 2);
 }

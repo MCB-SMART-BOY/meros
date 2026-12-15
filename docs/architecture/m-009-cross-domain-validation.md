@@ -1,4 +1,6 @@
 # M-009：跨领域语义验证（真实数据接入 + Codec 恢复验收）
+> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
+
 
 > **状态**：**已完成内存/文件级跨领域验证与 Codec 保存/新进程恢复验收**（2026-12-14）。本文不是冻结契约，不修改、不覆盖 [`specs/`](../../specs/) 的冻结 Core 语义契约（既有七份 + `codec-and-identity.md`）。三个 PoC 均为运行时读取仓库真实文件的独立 example，使用 owned payload、显式 `CodecRegistry` 与 `BoundStore` 完成 `--save` / `--load` 新进程恢复；公共抽象新增与否见 [Common Mechanism Review](m-009-common-mechanism-review.md)，发布门禁见 [v0.1 Release Gate](v0.1-release-gate.md)。
 >
@@ -287,7 +289,7 @@ poc_analysis: recovered state verified
 | 0 | M-009 验证计划 + PoC A | 已完成；真实 specs/tests 接入 + Codec save/load |
 | 1 | PoC B 协作世界 | 已完成；真实 `.agents/` JSON/TOML/README 接入 + Codec save/load |
 | 2 | PoC C 语义分析 | 已完成；实时仓库解析 + Codec save/load |
-| 3 | M-008 Codec r2 与最小实现 | 已完成；`specs/codec-and-identity.md`、`src/codec.rs`、`tests/codec.rs`、`tests/codec_file_recovery.rs` |
+| 3 | M-008 Codec r2 与最小实现 | 已完成；`specs/codec-and-identity.md`、`crates/implementations/meros-codec-csr/src/lib.rs`、`tests/codec.rs`、`tests/codec_file_recovery.rs` |
 | 4 | 三 PoC 跨领域对照审查 | 已完成；[Common Mechanism Review](m-009-common-mechanism-review.md)，结论不新增抽象 |
 | 5 | 使用落地 Codec 补全保存/恢复最终验收 | 已完成；三个 PoC 独立进程 `--save`/`--load` 实测通过；完整耐久后端/故障注入另属后续 |
 

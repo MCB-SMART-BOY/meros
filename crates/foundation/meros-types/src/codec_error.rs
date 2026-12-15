@@ -87,6 +87,13 @@ pub enum CodecError {
     },
     /// A record failed the existing Core validation rules.
     Semantic(MerosError),
+    /// Decoded/encoded input exceeds an explicit resource budget.
+    ResourceLimit {
+        /// Resource category (stream, string, payload, sequence, ...).
+        kind: &'static str,
+        /// Configured maximum allowed size/count.
+        limit: u64,
+    },
 }
 
 impl fmt::Display for CodecError {
@@ -177,6 +184,9 @@ impl fmt::Display for CodecError {
             }
             Self::Semantic(error) => {
                 write!(f, "semantic validation failed during restore: {error}")
+            }
+            Self::ResourceLimit { kind, limit } => {
+                write!(f, "resource limit exceeded for {kind}: maximum is {limit}")
             }
         }
     }

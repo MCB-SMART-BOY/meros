@@ -1,4 +1,6 @@
 # Meros — 演进架构规范：语义平面、计划编译器与耐久运行时
+> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
+
 
 > **状态与定位（2026-12 文档轮注记）**：本文描述的是**可选的 L2/L3 演进方向**——语义平面、计划编译器、运行时与上下文管线是可选机制之一，不是 Meros 普遍必选架构，也不是 `v0.1` 封版前提。长期设计原则与文档权威见 [设计哲学](../philosophy.md)：[`specs/`](../../specs/) 是唯一冻结的 Core 语义契约，本文与 SRS/SAD 均不覆盖；本文是历史演进提案（含 `v0.1 → v0.2 → v1.0` 历史路线与 `v0.2`「单机执行与上下文编译」定位），后续方向以设计哲学与维护者裁决为准，**本文不宣称维护者已批准新路线**。仅当选用该路线或评审具体 runtime/compiler 设计时才需细读并遵循 [Runtime 演进规则](../../.agents/rules/runtime.md)。以下历史内容保留作动机、竞品取舍与候选设计参考。
 

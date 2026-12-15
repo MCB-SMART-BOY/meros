@@ -36,6 +36,11 @@
 - `meros-conformance::run_provenance_conformance` and Store suite: tag round-trip for Data/Scope/Relation, update replaces tag, manual Derived has no recorded Lineage, Realized preserved.
 - Frozen mapping: [`provenance-and-derivation.md`](../provenance-and-derivation.md) 裁决 1–2; [`codec-and-identity.md`](../codec-and-identity.md).
 
+### Origin versus effect status boundary
+- Four tags do not form one homogeneous dimension: `Declared`, `Observed`, and `Derived` describe **Origin** (where a fact came from); `Realized` is a compatibility slot for an external effect/materialization state and Core never produces or interprets it.
+- `Provenance` never asserts current truth, validity, permission, authorization, or execution success. A `Derived` product is a historical derived fact, not necessarily currently valid; a `Realized` tag is not authorization and not proof that an effect succeeded (future model separates `EffectStatus = Planned | Attempted | Realized | Failed | Unknown` from `Origin = Declared | Observed | Derived`).
+- Adapters/applications must not infer execution, resource ownership, permissions, or trust decisions from Scope/Relation membership, query results, `Derived`, or any Provenance tag.
+
 ### Clause-level mapping to original specifications
 - [`provenance-and-derivation.md`](../provenance-and-derivation.md) 裁决 1 → Realized slot exists, engine never auto-produces it; 裁决 2 → every object kind carries explicit provenance on writes, update_payload replaces tag with content, dynamic scope structurally Declared, membership changes do not re-tag; 裁决 4 → manual Derived has no recorded Lineage.
 - [`object-model.md`](../object-model.md)「种类」→ provenance applies to all content kinds; [`relation-semantics.md`](../relation-semantics.md)「来源标记」→ explicit relation provenance; [`transaction-read-consistency.md`](../transaction-read-consistency.md) A1 → provenance changes roll back atomically; [`codec-and-identity.md`](../codec-and-identity.md) §8 C07 → provenance and lineage persistence.

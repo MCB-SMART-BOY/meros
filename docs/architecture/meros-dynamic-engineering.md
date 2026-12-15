@@ -1,4 +1,6 @@
 # Meros 动态关系计算系统——软件工程与架构设计说明书
+> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
+
 
 - 文档编号：MEROS-SAD-001
 - 状态：提议稿（Proposal / Stage A），待审查与语义冻结
@@ -9,7 +11,7 @@
 
 > 本文是面向现有仓库的演进设计，不是推倒重建方案。源码事实以固定提交为准，Rust 片段除明确标注的 Core 回归测试外均为目标接口或伪代码，不是已经存在的 API。已冻结的 L1 契约不能因本文而被默默修改；正式变更应走仓库 Stage A 裁决、Stage B 实现及测试登记流程。
 >
-> **定位与状态更新（2026-12 文档轮注记）**：本文是「动态关系计算与协作系统」方向的**参考应用提案**，不是项目全部，也不定义 Core 的唯一演进形态。长期设计原则见 [设计哲学](../philosophy.md)；[`specs/`](../../specs/) 是唯一冻结的 Core 语义契约。协作系统方向继续作为参考应用与小范围验证目标；M-009 建议扩展为跨领域验证（知识/证据、协作世界、语义分析），避免把单一协作服务形态当作项目终局。`v0.2` 不预设为单机执行与上下文编译（那是 [runtime-and-compiler.md](runtime-and-compiler.md) 的历史演进提案之一），正式方向以 [设计哲学](../philosophy.md) 与维护者裁决为准。`derive()` 执行入口已按 M-007 落地（`src/derivation.rs`、`tests/derivation.rs`）；§12.1 所述 Dynamic Scope × Transaction 缓存污染缺陷已由 P1-R1 裁决并落地（契约见 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)），相关段落保留历史成因记录。其余正文保留原审查时点的提案原文。
+> **定位与状态更新（2026-12 文档轮注记）**：本文是「动态关系计算与协作系统」方向的**参考应用提案**，不是项目全部，也不定义 Core 的唯一演进形态。长期设计原则见 [设计哲学](../philosophy.md)；[`specs/`](../../specs/) 是唯一冻结的 Core 语义契约。协作系统方向继续作为参考应用与小范围验证目标；M-009 建议扩展为跨领域验证（知识/证据、协作世界、语义分析），避免把单一协作服务形态当作项目终局。`v0.2` 不预设为单机执行与上下文编译（那是 [runtime-and-compiler.md](runtime-and-compiler.md) 的历史演进提案之一），正式方向以 [设计哲学](../philosophy.md) 与维护者裁决为准。`derive()` 执行入口已按 M-007 落地（`crates/implementations/meros-derivation-transitive/src/lib.rs`、`tests/derivation.rs`）；§12.1 所述 Dynamic Scope × Transaction 缓存污染缺陷已由 P1-R1 裁决并落地（契约见 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)），相关段落保留历史成因记录。其余正文保留原审查时点的提案原文。
 
 ## 0. 核心决策与设计约束
 
@@ -35,18 +37,18 @@
 
 | 代码/文档 | 当前机制 | 下一步用途或约束 |
 | --- | --- | --- |
-| `src/id.rs`、`types.rs` | `ObjectId(NonZeroU64)` 单 Store 单调发放；稳定 `TypeKey` 与 Rust `TypeId` 注册 | 保留本地 ID；跨进程/持久化引用需要命名空间与 Codec |
-| `src/object.rs` | Payload/Scope/Dynamic/Relation；全域 `Provenance` | Actor、Task 等注册为 Data；不改变枚举 |
-| `src/scope.rs` | `ScopeView` 拥有成员值；递归可达、集合操作 | 直接成员与可达性分开；不作权限或隔离边界 |
-| `src/relation.rs`、`schema.rs` | n 元具名角色、不可变 Relation、精确类型/基数、`RoleJoin`、`Lineage` | 组合查询与标准关系；实例基数不保证全局唯一性 |
-| `src/store.rs` | `BTreeMap`、索引、`Revision`、借用快照、`RefCell` 缓存 | 单所有者服务；不直接作为可共享远程数据库 |
-| `src/transaction.rs` | 原子操作、RYOW、增量 undo log、提交后推进 Revision | 保留短事务；内存回滚不是崩溃耐久性 |
-| `src/dynamic.rs` | `Fn(&Store, ObjectId) -> bool`、按 Revision 缓存、递归环守卫 | 修订事务缓存，限定谓词纯度与运行边界 |
+| `crates/foundation/meros-types/src/id.rs`、`types.rs` | `ObjectId(NonZeroU64)` 单 Store 单调发放；稳定 `TypeKey` 与 Rust `TypeId` 注册 | 保留本地 ID；跨进程/持久化引用需要命名空间与 Codec |
+| `crates/semantics/meros-object/src/lib.rs` | Payload/Scope/Dynamic/Relation；全域 `Provenance` | Actor、Task 等注册为 Data；不改变枚举 |
+| `crates/semantics/meros-scope/src/lib.rs` | `ScopeView` 拥有成员值；递归可达、集合操作 | 直接成员与可达性分开；不作权限或隔离边界 |
+| `crates/semantics/meros-relation/src/lib.rs`、`schema.rs` | n 元具名角色、不可变 Relation、精确类型/基数、`RoleJoin`、`Lineage` | 组合查询与标准关系；实例基数不保证全局唯一性 |
+| `crates/implementations/meros-store-memory/src/store.rs` | `BTreeMap`、索引、`Revision`、借用快照、`RefCell` 缓存 | 单所有者服务；不直接作为可共享远程数据库 |
+| `crates/implementations/meros-store-memory/src/transaction.rs` | 原子操作、RYOW、增量 undo log、提交后推进 Revision | 保留短事务；内存回滚不是崩溃耐久性 |
+| `crates/implementations/meros-store-memory/src/dynamic.rs` | `Fn(&Store, ObjectId) -> bool`、按 Revision 缓存、递归环守卫 | 修订事务缓存，限定谓词纯度与运行边界 |
 | `specs/` | 7 份语义契约 | L1 正式约束；新增上层设计先放 `docs/architecture/` |
 | `docs/architecture/runtime-and-compiler.md` | L1–L4、三类 Plan、ContextPipeline、耐久运行时规划 | 保留概念与依赖方向，重写执行中心假设和几个不一致边界 |
 | `.agents/` | 任务/结果/证据/交接 Schema、角色与权限配置、UAH 工具 | 真实首个复杂应用；保留项目 Harness 与产品运行时区别 |
 
-原审查基线 `6d36a60` 时，`derive()` 执行入口、持久化、变更订阅、多用户服务、Compiler 和 Runtime 均属未完成项；此后 M-007（2026-12）已落地 `derive()` 执行入口（`src/derivation.rs`、验收 `tests/derivation.rs`），其余项仍按各自裁决与真实需求推进。P1-3 已完成来源标记、代数注记声明和 Lineage 存储结构，不应把基础设施误写为完整推理执行。
+原审查基线 `6d36a60` 时，`derive()` 执行入口、持久化、变更订阅、多用户服务、Compiler 和 Runtime 均属未完成项；此后 M-007（2026-12）已落地 `derive()` 执行入口（`crates/implementations/meros-derivation-transitive/src/lib.rs`、验收 `tests/derivation.rs`），其余项仍按各自裁决与真实需求推进。P1-3 已完成来源标记、代数注记声明和 Lineage 存储结构，不应把基础设施误写为完整推理执行。
 
 ### 1.2 Core 不应该承担的职责
 
@@ -600,7 +602,7 @@ ResourcePermit {
 
 > **状态（2026-12-14 更新）**：**已由 P1-R1 裁决并落地，不再是开放缺陷或待裁决事项。** 契约语义见 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)（C01–C06 / R01–R06 / B01–B04；统一 RYOW、事务内共享缓存双向绕过、注册表变更扩展 Revision 覆盖），验收测试 `tests/read_consistency.rs`（25 项全绿），裁决过程与证据见 [Stage A 裁决稿](stage-a-observable-state-read-consistency.md)。以下段落保留原审查时点的成因、反例与候选修订作为历史记录，不再表示待实施要求。
 
-依据 [`dynamic.rs#L171-L216`](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/dynamic.rs#L171-L216) 与 [`transaction.rs#L428-L501`](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/transaction.rs#L428-L501)：事务原地应用未提交变更，提交才推进 Revision；动态解析按 Revision 缓存；回滚不推进 Revision，且未见回滚路径清理该缓存。`tests/dynamic_scopes.rs#L113-L159` 和 `snapshot-semantics.md` 裁决 1 已明确记录冷热行为不同。静态推导如下：
+依据 [`dynamic.rs#L171-L216`](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/implementations/meros-store-memory/src/dynamic.rs#L171-L216) 与 [`transaction.rs#L428-L501`](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/implementations/meros-store-memory/src/transaction.rs#L428-L501)：事务原地应用未提交变更，提交才推进 Revision；动态解析按 Revision 缓存；回滚不推进 Revision，且未见回滚路径清理该缓存。`tests/dynamic_scopes.rs#L113-L159` 和 `snapshot-semantics.md` 裁决 1 已明确记录冷热行为不同。静态推导如下：
 
 1. 已提交 Revision R，动态集合尚未缓存。
 2. 事务插入符合谓词的 C，Revision 仍为 R。
@@ -680,9 +682,9 @@ fn cold_dynamic_cache_does_not_leak_rolled_back_ids() {
 | 路径 | 工作 |
 | --- | --- |
 | `specs/scope-semantics.md`、`specs/snapshot-semantics.md` | 通过 Stage A 裁决登记事务动态查询的一致语义 |
-| `src/dynamic.rs`、`src/transaction.rs`、必要时 `src/store.rs` | 事务动态求值与共享缓存隔离；生命周期保证 |
+| `crates/implementations/meros-store-memory/src/dynamic.rs`、`crates/implementations/meros-store-memory/src/transaction.rs`、必要时 `crates/implementations/meros-store-memory/src/store.rs` | 事务动态求值与共享缓存隔离；生命周期保证 |
 | `tests/dynamic_scopes.rs`、`tests/snapshot_composition.rs` | 热冷/回滚/组合读取反例与矩阵 |
-| `specs/provenance-and-derivation.md`、`src/relation.rs` | 完成或审查 derive 执行与明确的历史谱系契约 |
+| `specs/provenance-and-derivation.md`、`crates/semantics/meros-relation/src/lib.rs` | 完成或审查 derive 执行与明确的历史谱系契约 |
 | 新持久化设计规格（先文档） | TypeKey Codec、恢复身份、事务提交与版本关系 |
 | `examples/` | 复用当前 API 验证 Human/Agent、分配及视图的最小真实用例 |
 
@@ -822,18 +824,18 @@ A1 与 B1 的非侵入性示例原型可并行探索；A 的 Core 修复需在�
 | 证据 | 关键内容 |
 | --- | --- |
 | [lib.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/lib.rs#L44-L67) | 公开接口与 forbid unsafe |
-| [id.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/id.rs#L7-L32) | 单 Store 对象身份 |
-| [object.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/object.rs#L12-L109) | Provenance、Any 载荷、对象种类 |
-| [types.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/types.rs#L10-L103) | TypeKey 与 Rust 类型注册 |
-| [store.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/store.rs#L30-L150) | Store、Revision、借用快照、RefCell 缓存 |
-| [transaction.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/transaction.rs#L428-L501) | 提交、恢复、Deref、Drop |
-| [dynamic.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/dynamic.rs#L130-L235) | 动态求值、缓存、环守卫 |
+| [id.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/foundation/meros-types/src/id.rs#L7-L32) | 单 Store 对象身份 |
+| [object.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/semantics/meros-object/src/lib.rs#L12-L109) | Provenance、Any 载荷、对象种类 |
+| [types.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/foundation/meros-types/src/lib.rs#L10-L103) | TypeKey 与 Rust 类型注册 |
+| [store.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/implementations/meros-store-memory/src/store.rs#L30-L150) | Store、Revision、借用快照、RefCell 缓存 |
+| [transaction.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/implementations/meros-store-memory/src/transaction.rs#L428-L501) | 提交、恢复、Deref、Drop |
+| [dynamic.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/implementations/meros-store-memory/src/dynamic.rs#L130-L235) | 动态求值、缓存、环守卫 |
 | [dynamic_scopes.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/tests/dynamic_scopes.rs#L113-L159) | 热缓存、RYOW 与提交行为的现有测试说明 |
-| [schema.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/schema.rs#L52-L114) | RoleTarget 的精确结构类型约束 |
-| [scope.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/scope.rs#L13-L127) | ScopeView 成员值与 materialize |
-| [relation.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/relation.rs#L253-L350) | Lineage 与惰性 RoleJoin |
+| [schema.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/semantics/meros-schema/src/lib.rs#L52-L114) | RoleTarget 的精确结构类型约束 |
+| [scope.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/semantics/meros-scope/src/lib.rs#L13-L127) | ScopeView 成员值与 materialize |
+| [relation.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/semantics/meros-relation/src/lib.rs#L253-L350) | Lineage 与惰性 RoleJoin |
 | [snapshot-semantics.md](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/specs/snapshot-semantics.md) | 原审查时点的快照与动态冷热条款（其冲突已由 P1-R1 裁决衔接，现行语义见 `specs/transaction-read-consistency.md`） |
-| [provenance-and-derivation.md](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/specs/provenance-and-derivation.md) | 原审查时点记录；`derive()` 执行入口已按 M-007 落地（`src/derivation.rs`、`tests/derivation.rs`），谱系与无自动撤回边界仍按契约 |
+| [provenance-and-derivation.md](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/specs/provenance-and-derivation.md) | 原审查时点记录；`derive()` 执行入口已按 M-007 落地（`crates/implementations/meros-derivation-transitive/src/lib.rs`、`tests/derivation.rs`），谱系与无自动撤回边界仍按契约 |
 | [runtime-and-compiler.md](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/docs/architecture/runtime-and-compiler.md) | 原有演进分层、三种计划及运行时方向 |
 | [Harness 权限策略](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/.agents/policies/permissions.toml) | 角色/技能不授予权限，配置不是沙箱 |
 

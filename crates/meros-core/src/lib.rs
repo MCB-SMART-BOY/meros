@@ -1,8 +1,15 @@
 //! Meros official default modular composition and compatibility facade.
 //!
 //! `meros-core` only composes standard contracts with official default
-//! implementations and exposes the compatibility public API during the M1–M4
-//! migration. It does not define semantic rules of its own.
+//! implementations and exposes the compatibility public API; M6 modular
+//! contract completion is landed. It does not define semantic rules of its
+//! own.
+//!
+//! Composition has four replaceable components: Store, Query, Derivation and
+//! Codec. Transaction is a Store Backend capability (`StoreTransaction` +
+//! `TransactionalStore`, `store.transactional` profile) coordinated through the
+//! Meros Transaction Standard contract, not an independent generic parameter in
+//! v0.1.
 #![forbid(unsafe_code)]
 
 use std::fmt;
@@ -46,12 +53,14 @@ pub use meros_types::{MerosError, ObjectId, Revision};
 
 /// Implementation profiles required by the official default composition.
 ///
-/// `scope.dynamic` is included per MMAS-001 §9.3: implementations that claim
-/// the default composition must support predicate-defined dynamic scopes.
+/// `scope.dynamic` is an explicit optional capability profile (trusted
+/// in-process dynamic scopes) and is deliberately **not** required by the
+/// default Builder composition. The default `Store`/`Query` provide it, while
+/// third-party stores without it compose normally and reject dynamic-scope
+/// operations through the optional `DynamicScopeWrite` contract.
 pub const REQUIRED_PROFILES: &[&str] = &[
     "store.base",
     "store.transactional",
-    "scope.dynamic",
     "query.base",
     "derivation.base",
     "derivation.transitive",
@@ -64,7 +73,12 @@ pub const STORE_STANDARD: &str = "Meros Store Standard";
 pub const QUERY_STANDARD: &str = "Meros Query Standard";
 /// Standard name owned by the Derivation component.
 pub const DERIVATION_STANDARD: &str = "Meros Derivation Standard";
-/// Standard name owned by the Transaction component.
+/// Standard name owned by the Transaction contract.
+///
+/// Used by [`validate_capability`] for standard/profile ownership checks; the
+/// v0.1 Builder composes four components and validates transactional capability
+/// through the Store component's `store.transactional` profile and the
+/// compile-time `TransactionalStore` bound.
 pub const TRANSACTION_STANDARD: &str = "Meros Transaction Standard";
 /// Standard name owned by the Codec component.
 pub const CODEC_STANDARD: &str = "Meros Codec Standard";
@@ -75,14 +89,15 @@ const TRANSACTION_PROFILES: &[&str] = &["transaction.base"];
 const DERIVATION_PROFILES: &[&str] = &["derivation.base", "derivation.transitive"];
 const CODEC_PROFILES: &[&str] = &["codec.base", "codec.clone-import"];
 
-/// Standard-owning component kinds accepted by composition validation.
+/// Standard-owning component kinds accepted by capability validation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ComponentKind {
     /// Store backend component.
     Store,
     /// Query engine component.
     Query,
-    /// Transaction coordinator component.
+    /// Transaction contract/coordinator capability (backend-owned in v0.1; not
+    /// a separate MerosCoreBuilder generic parameter).
     Transaction,
     /// Derivation engine component.
     Derivation,
@@ -294,6 +309,14 @@ impl<S, Q, D, C> MerosCoreBuilder<S, Q, D, C> {
     /// assembly check additionally verifies that each component declares only
     /// profiles owned by its standard, implements standard version 1.0, and
     /// covers every required profile through the correct component.
+    ///
+    /// The four builder components are Store, Query, Derivation and Codec.
+    /// v0.1 deliberately does **not** take a fifth Transaction generic:
+    /// Transaction is part of the selected Store backend (`StoreTransaction`
+    /// session primitive + `TransactionalStore` coordination contract) and the
+    /// Store component must satisfy the compile-time `TransactionalStore` bound
+    /// and declare `store.transactional`. `ComponentKind::Transaction` exists
+    /// only for standalone validation of the Transaction Standard descriptor.
     ///
     /// Compile-time trait bounds are enforced independently of capability
     /// declarations; a component that declares a valid standard/profile but
