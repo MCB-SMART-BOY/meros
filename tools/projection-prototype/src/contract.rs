@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -42,21 +42,24 @@ const CONTRACT_NAME: &str = "mcbtodo.projection";
 const CONTRACT_VERSION: u64 = 1;
 
 /// Manifest exporter object.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Exporter {
     pub name: String,
     pub version: String,
 }
 
 /// One source Vault document digest entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Source {
     pub path: String,
     pub sha256: String,
 }
 
 /// Parsed and structurally validated snapshot manifest.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub contract: String,
     pub contract_version: u64,
@@ -609,7 +612,7 @@ fn parse_ref(value: &Value, ctx: &str) -> Result<RefRecord> {
     })
 }
 
-fn validate_ref_shape(kind: EntityKind, refs: &[RefRecord], ctx: &str) -> Result<()> {
+pub(crate) fn validate_ref_shape(kind: EntityKind, refs: &[RefRecord], ctx: &str) -> Result<()> {
     let wrong = |index: usize, expected: &str| {
         Error::new(
             INVALID_REFERENCE,
@@ -1561,7 +1564,7 @@ fn canonical_schedule(value: &Value) -> Option<String> {
     }
 }
 
-fn is_canonical_uuid(s: &str) -> bool {
+pub(crate) fn is_canonical_uuid(s: &str) -> bool {
     let bytes = s.as_bytes();
     if bytes.len() != 36 {
         return false;
@@ -1591,13 +1594,13 @@ fn is_valid_source_path(path: &str) -> bool {
         .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
-fn is_sha256_hex(s: &str) -> bool {
+pub(crate) fn is_sha256_hex(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn is_prefixed_sha256(s: &str) -> bool {
+pub(crate) fn is_prefixed_sha256(s: &str) -> bool {
     s.strip_prefix("sha256:").is_some_and(is_sha256_hex)
 }
 
@@ -1822,6 +1825,6 @@ fn timestamp_is_after(start: &str, end: &str) -> Option<bool> {
     })
 }
 
-fn is_utc_timestamp(s: &str) -> bool {
+pub(crate) fn is_utc_timestamp(s: &str) -> bool {
     is_timestamp(s) && s.ends_with('Z')
 }

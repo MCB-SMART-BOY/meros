@@ -10,9 +10,11 @@ pub mod consumer;
 pub mod contract;
 pub mod error;
 pub mod model;
+pub mod state;
 
 pub use consumer::{
     DirectoryEntry, ExternalKey, ExternalRef, GenerationSummary, ImportOptions, ImportOutcome,
     ProjectionConsumer, Tombstone, WorkUnitGraph,
 };
 pub use error::{Error, Result};
+pub use state::{DriftReport, StateFormat, load_state_dir, recover_csr, recover_json};
