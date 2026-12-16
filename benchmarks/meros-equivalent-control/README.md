@@ -3,8 +3,6 @@
 Independent research/benchmark workspace comparing a plain `std`-Rust implementation with the
 public `meros-core` API on the same workload, data, operation sequence and assertion count.
 
-> **Status**: Current — 功能等价对照与性能矩阵基准；当前范围见 [Meros Roadmap](../../docs/roadmap.md)，文档总索引见 [文档门户](../../docs/README.md)。
-
 ## Layout
 
 - `src/plain.rs` — plain Rust implementation (stable identity, validation, transaction rollback,

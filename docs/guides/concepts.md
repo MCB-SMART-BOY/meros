@@ -1,7 +1,5 @@
 # 前提与计算思想
 
-> **Status**: Current — 设计前提与边界；当前冻结范围与方向见 [Meros Roadmap](../roadmap.md)。
-
 > **导读**：这份文档回答「Meros 为什么这样设计」——它把散落在规范与历史文档里的设计前提收拢成一篇叙述。长期设计原则与文档权威关系的总览见[设计哲学](../philosophy.md)，本文展开八条设计前提；适合刚接触本项目、想知道这些抽象从何而来的读者。想学具体用法看 [Getting Started](getting-started.md)，想看真实组合模式看 [配方集](recipes.md)。文中每条前提都标注了它的固化位置（正式契约在 `specs/`，动机原文在 `docs/archive/history/bootstrap.md`）。
 
 ## 一句话定位

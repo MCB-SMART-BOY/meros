@@ -1,8 +1,8 @@
 # Meros Modular Architecture Specification — MMAS-001
 
-> **Status**: Current — 已落地的模块化架构规范（Stage M0–M6）；当前范围与方向见 [Meros Roadmap](../roadmap.md)。下文 M0–M6 决策表中关于 `meros` Facade “可选/按需创建”的表述是迁移期时点记录；v0.1 起 [`meros`](../../crates/meros/README.md) 已作为官方用户入口推荐（`meros::prelude` + 默认组合），`meros-core` 保持其下官方默认组合与兼容 Facade。
+> **适用说明**：本规范描述 Meros 已落地的模块化架构（Stage M0–M6，2026-12-15，M0 基线 `8b96a77`）。下文 M0–M6 决策表中关于 `meros` Facade “可选/按需创建”的表述是迁移期时点记录；v0.1 起 [`meros`](../../crates/meros/README.md) 是官方用户入口（`meros::prelude` + 默认组合），`meros-core` 保持其下官方默认组合与兼容 Facade。标准版本 1.0 与 Crate 兼容矩阵见 [`compatibility.md`](compatibility.md)，贡献与发布流程见 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)。
 
-> **状态**：**Stage M0–M6 已实施完成（2026-12-15，M0 基线 `8b96a77`）**。M0 为本文件架构裁决；M1–M5 完成物理模块化与初步契约落地（Stage M5 记录见 §16）；**Stage M6（Modular Contract Completion，§17）** 完成模块边界完整性修复与真实可替换性验收：推导算法迁出 Store、BoundStore 泛型化、按组件能力校验、语义读契约补齐、模块符合性套件扩展、源码清理、独立标准补全与发布验证。标准版本 1.0 与 Crate 兼容矩阵见 [`compatibility.md`](compatibility.md)，贡献与发布流程见 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)。
+> **阶段记录**：M0 为本文件架构裁决；M1–M5 完成物理模块化与初步契约落地（Stage M5 记录见 §16）；Stage M6（Modular Contract Completion，§17）完成模块边界完整性修复与真实可替换性验收：推导算法迁出 Store、BoundStore 泛型化、按组件能力校验、语义读契约补齐、模块符合性套件扩展、源码清理、独立标准补全与发布验证。
 >
 > **阶段记录**：Stage M0 仅完成架构裁决（不创建/移动 Crate、不改源码或冻结 `specs/`）；M1–M5 完成目录与 Crate 物理拆分、初步接口抽取与分发基础（§16）；M6 完成语义/接口/实现/组合层级的契约补齐和真实替换验证（§17）。现有八份冻结 `specs/*.md` 保持原样，`specs/<module>/standard.md` 已扩写为可独立实现的模块规范；Core 冻结语义通过兼容 Facade 保持。
 >

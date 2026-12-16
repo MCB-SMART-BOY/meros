@@ -1,8 +1,6 @@
 # API Friction
 
-> **Status**: Current — 跟踪真实 L2 消费者与 2026-12-16/17 评估暴露的 API 摩擦及已落地的 facade/L2 便利 helper；路线上下文见 [Meros Roadmap](../roadmap.md)。**当前不新增任何 Core 抽象、不修改冻结 `specs/` 或 Core 契约。** 日常操作边界见 [操作边界指南](../guides/operating-boundaries.md)，关系建模用法见 [关系建模教程](../guides/relation-modeling.md)。
-
-来源：[L2 Vertical Consumer Validation](../../tools/projection-prototype/docs/l2-validation.md) 的 API friction points、第二独立消费者 [evidence-index](../../tools/evidence-index/README.md) 与 2026-12-16/17 assessment。决策门禁遵循[设计哲学](../philosophy.md)的 **Evidence before generality**：至少两个独立真实消费者命中同一问题，且 L2 组合无法更便宜地解决时，才考虑新的 Core 抽象、crate、DSL 或协议，并先走 Stage A 裁决；无此证据只用 facade/L2 helper 或记录在案。
+本页跟踪真实 L2 消费者暴露的 Meros API 摩擦、已落地的 facade/L2 helper 以及后续准入判断。来源：[L2 Vertical Consumer Validation](../../tools/projection-prototype/docs/l2-validation.md) 的 API friction points、第二独立消费者 [evidence-index](../../tools/evidence-index/README.md) 与 2026-12-16/17 assessment。决策门禁遵循[设计哲学](../philosophy.md)的 **Evidence before generality**：至少两个独立真实消费者命中同一问题，且 L2 组合无法更便宜地解决时，才考虑新的 Core 抽象、crate、DSL 或协议，并先走 Stage A 裁决；无此证据只用 facade/L2 helper 或记录在案。
 
 ## 第一优先级 helper 落地状态
 

@@ -88,6 +88,7 @@ fn main() -> Result<(), MerosError> {
 
 Runnable examples live in this crate:
 
+- `cargo run -p meros --example readme_demo` — the task/person/scope/relation scenario shown in the root README.
 - `cargo run -p meros --example quickstart` — the facade and prelude basics above.
 - `cargo run -p meros --example modular_architecture` — default and custom Store composition through `meros-core`.
 - `cargo run -p meros --example facade_helpers` — unified `Query`, registration helpers, contextual errors and transactional relation replacement.

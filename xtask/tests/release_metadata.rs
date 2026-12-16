@@ -132,14 +132,28 @@ fn assert_docs_layout(root: &Path) {
                 continue;
             }
             let text = fs::read_to_string(&path).unwrap();
-            let status_valid = ["Current", "Proposal", "Historical", "Archive"]
-                .iter()
-                .any(|status| text.contains(&format!("**Status**: {status}")));
-            assert!(
-                status_valid,
-                "{} must declare **Status**: Current/Proposal/Historical/Archive",
-                path.display()
-            );
+            let relative = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let has_status = |status: &str| text.contains(&format!("**Status**: {status}"));
+            if relative.starts_with("docs/proposals/") {
+                assert!(
+                    has_status("Proposal"),
+                    "{relative} must declare **Status**: Proposal"
+                );
+            } else if relative.starts_with("docs/archive/") {
+                assert!(
+                    has_status("Historical") || has_status("Archive"),
+                    "{relative} must declare **Status**: Historical or Archive"
+                );
+            } else if relative.starts_with("docs/architecture/stage-a-") {
+                assert!(
+                    has_status("Historical"),
+                    "{relative} is a frozen-spec redirect page and must remain Historical"
+                );
+            }
         }
     }
 }

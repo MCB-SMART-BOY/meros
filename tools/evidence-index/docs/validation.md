@@ -1,6 +1,6 @@
 # evidence-index Validation and Measurement Record
 
-> **Status**: Current — 第二独立消费者 `evidence-index` 的验证、规模探测、等价对照与 API 摩擦记录；工具概览与命令见 [README](../README.md)，当前范围与优先级见 [Meros Roadmap](../../../docs/roadmap.md)，跨消费者摩擦见 [API Friction](../../../docs/engineering/api-friction.md)。以下测量表保留 2026-12-17 的运行日期与基线，是时点记录；docs/ 文件重组后当前文档/链接计数可能高于记录值，实时计数以工具运行输出为准。
+本页记录 `evidence-index` 的验证结果、规模探测、等价对照与 API 摩擦；工具概览与命令见 [README](../README.md)，跨消费者摩擦见 [API Friction](../../../docs/engineering/api-friction.md)。以下测量表保留 2026-12-17 的运行日期与基线，是时点记录；docs/ 文件重组后当前文档/链接计数可能高于记录值，实时计数以工具运行输出为准。
 
 ## Long-running and incremental evidence
 

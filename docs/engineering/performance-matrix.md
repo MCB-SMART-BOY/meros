@@ -1,6 +1,4 @@
-# Meros Core Performance Matrix (Current)
-
-> **Status**: Current — measured performance matrix artifact for the Meros Core default composition over 10k/100k data-object scales, sparse/dense non-derived base graphs, and bounded single/multi-level derivation forests; current scope and direction are governed by [Meros Roadmap](../roadmap.md). This is a measurement record, not a new semantic contract.
+# Meros Core Performance Matrix
 
 ## Purpose
 

@@ -1,7 +1,5 @@
 # Getting Started：使用 Meros
 
-> **Status**: Current — 用户教程；当前冻结范围、下一步与条件性方向见 [Meros Roadmap](../roadmap.md)。
-
 > **导读**：这份教程面向第一次接触 Meros 的读者。它不是 API 清单，而是一个问题驱动的导览：每节先提出一个真实问题，再展示 Meros 用什么原语回答它、为什么这样建模。贯穿领域是校园事务——课程、任务、人、批次——贴近到你可以自己判断每个原语有没有用。完整可运行程序就是 [`crates/meros-core/examples/tour.rs`](../../crates/meros-core/examples/tour.rs)，与本教程十节一一对应；文中引用的输出全部是实测结果。
 >
 > 想知道这些设计背后的前提与动机，读 [前提与计算思想](concepts.md)；想看六个领域场景的组合模式，读 [配方集](recipes.md)；想先了解 v0.1 的并发/恢复/错误/规模限制，读 [操作边界指南](operating-boundaries.md)；想系统学习关系 Schema 与 facade helpers，读 [关系建模教程](relation-modeling.md)。

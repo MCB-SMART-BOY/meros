@@ -1,7 +1,5 @@
 # Meros Release Changelog
 
-> **Status**: Current — 发布变更历史与当前未发布变更记录；当前范围、补丁发布计划与条件性方向见 [Meros Roadmap](../roadmap.md)，v0.1.0 完整说明见 [发布说明](v0.1.md)。
-
 ## Unreleased — patch release pending
 
 Post-v0.1.0 work on `master` (not part of the published crates.io source archives yet; see [Meros Roadmap](../roadmap.md) Next):

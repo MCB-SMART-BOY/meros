@@ -1,6 +1,6 @@
 # Meros Roadmap
 
-> **Status**: Current — 本文是 Meros 唯一权威路线图入口，只使用 **Current** / **Next** / **Conditional** / **Archive** 四个状态分区。它不覆盖 [`specs/`](../specs/) 的冻结 Core 契约，也不把长期愿景写成已实现能力；各文档状态行回链到本文，冻结语义仍以 `specs/` 为准。完整文档地图、权威层级与放置规则见 [文档门户](README.md)。
+本页记录 Meros 当前已验证范围、下一步工作、条件性方向与归档；语义契约以 [`specs/`](../specs/README.md) 为准，完整文档地图见 [文档门户](README.md)。
 
 ## Current
 
@@ -18,36 +18,10 @@
 **本阶段已落地增量（v0.1 冻结语义核之外，补丁发布前）**：
 
 - **Facade helper landing**：官方 [`meros` facade](../crates/meros/README.md) 已补上日常消费者反复需要的便利层——Query facade、批量读取（batch reads）、类型/Schema 注册 helper、带上下文的 `ContextualError` 与关系替换 helper（在事务内组合 remove+insert，不新增 Core in-place replacement 语义）；L2 侧已有 `tools/projection-prototype/src/atomic.rs` 原子状态落盘 helper（temp + `sync_all` + rename + `.bak` 回退）。这些都属于 facade/L2 便利与工作流，不改变冻结 `specs/` 或新增 Core 抽象。
-- **操作边界、建模与性能文档**：新增 [操作边界指南](guides/operating-boundaries.md)（5 分钟了解 v0.1 并发、恢复、错误与资源边界）、[关系建模教程](guides/relation-modeling.md)（Schema/角色/基数、实体与关系建模步骤、Query facade/批量读/注册/上下文错误/关系替换 helper 用法）与 [性能矩阵](engineering/performance-matrix.md)（当前性能证据与规模结果，含边界说明）。
 - **真实消费者证据**：除外部 `meros-repo-index` 外，仓库内已有两个独立 L2 消费者（均只依赖 crates.io `meros-core = "0.3.0"`）：[projection-prototype](../tools/projection-prototype/README.md)（真实 mcbtodo Vault 全链路；**24 tests（15 `consumer` + 9 `l2`）**，含原子状态/备份恢复、路径诊断与 1k/10k/100k 规模/重复更新探测）与 [evidence-index](../tools/evidence-index/README.md)（第二独立消费者：真实 `docs/`/`specs/` Markdown → 文档/链接关系 → 事务增量更新 → CSR 恢复/查询；13 tests（3 unit + 10 integration）；真实仓库扫描与增量指标见 [README](../tools/evidence-index/README.md) 与 [validation.md](../tools/evidence-index/docs/validation.md)）。
 - **Document version/source archive audit**：18 个 crate 的版本号全部与 [兼容矩阵](architecture/compatibility.md) 及生成证据一致；但当前源码归档在 **7 个 crate** 上因发布后的提交与新增 facade/文档变更存在漂移（`meros-types`、`meros-store-memory`、`meros-core`、`meros-codec-csr`、`meros-schema`、`meros-scope`、`meros`），**不得宣称源码一致**；补丁发布对齐源码归档见 Next。
 
-**当前权威与活跃文档**：
-
-| 文档 | 状态 | 作用 |
-| --- | --- | --- |
-| [文档门户](README.md) | Current | 完整文档地图、权威层级与放置规则 |
-| [README](../README.md) | Current | 项目前门、快速开始与入口导航 |
-| [设计哲学](philosophy.md) | Current | 长期设计指导（不是冻结契约，不引入 API） |
-| [前提与计算思想](guides/concepts.md) | Current | 设计前提与边界 |
-| [Getting Started](guides/getting-started.md) | Current | 用户教程（与 `tour.rs` 对应） |
-| [操作边界指南](guides/operating-boundaries.md) | Current | v0.1 5 分钟操作边界：并发、恢复、错误、规模与资源预算 |
-| [关系建模教程](guides/relation-modeling.md) | Current | 关系建模教程：Schema/角色/基数、实体与关系步骤、facade helpers |
-| [配方集](guides/recipes.md) | Current | 组合模式与配方 |
-| [工程依赖纪律](engineering/dependencies.md) | Current | 依赖边界 |
-| [工程架构](engineering/architecture.md) | Current | 当前工程体系、任务与工具边界 |
-| [验证摘要](engineering/verification.md) | Current | 当前检查矩阵与验证证据入口 |
-| [性能矩阵](engineering/performance-matrix.md) | Current | 当前性能与规模证据矩阵（含测量边界） |
-| [API Friction](engineering/api-friction.md) | Current | 真实消费者暴露的 API 摩擦跟踪与 helper 落地状态 |
-| [Generated Verification Evidence](engineering/verification.generated.md) | Current | 由 `cargo xtask evidence` 生成的数量与版本证据 |
-| [v0.1 发布说明](releases/v0.1.md) | Current | v0.1.0 冻结语义、边界与 crate 版本矩阵 |
-| [变更记录](releases/changelog.md) | Current | v0.1.0 发布历史与当前 Unreleased 变更 |
-| [MMAS-001 模块化架构规范](architecture/mmas-001-modular-architecture.md) | Current | 已落地的模块化架构、标准与替换契约 |
-| [兼容矩阵](architecture/compatibility.md) | Current | 标准、crate 与 Codec 版本/Profile 兼容矩阵 |
-| [`specs/`](../specs/)（[索引](../specs/README.md)） | Current | 八份冻结 Core 语义契约与模块标准，唯一语义权威 |
-| [`meros` crate README](../crates/meros/README.md) | Current | 官方用户入口、facade helpers 与使用边界 |
-| [L2 Vertical Consumer Validation](../tools/projection-prototype/docs/l2-validation.md) | Current | 真实 mcbtodo 投影消费者验证记录、指标、规模/故障硬化与摩擦来源 |
-| [evidence-index README](../tools/evidence-index/README.md) | Current | 第二独立消费者：真实 `docs/`/`specs/` Markdown 知识/证据索引验证与指标；测量记录见其 `docs/validation.md` |
+当前文档范围、性能、API 摩擦与验证摘要见 [文档门户](README.md)，本页不再重复维护文档清单。
 
 ## Next
 
@@ -77,23 +51,4 @@
 
 ## Archive
 
-历史记录与档案保留原文；目录索引见 [档案索引](archive/README.md)。下表状态列只使用 **Historical**（时点记录/历史设计/裁决过程记录）与 **Archive**（已归档工程/PoC 记录）；「Stage A decision」仅作为说明文字，不是独立状态值，当前语义以 `specs/` 为准。待审查提案不归入 Archive，见 [文档门户](README.md) 与 `docs/proposals/`。
-
-| 文档 | 状态 | 说明 |
-| --- | --- | --- |
-| [bootstrap.md](archive/history/bootstrap.md) | Historical | 原始 Bootstrap 规范，历史设计动机与 AC，不构成现行要求 |
-| [runtime-and-compiler.md](archive/history/runtime-and-compiler.md) | Historical | 可选 L2/L3 演进提案（历史），不是 v0.1 前提 |
-| [m-009-cross-domain-validation.md](archive/evidence/m-009-cross-domain-validation.md) | Historical | M-009 跨领域验证证据记录 |
-| [m-009-common-mechanism-review.md](archive/evidence/m-009-common-mechanism-review.md) | Historical | M-009 共性机制审查结论：证据不足以新增 Core 抽象或 crate |
-| [meros-equivalent-cost-comparison.md](archive/evidence/meros-equivalent-cost-comparison.md) | Historical | 普通 Rust 等价成本对照记录 |
-| [meros-repo-index-consumer.md](archive/evidence/meros-repo-index-consumer.md) | Historical | 已移出主仓库的 `meros-repo-index` 消费者历史记录 |
-| [v0.1-release-gate.md](archive/evidence/v0.1-release-gate.md) | Historical | v0.1 Release Gate 证据记录（含 v0.1-R1 复核） |
-| [stage-a-change-observation.md](archive/decisions/stage-a-change-observation.md) | Historical | Stage A decision record：变更观测范围裁决记录；契约见 `specs/` 与发布说明 |
-| [stage-a-codec-and-identity.md](archive/decisions/stage-a-codec-and-identity.md) | Historical | Stage A decision record：M-008 Stage A r2 过程与证据；当前契约见 [specs/codec-and-identity.md](../specs/codec-and-identity.md) |
-| [stage-a-observable-state-read-consistency.md](archive/decisions/stage-a-observable-state-read-consistency.md) | Historical | Stage A decision record：P1-R1 裁决过程；当前契约见 [specs/transaction-read-consistency.md](../specs/transaction-read-consistency.md) |
-| [stage-a-v0.1-r1-correctness.md](archive/decisions/stage-a-v0.1-r1-correctness.md) | Historical | Stage A decision record：v0.1-R1 Codec 正确性收敛裁决记录 |
-| [stage-a-v0.2-mechanisms.md](archive/decisions/stage-a-v0.2-mechanisms.md) | Historical | Stage A decision record：v0.2 机制范围裁决：三项均未立即建设，记录重评条件 |
-| [MEAS-001 工程架构记录](archive/engineering/architecture.md) | Archive | 历史工程体系记录（Stage E0–E5） |
-| [Build System Design](archive/engineering/build-system.md) | Archive | 历史构建系统设计记录 |
-| [Stage E5 Verification Record](archive/engineering/release.md) | Archive | 历史工程系统验证记录 |
-| [M-009 PoCs](archive/pocs/) | Archive | 归档 PoC：[poc_knowledge.rs](archive/pocs/poc_knowledge.rs)、[poc_collab.rs](archive/pocs/poc_collab.rs)、[poc_analysis.rs](archive/pocs/poc_analysis.rs)、[plain_baseline.rs](archive/pocs/plain_baseline.rs) |
+已完成并冻结的历史设计、验证记录、工程记录与 PoC 保存在 [`docs/archive/`](archive/README.md)，不构成当前要求，也不随当前实现更新；包含原始 Bootstrap、M-009 跨领域验证、Stage A 裁决记录、v0.1 Release Gate、历史工程体系（MEAS-001）与归档 PoC。待审查提案见 [`docs/proposals/`](proposals/meros-dynamic-requirements.md)，当前语义仍以 [`specs/`](../specs/README.md) 为准。

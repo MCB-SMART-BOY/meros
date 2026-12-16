@@ -1,7 +1,5 @@
 # projection-prototype
 
-> **Status**: Current — 独立 L2 mcbtodo 投影消费者工具说明；验证记录见 [docs/l2-validation.md](docs/l2-validation.md)，当前范围见 [Meros Roadmap](../../docs/roadmap.md)，文档总索引见 [文档门户](../../docs/README.md)。
-
 Standalone, read-only L2 consumer/adapter for the mcbtodo projection v1
 snapshot contract, built only on the public `meros-core` API. It is an
 independent Cargo workspace (excluded from the root product workspace) and

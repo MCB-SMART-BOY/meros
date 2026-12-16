@@ -1,6 +1,6 @@
-# Meros Current Verification Summary
+# Meros Verification Summary
 
-> **Status**: Current — 当前验证矩阵与检查摘要；范围与优先级见 [Meros Roadmap](../roadmap.md)。Workspace 测试计数与 Crate 版本由 [`verification.generated.md`](verification.generated.md) 生成记录；本页的人工摘要行由 `cargo xtask evidence --write` 同步。
+本页汇总当前工作区的检查结果与验证矩阵。Workspace 测试计数与 18 个可发布 Crate 版本记录在 [verification.generated.md](verification.generated.md)；本页的人工摘要行由 `cargo xtask evidence --write` 同步，范围与计划见 [Meros Roadmap](../roadmap.md)。
 
 当前 workspace 测试结果：**224 passed / 0 failed / 3 ignored**（完整计数与 18 个可发布 Crate 版本见 [verification.generated.md](verification.generated.md)）。
 

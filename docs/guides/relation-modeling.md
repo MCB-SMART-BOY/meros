@@ -1,7 +1,5 @@
 # 关系建模教程：从实体到 Schema、查询与更新
 
-> **Status**: Current — 关系建模教程；当前冻结范围、下一步与条件性方向见 [Meros Roadmap](../roadmap.md)。本文展示公开 API 的概念性用法（fenced snippets 为按当前 API 编写的 sketch，不声称运行输出）；可运行示例见 [`crates/meros/examples/quickstart.rs`](../../crates/meros/examples/quickstart.rs) 与 [`crates/meros/examples/facade_helpers.rs`](../../crates/meros/examples/facade_helpers.rs)。
-
 本教程回答「怎样在一个 Meros `Store` 里把领域里的实体和关系表达清楚，并且写对、查对、改对」。基础原语见 [Getting Started](getting-started.md)，更多组合模式见 [配方集](recipes.md)，精确语义以 [`specs/relation-semantics.md`](../../specs/relation-semantics.md)、[`specs/object-model.md`](../../specs/object-model.md)、[`specs/query-and-invariants.md`](../../specs/query-and-invariants.md) 为准；并发/持久化边界见 [操作边界指南](operating-boundaries.md)。
 
 ## 1. 先决定：什么放进实体，什么放进关系

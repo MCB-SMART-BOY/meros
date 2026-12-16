@@ -1,7 +1,5 @@
 # Meros Standard and Crate Compatibility Matrix
 
-> **Status**: Current — 标准、crate、Codec 与能力 Profile 兼容矩阵；路线上下文见 [Meros Roadmap](../roadmap.md)。
-
 Standards and Rust crates are versioned independently. A standard version is semantic/language-neutral; a crate version is Rust SemVer; codec format versions are separate again (CSR format `1`).
 
 ## Standard versions

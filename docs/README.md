@@ -1,7 +1,5 @@
 # Meros 文档门户
 
-> **Status**: Current — 本文是 Meros 的文档总索引与放置规则。当前范围、下一步、条件性方向与路线状态以 [Meros Roadmap](roadmap.md) 为唯一权威；精确语义以 [`specs/`](../specs/README.md) 为准。
-
 本页回答三个问题：**某类文档应该放在哪里、哪些文档现在有效、不同读者应该从哪里开始。** 长期设计原则见 [设计哲学](philosophy.md)，当前操作边界见 [操作边界指南](guides/operating-boundaries.md)，当前工程体系见 [工程架构](engineering/architecture.md)。
 
 ## 1. 权威层级与状态标记
@@ -18,14 +16,14 @@
 | 代码与工具文档 | [`crates/`](../crates/meros/README.md)、[`tools/`](../tools/projection-prototype/README.md)、[`benchmarks/`](../benchmarks/meros-equivalent-control/README.md) | 描述对应组件；组件契约仍以 `specs/` 为准 | 使用或维护具体 crate/tool 时 |
 | Agent Harness | [`../AGENTS.md`](../AGENTS.md)、[`.agents/`](../.agents/README.md) | 仅在其声明的 scope 与适用条件下有效 | 自动化协作、角色与工作流任务时 |
 
-**文档状态标记**统一使用：
+**文档生命周期**：`docs/guides/`、`docs/engineering/`、`docs/releases/`、`docs/legal/`、[root README](../README.md) 和 [CONTRIBUTING.md](../CONTRIBUTING.md) 默认就是当前、可直接阅读的文档，不再每篇重复写状态横幅。需要提醒生命周期的文档使用明确标记：
 
-- **Current**：反映当前代码、契约或流程，可直接依赖；可观察语义仍以 `specs/` 为准。
 - **Proposal**：待审查、未被采纳的候选方向；正文中的 MUST/SHOULD、阶段与接口不是当前 API。
 - **Historical**：时点决策或验证记录；保留过程与证据，不随当前实现更新。
 - **Archive**：已归档的工程、PoC 或消费者材料；只读保存，不恢复为活跃文档。
+- **Current**：需要与历史/提案明确区分的当前规范可使用；普通当前文档默认有效，无需额外横幅，也不在文首写“路线见 Roadmap”之类的模板化套话。
 
-> `Meros Roadmap` 的四个分区是**计划状态**（`Current` / `Next` / `Conditional` / `Archive`）；单篇文档的 `Status` 行是**文档生命周期状态**（`Current` / `Proposal` / `Historical` / `Archive`）。两者由 `docs/roadmap.md` 与本文对应说明；`specs/` 中的冻结契约不使用状态行，始终是当前语义权威。
+> `Meros Roadmap` 的四个分区是**计划状态**（`Current` / `Next` / `Conditional` / `Archive`）；文档生命周期标记用于解释某份文档是否仍可依赖。两者含义不同，`specs/` 中的冻结契约不使用状态行，始终是当前语义权威。
 
 ## 2. 按读者开始
 
@@ -44,39 +42,39 @@
 
 ### 3.1 导航与指导
 
-| 文档 | 状态 | 作用 |
-| --- | --- | --- |
-| [roadmap.md](roadmap.md) | Current | 唯一权威路线图：Current / Next / Conditional / Archive，当前范围、已验证证据与条件性方向 |
-| [philosophy.md](philosophy.md) | Current | 长期设计哲学：九条原则、三类标准、分层身份、状态区分与抽象准入门禁 |
-| [guides/operating-boundaries.md](guides/operating-boundaries.md) | Current | 5 分钟了解 v0.1 支持范围、并发模型、恢复边界、错误与资源预算 |
-| [guides/getting-started.md](guides/getting-started.md) | Current | 问题驱动入门教程，与 `crates/meros-core/examples/tour.rs` 对应 |
-| [guides/relation-modeling.md](guides/relation-modeling.md) | Current | 关系建模教程：Schema、角色、基数、查询与更新模式 |
-| [guides/recipes.md](guides/recipes.md) | Current | 六个组合模式配方，与 `crates/meros-core/examples/poc.rs` 对应 |
-| [guides/concepts.md](guides/concepts.md) | Current | 设计前提、基本模型与「它不是什么」 |
+| 文档 | 作用 |
+| --- | --- |
+| [roadmap.md](roadmap.md) | 唯一权威路线图：Current / Next / Conditional / Archive，当前范围、已验证证据与条件性方向 |
+| [philosophy.md](philosophy.md) | 长期设计哲学：九条原则、三类标准、分层身份、状态区分与抽象准入门禁 |
+| [guides/operating-boundaries.md](guides/operating-boundaries.md) | 5 分钟了解 v0.1 支持范围、并发模型、恢复边界、错误与资源预算 |
+| [guides/getting-started.md](guides/getting-started.md) | 问题驱动入门教程，与 `crates/meros-core/examples/tour.rs` 对应 |
+| [guides/relation-modeling.md](guides/relation-modeling.md) | 关系建模教程：Schema、角色、基数、查询与更新模式 |
+| [guides/recipes.md](guides/recipes.md) | 六个组合模式配方，与 `crates/meros-core/examples/poc.rs` 对应 |
+| [guides/concepts.md](guides/concepts.md) | 设计前提、基本模型与「它不是什么」 |
 
 ### 3.2 工程与验证
 
-| 文档 | 状态 | 作用 |
-| --- | --- | --- |
-| [engineering/architecture.md](engineering/architecture.md) | Current | 工程体系职责分层、Xtask、CI、工具边界与文档组织 |
-| [engineering/verification.md](engineering/verification.md) | Current | 当前验证矩阵与检查摘要；计数以生成证据为准 |
-| [engineering/verification.generated.md](engineering/verification.generated.md) | Generated | 由 `cargo xtask evidence --write` 生成的测试计数与 Crate 版本；不要手工编辑 |
-| [engineering/performance-matrix.md](engineering/performance-matrix.md) | Current | 10k/100k、稀疏/稠密、推导与事务/恢复/内存/资源预算测量 |
-| [engineering/api-friction.md](engineering/api-friction.md) | Current | 真实消费者暴露的 API 摩擦、helper 落地状态与决策门禁 |
-| [engineering/dependencies.md](engineering/dependencies.md) | Current | 依赖纪律、工具链与纯 Rust 脚本语言约束 |
+| 文档 | 作用 |
+| --- | --- |
+| [engineering/architecture.md](engineering/architecture.md) | 工程体系职责分层、Xtask、CI、工具边界与文档组织 |
+| [engineering/verification.md](engineering/verification.md) | 当前验证矩阵与检查摘要；计数以生成证据为准 |
+| [engineering/verification.generated.md](engineering/verification.generated.md) | 由 `cargo xtask evidence --write` 生成的测试计数与 Crate 版本；不要手工编辑 |
+| [engineering/performance-matrix.md](engineering/performance-matrix.md) | 10k/100k、稀疏/稠密、推导与事务/恢复/内存/资源预算测量 |
+| [engineering/api-friction.md](engineering/api-friction.md) | 真实消费者暴露的 API 摩擦、helper 落地状态与决策门禁 |
+| [engineering/dependencies.md](engineering/dependencies.md) | 依赖纪律、工具链与纯 Rust 脚本语言约束 |
 
 ### 3.3 当前架构、发布与法律
 
-| 文档 | 状态 | 作用 |
-| --- | --- | --- |
-| [architecture/mmas-001-modular-architecture.md](architecture/mmas-001-modular-architecture.md) | Current | 模块化架构规范：标准所有权、Crate 边界、依赖 DAG、替换与符合性 |
-| [architecture/compatibility.md](architecture/compatibility.md) | Current | 标准版本、Crate SemVer、Codec 格式与能力 Profile 兼容矩阵 |
-| [releases/v0.1.md](releases/v0.1.md) | Current | v0.1.0 L1 语义核发布说明、冻结范围与 Crate 版本矩阵 |
-| [releases/changelog.md](releases/changelog.md) | Current | 发布变更历史与当前 Unreleased 变更记录 |
-| [legal/trademark.md](legal/trademark.md) | Current | 名称、商标与官方符合性标识使用政策 |
-| [根 README](../README.md) | Current | 项目前门：定位、快速开始、许可证与文档入口 |
-| [根 CONTRIBUTING.md](../CONTRIBUTING.md) | Current | 贡献流程、workspace 布局、命令、模块契约与发布政策 |
-| [`/specs/README.md`](../specs/README.md) | Current | 八份冻结规范与 12 份模块标准映射 |
+| 文档 | 作用 |
+| --- | --- |
+| [architecture/mmas-001-modular-architecture.md](architecture/mmas-001-modular-architecture.md) | 模块化架构规范：标准所有权、Crate 边界、依赖 DAG、替换与符合性 |
+| [architecture/compatibility.md](architecture/compatibility.md) | 标准版本、Crate SemVer、Codec 格式与能力 Profile 兼容矩阵 |
+| [releases/v0.1.md](releases/v0.1.md) | v0.1.0 L1 语义核发布说明、冻结范围与 Crate 版本矩阵 |
+| [releases/changelog.md](releases/changelog.md) | 发布变更历史与当前 Unreleased 变更记录 |
+| [legal/trademark.md](legal/trademark.md) | 名称、商标与官方符合性标识使用政策 |
+| [根 README](../README.md) | 产品定位、具体示例、快速开始、文档入口与许可证 |
+| [根 CONTRIBUTING.md](../CONTRIBUTING.md) | 贡献流程、workspace 布局、命令、模块契约与发布政策 |
+| [`specs/README.md`](../specs/README.md) | 八份冻结规范与 12 份模块标准映射 |
 
 > `docs/architecture/` 中保留三个 `stage-a-*.md` 最小重定向页（可观察状态与事务读一致性、Codec 与持久化身份、v0.1-R1 正确性收敛），仅因为冻结的 `specs/` 仍引用原路径；其完整内容位于 [archive/decisions/](archive/decisions/stage-a-observable-state-read-consistency.md)，不要在重定向页继续追加内容。
 
@@ -107,9 +105,9 @@
 
 ## 4. 放置与维护规则
 
-1. **根目录只保留标准入口。** 根 `README.md` 只放稳定定位、快速开始、简短导航与许可证；`CONTRIBUTING.md`、`AGENTS.md` 与许可证/政策入口保持标准位置。单次修改、发布审计、测试计数、性能结果、详细文档地图不写进根 README，分别进入 [Meros Roadmap](roadmap.md)、[changelog](releases/changelog.md)、[engineering/](engineering/architecture.md) 或本页。
+1. **根目录只保留标准入口。** 根 `README.md` 面向第一次打开项目的人：一眼说明 Meros 是什么、为什么有用、一个具体可运行示例、快速开始、简短导航与许可证；`CONTRIBUTING.md`、`AGENTS.md` 与许可证/政策入口保持标准位置。当前范围/下一步、发布审计、测试计数、性能结果、完整文档地图不写进根 README，分别进入 [Meros Roadmap](roadmap.md)、[changelog](releases/changelog.md)、[engineering/](engineering/architecture.md) 或本页。
 2. **按生命周期归档，而不是按写作时间堆放。** 当前架构只放 `docs/architecture/`；待审查提案放 `docs/proposals/`；已裁决过程与历史证据放 `docs/archive/decisions/` 与 `docs/archive/evidence/`；被取代的历史设计放 `docs/archive/history/` 或 `docs/archive/engineering/`。`docs/archive/` 中的文档不再随当前实现更新，只在开头保留回链与定位注记。
 3. **每篇文档只有一个权威职责。** 语义唯一权威是 `specs/`；范围/优先级由 `docs/roadmap.md` 决定；测试计数与版本以 [`verification.generated.md`](engineering/verification.generated.md)（由 `cargo xtask evidence --write` 生成）为准；消费者测度只在对应工具文档记录。其他文档只链接，不复制成长段事实。
 4. **发布与变更同步。** 冻结语义或公开 API 变更先走 Stage A/Stage B 并更新 `specs/`；然后按影响更新 `docs/releases/changelog.md`、当前 release notes、[兼容矩阵](architecture/compatibility.md)、[API Friction](engineering/api-friction.md)、教程与 [Meros Roadmap](roadmap.md)。不要修改 `docs/archive/` 中历史记录来掩盖变化。
-5. **状态与链接是检查项。** 新增或移动 Markdown 后，使用相对链接、回链 [Meros Roadmap](roadmap.md)（除 `specs/` 与重定向页外）并写 `Status` 行。运行 `cargo test --locked -q -p xtask --test docs`（或 `cargo xtask docs`）检查链接；涉及生成证据时运行 `cargo xtask evidence --check`。不要在仓库根新增另一套文档索引。
+5. **链接与生命周期标记是检查项。** 新增或移动 Markdown 后使用相对链接；提案、归档与重定向页写明对应的生命周期标记，普通当前文档直接围绕主题写作，不需要重复“Status: Current — 路线见 Roadmap”之类的模板化横幅。运行 `cargo test --locked -q -p xtask --test docs`（或 `cargo xtask docs`）检查链接；涉及生成证据时运行 `cargo xtask evidence --check`。不要在仓库根新增另一套文档索引。
 6. **纯 Rust 仓库工具纪律。** 文档构建、链接检查和发布审计使用 `cargo xtask` 等 Rust 原生工具；不新增其他语言脚本（详见 [engineering/dependencies.md](engineering/dependencies.md) 与 [`AGENTS.md`](../AGENTS.md)）。

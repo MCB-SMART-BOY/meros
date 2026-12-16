@@ -1,15 +1,15 @@
 # evidence-index
 
-> **Status**: Current — 第二独立消费者工具说明；验证与测量记录见 [docs/validation.md](docs/validation.md)，当前范围见 [Meros Roadmap](../../docs/roadmap.md)，文档总索引见 [文档门户](../../docs/README.md)。
+An independent Markdown knowledge/evidence index built on the public `meros-core` API. It scans
+the repository's real Markdown files under `docs/` and `specs/`, records document metadata, indexes
+links as typed `evidence.links_to` relations, and supports transactional incremental updates,
+CSR snapshot recovery, backlinks, broken-link reports and drift checks.
 
-A second genuinely independent real consumer of public Meros (assessment Stage 2/3): a small
-knowledge/evidence index over the repository's real Markdown files under `docs/` and `specs/`.
-
-It is independent from `tools/projection-prototype` (the mcbtodo projection consumer): it has
-different payloads (`EvidenceDocument`), a different relation schema (`evidence.links_to`),
+It is a separate consumer from `tools/projection-prototype` (the mcbtodo projection consumer): it
+has different payloads (`EvidenceDocument`), a different relation schema (`evidence.links_to`),
 Markdown link extraction and incremental reconcile rules, a different persistence/query surface and
-no shared crate. This tool **does not replace the mcbtodo projection**; it exists to exercise the
-same `meros-core` public API from a different real domain without touching Core.
+no shared crate. It exists to exercise the same `meros-core` public API from a different real
+domain without touching Core.
 
 ## Dependency boundary
 

@@ -4,8 +4,6 @@ Meros Universal Agent Harness validation tool: validates the declarative `.agent
 protocol JSON documents against local schemas. It is an independent Cargo workspace under
 `tools/meros-uah` with its own `Cargo.lock` and is not part of the root product workspace.
 
-> **Status**: Current — Agent Harness 校验工具；当前范围与路线见 [Meros Roadmap](../../docs/roadmap.md)，文档总索引见 [文档门户](../../docs/README.md)。
-
 ## Commands
 
 Run from the repository root:
