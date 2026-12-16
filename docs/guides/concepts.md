@@ -2,7 +2,7 @@
 
 > **Status**: Current — 设计前提与边界；当前冻结范围与方向见 [Meros Roadmap](../roadmap.md)。
 
-> **导读**：这份文档回答「Meros 为什么这样设计」——它把散落在规范与历史文档里的设计前提收拢成一篇叙述。长期设计原则与文档权威关系的总览见[设计哲学](../philosophy.md)，本文展开八条设计前提；适合刚接触本项目、想知道这些抽象从何而来的读者。想学具体用法看 [Getting Started](getting-started.md)，想看真实组合模式看 [配方集](recipes.md)。文中每条前提都标注了它的固化位置（正式契约在 `specs/`，动机原文在 `docs/architecture/bootstrap.md`）。
+> **导读**：这份文档回答「Meros 为什么这样设计」——它把散落在规范与历史文档里的设计前提收拢成一篇叙述。长期设计原则与文档权威关系的总览见[设计哲学](../philosophy.md)，本文展开八条设计前提；适合刚接触本项目、想知道这些抽象从何而来的读者。想学具体用法看 [Getting Started](getting-started.md)，想看真实组合模式看 [配方集](recipes.md)。文中每条前提都标注了它的固化位置（正式契约在 `specs/`，动机原文在 `docs/archive/history/bootstrap.md`）。
 
 ## 一句话定位
 
@@ -56,7 +56,7 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 
 - **问题**：如果「A 包含 B」隐含了 B 的生命周期、权限或调度归属，组织层就被混入了执行语义——行为变得不可预测，而且无法在组织之外替换执行策略。
 - **选择**：成员关系只表达逻辑包含，不产生顺序、所有权、权限继承或生命周期绑定；关系不预设方向性、因果性或触发性；查询是封闭世界观察，结果不授予任何权限。并行、就绪、依赖投影这类「能够自然产生的计算行为」不由核心规定（Emergent Execution），而是调用方用原语组合出来的——[配方集](recipes.md)的工作流一节就是完整示范。
-- **代价与边界**：Core 不提供编排、调度、订阅或通用规则引擎，这些属于上层（L2/L3；长期设计原则见[设计哲学](../philosophy.md)，运行时/编译器路线是可选演进提案，见 [运行时与编译器架构](../architecture/runtime-and-compiler.md)）。这是架构边界，不是功能缺失。
+- **代价与边界**：Core 不提供编排、调度、订阅或通用规则引擎，这些属于上层（L2/L3；长期设计原则见[设计哲学](../philosophy.md)，运行时/编译器路线是可选演进提案，见 [运行时与编译器架构](../archive/history/runtime-and-compiler.md)）。这是架构边界，不是功能缺失。
 - **固化位置**：[scope-semantics](../../specs/scope-semantics.md)「成员资格」节、[query-and-invariants](../../specs/query-and-invariants.md)；动机原文见 Bootstrap §2.2、§3.2–3.3。
 
 ### 5. 严格阻断删除
@@ -124,4 +124,4 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 2. [配方集](recipes.md)——六个领域场景展示「只有原语、没有引擎」时组合查询长什么样；
 3. `specs/` 核心契约按依赖顺序读：[object-model](../../specs/object-model.md)（身份与种类）→ [scope-semantics](../../specs/scope-semantics.md)（包含）→ [relation-semantics](../../specs/relation-semantics.md)（关联）→ [query-and-invariants](../../specs/query-and-invariants.md)（查询组合与不变量），横切层加读 [snapshot-semantics](../../specs/snapshot-semantics.md)（时点快照与惰性组合）、[provenance-and-derivation](../../specs/provenance-and-derivation.md)（全域来源与受限推导）、[transaction-read-consistency](../../specs/transaction-read-consistency.md)（事务读一致性）与 [codec-and-identity](../../specs/codec-and-identity.md)（持久化身份与 CSR v1 快照）；
 4. 源码按公开面读：`crates/meros-core/src/lib.rs`（组合与兼容导出）→ `meros-types` → 语义 Crate（object/schema/scope/relation/provenance）→ 机制契约（store/query/transaction/derivation/codec）→ 默认实现 Crate；
-5. 动机与历史的原始出处：[Bootstrap 规范](../architecture/bootstrap.md)（历史设计文档，定位说明见其文首注记）。
+5. 动机与历史的原始出处：[Bootstrap 规范](../archive/history/bootstrap.md)（历史设计文档，定位说明见其文首注记）。

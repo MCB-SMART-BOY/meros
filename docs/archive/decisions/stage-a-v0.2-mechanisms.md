@@ -1,6 +1,6 @@
 # Stage A 裁决：v0.2 机制范围（基于真实消费者证据）
 
-> **Status**: Historical — Stage A decision record: v0.2 机制范围裁决记录（三项均未立即建设）；路线上下文见 [Meros Roadmap](../roadmap.md)。
+> **Status**: Historical — Stage A decision record: v0.2 机制范围裁决记录（三项均未立即建设）；路线上下文见 [Meros Roadmap](../../roadmap.md)。
 
 > **状态**：已裁决（2026-12-14，基于 v0.1-R1 与首个真实消费者 `meros-repo-index`（外部仓库））。本裁决替代早先仅基于 PoC 的预判，明确 **最小提交 `ChangeSet`、持久化 Dynamic Scope、开放交换格式** 三项 v0.2 机制的取舍、范围与优先级。**当前不实现任何一项，不建设 Event Bus、订阅回调或新 Runtime，不修改既有冻结语义契约。**
 

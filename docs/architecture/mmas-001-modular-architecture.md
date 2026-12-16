@@ -8,7 +8,7 @@
 >
 > **与现有文档的关系**：
 > - [设计哲学](../philosophy.md) 继续提供长期计算语义原则；本文件在其下补充“开放标准 + 独立模块 + 默认组合”的模块化产品定位，不修改其九条原则或 `specs/` 冻结条文。
-> - [工程体系架构（MEAS-001）](../engineering/architecture.md) 继续管理构建、验证、CI 与工程工具；本文件管理**计算体系的模块与标准架构**，不复用工程任务作为计算模块。
+> - 当前[工程架构](../engineering/architecture.md) 管理构建、验证、CI 与工程工具；历史 MEAS-001 记录见 [archive/engineering/architecture.md](../archive/engineering/architecture.md)。本文件管理**计算体系的模块与标准架构**，不复用工程任务作为计算模块。
 > - 现有八份 [`specs/`](../../specs/) 在本阶段全部保留原状；其到模块标准的映射见 §5，正式改写或拆分须在 M1–M5 按阶段单独裁决与评审，不静默改变语义。
 > - Stage M0 时 `crates/meros-core`、`apps/meros-repo-index`、`benchmarks/meros-equivalent-control`、`tools/meros-uah`、`xtask` 保持原位；后续已执行：模块 Crate 抽取与组合（M1–M4）、`meros-repo-index` 移出主仓库、PoC 归档、独立 benchmark/tool 工作区与工程文档精简（M5）。
 
@@ -120,7 +120,7 @@ Meros 的体系分为三个层次：
 ### 4.2 目标目录布局（未来迁移目标，M0 不执行）
 
 ```text
-Cargo.toml / Cargo.lock / README.md / CONTRIBUTING.md / LICENSE-MIT / LICENSE-APACHE / specs/LICENSE / TRADEMARK.md
+Cargo.toml / Cargo.lock / README.md / CONTRIBUTING.md / AGENTS.md / LICENSE-MIT / LICENSE-APACHE / specs/LICENSE / docs/
 crates/
 ├── foundation/
 │   └── meros-types/

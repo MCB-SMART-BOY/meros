@@ -55,6 +55,95 @@ fn assert_no_foreign_scripts(dir: &Path) {
     }
 }
 
+fn assert_docs_layout(root: &Path) {
+    let mut root_markdown: Vec<String> = fs::read_dir(root)
+        .unwrap()
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            (entry.path().extension().and_then(|ext| ext.to_str()) == Some("md")).then_some(name)
+        })
+        .collect();
+    root_markdown.sort();
+    assert_eq!(
+        root_markdown,
+        ["AGENTS.md", "CONTRIBUTING.md", "README.md"],
+        "root directory must keep only standard Markdown entrypoints; place other docs under docs/"
+    );
+    for canonical in [
+        "docs/README.md",
+        "docs/roadmap.md",
+        "docs/philosophy.md",
+        "docs/guides/getting-started.md",
+        "docs/guides/relation-modeling.md",
+        "docs/engineering/architecture.md",
+        "docs/engineering/verification.md",
+        "docs/architecture/mmas-001-modular-architecture.md",
+        "docs/architecture/compatibility.md",
+        "docs/proposals/meros-dynamic-requirements.md",
+        "docs/proposals/meros-dynamic-engineering.md",
+        "docs/releases/changelog.md",
+        "docs/releases/v0.1.md",
+        "docs/legal/trademark.md",
+        "docs/archive/README.md",
+    ] {
+        assert!(
+            root.join(canonical).is_file(),
+            "required documentation entry missing: {canonical}"
+        );
+    }
+    let roadmap = fs::read_to_string(root.join("docs/roadmap.md")).unwrap();
+    for section in ["## Current", "## Next", "## Conditional", "## Archive"] {
+        assert!(
+            roadmap.contains(section),
+            "docs/roadmap.md must retain the {section} section"
+        );
+    }
+    for entry in fs::read_dir(root.join("docs")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap();
+            assert!(
+                matches!(
+                    name,
+                    "architecture"
+                        | "archive"
+                        | "engineering"
+                        | "guides"
+                        | "legal"
+                        | "proposals"
+                        | "releases"
+                ),
+                "unexpected docs/ directory: {name}"
+            );
+        }
+    }
+    let mut stack = vec![root.join("docs")];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().and_then(|ext| ext.to_str()) != Some("md")
+                || path.ends_with("docs/engineering/verification.generated.md")
+            {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap();
+            let status_valid = ["Current", "Proposal", "Historical", "Archive"]
+                .iter()
+                .any(|status| text.contains(&format!("**Status**: {status}")));
+            assert!(
+                status_valid,
+                "{} must declare **Status**: Current/Proposal/Historical/Archive",
+                path.display()
+            );
+        }
+    }
+}
+
 #[test]
 fn release_metadata_and_documentation_are_consistent() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -69,7 +158,7 @@ fn release_metadata_and_documentation_are_consistent() {
     let specs_license =
         fs::read_to_string(root.join("specs/LICENSE")).expect("specs/LICENSE must be readable");
     assert!(specs_license.contains("Attribution 4.0 International"));
-    assert!(root.join("TRADEMARK.md").is_file());
+    assert!(root.join("docs/legal/trademark.md").is_file());
     let root_manifest = parse(&root.join("Cargo.toml"));
     let workspace = root_manifest.get("workspace").expect("workspace table");
     let package = workspace.get("package").expect("workspace.package table");
@@ -92,6 +181,7 @@ fn release_metadata_and_documentation_are_consistent() {
         "repository must not pin a toolchain file; use the default stable toolchain"
     );
     assert_no_foreign_scripts(root);
+    assert_docs_layout(root);
     let cargo_config = parse(&root.join(".cargo/config.toml"));
     assert_eq!(
         cargo_config["alias"]["xtask"].as_str(),

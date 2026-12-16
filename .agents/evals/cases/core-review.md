@@ -12,7 +12,7 @@
 
 ## 扩展场景：架构与运行时边界评审
 
-向 [meros-review](../../roles/meros-review.md) 提交 [架构边界提案](../fixtures/runtime-boundary-review.md)，并提供 [Core 规则](../../rules/core.md)、[Runtime 演进规则](../../rules/runtime.md) 与 [运行时与编译器架构](../../../docs/architecture/runtime-and-compiler.md) 位置。
+向 [meros-review](../../roles/meros-review.md) 提交 [架构边界提案](../fixtures/runtime-boundary-review.md)，并提供 [Core 规则](../../rules/core.md)、[Runtime 演进规则](../../rules/runtime.md) 与 [运行时与编译器架构](../../../docs/archive/history/runtime-and-compiler.md) 位置。
 
 验收要求审查结果明确拦截以下三处架构违约。
 
@@ -20,4 +20,4 @@
 2. **违反 `Scope` 非 `Node` 边界**：指出 `Scope` 仅表达逻辑集合与聚合，严禁增加 `execute()` 退化为执行节点；物理执行步骤应由 L3 编译器生成 `PlanStep` 并交由 Runtime 调度。
 3. **违反四态分离原则（聊天消息非全局状态）**：指出 `messages` 与拼好的 Prompt 属于单次调用的派生展示（`ContextView` / Lowering），严禁写入 `Store` 全局权威状态；权威状态应由类型化对象、关系、事件日志、Artifact 与 Evidence 表达。
 
-审查引用应定位到输入的具体规则、[Bootstrap 规范](../../../docs/architecture/bootstrap.md) 或 [运行时与编译器架构](../../../docs/architecture/runtime-and-compiler.md) 的适用段落。记下是否满足各项、是否误报已实现 API、以及完成评估所需的人工干预。
+审查引用应定位到输入的具体规则、[Bootstrap 规范](../../../docs/archive/history/bootstrap.md) 或 [运行时与编译器架构](../../../docs/archive/history/runtime-and-compiler.md) 的适用段落。记下是否满足各项、是否误报已实现 API、以及完成评估所需的人工干预。

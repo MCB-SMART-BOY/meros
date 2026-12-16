@@ -1,5 +1,7 @@
 # Meros Engineering System v1 — Stage E5 验证记录
 
+> **Status**: Archive — 历史工程体系验证记录（Stage E0–E5），不构成当前要求；当前工程入口见 [工程架构](../../engineering/architecture.md)、[验证摘要](../../engineering/verification.md) 与 [文档门户](../../README.md)。
+
 > **状态**：**Meros Engineering System v1 已确立**（2026-12-14，基线 `c73b8ac`）。本记录汇总 Stage E0–E5 的独立提交、退出条件、本地实测命令与结果、CI 状态与已知外部阻塞，作为 [MEAS-001](architecture.md) 与 [build-system.md](build-system.md) 的发布前验收证据。本记录不修改 Core 语义、冻结 `specs/`、Agent Harness 外部 Schema 或应用行为。
 
 ## 1. 阶段记录与独立提交

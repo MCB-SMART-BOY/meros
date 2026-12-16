@@ -1,8 +1,8 @@
 # 功能等价工程成本对照（plain Rust vs meros-core）
 
-> **Status**: Historical — 功能等价成本对照证据记录；当前范围与方向见 [Meros Roadmap](../roadmap.md)。
+> **Status**: Historical — 功能等价成本对照证据记录；当前范围与方向见 [Meros Roadmap](../../roadmap.md)。
 
-> **定位**：回应审查对 `plain_baseline.rs`「功能不等价」的批评。新增 [`benchmarks/meros-equivalent-control`](../../benchmarks/meros-equivalent-control/) 在同一工作负载下对照两种实现：**纯 std 的普通 Rust 状态库** 与 **`meros-core` 公共 API 驱动**。两边必须通过同一 shared 工作负载、同一数据、同一操作序列与**相同数量的断言**，并都具备稳定身份、Schema 校验、事务回滚、持久化恢复、推导与谱系等可比能力。结果用实际运行数据说话，不用 Vec 下标失效演示代替等价对照。
+> **定位**：回应审查对 `plain_baseline.rs`「功能不等价」的批评。新增 [`benchmarks/meros-equivalent-control`](../../../benchmarks/meros-equivalent-control/) 在同一工作负载下对照两种实现：**纯 std 的普通 Rust 状态库** 与 **`meros-core` 公共 API 驱动**。两边必须通过同一 shared 工作负载、同一数据、同一操作序列与**相同数量的断言**，并都具备稳定身份、Schema 校验、事务回滚、持久化恢复、推导与谱系等可比能力。结果用实际运行数据说话，不用 Vec 下标失效演示代替等价对照。
 
 ## 1. 等价功能覆盖
 
@@ -71,5 +71,5 @@ cargo clippy --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.
 - **正确性**：两档规模、每个实现各 44,490 次断言，全部一致通过；plain 单测覆盖 ID 不复用、Schema/引用/基数拒绝、事务提交/回滚零残留、derive 与独立参考闭包一致、持久化格式版本/label/截断/尾随/校验和拒绝；meros 驱动测试覆盖同一 shared 工作负载。
 - **数据支持的结论**：在这个等价工作负载上，Meros 侧驱动代码显著更薄（约 285 行 vs plain 独立库+适配约 1512 行），功能与断言数量完全等价。2026-12-17 实测显示：**性能风险集中在 build+derive**——Meros 在 60n 约为 plain 的 **11.6x** 慢，在 120n 约为 **20.7x** 慢（本轮 Meros build+derive 11.03 ms / 59.92 ms vs plain 0.95 ms / 2.90 ms）；而事务提交/回滚与持久化 save+recover 处于同量级或 Meros 略快（事务 718 ns vs 809–876 ns、回滚 1.31–1.34 us vs 1.84–1.94 us、save+recover 0.81–2.27 ms vs 0.92–2.63 ms）。
 - **数据不支持的结论**：不能据此证明 Meros 总工程成本更低（未计 `meros-core` 自身约数千行实现）；不能宣称 Meros 在构造/推导路径具有性能优势；不能把事务/持久化的同量级或略快结果外推为其他规模、并发或磁盘故障场景的性能优势；持久化是语义等价而非字节一致（本轮字节数仍为 90,923 vs 88,895 与 244,703 vs 240,035）；Meros CSR 当前无整体校验和（manifest 损坏检测不等同任意位翻转检测）。
-- **后续测量入口**：更大规模（10k/100k）、稀疏/稠密关系图与推导分离的测量与边界说明见 [性能矩阵](../engineering/performance-matrix.md)；本轮结论仅对应本工作负载与 60n/120n 两档。
+- **后续测量入口**：更大规模（10k/100k）、稀疏/稠密关系图与推导分离的测量与边界说明见 [性能矩阵](../../engineering/performance-matrix.md)；本轮结论仅对应本工作负载与 60n/120n 两档。
 - **对照范围限制**：仅覆盖本工作负载的 Object/Relation/Schema/固定 Transitive 推导/Lineage/事务/CSR 恢复语义；不覆盖 Scope/Dynamic Scope/`RelationOf`/全部 Multiplicity 组合/并发/真实磁盘崩溃恢复。此前 `plain_baseline.rs` 仅保留为早期探索、不再作为等价对照依据。

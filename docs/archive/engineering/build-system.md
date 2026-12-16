@@ -1,5 +1,7 @@
 # Meros Build System Design
 
+> **Status**: Archive — 历史构建系统设计记录（Stage E0–E5），不构成当前要求；当前工程入口见 [工程架构](../../engineering/architecture.md) 与 [文档门户](../../README.md)。
+
 > **定位**：MEAS-001 的配套工程文档，记录 Xtask、`xtask/tasks.toml`、任务/Profile 执行模型与本地/CI/性能/发布入口的设计与最终状态。**状态**：Stage E0–E5 已完成，Engineering System v1 已确立（验证记录见 [release.md](release.md)）；E1 实现 Xtask Foundation，E2 完成工具分离，E3 完成 Workspace 重组，E4 统一 CI，E5 完成发布前验证。本文不改变 Core 语义、冻结 `specs/` 或应用行为。
 
 ## 1. 职责边界

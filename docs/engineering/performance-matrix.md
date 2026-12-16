@@ -13,7 +13,7 @@ Provide an explicit, reproducible performance baseline separating:
 
 The benchmark artifact is [`benchmarks/meros-equivalent-control/examples/performance_matrix.rs`](../../benchmarks/meros-equivalent-control/examples/performance_matrix.rs). It uses only `std` plus the public `meros-core` API and runs in the existing independent benchmark workspace; no new crate or workspace is added.
 
-The existing `benchmarks/meros-equivalent-control` main binary is a **separate** comparison workload (plain `std` Rust vs `meros-core` implementation on small 60/120-node graphs, with build+derive, transactions, and save/recover). Its historical record is [meros-equivalent-cost-comparison.md](../architecture/meros-equivalent-cost-comparison.md). This performance matrix is a `meros-core`-only scale/density/derivation matrix and does not replace or overwrite that equivalent-control comparison.
+The existing `benchmarks/meros-equivalent-control` main binary is a **separate** comparison workload (plain `std` Rust vs `meros-core` implementation on small 60/120-node graphs, with build+derive, transactions, and save/recover). Its historical record is [meros-equivalent-cost-comparison.md](../archive/evidence/meros-equivalent-cost-comparison.md). This performance matrix is a `meros-core`-only scale/density/derivation matrix and does not replace or overwrite that equivalent-control comparison.
 
 ## Exact command and environment
 

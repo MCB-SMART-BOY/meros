@@ -4,7 +4,7 @@
     "version": 1,
     "task_id": "scope-direct-members",
     "goal": "为 P0 Scope 实现直接成员的插入和查询。",
-    "read_paths": ["docs/architecture/bootstrap.md", "crates/meros-core", "xtask/tasks.toml"],
+    "read_paths": ["docs/archive/history/bootstrap.md", "crates/meros-core", "xtask/tasks.toml"],
     "write_paths": ["crates/meros-core/src/lib.rs", "crates/semantics/meros-scope/src/lib.rs"],
     "constraints": ["使用 Safe Rust。递归可达性留在独立查询中。"],
     "depends_on": [
@@ -14,7 +14,7 @@
       }
     ],
     "acceptance": ["重复插入同一对象仅产生一个直接成员。嵌套 Scope 的成员不会成为外层的直接成员。"],
-    "check_ids": ["format", "check-core", "test-core"]
+    "check_ids": ["format", "lint-workspace", "test-workspace"]
   },
   "result": {
     "version": 1,
@@ -33,15 +33,15 @@
       },
       {
         "version": 1,
-        "check_id": "check-core",
+        "check_id": "lint-workspace",
         "status": "failed",
-        "argv": ["cargo", "check", "-p", "meros-core"],
+        "argv": ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"],
         "exit_code": 101,
         "reason": "成员迭代器的元素类型与签名不一致。"
       },
       {
         "version": 1,
-        "check_id": "test-core",
+        "check_id": "test-workspace",
         "status": "not-run",
         "reason": "等待 Core 通过编译检查。"
       }

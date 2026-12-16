@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "check_id": "check-core",
+  "check_id": "lint-workspace",
   "status": "passed",
-  "argv": ["cargo", "check", "-p", "meros-core"],
+  "argv": ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"],
   "exit_code": 101
 }

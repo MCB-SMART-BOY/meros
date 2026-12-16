@@ -1,10 +1,10 @@
 # Stage A 裁决：变更观测范围（v0.1 / v0.2 边界）
 
-> **Status**: Historical — Stage A decision record: 已裁决记录，当前语义以 `specs/` 为准；路线上下文见 [Meros Roadmap](../roadmap.md)。
-> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
+> **Status**: Historical — Stage A decision record: 已裁决记录，当前语义以 `specs/` 为准；路线上下文见 [Meros Roadmap](../../roadmap.md)。
+> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../../engineering/architecture.md)。
 
 
-> **状态**：已裁决（Stage A 范围裁决，2026-12-14，基线 `4d4825a`/M-008 之后）。本裁决只界定变更观测在 `v0.1` 与后续版本的范围，不新增公开 API，不修改既有冻结语义契约，也不把完整订阅/事件总线提前写入 Core。长期原则见[设计哲学](../philosophy.md)；当前契约见 [`specs/`](../../specs/)。
+> **状态**：已裁决（Stage A 范围裁决，2026-12-14，基线 `4d4825a`/M-008 之后）。本裁决只界定变更观测在 `v0.1` 与后续版本的范围，不新增公开 API，不修改既有冻结语义契约，也不把完整订阅/事件总线提前写入 Core。长期原则见[设计哲学](../../philosophy.md)；当前契约见 [`specs/`](../../../specs/)。
 
 ## 1. 问题
 
@@ -12,9 +12,9 @@
 
 现有 Core 已提供以下**拉取式（pull）观测**原语：
 
-- [`Store::revision()`](../../crates/implementations/meros-store-memory/src/store.rs)：已提交状态有效变化计数器，写提交/首次注册推进，查询/失败/回滚不推进；
-- [`StoreSnapshot<'a>`](../../crates/implementations/meros-store-memory/src/store.rs)：借用当前 Store 的只读时点视图（非历史版本库）；
-- 显式查询、`inspect` 类读取与 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md) 的状态导出/恢复（显式边界）。
+- [`Store::revision()`](../../../crates/implementations/meros-store-memory/src/store.rs)：已提交状态有效变化计数器，写提交/首次注册推进，查询/失败/回滚不推进；
+- [`StoreSnapshot<'a>`](../../../crates/implementations/meros-store-memory/src/store.rs)：借用当前 Store 的只读时点视图（非历史版本库）；
+- 显式查询、`inspect` 类读取与 [`specs/codec-and-identity.md`](../../../specs/codec-and-identity.md) 的状态导出/恢复（显式边界）。
 
 缺失的是**推送式（push）变更通知**：提交后回调、订阅流、事件日志/总线或将变更批次交给监听器。
 
@@ -46,7 +46,7 @@
 ## 4. 对路线图与验收的影响
 
 - 更新“P1 余项：变更订阅”的表述：**已在 v0.1 范围裁决中明确推迟到 v0.2**；不再把完整订阅列为 v0.1 阻塞项，也不将其默默删除。
-- `v0.1` Release Gate 的范围裁决项记为完成（本文件）；持久化（M-008 Codec 最小实现与真实文件保存/恢复验收）、跨领域真实应用验证（M-009）和性能基线另行记录在 [v0.1 Release Gate](v0.1-release-gate.md)。
+- `v0.1` Release Gate 的范围裁决项记为完成（本文件）；持久化（M-008 Codec 最小实现与真实文件保存/恢复验收）、跨领域真实应用验证（M-009）和性能基线另行记录在 [v0.1 Release Gate](../evidence/v0.1-release-gate.md)。
 - 本裁决不需要修改七份既有冻结规范或新增 Codec 契约条款；若未来替代方案 B/C 获批，必须走新的 Stage A 裁决再进入 Stage B。
 
 ## 5. 相关 v0.2 机制范围预裁决（无真实需求前不实施）

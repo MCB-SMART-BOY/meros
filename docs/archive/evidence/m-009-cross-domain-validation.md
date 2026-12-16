@@ -1,16 +1,16 @@
 # M-009：跨领域语义验证（真实数据接入 + Codec 恢复验收）
 
-> **Status**: Historical — M-009 跨领域验证证据记录；当前范围与方向见 [Meros Roadmap](../roadmap.md)。
-> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
+> **Status**: Historical — M-009 跨领域验证证据记录；当前范围与方向见 [Meros Roadmap](../../roadmap.md)。
+> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../../engineering/architecture.md)。
 
 
-> **状态**：**已完成内存/文件级跨领域验证与 Codec 保存/新进程恢复验收**（2026-12-14）。本文不是冻结契约，不修改、不覆盖 [`specs/`](../../specs/) 的冻结 Core 语义契约（既有七份 + `codec-and-identity.md`）。三个 PoC 均为运行时读取仓库真实文件的独立 example，使用 owned payload、显式 `CodecRegistry` 与 `BoundStore` 完成 `--save` / `--load` 新进程恢复；公共抽象新增与否见 [Common Mechanism Review](m-009-common-mechanism-review.md)，发布门禁见 [v0.1 Release Gate](v0.1-release-gate.md)。
+> **状态**：**已完成内存/文件级跨领域验证与 Codec 保存/新进程恢复验收**（2026-12-14）。本文不是冻结契约，不修改、不覆盖 [`specs/`](../../../specs/) 的冻结 Core 语义契约（既有七份 + `codec-and-identity.md`）。三个 PoC 均为运行时读取仓库真实文件的独立 example，使用 owned payload、显式 `CodecRegistry` 与 `BoundStore` 完成 `--save` / `--load` 新进程恢复；公共抽象新增与否见 [Common Mechanism Review](m-009-common-mechanism-review.md)，发布门禁见 [v0.1 Release Gate](v0.1-release-gate.md)。
 >
-> **范围**：M-009 的三个 PoC 示例（PoC 本身不改 Core、不引入外部依赖、不修改 Harness；Codec 由 M-008 独立工作包实现并登记于 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)）。文件：
-> - PoC A [`crates/meros-core/examples/poc_knowledge.rs`](../archive/pocs/poc_knowledge.rs)
-> - PoC B [`crates/meros-core/examples/poc_collab.rs`](../archive/pocs/poc_collab.rs)
-> - PoC C [`crates/meros-core/examples/poc_analysis.rs`](../archive/pocs/poc_analysis.rs)
-> - 普通 Rust 对照 [`crates/meros-core/examples/plain_baseline.rs`](../archive/pocs/plain_baseline.rs)
+> **范围**：M-009 的三个 PoC 示例（PoC 本身不改 Core、不引入外部依赖、不修改 Harness；Codec 由 M-008 独立工作包实现并登记于 [`specs/codec-and-identity.md`](../../../specs/codec-and-identity.md)）。文件：
+> - PoC A [`docs/archive/pocs/poc_knowledge.rs`](../pocs/poc_knowledge.rs)
+> - PoC B [`docs/archive/pocs/poc_collab.rs`](../pocs/poc_collab.rs)
+> - PoC C [`docs/archive/pocs/poc_analysis.rs`](../pocs/poc_analysis.rs)
+> - 普通 Rust 对照 [`docs/archive/pocs/plain_baseline.rs`](../pocs/plain_baseline.rs)
 
 ## 1. 定位与目标：从「协作 PoC」到「跨领域语义验证」
 
@@ -47,7 +47,7 @@ Meros 的 Core 原语是否足以独立承载多个彼此不相干的领域，�
 - **Provenance 与受限推导**：四态来源；`declare_algebra` 仅 `Transitive`（默认关闭）；`Store::derive()` / `Transaction::derive()` 两阶段单调闭包 + `lineage_of`；无撤回、无 TMS、无自动 `Realized`。
 - **事务与读一致性**：单 Store undo log、RYOW、`delete_batch`、失败/回滚零残留；Revision 单调；B01–B04 调用者边界。
 - **严格删除阻断**：被 Scope/Relation 引用时 `Referenced`（含 `RelationOf` 历史分配阻断，L2 以历史保留 + 显式当前责任处理）。
-- **Codec（M-008）**：`BoundStore`/`StoreId`/`ObjectRef`/`CodecRegistry`/CSR v1 导出恢复；恢复全量校验、Lineage 结构校验、查询顺序保留、迁移仅版本拒绝；见 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md) 与 `tests/codec.rs`、`tests/codec_file_recovery.rs`。
+- **Codec（M-008）**：`BoundStore`/`StoreId`/`ObjectRef`/`CodecRegistry`/CSR v1 导出恢复；恢复全量校验、Lineage 结构校验、查询顺序保留、迁移仅版本拒绝；见 [`specs/codec-and-identity.md`](../../../specs/codec-and-identity.md) 与 `tests/codec.rs`、`tests/codec_file_recovery.rs`。
 - **零依赖与领域无关**：`meros-core` 无外部依赖、`#![forbid(unsafe_code)]`；公开 API 不含领域词汇。
 
 ### 2.2 当前明确缺口（PoC 不假装具备）
@@ -90,7 +90,7 @@ Meros 的 Core 原语是否足以独立承载多个彼此不相干的领域，�
 
 ### 3.3 实测证据（默认 / 保存 / 新进程加载）
 
-文件：[`crates/meros-core/examples/poc_knowledge.rs`](../archive/pocs/poc_knowledge.rs)（owned payload + 手写确定性 Codec + 真实文件解析）。
+文件：[`crates/meros-core/examples/poc_knowledge.rs`](../pocs/poc_knowledge.rs)（owned payload + 手写确定性 Codec + 真实文件解析）。
 
 ```sh
 cargo run --locked -q -p meros-core --example poc_knowledge
@@ -163,7 +163,7 @@ poc_knowledge: recovered state verified
 
 ### 4.4 实测证据（默认 / 保存 / 新进程加载）
 
-文件：[`crates/meros-core/examples/poc_collab.rs`](../archive/pocs/poc_collab.rs)。
+文件：[`crates/meros-core/examples/poc_collab.rs`](../pocs/poc_collab.rs)。
 
 ```sh
 cargo run --locked -q -p meros-core --example poc_collab
@@ -232,7 +232,7 @@ poc_collab: recovered state verified
 
 ### 5.4 实测证据（默认 / 保存 / 新进程加载）
 
-文件：[`crates/meros-core/examples/poc_analysis.rs`](../archive/pocs/poc_analysis.rs)。注意：计数随仓库真实文件动态变化（当前含 6 个示例；`tests` 含本轮新增的 codec/性能测试）。
+文件：[`crates/meros-core/examples/poc_analysis.rs`](../pocs/poc_analysis.rs)。注意：计数随仓库真实文件动态变化（当前含 6 个示例；`tests` 含本轮新增的 codec/性能测试）。
 
 ```sh
 cargo run --locked -q -p meros-core --example poc_analysis
@@ -269,7 +269,7 @@ poc_analysis: recovered state verified
 
 ## 6. 与 M-008 Codec 的衔接（已完成）
 
-三个 PoC 均使用 M-008 最小 Codec（`BoundStore`/`StoreId`/`CodecRegistry`，契约 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)）：
+三个 PoC 均使用 M-008 最小 Codec（`BoundStore`/`StoreId`/`CodecRegistry`，契约 [`specs/codec-and-identity.md`](../../../specs/codec-and-identity.md)）：
 
 | 验收项 | 状态 | 证据 |
 | --- | --- | --- |

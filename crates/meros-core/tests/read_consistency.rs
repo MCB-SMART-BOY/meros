@@ -1,6 +1,6 @@
 //! Observable State & Transaction Read Consistency — Stage B contract tests.
 //!
-//! Source of truth: `docs/architecture/stage-a-observable-state-read-consistency.md`
+//! Source of truth: `docs/archive/decisions/stage-a-observable-state-read-consistency.md`
 //! (Stage A 裁决稿 r2, approved by the maintainer 2026-12-14). Every test maps
 //! onto a row of its acceptance matrix (§8):
 //!

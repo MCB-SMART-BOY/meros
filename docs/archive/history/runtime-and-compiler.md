@@ -1,19 +1,19 @@
 # Meros — 演进架构规范：语义平面、计划编译器与耐久运行时
 
-> **Status**: Historical — 可选 L2/L3 演进提案的历史记录，不是 v0.1 前提；当前范围与方向见 [Meros Roadmap](../roadmap.md)。
-> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
+> **Status**: Historical — 可选 L2/L3 演进提案的历史记录，不是 v0.1 前提；当前范围与方向见 [Meros Roadmap](../../roadmap.md)。
+> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../../engineering/architecture.md)。
 
 
-> **状态与定位（2026-12 文档轮注记）**：本文描述的是**可选的 L2/L3 演进方向**——语义平面、计划编译器、运行时与上下文管线是可选机制之一，不是 Meros 普遍必选架构，也不是 `v0.1` 封版前提。长期设计原则与文档权威见 [设计哲学](../philosophy.md)：[`specs/`](../../specs/) 是唯一冻结的 Core 语义契约，本文与 SRS/SAD 均不覆盖；本文是历史演进提案（含 `v0.1 → v0.2 → v1.0` 历史路线与 `v0.2`「单机执行与上下文编译」定位），后续方向以设计哲学与维护者裁决为准，**本文不宣称维护者已批准新路线**。仅当选用该路线或评审具体 runtime/compiler 设计时才需细读并遵循 [Runtime 演进规则](../../.agents/rules/runtime.md)。以下历史内容保留作动机、竞品取舍与候选设计参考。
+> **状态与定位（2026-12 文档轮注记）**：本文描述的是**可选的 L2/L3 演进方向**——语义平面、计划编译器、运行时与上下文管线是可选机制之一，不是 Meros 普遍必选架构，也不是 `v0.1` 封版前提。长期设计原则与文档权威见 [设计哲学](../../philosophy.md)：[`specs/`](../../../specs/) 是唯一冻结的 Core 语义契约，本文与 SRS/SAD 均不覆盖；本文是历史演进提案（含 `v0.1 → v0.2 → v1.0` 历史路线与 `v0.2`「单机执行与上下文编译」定位），后续方向以设计哲学与维护者裁决为准，**本文不宣称维护者已批准新路线**。仅当选用该路线或评审具体 runtime/compiler 设计时才需细读并遵循 [Runtime 演进规则](../../../.agents/rules/runtime.md)。以下历史内容保留作动机、竞品取舍与候选设计参考。
 
 > **文档定位**：本文档与 [Bootstrap 规范](bootstrap.md) 配套使用。[Bootstrap 规范](bootstrap.md) 定义 Meros 的核心哲学、L0/L1 数学基础、核心不变量、验收标准（`AC-01`…`AC-14`）及 `P0/P1` 实施边界；本文档定义 Meros 在保持 `Object–Scope–Relation` 语义核纯净的前提下，向 **语义平面 + 计划编译器 + 耐久运行时 + 异构执行器 + 上下文编译器** 演进的完整架构、竞品机制取舍、反模式边界与 `v0.1 → v0.2 → v1.0` 路线图。
 >
 > **阅读前须遵守的三项硬约束**：
 > 1. **严守 `AC-10`（`meros-core` 纯洁性）**：L1 `meros-core` 只承载领域无关的数学与存储关系原语；`Task`、`Event`、`Capability`、`Resource`、`Artifact`、`Evidence`、`Constraint`、`Policy`、`Agent` 等均属于建立在 `meros-core` 类型与 Schema 机制之上的 **L2 标准语义模型层（`meros-model`）**，绝不硬编码进 `meros-core`。
 > 2. **逻辑分层 ≠ 预先分包**：第 13 节给出的模块树为演进期的**逻辑职责分层**，严禁预先创建空 Cargo crate 或占位模块；当前收尾中的 `P0 + P0.5 + P1` 对应 `v0.1 语义核` 主体，待 `v0.1` 封版进入 `v0.2` 后再按真实实现逐个建立物理 crate。
-> 3. **目标概念契约示意（非当前已冻结 API）**：本文档中的 Rust `struct` / `enum` / `trait` 代码块与 YAML DSL 均为面向 `v0.2+` 的**目标概念契约示意（非当前已冻结 API）**，不可当作 `v0.1` 现成接口直接调用；当前已实现接口以 [`crates/meros-core/src/lib.rs`](../../crates/meros-core/src/lib.rs) 与 [`specs/`](../../specs/) 为准。
+> 3. **目标概念契约示意（非当前已冻结 API）**：本文档中的 Rust `struct` / `enum` / `trait` 代码块与 YAML DSL 均为面向 `v0.2+` 的**目标概念契约示意（非当前已冻结 API）**，不可当作 `v0.1` 现成接口直接调用；当前已实现接口以 [`crates/meros-core/src/lib.rs`](../../../crates/meros-core/src/lib.rs) 与 [`specs/`](../../../specs/) 为准。
 >
-> **提案定位更新（2026-12，提议稿·待维护者确认）**：[需求规格说明书 MEROS-SRS-001](meros-dynamic-requirements.md) 与 [工程设计说明书 MEROS-SAD-001](meros-dynamic-engineering.md) 是动态协作系统参考应用方向的提案，重定位了本文档的执行中心假设——State Coordination 成为动态系统的关键机制，Compiler 从所有操作的必经路径降为可选的局部分析机制，里程碑改排 A–F 阶段（字母与 P0/P1、`v0.x` 编号的映射由维护者决定）。SAD §16 列出本文档的后续修订重点；两份提案与本文均为未冻结的历史/参考提案，正式修订前方向性问题以 [设计哲学](../philosophy.md) 与维护者裁决为准（提案不覆盖 `specs/`），竞品取舍（§1）、逻辑分层与分包门禁（§13）、反模式边界（§16）可作为本可选路线的设计参考。修订索引：
+> **提案定位更新（2026-12，提议稿·待维护者确认）**：[需求规格说明书 MEROS-SRS-001](../../proposals/meros-dynamic-requirements.md) 与 [工程设计说明书 MEROS-SAD-001](../../proposals/meros-dynamic-engineering.md) 是动态协作系统参考应用方向的提案，重定位了本文档的执行中心假设——State Coordination 成为动态系统的关键机制，Compiler 从所有操作的必经路径降为可选的局部分析机制，里程碑改排 A–F 阶段（字母与 P0/P1、`v0.x` 编号的映射由维护者决定）。SAD §16 列出本文档的后续修订重点；两份提案与本文均为未冻结的历史/参考提案，正式修订前方向性问题以 [设计哲学](../../philosophy.md) 与维护者裁决为准（提案不覆盖 `specs/`），竞品取舍（§1）、逻辑分层与分包门禁（§13）、反模式边界（§16）可作为本可选路线的设计参考。修订索引：
 >
 > | 本文章节 | 修订主题 | 提案位置 |
 > | --- | --- | --- |
@@ -218,7 +218,7 @@ Meros 借鉴 LangGraph 的不是“把世界的一切都建模成 `Node`”，�
 3. **Interrupt（一等人工中断）**：人类审批与干预不是临时回调或阻塞线程，而是一等运行时状态机转换：
    `Running -> WaitingForHuman -> Approved / Rejected`。
 4. **子 Scope 的上下文隔离**：子 Scope 在运行期映射为独立隔离边界，拥有独立的输入、运行状态、Context、权限、Artifact 与 Checkpoint；完成时**仅通过结构化 `Artifact` 和 `Evidence` 回传父 Scope**，绝不把内部探索噪音污染到父级状态。
-   - **修正注记（2026-12，[SAD I-09、§12.4](meros-dynamic-engineering.md)，提议稿）**：此处的隔离是**运行期机制的显式设计选择**，不是 Scope 语义的推论——Meros 中 Scope 成员关系不自动授予权限或构成隔离边界，「子 Scope 继承父 Scope 可见性」无依据。落地时隔离必须由显式的授权（Principal / Capability / Grant）与 Context 管线承担；仅凭成员关系推导隔离即违反 I-09。
+   - **修正注记（2026-12，[SAD I-09、§12.4](../../proposals/meros-dynamic-engineering.md)，提议稿）**：此处的隔离是**运行期机制的显式设计选择**，不是 Scope 语义的推论——Meros 中 Scope 成员关系不自动授予权限或构成隔离边界，「子 Scope 继承父 Scope 可见性」无依据。落地时隔离必须由显式的授权（Principal / Capability / Grant）与 Context 管线承担；仅凭成员关系推导隔离即违反 I-09。
 5. **原始状态与展示格式分离**：持久化保存原始代码、结构化测试结果、结构化约束与错误对象；面向 LLM 的 Prompt 文本只在 `Executor-specific Lowering` 阶段即时生成，绝不把拼好的 Prompt 当作系统永久状态。
 
 ---
@@ -322,7 +322,7 @@ pub struct MerosEvent {
 参考 OpenAI Agents SDK（[Building Agents](https://developers.openai.com/tracks/building-agents)）、Microsoft Agent Framework（[Overview](https://learn.microsoft.com/agent-framework/overview)）与 AutoGen 的工程实践，Meros 在适配器层统一异构执行主体接口：
 
 1. **统一 `Executor` 契约**：无论底层是确定性 Rust 程序、Shell 脚本、人类审批者还是 LLM Agent，对外都实现统一 `Executor` 抽象——显式声明 `capabilities`、`input_schema`、`output_schema`，接收结构化输入与编译好的 `ContextView`，优先产出结构化的 `artifact + evidence + confidence + unresolved`，而非无结构的自由文本字符串。
-   - **修正注记（2026-12，[SAD §8.3、§12.4](meros-dynamic-engineering.md)，提议稿）**：人类**不是普通 Executor**。统一契约只适用于确定性程序与 LLM Agent；人的参与是持久化的 `Interaction` 请求（Task / Assignment / Attempt / Lease / Interaction 分离，各有独立状态机），不能被「调用-返回」语义压平——等待人意味着释放执行资源、持久化挂起、由事件唤醒，而非阻塞一次 executor 调用。
+   - **修正注记（2026-12，[SAD §8.3、§12.4](../../proposals/meros-dynamic-engineering.md)，提议稿）**：人类**不是普通 Executor**。统一契约只适用于确定性程序与 LLM Agent；人的参与是持久化的 `Interaction` 请求（Task / Assignment / Attempt / Lease / Interaction 分离，各有独立状态机），不能被「调用-返回」语义压平——等待人意味着释放执行资源、持久化挂起、由事件唤醒，而非阻塞一次 executor 调用。
 2. **状态转换式 Handoff**：Agent 或执行器之间的交接不是“把一整段聊天历史塞给下一个 Agent”，而是显式的产物与语义关系状态转换：
    `Agent A --produces--> AnalysisResult --enables--> Agent B`。
 3. **一等 Guardrail**：安全与合规护栏不再依赖“在 System Prompt 里叮嘱模型”，而是转化为一等的 `Policy + Constraint + Evidence + Approval` 规则，在 `ContextPipeline` 编译期与 `Runtime` 执行边界强制校验。

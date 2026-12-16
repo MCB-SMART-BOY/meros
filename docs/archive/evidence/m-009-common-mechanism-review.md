@@ -1,7 +1,7 @@
 # M-009 Common Mechanism Review（跨领域 PoC 共性机制审查）
 
-> **Status**: Historical — M-009 共性机制审查证据记录；当前范围与方向见 [Meros Roadmap](../roadmap.md)。
-> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
+> **Status**: Historical — M-009 共性机制审查证据记录；当前范围与方向见 [Meros Roadmap](../../roadmap.md)。
+> **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../../engineering/architecture.md)。
 
 
 > **状态**：审查记录（2026-12-14，真实文件接入 + Codec 保存/恢复改造之后）。**结论：证据不足以新增 Core 通用抽象或新 crate；不修改 `specs/` 冻结语义契约，不扩大公共 API。** 本文件只记录实测代码成本、重复模式与与普通 Rust 对照的结论，供后续真实消费者驱动演进。
@@ -10,10 +10,10 @@
 
 对象是三个已改为**运行时读取真实仓库文件 + 拥有型载荷 + Codec 保存/新进程恢复**的 PoC：
 
-- [poc_knowledge.rs](../archive/pocs/poc_knowledge.rs)：读取 `specs/*.md` 与 `crates/meros-core/tests/*.rs`，真实文档链接/章节/测试证据；`cites` 直接引用与 `citation_reachable` 传递可达分离；Codec `--save/--load`。
-- [poc_collab.rs](../archive/pocs/poc_collab.rs)：解析 `.agents/protocols/examples/*.json`、`xtask/tasks.toml`、`.agents/knowledge/README.md`；人类/Agent 对等协作、历史分配/当前责任、离线恢复；Codec `--save/--load`。
-- [poc_analysis.rs](../archive/pocs/poc_analysis.rs)：解析 `crates/meros-core/src/*.rs`、`specs/*.md`、`crates/meros-core/tests/*.rs`、`xtask/tasks.toml`、`crates/meros-core/Cargo.toml`、`examples/*.rs`；依赖闭包、显式有效性、双 Store 确定性；Codec `--save/--load`。
-- 对照：[plain_baseline.rs](../archive/pocs/plain_baseline.rs)（普通 std Rust，409 行，读取同类真实文件，仅做等价当前状态计算）。
+- [poc_knowledge.rs](../pocs/poc_knowledge.rs)：读取 `specs/*.md` 与 `crates/meros-core/tests/*.rs`，真实文档链接/章节/测试证据；`cites` 直接引用与 `citation_reachable` 传递可达分离；Codec `--save/--load`。
+- [poc_collab.rs](../pocs/poc_collab.rs)：解析 `.agents/protocols/examples/*.json`、`xtask/tasks.toml`、`.agents/knowledge/README.md`；人类/Agent 对等协作、历史分配/当前责任、离线恢复；Codec `--save/--load`。
+- [poc_analysis.rs](../pocs/poc_analysis.rs)：解析 `crates/meros-core/src/*.rs`、`specs/*.md`、`crates/meros-core/tests/*.rs`、`xtask/tasks.toml`、`crates/meros-core/Cargo.toml`、`examples/*.rs`；依赖闭包、显式有效性、双 Store 确定性；Codec `--save/--load`。
+- 对照：[plain_baseline.rs](../pocs/plain_baseline.rs)（普通 std Rust，409 行，读取同类真实文件，仅做等价当前状态计算）。
 
 测量方式（可重复的静态/运行检查，不使用主观估算）：
 
@@ -93,4 +93,4 @@
    - owned payload Codec/CLI 样板若未来成为真实消费者痛点，可先在测试/工具层提供非 Core helper，再按新抽象准入检查与 Stage A 决定是否正式化。
 3. **重新评估触发条件**：出现至少两个真实独立消费者需要同一种当前无法简单组合的机制，且有可测量复杂度问题/真实语义缺口时，再提出提案；在此之前保持 Core 最小正交。
 4. 三个 PoC 的真实数据接入、Codec 保存与新进程恢复验收、性能基线与变更观测范围裁决记录见 [v0.1 Release Gate](v0.1-release-gate.md)。
-5. **v0.1-R1 等价对照补充**：审查指出 `plain_baseline.rs` 功能不等价；新增 [`meros-equivalent-control`](../../benchmarks/meros-equivalent-control/) 与 [功能等价工程成本对照](meros-equivalent-cost-comparison.md)，在稳定身份、Schema 校验、事务回滚、持久化恢复、推导谱系与相同断言数量下对照 plain std Rust 实现与 meros-core 驱动。该数据支持“Meros 应用侧驱动更薄、本次负载性能可接受”，不等同于证明 Core 总成本更低或普遍性能更优；`plain_baseline.rs` 仅保留为早期探索，不再作为等价对照依据。
+5. **v0.1-R1 等价对照补充**：审查指出 `plain_baseline.rs` 功能不等价；新增 [`meros-equivalent-control`](../../../benchmarks/meros-equivalent-control/) 与 [功能等价工程成本对照](meros-equivalent-cost-comparison.md)，在稳定身份、Schema 校验、事务回滚、持久化恢复、推导谱系与相同断言数量下对照 plain std Rust 实现与 meros-core 驱动。该数据支持“Meros 应用侧驱动更薄、本次负载性能可接受”，不等同于证明 Core 总成本更低或普遍性能更优；`plain_baseline.rs` 仅保留为早期探索，不再作为等价对照依据。

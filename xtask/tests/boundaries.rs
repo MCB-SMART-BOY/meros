@@ -14,7 +14,7 @@ fn license_and_dependency_boundaries_hold() {
         ("LICENSE-MIT", "MIT License"),
         ("LICENSE-APACHE", "Apache License"),
         ("specs/LICENSE", "Attribution 4.0 International"),
-        ("TRADEMARK.md", "Meros Trademark"),
+        ("docs/legal/trademark.md", "Meros Trademark"),
     ] {
         let license = fs::read_to_string(root.join(path))
             .unwrap_or_else(|e| panic!("repository {path} must exist and be readable: {e}"));

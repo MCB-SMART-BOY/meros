@@ -47,9 +47,9 @@
 
 **已有实测（都带明确边界，勿过度外推）**：
 
-- 投影消费者（`projection-prototype`）：真实 mcbtodo Vault 小夹具微基准 + 合成规模探针 **1k / 10k / 100k 实体**（约 0.43 边/工作单元，稀疏 `depends_on`）。10k / 100k 规模下 import、增量更新、图查询、CSR/JSON 导出恢复均完成，20 次重复更新后 `VmRSS` 不单调增长；100k 实体约 204 ms import、236 ms 增量更新、5.5 s / 20 次更新，进程 `VmHWM` 约 836 MB（因同时持有快照、Store、查询图与完整导出缓冲）。详见 [L2 验证记录](../../tools/projection-prototype/docs/l2-validation.md#synthetic-scale-repeated-update-and-memory-measurements)。
-- 性能矩阵与等价对照：10k/100k 稀疏/稠密基图与单层/多层有界推导森林、事务/取消/CSR 预算测量见 [性能矩阵](../engineering/performance-matrix.md)（单机单次合成基线，含 `100k-multi-forest` 因超过 CSR 16 MiB 流预算被 `ResourceLimit:stream` 拒绝的真实预算后果）；等价对照见 [功能等价成本对照](../architecture/meros-equivalent-cost-comparison.md)。当前明确风险是 **build+derive**（Meros 显著慢于 plain 对照），事务提交/回滚与 save/recover 同量级或略快；不要把局部结果外推到并发或多租户。
-- 第二独立消费者 `evidence-index`：50 篇真实 `docs/`/`specs/` Markdown、277 链接、0 broken links，单次运行毫秒级；当前测试数/指标见 [evidence-index README](../../tools/evidence-index/README.md)。
+- 投影消费者（`projection-prototype`）：真实 mcbtodo Vault 小夹具微基准 + 合成规模探针覆盖 **1k / 10k / 100k 实体**；10k / 100k 规模下 import、增量更新、图查询、CSR/JSON 导出恢复均完成，20 次重复更新后 `VmRSS` 不单调增长。具体时间、内存与边界见 [L2 验证记录](../../tools/projection-prototype/docs/l2-validation.md#synthetic-scale-repeated-update-and-long-running-memory-measurements)。
+- 性能矩阵与等价对照：10k/100k 稀疏/稠密基图与单层/多层有界推导森林、事务/取消/CSR 预算测量见 [性能矩阵](../engineering/performance-matrix.md)（单机单次合成基线，含 `100k-multi-forest` 因超过 CSR 16 MiB 流预算被 `ResourceLimit:stream` 拒绝的真实预算后果）；等价对照见 [功能等价成本对照](../archive/evidence/meros-equivalent-cost-comparison.md)。当前明确风险是 **build+derive**（Meros 显著慢于 plain 对照），事务提交/回滚与 save/recover 同量级或略快；不要把局部结果外推到并发或多租户。
+- 第二独立消费者 `evidence-index`：真实 `docs/`/`specs/` Markdown 扫描、文档/链接关系增量更新、CSR 恢复与漂移检查均在毫秒级运行；测试数、文档/链接计数与测量记录见 [evidence-index README](../../tools/evidence-index/README.md) 与 [validation.md](../../tools/evidence-index/docs/validation.md)。
 
 **资源预算（默认实现）**：
 

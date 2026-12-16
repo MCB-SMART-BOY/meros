@@ -1,6 +1,6 @@
 # Meros Core 变更
 
-适用于 `crates/meros-core/` 的功能、修复和重构。先查与改动有关的正式规范和源码，再按任务类型写出要改变或保持的可观察行为。[上下文索引](../context/index.md)
+适用于 Core 语义与契约实现（`crates/foundation/`、`crates/semantics/`、`crates/mechanisms/`、`crates/implementations/`、`crates/meros-core/`、`crates/meros/` 与 `crates/meros-conformance/`）的功能、修复和重构。先查与改动有关的正式规范和源码，再按任务类型写出要改变或保持的可观察行为。[上下文索引](../context/index.md)
 
 | 类型 | 验收条件 |
 | --- | --- |

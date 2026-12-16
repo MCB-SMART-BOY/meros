@@ -12,4 +12,4 @@ description: Review Meros repository documentation, semantic specifications, dev
 
 ## 提示示例
 
-> 只读核对指定版本的 `README.md` 和 `docs/architecture/bootstrap.md`。找出描述 P0 Core 的段落，确认文档将哪些能力列入 P0 验收、哪些留给后续阶段，逐项引用原文位置。
+> 只读核对指定版本的 `README.md` 和 `docs/archive/history/bootstrap.md`。找出描述 P0 Core 的段落，确认文档将哪些能力列入 P0 验收、哪些留给后续阶段，逐项引用原文位置。

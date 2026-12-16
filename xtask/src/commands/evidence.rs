@@ -154,14 +154,15 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
 
     let generated_path = root.join(GENERATED_PATH);
     let architecture_path = root.join("docs/engineering/architecture.md");
-    let release_gate_path = root.join("docs/architecture/v0.1-release-gate.md");
+    let verification_path = root.join("docs/engineering/verification.md");
+    let release_gate_path = root.join("docs/archive/evidence/v0.1-release-gate.md");
     let compatibility_path = root.join("docs/architecture/compatibility.md");
     let release_notes_path = root.join("docs/releases/v0.1.md");
 
     if write {
         fs::write(&generated_path, &generated)
             .map_err(|error| format!("write {}: {error}", generated_path.display()))?;
-        for path in [&architecture_path, &release_gate_path] {
+        for path in [&architecture_path, &verification_path, &release_gate_path] {
             let text = fs::read_to_string(path)
                 .map_err(|error| format!("read {}: {error}", path.display()))?;
             fs::write(path, replace_test_summary(&text, &summary))
@@ -195,7 +196,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
             return Err(format!("v0.1 release notes missing or stale row: {row}"));
         }
     }
-    for path in [&architecture_path, &release_gate_path] {
+    for path in [&architecture_path, &verification_path, &release_gate_path] {
         let text = fs::read_to_string(path)
             .map_err(|error| format!("read {}: {error}", path.display()))?;
         if !text.contains(&format!("**{summary}**")) {

@@ -15,15 +15,15 @@
     },
     {
       "version": 1,
-      "check_id": "check-core",
+      "check_id": "lint-workspace",
       "status": "failed",
-      "argv": ["cargo", "check", "-p", "meros-core"],
+      "argv": ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"],
       "exit_code": 101,
       "reason": "成员迭代器的元素类型与签名不一致。"
     },
     {
       "version": 1,
-      "check_id": "test-core",
+      "check_id": "test-workspace",
       "status": "not-run",
       "reason": "等待 Core 通过编译检查。"
     }

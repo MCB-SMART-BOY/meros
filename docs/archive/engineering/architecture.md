@@ -1,5 +1,7 @@
 # Meros Engineering Architecture Specification — MEAS-001
 
+> **Status**: Archive — 历史工程体系架构记录（Stage E0–E5），不构成当前要求；当前工程入口见 [工程架构](../../engineering/architecture.md)，路线与文档索引见 [Meros Roadmap](../../roadmap.md) 与 [文档门户](../../README.md)。
+
 > **状态**：**Stage E0–E5 已完成，Meros Engineering System v1 确立（2026-12-14；E0 基线 `c73b8ac`）**。最初作为 Stage E0 架构裁决冻结职责分层、目录分类、任务权威、工具边界与阶段迁移门禁；E1–E5 已按阶段独立提交，最终验证记录见 [Engineering System v1 验证记录](release.md)。
 >
 > **范围与权威**：本文件只管理 Meros 作为软件工程项目的构建、验证、文档、索引、基准、发布前检查与 Agent Harness 的组织方式。它不修改 [设计哲学](../../philosophy.md)，不修改任何冻结的 Core 语义契约（[`specs/`](../../../specs/)），不改变应用行为或 Agent Harness 的验证协议。Core 语义仍由 `docs/philosophy.md`、`specs/`、源码与测试决定；工程体系变更以本文件为入口。
@@ -268,7 +270,7 @@ meros/
 ## 9. 文档维护
 
 - 本文件（MEAS-001）是工程体系架构的入口；[build-system.md](build-system.md) 记录 Xtask/任务体系的详细设计；[release.md](release.md) 记录 Stage E5 最终验证、命令证据与 Engineering System v1 结论。
-- `docs/philosophy.md` 与 `docs/architecture/meros-dynamic-engineering.md` 不因本裁决修改；计算语义与工程体系各自保持权威边界。
+- `docs/philosophy.md` 与 `docs/proposals/meros-dynamic-engineering.md` 不因本裁决修改；计算语义与工程体系各自保持权威边界。
 - 后续阶段仅在内容成熟时补充 `docs/engineering/workspace.md`、`testing.md`、`documentation.md`、`release.md` 等文档，不预建空文档。
 - 修改工程架构分层/目录分类/工具边界时，先更新本文件并说明依据与阶段门禁；修改任务清单时，同步更新 `xtask/tasks.toml`、其测试与受影响的运维文档，不修改 Core 冻结契约。
 

@@ -7,9 +7,10 @@ Official CSR v1 state codec implementation with strict recovery validation.
 - **Dependencies**: Implements meros-codec StateCodec generically over CodecState.
 - **Compatibility**: implements the declared Meros Standard version range `^1.0`; crate version `meros-codec-csr` is independently versioned (SemVer).
 - **Semantic specification**: see [`specs/`](../../../specs/) module standards and the mapped existing specifications: `specs/codec-and-identity.md`.
+- **Module standard**: [`specs/codec/standard.md`](../../../specs/codec/standard.md)
 - **Conformance**: official implementations run `meros-conformance`; third-party implementations may depend only on public contract crates and run the same suite.
 
-See the repository [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) for build, test, conformance and release commands.
+See [`CHANGELOG.md`](CHANGELOG.md), [docs/README.md](../../../docs/README.md) (documentation portal), and [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) for build, test, conformance and release commands.
 
 CSR v1 is the official default internal state snapshot format; it is not a WAL, crash-durable storage engine, or public cross-language interoperability protocol.
 

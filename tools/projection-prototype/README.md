@@ -1,5 +1,7 @@
 # projection-prototype
 
+> **Status**: Current — 独立 L2 mcbtodo 投影消费者工具说明；验证记录见 [docs/l2-validation.md](docs/l2-validation.md)，当前范围见 [Meros Roadmap](../../docs/roadmap.md)，文档总索引见 [文档门户](../../docs/README.md)。
+
 Standalone, read-only L2 consumer/adapter for the mcbtodo projection v1
 snapshot contract, built only on the public `meros-core` API. It is an
 independent Cargo workspace (excluded from the root product workspace) and
@@ -203,9 +205,12 @@ MCBTODO_BIN=/path/to/mcbtodo VAULT_SRC=/path/to/vault \
   cargo run --release --manifest-path tools/projection-prototype/Cargo.toml --example l2_real_vault
 
 # Release synthetic scale/update/RSS probe (default sizes: 1000, 10000; cycles: 20)
-cargo run --release --example scale_probe -- 1000 10000 100000
-cargo run --release --example scale_probe -- --cycles 200 10000
-cargo run --release --example scale_probe -- --cycles 20 100000
+cargo run --release --manifest-path tools/projection-prototype/Cargo.toml \
+  --example scale_probe -- 1000 10000 100000
+cargo run --release --manifest-path tools/projection-prototype/Cargo.toml \
+  --example scale_probe -- --cycles 200 10000
+cargo run --release --manifest-path tools/projection-prototype/Cargo.toml \
+  --example scale_probe -- --cycles 20 100000
 
 cargo test --manifest-path tools/projection-prototype/Cargo.toml
 cargo clippy --manifest-path tools/projection-prototype/Cargo.toml --all-targets -- -D warnings

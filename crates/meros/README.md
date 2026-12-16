@@ -2,7 +2,7 @@
 
 **Official user-facing entry point for the Meros relational computing framework.**
 
-`meros` is a thin, stable facade over [`meros-core`](../../crates/meros-core/README.md)'s
+`meros` is a thin, stable facade over [`meros-core`](../meros-core/README.md)'s
 default composition. It hides the modular crate wiring and builder mechanics
 for everyday use while keeping the underlying composition replaceable. Start
 here if you are building with Meros; go to `meros-core` and the contract crates
@@ -10,9 +10,9 @@ when you are implementing, replacing or reviewing components.
 
 - **Standard**: Meros Facade 1.0
 - **Profiles**: `facade.default`
-- **Dependencies**: `meros-core` only.
-- **Compatibility**: implements the declared Meros Standard version range `^1.0`; the crate version is independently versioned (SemVer).
-- **Semantic specification**: see [`specs/`](../../specs/) module standards and the mapped existing specifications: `specs/object-model.md`.
+- **Dependencies**: runtime dependency `meros-core` only; `meros-conformance` is a test-only dev-dependency.
+- **Compatibility**: implements the declared Meros Standard version range `^1.0`; the crate version is independently versioned (SemVer); see the [compatibility matrix](../../docs/architecture/compatibility.md).
+- **Semantic specification**: see [`specs/README.md`](../../specs/README.md) and the mapped existing specifications, especially `specs/object-model.md`.
 - **Conformance**: official implementations run `meros-conformance`; third-party implementations may depend only on public contract crates and run the same suite.
 
 ## Installation
@@ -159,7 +159,7 @@ To replace a component, use the builder's `.store(...)`, `.query(...)`,
 `.derivation(...)` and `.codec(...)` methods with implementations satisfying
 the corresponding contract traits and standard/profile capabilities. Assembly
 validates standard versions, profile ownership and required profiles. See
-[`meros-core`](../../crates/meros-core/README.md), the
+[`meros-core`](../meros-core/README.md), the
 [MMAS-001 architecture specification](../../docs/architecture/mmas-001-modular-architecture.md)
 and [`specs/`](../../specs/) for the contracts.
 
@@ -174,6 +174,8 @@ and [`specs/`](../../specs/) for the contracts.
 ## Documentation and contributing
 
 - Crate API docs: `cargo doc -p meros --open`
-- Core composition and compatibility facade: [`crates/meros-core/README.md`](../../crates/meros-core/README.md)
+- Core composition and compatibility facade: [`crates/meros-core/README.md`](../meros-core/README.md)
 - Frozen Core semantic contracts: [`specs/`](../../specs/)
+- Documentation portal and guides: [`docs/README.md`](../../docs/README.md)
+- Release history: [`CHANGELOG.md`](CHANGELOG.md)
 - Build, test, conformance and release workflows: [`CONTRIBUTING.md`](../../CONTRIBUTING.md)

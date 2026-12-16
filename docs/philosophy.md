@@ -35,9 +35,11 @@ Meros 不重写这些系统，而是试图回答：
 
 1. **本文（`docs/philosophy.md`）**：长期设计指导，用于解释取舍、确定未来方向与排除项；不直接修改可观察行为。
 2. **[`specs/`](../specs/)**：冻结的 Core 语义契约（当前八份：七份既有核心契约 + `codec-and-identity.md`），是当前可观察行为与公开行为的唯一权威；与本哲学冲突时，应通过正式裁决修订契约，而不是用实现现状限制哲学。
-3. **`docs/architecture/`**：历史文档与演进提案（Bootstrap、运行时与编译器架构、SRS/SAD、Stage A 裁决稿等）；只有经维护者确认或裁决的部分才构成要求，其余保留为历史记录或候选方向。
-4. **代码、测试与引导文档**：实现现状以源码、Cargo 清单与实测结果为准；教程、README、示例输出须与实测逐字一致，并随契约同步更新。
-5. **`.agents/` Harness 规则**：仅在各自声明的 `scope` 与实际适用条件下有效，不是 Meros 核心或所有消费者的架构哲学。
+3. **当前文档（`docs/README.md` 导航）**：`docs/architecture/`、`docs/guides/`、`docs/engineering/`、`docs/releases/` 与 `docs/legal/` 承载当前架构、使用指南、工程约束、发布记录和政策；文档状态与放置规则见 [文档门户](README.md)。
+4. **`docs/proposals/`**：待审查的候选提案（包括 SRS/SAD 参考应用方向）；只有经维护者确认或 Stage A 裁决的部分才构成要求，其余不是当前 API、契约或路线。
+5. **`docs/archive/`**：历史裁决过程、时点验证证据、原始设计与归档 PoC；保留动机与证据，不构成现行要求，也不随当前实现更新。
+6. **代码、测试与引导文档**：实现现状以源码、Cargo 清单与实测结果为准；教程、README、示例输出须与实测逐字一致，并随契约同步更新。
+7. **`.agents/` Harness 规则**：仅在各自声明的 `scope` 与实际适用条件下有效，不是 Meros 核心或所有消费者的架构哲学。
 
 ### Possible / Permitted / Selected / Realized（行为与状态的前置区分）
 
@@ -66,7 +68,7 @@ Meros 不重写这些系统，而是试图回答：
 - 当前 Core 的身份保证以单个 `Store` 生命周期为边界；持久化身份、对象引用与状态交换边界由已冻结的 [`specs/codec-and-identity.md`](../specs/codec-and-identity.md) 规定；跨 Store/跨设备的全局身份合并仍是条件性方向（见 [Meros Roadmap](roadmap.md)）。
 - `meros-core` 当前保持零第三方外部依赖（仅组合 Meros 内部 Crate）、Safe Rust、无异步/网络运行时；这服务于最小可审查语义核，不禁止未来以独立机制或上层组件扩展。
 - 当前 `derive()` 仅支持显式注记的 `Transitive` 规则、单调闭包、无撤回、无 TMS；CSR v1 拒绝持久化 Dynamic Scope（闭包不可序列化）；这是 v0.1 的冻结语义契约边界，不是对 Meros 未来全部推导机制的限制。若真实需求要求其他推导或真值维护，应以新契约而非修改既有产品语义的方式演进。
-- 文档治理、Stage A/B、红先测试、检查注册表与 `v0.1` 封版前不建空上层 crate 属于当前工程纪律；它们服务于构造式正确性，不取代哲学本身。
+- 文档治理、Stage A/B、红先测试、检查注册表与不预建空上层 crate 属于当前工程纪律；新增上层 crate 由真实需求与裁决驱动，服务于构造式正确性而不取代哲学本身。
 
 ### Stable external identity and migration boundaries（稳定外部身份与迁移边界）
 
@@ -102,7 +104,7 @@ Meros 不重写这些系统，而是试图回答：
 
 - **定位**：同一论文同时属于科研项目、个人知识库、团队共享资料与 Agent 参考范围时，原则上是四个逻辑范围引用同一个对象，而不是四份互不相干的数据副本。Data、Scope、Relation 共享同一 Store 内的对象身份空间；内容完全相同的对象不会自动合并。
 - **边界**：Meros 不强制把全部数据迁移到同一个 Store。外部文件、数据库与远程服务可通过明确引用机制参与关系计算；但**禁止假定全局 `ObjectId` 或 UUID**，也**禁止自动进行跨 Store/跨设备身份合并**。任何身份转换、导入/导出、恢复或迁移都必须声明权威范围、生命周期与转换规则（见上文 [Stable external identity and migration boundaries](#stable-external-identity-and-migration-boundaries稳定外部身份与迁移边界)）。当前 Core 的单 Store 生命周期保证是该原则在 v0.1 的工程落地，不是身份哲学的终点；操作边界见 [操作边界指南](guides/operating-boundaries.md)，条件性方向见 [Meros Roadmap](roadmap.md)。
-- **当前固化**：[`specs/object-model.md`](../specs/object-model.md)「身份」「种类」节、[`query-and-invariants.md`](../specs/query-and-invariants.md)；M-008 已完成并实现：当前契约见 [`specs/codec-and-identity.md`](../specs/codec-and-identity.md)，`meros-codec` 与 `meros-codec-csr` 已落地并随 v0.1 发布，L2 消费者使用 `BoundStore`/CSR；历史 Stage A 记录见 [stage-a-codec-and-identity.md](architecture/stage-a-codec-and-identity.md)。
+- **当前固化**：[`specs/object-model.md`](../specs/object-model.md)「身份」「种类」节、[`query-and-invariants.md`](../specs/query-and-invariants.md)；M-008 已完成并实现：当前契约见 [`specs/codec-and-identity.md`](../specs/codec-and-identity.md)，`meros-codec` 与 `meros-codec-csr` 已落地并随 v0.1 发布，L2 消费者使用 `BoundStore`/CSR；历史 Stage A 记录见 [stage-a-codec-and-identity.md](archive/decisions/stage-a-codec-and-identity.md)。
 
 ### 03. Recursive Composability — 递归可组合性
 
@@ -152,7 +154,7 @@ Meros 不重写这些系统，而是试图回答：
 | **Realized** | 行为已经发生或其效果得到确认 |
 
 - **边界**：关系产生计算机会，策略或主体作出选择，具体机制负责执行；Meros 不混淆这三个过程，不因结构可推导就自动触发副作用。Core 的成员关系与查询结果不授予权限、不触发执行；上层机制可以据此构建反应策略，但必须显式建模 Possible/Permitted/Selected/Realized 的区分（见 §二前置区分）。行为可能性与记录来源/效果状态正交：`Possible` / `Permitted` / `Selected` / `Realized` 描述行为是否可行、被允许、被选定或已实现；`Provenance` / `Lineage` / `Attestation` / `EffectStatus` 分别描述信息如何进入、推导谱系、外部证明与副作用状态。`Provenance::Realized` 只是兼容槽位，不等于执行成功、当前事实或授权，也不得成为通用 fact / permission / effect 状态。
-- **当前固化**：[`specs/query-and-invariants.md`](../specs/query-and-invariants.md)（推导边界）、[`specs/provenance-and-derivation.md`](../specs/provenance-and-derivation.md)（`Realized` 只是枚举槽位，Core 永不自动产生）；参考应用提案 [SAD §6](architecture/meros-dynamic-engineering.md) 的事件/观察/命令/决策分离仅作候选设计。
+- **当前固化**：[`specs/query-and-invariants.md`](../specs/query-and-invariants.md)（推导边界）、[`specs/provenance-and-derivation.md`](../specs/provenance-and-derivation.md)（`Realized` 只是枚举槽位，Core 永不自动产生）；参考应用提案 [SAD §6](proposals/meros-dynamic-engineering.md) 的事件/观察/命令/决策分离仅作候选设计。
 
 ### 07. Actor Autonomy — 主体自治
 
@@ -160,7 +162,7 @@ Meros 不重写这些系统，而是试图回答：
 
 - **定位**：人类（认知）、Agent（独立 Harness）、程序（确定性算法）从 Meros 的协作语义出发**没有天然类型层级**。人类可以提出请求，Agent 也可以提出请求；人类可以作出决策，Agent 也可以作出决策。具体权能来自授权、能力与治理规则，而不是主体种类。
 - **边界**：Meros 不拥有主体的全部内部状态，不规定主体如何思考，也不强制管理主体的生命周期。Agent Runtime 应独立存在；Meros 可作为 Agent 使用的组件，也可作为多个 Agent/人类共享的外部环境。当前 Core 不内置 `Actor` 枚举、执行循环或权限系统；这是主体自治在 v0.1 的表现，不是从哲学中删除主体与协作的理由。未来协作标准必须保障人类与 Agent 的对称性，而不是把执行中心写进 Core。
-- **当前固化**：[`specs/scope-semantics.md`](../specs/scope-semantics.md)、[`specs/query-and-invariants.md`](../specs/query-and-invariants.md)（关系不授权、不触发）；M-009 [跨领域验证计划](architecture/m-009-cross-domain-validation.md) 的 PoC B 验证对等 Actor 与历史/当前责任。
+- **当前固化**：[`specs/scope-semantics.md`](../specs/scope-semantics.md)、[`specs/query-and-invariants.md`](../specs/query-and-invariants.md)（关系不授权、不触发）；M-009 [跨领域验证计划](archive/evidence/m-009-cross-domain-validation.md) 的 PoC B 验证对等 Actor 与历史/当前责任。
 
 ### 08. Mechanism over Policy — 机制与策略分离
 
@@ -177,7 +179,7 @@ Meros 不重写这些系统，而是试图回答：
 | 信息投影 | Agent 如何构造 Prompt |
 
 - **边界**：Meros 可以在上层提供默认策略，但默认策略必须可替换或绕过，同时不能绕过安全与一致性等必要约束。只使用关系查询能力的程序不应被迫启动调度器、事件总线、Agent Harness 或工作流引擎。持久化、交换、观测、投影、推导、交互、授权、执行是可独立按需使用的机制，不存在强制全局管线；计划编译、运行时与上下文管线是可选演进方向之一，不是 Meros 普遍必选架构或 `v0.1` 封版前提。
-- **当前固化**：[`specs/query-and-invariants.md`](../specs/query-and-invariants.md)；[前提与计算思想](guides/concepts.md) 前提 4；[运行时与编译器架构](architecture/runtime-and-compiler.md) 文首可选定位注记。
+- **当前固化**：[`specs/query-and-invariants.md`](../specs/query-and-invariants.md)；[前提与计算思想](guides/concepts.md) 前提 4；[运行时与编译器架构](archive/history/runtime-and-compiler.md) 文首可选定位注记。
 
 ### 09. Correctness by Construction — 构造式正确性
 
@@ -272,9 +274,9 @@ Meros 最终要实现的不是把整个计算世界纳入一个软件的控制�
 
 - 具体语义以 [`specs/`](../specs/) 为准；本文是理解与演进这些契约的设计依据。
 - 当前已冻结范围、下一步、条件性方向与归档状态以 [Meros Roadmap](roadmap.md) 为唯一权威入口。
-- 历史动机见 [Bootstrap 规范](architecture/bootstrap.md)；计算思想展开见 [前提与计算思想](guides/concepts.md)。
-- 可选运行时/编译器路线见 [运行时与编译器架构](architecture/runtime-and-compiler.md)（历史提案）；协作系统作为参考应用方向见 [SRS-001](architecture/meros-dynamic-requirements.md) 与 [SAD-001](architecture/meros-dynamic-engineering.md)（提议稿）。
-- 持久化身份与 Codec 边界见当前契约 [`specs/codec-and-identity.md`](../specs/codec-and-identity.md)（`meros-codec` / `meros-codec-csr` 已实现并随 v0.1 发布，L2 消费者使用 `BoundStore`/CSR；历史 Stage A 记录见 [stage-a-codec-and-identity.md](architecture/stage-a-codec-and-identity.md)）；跨领域验证记录见 [M-009](architecture/m-009-cross-domain-validation.md)。
+- 历史动机见 [Bootstrap 规范](archive/history/bootstrap.md)；计算思想展开见 [前提与计算思想](guides/concepts.md)。
+- 可选运行时/编译器路线见 [运行时与编译器架构](archive/history/runtime-and-compiler.md)（历史提案）；协作系统作为参考应用方向见 [SRS-001](proposals/meros-dynamic-requirements.md) 与 [SAD-001](proposals/meros-dynamic-engineering.md)（提议稿）。
+- 持久化身份与 Codec 边界见当前契约 [`specs/codec-and-identity.md`](../specs/codec-and-identity.md)（`meros-codec` / `meros-codec-csr` 已实现并随 v0.1 发布，L2 消费者使用 `BoundStore`/CSR；历史 Stage A 记录见 [stage-a-codec-and-identity.md](archive/decisions/stage-a-codec-and-identity.md)）；跨领域验证记录见 [M-009](archive/evidence/m-009-cross-domain-validation.md)。
 - 当前工程规则与验证入口见 [AGENTS.md](../AGENTS.md) 与 [`.agents/context/index.md`](../.agents/context/index.md)。
 
 ## 十、边界原则与分层（v0.1 审定）

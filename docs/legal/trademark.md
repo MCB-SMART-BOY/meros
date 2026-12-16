@@ -1,5 +1,7 @@
 # Meros Trademark and Conformance Policy
 
+> **Status**: Current — 名称、商标与官方符合性标识政策；项目范围与路线见 [Meros Roadmap](../roadmap.md)，贡献流程见 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
+
 Meros is an open, modular relational computing framework. The licenses in this
 repository grant broad copyright and patent permissions for the code and
 specifications, but do not grant rights to use the "Meros" name, logo, or
@@ -31,8 +33,9 @@ status.
 ## No warranty
 
 Licensing and trademark permissions do not provide any warranty of correctness,
-fitness, or non-infringement. See `LICENSE-MIT`, `LICENSE-APACHE`, and
-`specs/LICENSE` for the applicable license terms.
+fitness, or non-infringement. See [`LICENSE-MIT`](../../LICENSE-MIT),
+[`LICENSE-APACHE`](../../LICENSE-APACHE), and [`specs/LICENSE`](../../specs/LICENSE)
+for the applicable license terms.
 
 Questions about trademark use should be directed to the repository maintainers
 before public use.

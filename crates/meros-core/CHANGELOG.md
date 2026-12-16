@@ -1,5 +1,9 @@
 # Changelog — meros-core
 
+## Unreleased (patch pending)
+
+- Post-release working-tree changes are present; see the [repository changelog](../../docs/releases/changelog.md) and [Meros Roadmap](../../docs/roadmap.md) Next for the pending patch release.
+
 ## 0.3.0
 
 - Component-bound capability/standard/profile validation; StateCodec builder bound; generic BoundStore default alias; derive plan application.

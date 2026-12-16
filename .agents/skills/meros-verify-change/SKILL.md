@@ -12,10 +12,10 @@ description: Select and run focused Meros checks and record verification evidenc
 在获授权的主会话或沙箱中，确认当前工作树的任务清单及 Cargo 配置可信，再按需要运行。`cargo xtask` 按 `xtask/tasks.toml` 的固定参数执行任务，`check` 用于快速检查，`verify` 用于完整验证，`run <id>...` 按任务 ID 显式执行。[任务清单](../../../xtask/tasks.toml) · [验证角色](../../roles/meros-verify.md)
 
 ```sh
-cargo xtask run format check-core
+cargo xtask run format lint-workspace test-workspace
 ```
 
-- `format` 核对格式，`check-core` 核对编译。涉及 lint 时用 `lint-core`。`test-core` 运行 Core crate 的测试，在需要整个 crate 的覆盖时使用。
+- `format` 核对格式，`lint-workspace` 运行 workspace 级 clippy/编译检查，`test-workspace` 运行 workspace 测试。聚焦单个 crate 时直接使用 Cargo（如 `cargo check -p meros-core`、`cargo test -p meros-core`），并在证据中记录实际命令。
 - 验证具体行为时直接运行更小的 Cargo 目标，并在记录中写实际命令。比如用 `cargo test -p meros-core --lib FILTER` 跑匹配的单元测试，或用 `cargo test -p meros-core --test TARGET` 跑指定集成测试目标。将 `FILTER` 或 `TARGET` 替换为当前源码中的过滤条件或目标名。目标不明确时，用 `cargo metadata --no-deps --format-version 1` 核对。虚拟 workspace 根目录旁的 `tests/` 和 `examples/` 本身不会生成 Cargo 目标。
 - Harness 改动运行 `cargo xtask run harness`（必要时 `cargo xtask run harness-tests`），按维护工作流补充受影响的案例或客户端行为验证。[Harness 维护工作流](../../workflows/harness-maintenance.md)
 

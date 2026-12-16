@@ -1,5 +1,9 @@
 # Changelog — meros-schema
 
+## Unreleased (patch pending)
+
+- Post-release working-tree changes are present; see the [repository changelog](../../../docs/releases/changelog.md) and [Meros Roadmap](../../../docs/roadmap.md) Next for the pending patch release.
+
 ## 0.2.0
 
 - Add `SchemaRead` contract.

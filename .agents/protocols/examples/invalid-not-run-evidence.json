@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "check_id": "test-core",
+  "check_id": "test-workspace",
   "status": "not-run",
   "reason": "等待 Core 通过编译检查。",
   "exit_code": 0

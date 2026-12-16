@@ -12,4 +12,4 @@ description: Inspect the Cargo workspace, Rust toolchain and dependency configur
 
 ## 提示示例
 
-> 只读核对指定版本的根 `Cargo.toml`、`crates/meros-core/Cargo.toml` 和 `xtask/tasks.toml`，确认 `check-core` 的包名和 `lint-core` 的目标范围。按任务清单 ID 给出准确命令和相应清单位置，标出推断的默认值。
+> 只读核对指定版本的根 `Cargo.toml`、`crates/meros-core/Cargo.toml` 和 `xtask/tasks.toml`，确认 `lint-workspace` 与 `test-workspace` 的包范围与目标范围。按任务清单 ID 给出准确命令和相应清单位置，标出推断的默认值。

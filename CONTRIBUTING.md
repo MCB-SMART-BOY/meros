@@ -1,6 +1,6 @@
 # Contributing to Meros
 
-Meros is an open, modular relational computing framework. The standards live in [`specs/`](specs/), the official Rust reference implementation lives under [`crates/`](crates/), and the architecture is frozen in [MMAS-001](docs/architecture/mmas-001-modular-architecture.md).
+Meros is an open, modular relational computing framework. The frozen semantic contracts live in [`specs/`](specs/), the official Rust reference implementation lives under [`crates/`](crates/), the current modular architecture is specified in [MMAS-001](docs/architecture/mmas-001-modular-architecture.md), and the documentation portal with placement rules is [docs/README.md](docs/README.md).
 
 ## Toolchain
 
@@ -17,11 +17,11 @@ The repository uses a root Cargo virtual workspace with the default Rust toolcha
 - `crates/meros-conformance`: public conformance suites and replacement fixtures
 - `specs/<module>/standard.md`: module standards; the eight original frozen specs at `specs/*.md` are preserved and mapped in [`specs/README.md`](specs/README.md)
 - `benchmarks/meros-equivalent-control`: independent research/benchmark workspace
-- `tools/meros-uah`: independent Agent Harness validation tool workspace
+- `tools/meros-uah`: independent Agent Harness validation tool workspace (see its README)
 - `tools/projection-prototype`: independent L2 mcbtodo projection consumer (crates.io `meros-core` only; includes L2-only `src/atomic.rs` atomic state-save helper and 24 tests: 15 consumer + 9 L2)
-- `tools/evidence-index`: independent Markdown knowledge/evidence index consumer (crates.io `meros-core` only; current test count/metrics in its README)
-- `apps/meros-repo-index` moved to the external `meros-repo-index` consumer repository
-- `docs/archive/`: historical validation material and archived PoCs; concise runnable examples remain in `crates/meros-core/examples/`
+- `tools/evidence-index`: independent Markdown knowledge/evidence index consumer (crates.io `meros-core` only; test counts and validation metrics are recorded in its README and `docs/validation.md`)
+- external `meros-repo-index`: maintained in its own consumer repository, not part of this workspace
+- `docs/`: documentation portal (`docs/README.md`), guides, engineering, current architecture, proposals, releases, legal and archive (`docs/archive/` includes historical decisions, evidence, history, engineering and archived PoCs); concise runnable examples remain in `crates/meros-core/examples/`
 - `xtask/` + `xtask/tasks.toml`: simplified project engineering task entry (`cargo xtask`)
 
 ## Common commands
@@ -62,12 +62,12 @@ The external benchmark workspace can be run with `cargo test --locked --manifest
   git commit -s -m "your message"
   ```
   Your sign-off certifies that you have the right to submit the contribution under the applicable project license. By submitting a pull request or patch you agree to license your contribution under the project's current licenses for that path.
-- See [`TRADEMARK.md`](TRADEMARK.md) for the project name and official conformance mark policy.
+- See [`docs/legal/trademark.md`](docs/legal/trademark.md) for the project name and official conformance mark policy.
 
 ## Metadata and standards
 
-Every formal crate has an independent SemVer version, `README.md`, `CHANGELOG.md`, package metadata declaring its standard/version/profiles, and maps to a module standard under `specs/<module>/standard.md`. The compatibility matrix is maintained in [`docs/architecture/compatibility.md`](docs/architecture/compatibility.md).
+Every formal crate has an independent SemVer version, `README.md`, `CHANGELOG.md`, and package metadata declaring its standard/version/profiles. Contract and implementation crates map to a module standard under `specs/<module>/standard.md`; composition/facade crates (`meros-core`, `meros`) declare their standards in README/package metadata and map to [`specs/README.md`](specs/README.md). The compatibility matrix is maintained in [`docs/architecture/compatibility.md`](docs/architecture/compatibility.md).
 
 ## Release policy
 
-Publishing, tagging and GitHub releases are explicit maintainer actions. `cargo xtask release-check` only runs read-only/artifact checks and packaging verification; it never publishes or tags. `meros-core` remains the official default composition; `meros` is the official user-facing facade entry over it. API friction and non-goals are tracked in [`docs/engineering/api-friction.md`](docs/engineering/api-friction.md).
+Publishing, tagging and GitHub releases are explicit maintainer actions. `cargo xtask release-check` only runs read-only/artifact checks and packaging verification; it never publishes or tags. `meros-core` remains the official default composition; `meros` is the official user-facing facade entry over it. Release history and current release notes live under [`docs/releases/`](docs/releases/changelog.md); API friction and non-goals are tracked in [`docs/engineering/api-friction.md`](docs/engineering/api-friction.md).

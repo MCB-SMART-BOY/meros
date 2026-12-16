@@ -2,11 +2,11 @@
 
 > **Status**: Current — 用户教程；当前冻结范围、下一步与条件性方向见 [Meros Roadmap](../roadmap.md)。
 
-> **导读**：这份教程面向第一次接触 Meros 的读者。它不是 API 清单，而是一个问题驱动的导览：每节先提出一个真实问题，再展示 Meros 用什么原语回答它、为什么这样建模。贯穿领域是校园事务——课程、任务、人、批次——贴近到你可以自己判断每个原语有没有用。完整可运行程序就是 [`examples/tour.rs`](../../crates/meros-core/examples/tour.rs)，与本教程十节一一对应；文中引用的输出全部是实测结果。
+> **导读**：这份教程面向第一次接触 Meros 的读者。它不是 API 清单，而是一个问题驱动的导览：每节先提出一个真实问题，再展示 Meros 用什么原语回答它、为什么这样建模。贯穿领域是校园事务——课程、任务、人、批次——贴近到你可以自己判断每个原语有没有用。完整可运行程序就是 [`crates/meros-core/examples/tour.rs`](../../crates/meros-core/examples/tour.rs)，与本教程十节一一对应；文中引用的输出全部是实测结果。
 >
 > 想知道这些设计背后的前提与动机，读 [前提与计算思想](concepts.md)；想看六个领域场景的组合模式，读 [配方集](recipes.md)；想先了解 v0.1 的并发/恢复/错误/规模限制，读 [操作边界指南](operating-boundaries.md)；想系统学习关系 Schema 与 facade helpers，读 [关系建模教程](relation-modeling.md)。
 
-Meros 是一个 Rust 库，不是服务、CLI 或运行时。官方用户入口是 [`meros` crate](../../crates/meros/README.md)：它重导出官方默认组合与 `meros::prelude::*`，并提供 `Query` facade、批量读取、注册 helper、`ContextualError` 与事务内关系替换等便利 helper（见 [关系建模教程](relation-modeling.md) 与 `examples/facade_helpers.rs`），你不需要先学习全部 18 个 crate；[`meros-core`](../../crates/meros-core/README.md) 作为其下的官方默认组合与兼容 Facade 继续存在，契约与实现模块可按需替换。所有操作围绕一个 [`Store`](../../crates/implementations/meros-store-memory/src/store.rs)：注册类型与 Schema，插入对象，建立关系，然后用只读查询组合出结果。Core 不知道 `Task` 或 `Person` 的存在——领域类型完全活在你自己的代码里。下面代码块沿用 `crates/meros-core/examples/tour.rs` 的 `meros_core` 路径；日常应用可通过 `meros::prelude::*` 使用同一 API（`meros` facade 的入门示例见 `crates/meros/examples/quickstart.rs`）。
+Meros 是一个 Rust 库，不是服务、CLI 或运行时。官方用户入口是 [`meros` crate](../../crates/meros/README.md)：它重导出官方默认组合与 `meros::prelude::*`，并提供 `Query` facade、批量读取、注册 helper、`ContextualError` 与事务内关系替换等便利 helper（见 [关系建模教程](relation-modeling.md) 与 `crates/meros/examples/facade_helpers.rs`），你不需要先学习全部 18 个 crate；[`meros-core`](../../crates/meros-core/README.md) 作为其下的官方默认组合与兼容 Facade 继续存在，契约与实现模块可按需替换。所有操作围绕一个 [`Store`](../../crates/implementations/meros-store-memory/src/store.rs)：注册类型与 Schema，插入对象，建立关系，然后用只读查询组合出结果。Core 不知道 `Task` 或 `Person` 的存在——领域类型完全活在你自己的代码里。下面代码块沿用 `crates/meros-core/examples/tour.rs` 的 `meros_core` 路径；日常应用可通过 `meros::prelude::*` 使用同一 API（`meros` facade 的入门示例见 `crates/meros/examples/quickstart.rs`）。
 
 ## Meros 在「规划一件事」里负责什么
 
@@ -18,7 +18,7 @@ Meros 是一个 Rust 库，不是服务、CLI 或运行时。官方用户入口�
 2. **校验**：什么样的关联是合法的（Schema 契约）、删除会不会破坏引用（`Referenced` 精确列出阻断者）、一批导入如何要么全成要么全无（事务）、每条内容从何而来（写路径一律显式传入来源标记——自己排的计划标 `Declared`，班群通知来的可以标 `Observed`）——这些都发生在写入之前，而不是事后发现；
 3. **查询**：「我该做什么」是按角色反查；「所有高优先级任务」是动态谓词；「谁负责哪些事」是角色连接；「按早上看到的清单做决定」是时点快照。
 
-Meros 明确不做的事：提醒、调度算法、自动执行、推导——这些属于上层（见[《前提与计算思想》](concepts.md)的「它不是什么」）。这是架构边界而不是功能缺失：正因为组织与校验可信，你建立在上面的任何「怎么规划」策略都可以整体替换而不动底座。
+Meros 明确不做的事：提醒、调度算法、自动执行、通用推导/TMS 或规则引擎——这些属于上层（见[《前提与计算思想》](concepts.md)的「它不是什么」；Core 仅支持显式声明 `Transitive` 的受限传递闭包推导）。这是架构边界而不是功能缺失：正因为组织与校验可信，你建立在上面的任何「怎么规划」策略都可以整体替换而不动底座。
 
 ## 0. 环境与运行方式
 
@@ -280,7 +280,7 @@ assert_eq!(frozen.len(), frozen_len);        // 旧视图看不到新成员
 
 **问题**：「优先级不低于 4 的任务」这种集合，成员随数据变化自动变化；用 `filter` 每次重算可以，但如果它需要被关系绑定、被列举、被删除——需要一个**存储的身份**呢？
 
-**建模选择**：`create_dynamic_scope` 注册一个纯只读谓词（`Fn(&Store, ObjectId) -> bool`），返回普通的 `ScopeId`。成员不存储：每次查询对当前 Store 状态的活对象求值（id 升序），事务外结果按 Revision 记忆化；任何生效变更推进 Revision 并整体失效缓存，所以结果永不过时。活动事务内则改走 RYOW 新鲜求值——共享缓存双向绕过，未提交写入不会被陈旧条目掩盖（见 [可观察状态裁决](../architecture/stage-a-observable-state-read-consistency.md) C01/C02）。谓词只能经 `&Store` 观察——写入、发身份、触发变更在类型层面不可表达。入口没有 provenance 参数——创建行为按定义就是显式声明（谓词是声明的代码），结构固定为 `Declared`（P1-3 裁决 2）。
+**建模选择**：`create_dynamic_scope` 注册一个纯只读谓词（`Fn(&Store, ObjectId) -> bool`），返回普通的 `ScopeId`。成员不存储：每次查询对当前 Store 状态的活对象求值（id 升序），事务外结果按 Revision 记忆化；任何生效变更推进 Revision 并整体失效缓存，所以结果永不过时。活动事务内则改走 RYOW 新鲜求值——共享缓存双向绕过，未提交写入不会被陈旧条目掩盖（见 [可观察状态裁决](../archive/decisions/stage-a-observable-state-read-consistency.md) C01/C02）。谓词只能经 `&Store` 观察——写入、发身份、触发变更在类型层面不可表达。入口没有 provenance 参数——创建行为按定义就是显式声明（谓词是声明的代码），结构固定为 `Declared`（P1-3 裁决 2）。
 
 ```rust
 let hot = store.create_dynamic_scope(|store, id| {
@@ -342,11 +342,11 @@ let joined_view: ScopeView = pairs.iter().map(|pair| pair.0).collect();
 
 - **路线与当前范围**：[Meros Roadmap](../roadmap.md)——唯一权威路线图入口（Current / Next / Conditional / Archive）；[API Friction](../engineering/api-friction.md) 记录真实消费者暴露的摩擦与 helper 落地状态，当前不新增 Core 抽象；[性能矩阵](../engineering/performance-matrix.md) 汇总当前性能/规模证据与边界。
 - **操作边界与关系建模**：[操作边界指南](operating-boundaries.md)（5 分钟了解单 Store/单写者/`!Sync`、CSR/JSON 恢复、Revision 重置、错误与资源预算）；[关系建模教程](relation-modeling.md)（Schema/角色/RoleTarget/Multiplicity、Query/批量读/注册/上下文错误/关系替换 helper、留在 L2 的约束）。
-- **看真实模式**：[配方集](recipes.md)——六个领域场景（嵌套集合、n 元需求、关系互引、工作流投影、Agent 上下文、知识证据），每个都是「只有原语、没有引擎」时组合查询的完整示范，对应可运行的 `examples/poc.rs`。
+- **看真实模式**：[配方集](recipes.md)——六个领域场景（嵌套集合、n 元需求、关系互引、工作流投影、Agent 上下文、知识证据），每个都是「只有原语、没有引擎」时组合查询的完整示范，对应可运行的 `crates/meros-core/examples/poc.rs`。
 - **理解为什么这样设计**：[前提与计算思想](concepts.md)——八条设计前提的问题/选择/代价，以及「它不是什么」。
 - **精确语义契约**：`specs/` 按依赖顺序读——[object-model](../../specs/object-model.md)（身份、种类、受控变更、原子性）→ [scope-semantics](../../specs/scope-semantics.md)（成员、集合运算、可达性与环、动态 Scope 契约）→ [relation-semantics](../../specs/relation-semantics.md)（实例、Schema、提交验证、来源标记）→ [query-and-invariants](../../specs/query-and-invariants.md)（查询面、不变量清单、验收映射），横切层加读 [snapshot-semantics](../../specs/snapshot-semantics.md)（时点快照与惰性组合）、[provenance-and-derivation](../../specs/provenance-and-derivation.md)（全域来源标记与受限推导——`DerivationPlan` 由 `meros-derivation-transitive` 计算，经事务契约原子应用，验收见 `tests/derivation.rs`）、[transaction-read-consistency](../../specs/transaction-read-consistency.md)（可观察状态与事务读一致性）与 [codec-and-identity](../../specs/codec-and-identity.md)（`BoundStore`/`StoreId`/CSR v1 持久化身份）。
 - **源码**：按公开面读——[meros-core lib.rs](../../crates/meros-core/src/lib.rs)（组合与兼容导出）→ `meros-types` → `meros-object`/`meros-schema`/`meros-scope`/`meros-relation` → `meros-store`/`meros-query`/`meros-transaction`/`meros-derivation`/`meros-codec` → 默认实现 `meros-store-memory`/`meros-query-indexed`/`meros-derivation-transitive`/`meros-codec-csr`；模块级符合性见 `meros-conformance`。
-- **历史与设计动机**：[Bootstrap 规范](../architecture/bootstrap.md)（历史设计文档，文首有定位注记）的 §1–§3、§9–§10、§15–§16；L2/L3 演进见 [运行时与编译器架构](../architecture/runtime-and-compiler.md)。
+- **历史与设计动机**：[Bootstrap 规范](../archive/history/bootstrap.md)（历史设计文档，文首有定位注记）的 §1–§3、§9–§10、§15–§16；L2/L3 演进见 [运行时与编译器架构](../archive/history/runtime-and-compiler.md)。
 - **验证**：`cargo test -p meros-core` 覆盖模块单测、契约映射（AC-01…AC-14）、集合定律穷举、固定种子状态机对拍、事务/动态 Scope/快照组合/provenance 全域标记等集成测试；仓库级检查命令见 [任务清单](../../xtask/tasks.toml)。
 
 ## 附：tour.rs 完整实测输出
