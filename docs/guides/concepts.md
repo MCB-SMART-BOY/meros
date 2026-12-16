@@ -1,5 +1,7 @@
 # 前提与计算思想
 
+> **Status**: Current — 设计前提与边界；当前冻结范围与方向见 [Meros Roadmap](../roadmap.md)。
+
 > **导读**：这份文档回答「Meros 为什么这样设计」——它把散落在规范与历史文档里的设计前提收拢成一篇叙述。长期设计原则与文档权威关系的总览见[设计哲学](../philosophy.md)，本文展开八条设计前提；适合刚接触本项目、想知道这些抽象从何而来的读者。想学具体用法看 [Getting Started](getting-started.md)，想看真实组合模式看 [配方集](recipes.md)。文中每条前提都标注了它的固化位置（正式契约在 `specs/`，动机原文在 `docs/architecture/bootstrap.md`）。
 
 ## 一句话定位
@@ -33,8 +35,8 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 
 - **问题**：传统技术栈里，「数据」在表或结构体里、「集合」在文件夹或标签里、「关联」在外键或边表里——三套机制、三套身份系统，把它们组合起来要靠人工翻译，翻译规则散落在应用代码里。
 - **选择**：Data、Scope、Relation 从同一个单调空间发放 `ObjectId`（从 1 起、永不复用）；`ScopeId`/`RelationId` 是零开销强类型句柄。于是「包含」与「关联」成为正交的一等语义，任何结构都能被同一套查询原语触及。
-- **代价与边界**：P0/P1 当前没有跨 Store 或持久化身份（持久 ID 方案属于后续阶段）；「一切皆对象」意味着种类区分靠运行时检查（`is_scope`、`get::<T>` 的错误契约），类型系统不替你区分 Data 和 Relation。
-- **固化位置**：[object-model](../../specs/object-model.md)「身份」「种类」节；源码 `crates/foundation/meros-types/src/id.rs`、`crates/semantics/meros-object/src/lib.rs`。
+- **代价与边界**：当前没有跨 Store、跨设备或全局身份合并（Core 本地 `ObjectId` 永不自动成为全局身份）；单 Store 持久化身份与确定性快照已由 M-008 冻结并实现（`StoreId`/`BoundStore`/CSR v1，见 [codec-and-identity](../../specs/codec-and-identity.md)），但默认 Store 仍是单写者内存模型，没有崩溃耐久后端/WAL；「一切皆对象」意味着种类区分靠运行时检查（`is_scope`、`get::<T>` 的错误契约），类型系统不替你区分 Data 和 Relation。
+- **固化位置**：[object-model](../../specs/object-model.md)「身份」「种类」节、[codec-and-identity](../../specs/codec-and-identity.md)；源码 `crates/foundation/meros-types/src/id.rs`、`crates/semantics/meros-object/src/lib.rs`。
 
 ### 2. Schema 先行，契约一经注册不可改写
 
@@ -68,7 +70,7 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 
 - **问题**：锁、MVCC、写时复制这些运行时一致性机制各有复杂度与性能成本；在单所有者的内存核心场景里，它们大多是为不存在的需求付费。
 - **选择**：全部查询取 `&self`，全部变更需要 `&mut self`——「查询期间状态被改」在编译期不可表示（AC-09）。`StoreSnapshot` 与 `Transaction` 用同一套借用机制实现读取隔离；`Revision` 只是可观察的版本计数器，观察永不推进它。
-- **代价与边界**：`Store` 含 `RefCell`、因而不是 `Sync`——单所有者模型，不承诺并发访问（并发与持久化属于后续阶段）；快照是时点锚而非历史重建，不存在 `snapshot_at(revision)` 式 API。
+- **代价与边界**：`Store` 含 `RefCell`、因而不是 `Sync`——单所有者模型，不承诺并发访问；持久化最小实现是显式 `BoundStore`/CSR v1 快照（`specs/codec-and-identity.md`），不是 WAL 或崩溃耐久后端，真并发与崩溃恢复后端仍属于后续阶段；快照是时点锚而非历史重建，不存在 `snapshot_at(revision)` 式 API。
 - **固化位置**：[query-and-invariants](../../specs/query-and-invariants.md)「状态视图与快照一致性」节、[snapshot-semantics](../../specs/snapshot-semantics.md)裁决 1–2；源码 `crates/implementations/meros-store-memory/src/store.rs`、`transaction.rs`。
 
 ### 7. 集合代数默认只读，materialize 是唯一身份出口
@@ -120,6 +122,6 @@ Meros 的语义模型可以写为 M = (O, S, R)：
 
 1. [Getting Started](getting-started.md)——从空 Store 到一个可运行程序，每个原语配真实问题；
 2. [配方集](recipes.md)——六个领域场景展示「只有原语、没有引擎」时组合查询长什么样；
-3. `specs/` 核心契约按依赖顺序读：[object-model](../../specs/object-model.md)（身份与种类）→ [scope-semantics](../../specs/scope-semantics.md)（包含）→ [relation-semantics](../../specs/relation-semantics.md)（关联）→ [query-and-invariants](../../specs/query-and-invariants.md)（查询组合与不变量），横切层加读 [snapshot-semantics](../../specs/snapshot-semantics.md)（时点快照与惰性组合）与 [provenance-and-derivation](../../specs/provenance-and-derivation.md)（全域来源与受限推导）；
+3. `specs/` 核心契约按依赖顺序读：[object-model](../../specs/object-model.md)（身份与种类）→ [scope-semantics](../../specs/scope-semantics.md)（包含）→ [relation-semantics](../../specs/relation-semantics.md)（关联）→ [query-and-invariants](../../specs/query-and-invariants.md)（查询组合与不变量），横切层加读 [snapshot-semantics](../../specs/snapshot-semantics.md)（时点快照与惰性组合）、[provenance-and-derivation](../../specs/provenance-and-derivation.md)（全域来源与受限推导）、[transaction-read-consistency](../../specs/transaction-read-consistency.md)（事务读一致性）与 [codec-and-identity](../../specs/codec-and-identity.md)（持久化身份与 CSR v1 快照）；
 4. 源码按公开面读：`crates/meros-core/src/lib.rs`（组合与兼容导出）→ `meros-types` → 语义 Crate（object/schema/scope/relation/provenance）→ 机制契约（store/query/transaction/derivation/codec）→ 默认实现 Crate；
 5. 动机与历史的原始出处：[Bootstrap 规范](../architecture/bootstrap.md)（历史设计文档，定位说明见其文首注记）。

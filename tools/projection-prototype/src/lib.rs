@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod atomic;
 pub mod consumer;
 pub mod contract;
 pub mod error;
@@ -17,4 +18,7 @@ pub use consumer::{
     ProjectionConsumer, Tombstone, WorkUnitGraph,
 };
 pub use error::{Error, Result};
-pub use state::{DriftReport, StateFormat, load_state_dir, recover_csr, recover_json};
+pub use state::{
+    DriftReport, LoadedState, SaveCrashPoint, SaveOptions, StateFormat, load_state_dir,
+    load_state_dir_with_info, recover_csr, recover_json,
+};

@@ -17,11 +17,17 @@ real Vault → mcbtodo projection export → strict snapshot validation
   → new-process recovery → Vault drift detection
 ```
 
-The validation run over a real exported Vault, metrics, API friction points
-and persistence/concurrency conclusions are recorded in
-[docs/l2-validation.md](docs/l2-validation.md). The reproducible runner is
-[`scripts/l2_real_vault.sh`](scripts/l2_real_vault.sh); it invokes an external
-mcbtodo exporter binary only and never links mcbtodo crates.
+The validation run over a real exported Vault, atomic save/backup behavior,
+public atomic-write helper API, process-crash/recovery fault injection, source
+path diagnostics, synthetic scale/memory measurements (including 10,000
+entities × 200 cycles and 100,000 entities × 20 cycles), failure/retry
+coverage, API friction points and persistence/deployment conclusions are
+recorded in [docs/l2-validation.md](docs/l2-validation.md). The current
+default test suite has **24 passing tests** (15 consumer + 9 L2); the Stage 2/3
+hardening scenarios are consolidated inside the existing nine L2 tests rather
+than a separate test binary. The reproducible real-Vault runner is
+[`scripts/l2_real_vault.sh`](scripts/l2_real_vault.sh), which invokes an
+external mcbtodo exporter binary only and never links mcbtodo crates.
 
 ## Layout
 
@@ -33,14 +39,25 @@ mcbtodo exporter binary only and never links mcbtodo crates.
   transactional update in place, external identity directory + tombstones and
   graph queries.
 - `src/state.rs` — self-contained JSON state and CSR v1 metadata/store
-  export/recovery plus Vault drift detection.
+  export/recovery with atomic temp-file saves, `.bak` fallback recovery, plus
+  Vault drift detection.
+- `src/atomic.rs` — reusable L2 atomic state-file write helpers:
+  `write_atomic`, `write_atomic_with_backup`, `write_synced_file`,
+  `sync_dir`, `ensure_replaceable`, `temp_path`/`backup_path` and stale-temp
+  cleanup. This is an L2 consumer utility, not a Meros Core API, CSR encoding
+  change or WAL.
 - `src/main.rs` — CLI (`check`, `import`, `apply`, `export`, `recover`,
   `drift`).
 - `examples/l2_probe.rs` — release-mode timing/memory probe over exported
   snapshots.
+- `examples/scale_probe.rs` — release-mode synthetic scale/update/RSS probe
+  with configurable sizes and `--cycles N`, sampling RSS after every repeated
+  update cycle (default 20).
 - `tests/consumer.rs` — snapshot contract/import acceptance tests.
 - `tests/l2.rs` — JSON/CSR recovery, corruption/malicious input, incremental
-  update rollback, drift detection, new-process CLI and core rejection tests.
+  update rollback, drift detection, new-process CLI and core rejection tests,
+  plus the consolidated atomic-save/backup/crash-recovery, incremental
+  failure/retry, source path diagnostics and fast synthetic scale scenarios.
 - `tests/fixtures/` — valid/invalid contract snapshot vectors and the real
   mcbtodo `projection-vault` Markdown source (hashes match
   `complete-snapshot` manifest sources).
@@ -62,6 +79,11 @@ mcbtodo exporter binary only and never links mcbtodo crates.
   order, known attributes in whitelist order followed by unknown optional
   attributes in lexicographic key order, no inline/trailing whitespace, no CR
   or CRLF, and exactly LF line endings; mismatches return `invalid_record`.
+  Snapshot read/validation errors keep their stable diagnostic codes and
+  include the snapshot directory plus the relevant `manifest.json` or
+  `records.ndjson` path; record diagnostics keep their line number, and CLI
+  error JSON carries the same path-qualified message. Malformed/truncated
+  files return errors without panicking.
 - **Adapter registration**: six adapter-owned payload types are registered
   under the contract kind strings as Meros type keys; five relation schemas
   (`project`, `parent_task`, `depends_on`, `template`, `target`) model `refs`.
@@ -102,12 +124,50 @@ mcbtodo exporter binary only and never links mcbtodo crates.
   (store id, codec budgets, all-or-nothing) and cross-checks every directory
   entry and relation against the recovered store; corrupted/truncated/oversized
   CSR and metadata fail with `state_corrupted` or `state_io_error`.
+- **Atomic state directory save + backup fallback**: `atomic::write_atomic` /
+  `atomic::write_atomic_with_backup` provide the reusable single-file
+  temp-write + `sync_all` + rename + directory-sync + optional `.bak` helper;
+  `save_state_dir` uses the same primitives for its multi-file layout. It
+  exports bytes first (so export errors touch no files), writes and `sync_all`s
+  `consumer.json.tmp` (+ `store.csr.tmp` for CSR), promotes the previous valid
+  current state to `consumer.json.bak` (+ `store.csr.bak` for CSR), renames
+  the temp files into place, syncs the directory and removes stale temp files.
+  A failed save leaves the previous current files intact; no `.tmp` file is
+  ever loaded as active state. `load_state_dir_with_info` / CLI `recover`
+  report `from_backup`; `load_state_dir` falls back to `.bak` files only when
+  the current files are missing or corrupt and the backup recovers cleanly,
+  while direct `recover_json`/`recover_csr` remain strict.
+- **Crash-point fault injection (test-only, opt-in)**: library
+  `SaveOptions` / `SaveCrashPoint::AfterTmpWrite` / `AfterBackupPromotion`
+  plus `save_state_dir_with_options` let a process abort mid-save; the CLI
+  exposes the same hook through the `PROJECTION_TEST_SAVE_CRASH=after_tmp` or
+  `after_backup` environment variable. Production code leaves it unset. Tests
+  spawn the CLI, assert an abort, and prove `.tmp`/current/backup remain
+  recoverable and consistent for both JSON and CSR before retrying.
 - **Drift detection**: `detect_drift` compares every `manifest.sources[].path`
   file in a Vault directory with its recorded SHA-256 and reports missing,
   changed and extra `.md` documents without modifying the Vault.
 - **Core rejection evidence**: `tests/l2.rs` covers 10 invalid-state classes
   (7 rejected by Meros Core contracts/codec/schema/transaction plus 3 adapter
   guards around recovered state).
+
+## Deployment model and persistence boundaries
+
+- **Single writer per state directory**: the L2 consumer is a single-writer
+  process; there is no cross-process lock or multi-writer coordination.
+- **`Store` is `!Sync`**: sharing a store across threads requires a
+  single-owner thread (message passing) or an external `Mutex`/`RwLock` that
+  serializes access. A shared mutex serializes access; it is **not** a
+  lock-free parallel-reader design.
+- **Concurrent read/write requirements**: truly concurrent readers/writers, or
+  durable per-mutation history across processes, require a future `Sync` or
+  durable backend (ChangeSet/WAL-style). They are outside this L2 prototype.
+- **Persistence roles**: `atomic.rs` is an L2 state-file durability helper
+  (temp file + fsync + rename, optional one-generation `.bak`); CSR v1 is a
+  point-in-time `BoundStore::export` snapshot inside state files, not a WAL;
+  neither provides a transactional log across mutations or a multi-process
+  coordinator. The Vault remains the sole source of truth and the consumer
+  never writes back to it.
 
 ## State formats and commands
 
@@ -141,14 +201,30 @@ cargo run --manifest-path tools/projection-prototype/Cargo.toml -- \
 MCBTODO_BIN=/path/to/mcbtodo VAULT_SRC=/path/to/vault \
   tools/projection-prototype/scripts/l2_real_vault.sh
 
+# Release synthetic scale/update/RSS probe (default sizes: 1000, 10000; cycles: 20)
+cargo run --release --example scale_probe -- 1000 10000 100000
+cargo run --release --example scale_probe -- --cycles 200 10000
+cargo run --release --example scale_probe -- --cycles 20 100000
+
 cargo test --manifest-path tools/projection-prototype/Cargo.toml
 cargo clippy --manifest-path tools/projection-prototype/Cargo.toml --all-targets -- -D warnings
 cargo fmt --manifest-path tools/projection-prototype/Cargo.toml -- --check
 ```
 
-`apply` loads existing `consumer.json` (+ `store.csr` for CSR) in the state
-directory when present, applies fresh imports (no generation yet) or
-incremental transactional updates (existing generation), and saves the final
-state only after all snapshot jobs succeed. `recover` and `drift` return exit
-code 1 when drift is detected. The prototype never writes to snapshot or
-Vault source directories.
+State directory layout:
+
+| Format | Active files | Previous valid backup | Temp staging |
+| --- | --- | --- | --- |
+| JSON | `consumer.json` | `consumer.json.bak` | `consumer.json.tmp` |
+| CSR | `consumer.json` + `store.csr` | `consumer.json.bak` + `store.csr.bak` | `consumer.json.tmp` + `store.csr.tmp` |
+
+The first save has no backup; each later successful save promotes the previous
+valid current state. Switching formats preserves the previous pair as a
+coherent backup under its own format marker. `apply` loads existing state (or
+its valid backup) in the state directory when present, applies fresh imports
+(no generation yet) or incremental transactional updates (existing
+generation), and saves the final state only after all snapshot jobs succeed.
+`recover` reports `from_backup`; `recover` and `drift` return exit code 1 when
+drift is detected. The prototype never writes to snapshot or Vault source
+directories. The `PROJECTION_TEST_SAVE_CRASH` environment hook is test-only
+fault injection and is documented here for reproducibility.

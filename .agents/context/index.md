@@ -5,6 +5,11 @@
 | 任务或路径 | 证据入口 | 规则 |
 | --- | --- | --- |
 | 判断长期设计原则、边界取舍或文档权威关系 | [设计哲学](../../docs/philosophy.md)（长期指导，不是冻结契约） | — |
+| 判断当前冻结范围、下一步、条件性方向或文档状态 | [Meros Roadmap](../../docs/roadmap.md)（Current / Next / Conditional / Archive 唯一权威入口） | — |
+| 判断 v0.1 操作边界（单 Store/单写者/`!Sync`、并发模式、CSR/JSON 恢复与 Revision 重置、错误边界、规模/资源预算） | [操作边界指南](../../docs/guides/operating-boundaries.md)（Status Current，回链 Roadmap） | [Core](../rules/core.md) |
+| 关系建模、Schema/角色/RoleTarget/Multiplicity、Query/批量读/注册/上下文错误/关系替换 helper、L2 约束边界 | [关系建模教程](../../docs/guides/relation-modeling.md)、[`meros` facade README](../../crates/meros/README.md)、[关系语义契约](../../specs/relation-semantics.md) | [Core](../rules/core.md) |
+| 查看真实消费者 API 摩擦、helper 落地状态与决策门禁 | [API Friction](../../docs/engineering/api-friction.md)、[Meros Roadmap](../../docs/roadmap.md) | — |
+| 查看性能/规模证据与测量边界 | [性能矩阵](../../docs/engineering/performance-matrix.md)、[功能等价成本对照](../../docs/architecture/meros-equivalent-cost-comparison.md) | — |
 | 设计或评审工程体系架构（Xtask/UAH 职责、Workspace/目录分类、任务权威、CI/性能/发布共用与 E0–E5 阶段） | [当前工程架构](../../docs/engineering/architecture.md)、[CONTRIBUTING](../../CONTRIBUTING.md)、历史归档 [MEAS-001](../../docs/archive/engineering/architecture.md)（不改变 Core 契约） | — |
 | 设计或评审模块化计算体系架构（标准所有权、Crate 边界/命名、公开契约、依赖 DAG、Store/Transaction 权威边界、替换/符合性/版本与 M0–M6 迁移） | [MMAS-001 模块化架构](../../docs/architecture/mmas-001-modular-architecture.md)（M0–M6 已落地；标准/兼容矩阵/迁移记录完整） | [Core](../rules/core.md) |
 | 判断 Core 边界、依赖方向、P0/P1 或 `v0.1/v0.2/v1.0` 范围 | [架构导航](architecture.md) | [Core](../rules/core.md) |

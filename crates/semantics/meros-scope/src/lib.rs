@@ -140,8 +140,8 @@ pub fn validate_scope_member(
 /// set operations.
 ///
 /// Taking a view captures the member set as a value (a clone), so it is never a
-/// live borrow: later membership changes — via [`add_member`](Store::add_member)
-/// and [`remove_member`](Store::remove_member) — do not affect it. The `.union()`,
+/// live borrow: later membership changes — via `Store::add_member`
+/// and `Store::remove_member` — do not affect it. The `.union()`,
 /// `.intersection()`, `.difference()` and `.filter()` operations evaluate eagerly
 /// over that captured set and write nothing to the store, so derived queries
 /// leave no permanent garbage scopes behind and allocate no object ids. A view

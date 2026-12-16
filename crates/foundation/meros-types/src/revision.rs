@@ -6,8 +6,8 @@
 /// Observation is read-only and never advances it; every successful effective
 /// change advances it by exactly one (`checked_add`, overflow panics rather
 /// than wrapping): a data write, or a *first* registry registration —
-/// [`register_type`](Self::register_type), [`register_schema`](Self::register_schema)
-/// or [`declare_algebra`](Self::declare_algebra) (Stage A adjudication
+/// `register_type`, `register_schema`
+/// or `declare_algebra` (Stage A adjudication
 /// R01–R04; idempotent repeats and failures advance nothing). See
 /// `specs/object-model.md` (版本).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +26,7 @@ impl Revision {
     /// boundary* before application (M-007 point 5.1): mid-transaction the
     /// products' lineages already name this value, and once the commit's
     /// whole-batch +1 lands it equals the live revision. Mirrors
-    /// [`Store::advance_revision`]'s `checked_add` panic semantics rather
+    /// `Store::advance_revision`'s `checked_add` panic semantics rather
     /// than wrapping; does not touch the store or its caches (the caller owns
     /// the advance itself).
     pub fn after_one_advance(self) -> Self {

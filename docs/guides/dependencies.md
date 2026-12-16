@@ -1,5 +1,7 @@
 # 工程依赖纪律
 
+> **Status**: Current — 当前工程依赖约束；路线与范围见 [Meros Roadmap](../roadmap.md)。
+>
 > **定位**：区分 `meros-core` 的零依赖语义核与独立应用/工具的成熟库使用边界。属于当前工程约束（见[设计哲学](../philosophy.md)），不改变任何冻结语义契约；`specs/` 仍是 Core 行为唯一权威。
 
 ## 三个目标分开表述

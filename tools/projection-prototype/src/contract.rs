@@ -174,12 +174,63 @@ impl Snapshot {
 }
 
 /// Read and validate a snapshot directory without writing anything.
+///
+/// File read and validation errors keep their stable diagnostic codes and
+/// include the snapshot directory plus the relevant manifest/records file
+/// path.
 pub fn read_snapshot_dir(dir: &Path) -> Result<Snapshot> {
-    let manifest_bytes = fs::read(dir.join("manifest.json"))
-        .map_err(|e| Error::new(INVALID_MANIFEST, format!("cannot read manifest.json: {e}")))?;
-    let records_bytes = fs::read(dir.join("records.ndjson"))
-        .map_err(|e| Error::new(INVALID_RECORD, format!("cannot read records.ndjson: {e}")))?;
+    let manifest_path = dir.join("manifest.json");
+    let records_path = dir.join("records.ndjson");
+    let manifest_bytes = fs::read(&manifest_path).map_err(|e| {
+        Error::new(
+            INVALID_MANIFEST,
+            format!(
+                "cannot read manifest file {} (snapshot {}): {e}",
+                manifest_path.display(),
+                dir.display()
+            ),
+        )
+    })?;
+    let records_bytes = fs::read(&records_path).map_err(|e| {
+        Error::new(
+            INVALID_RECORD,
+            format!(
+                "cannot read records file {} (snapshot {}): {e}",
+                records_path.display(),
+                dir.display()
+            ),
+        )
+    })?;
     validate_snapshot_bytes(&manifest_bytes, &records_bytes)
+        .map_err(|error| attach_snapshot_paths(error, dir, &manifest_path, &records_path))
+}
+
+fn attach_snapshot_paths(
+    error: Error,
+    dir: &Path,
+    manifest_path: &Path,
+    records_path: &Path,
+) -> Error {
+    let code = error.code;
+    let file_context = match code {
+        INVALID_MANIFEST | UNSUPPORTED_CONTRACT_VERSION => {
+            format!("manifest file {}", manifest_path.display())
+        }
+        SNAPSHOT_DIGEST_MISMATCH => format!(
+            "manifest file {} and records file {}",
+            manifest_path.display(),
+            records_path.display()
+        ),
+        _ => format!("records file {}", records_path.display()),
+    };
+    Error::new(
+        code,
+        format!(
+            "snapshot {} ({file_context}): {}",
+            dir.display(),
+            error.message
+        ),
+    )
 }
 
 /// Validate raw manifest and records bytes in contract check order.

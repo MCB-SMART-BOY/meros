@@ -90,6 +90,11 @@ description = "Run independent equivalent-control research benchmark"
 argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml"]
 effect = "artifact"
 
+[tasks.performance-matrix]
+description = "Run the 10k/100k object sparse/dense and derivation performance matrix"
+argv = ["cargo", "run", "--locked", "--release", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--example", "performance_matrix"]
+effect = "artifact"
+
 [tasks.release-metadata]
 description = "Check crate metadata, README, CHANGELOG, standards and compatibility matrix"
 argv = ["cargo", "test", "--locked", "-q", "-p", "xtask", "--test", "release_metadata"]

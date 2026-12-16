@@ -1,21 +1,28 @@
 //! L2 consumer validation: JSON/CSR state export and recovery, incremental
 //! transactional updates, drift detection and core invalid-state rejection.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use meros_core::{BoundStore, CodecError, CodecRegistry, MerosError, Provenance, StoreId};
+use projection_prototype::atomic;
 use projection_prototype::consumer::{self, ExternalRef};
-use projection_prototype::contract::{self, Manifest};
-use projection_prototype::model::{self, EntityKind, ProjectPayload, TaskPayload, WorkUnitPayload};
+use projection_prototype::contract::{
+    self, Exporter, Manifest, Payload, RefRecord, Snapshot, SnapshotRecord,
+};
+use projection_prototype::model::{
+    self, EntityKind, ProjectPayload, RefRel, TaskPayload, WorkUnitPayload,
+};
 use projection_prototype::state::StateFormat;
 use projection_prototype::{
-    ImportOptions, ImportOutcome, ProjectionConsumer, load_state_dir, recover_csr, recover_json,
+    ImportOptions, ImportOutcome, ProjectionConsumer, load_state_dir, load_state_dir_with_info,
+    recover_csr, recover_json,
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
@@ -209,6 +216,9 @@ fn json_state_export_and_recovery_preserves_projection() {
     // deterministically and still keeps business UUID references correct.
     let recovered_dir = recovered.directory().unwrap();
     assert_eq!(recovered_dir.len(), 8);
+
+    check_public_atomic_write_helper();
+    check_json_atomic_save_and_backup();
 }
 
 #[test]
@@ -420,6 +430,9 @@ fn csr_state_export_and_recovery_preserves_store_and_rejects_corruption() {
         load_state_dir(temp.path()).unwrap_err().code,
         consumer::STATE_IO_ERROR
     );
+
+    check_csr_atomic_save_and_format_switch();
+    check_save_crash_points_in_subprocesses();
 }
 
 #[test]
@@ -527,6 +540,9 @@ fn incremental_update_is_transactional_and_keeps_stable_identity() {
     let recovered_csr = recover_csr(&metadata, &csr).unwrap();
     assert_eq!(recovered_csr.summary(), consumer.summary());
     assert_eq!(recovered_csr.work_unit_graph().unwrap(), graph);
+
+    check_incremental_retry_persistence();
+    check_fast_synthetic_scale();
 }
 
 #[test]
@@ -851,6 +867,8 @@ fn cli_apply_export_recover_and_drift_roundtrip_in_new_processes() {
     assert!(out.status.success());
     let recovered: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(recovered["generation"], 1);
+
+    check_snapshot_path_diagnostics();
 }
 
 #[test]
@@ -1059,4 +1077,963 @@ fn core_and_adapter_reject_invalid_states() {
         *blocked.entry(name).or_insert(0) += 1;
     }
     assert_eq!(blocked.len(), 10);
+}
+
+// ---- Stage 2/3 hardening scenarios consolidated into existing L2 tests ----
+
+fn dir_files(dir: &Path) -> BTreeSet<String> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+fn assert_no_temp_files(dir: &Path) {
+    for name in dir_files(dir) {
+        assert!(
+            !name.ends_with(".tmp"),
+            "stale temp file remains in {}: {name}",
+            dir.display()
+        );
+    }
+}
+
+fn check_public_atomic_write_helper() {
+    let temp = TempDir::new("atomic-helper");
+    let dir = temp.path().join("nested").join("state");
+    let path = dir.join("entry.json");
+
+    atomic::write_atomic(&path, b"first").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"first");
+    assert_eq!(dir_files(&dir), BTreeSet::from(["entry.json".to_owned()]));
+    assert_no_temp_files(&dir);
+
+    // A stale temp file is replaced cleanly; the previous current becomes .bak.
+    fs::write(atomic::temp_path(&path), b"stale").unwrap();
+    atomic::write_atomic_with_backup(&path, b"second").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"second");
+    assert_eq!(fs::read(atomic::backup_path(&path)).unwrap(), b"first");
+    assert_no_temp_files(&dir);
+
+    // A second backup write retains only the immediately previous file.
+    atomic::write_atomic_with_backup(&path, b"third").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"third");
+    assert_eq!(fs::read(atomic::backup_path(&path)).unwrap(), b"second");
+    assert_no_temp_files(&dir);
+
+    // Directory targets are rejected and temp files are cleaned up.
+    let dir_target = dir.join("as-dir");
+    fs::create_dir(&dir_target).unwrap();
+    for error in [
+        atomic::write_atomic(&dir_target, b"x").unwrap_err(),
+        atomic::write_atomic_with_backup(&dir_target, b"x").unwrap_err(),
+    ] {
+        assert_eq!(error.code, consumer::STATE_IO_ERROR);
+        assert!(dir_target.is_dir());
+        assert!(!atomic::temp_path(&dir_target).exists());
+    }
+
+    // Stale temp cleanup and directory sync are exposed primitives.
+    fs::write(dir.join("stale.tmp"), b"junk").unwrap();
+    atomic::remove_stale_temp_files(&dir, &["stale.tmp"]);
+    assert!(!dir.join("stale.tmp").exists());
+    atomic::sync_dir(&dir).unwrap();
+}
+
+fn check_json_atomic_save_and_backup() {
+    let complete_dir = fixture_dir("complete-snapshot");
+    let base_manifest = fixture_manifest(&complete_dir);
+    let temp = TempDir::new("json-atomic");
+    let modified_dir = temp.path().join("modified");
+    write_snapshot(&modified_dir, &base_manifest, &modified_complete_records());
+
+    let mut consumer = ProjectionConsumer::new();
+    consumer.import_snapshot_dir(&complete_dir).unwrap();
+    let state_dir = temp.path().join("state-json");
+    consumer
+        .save_state_dir(&state_dir, StateFormat::Json)
+        .unwrap();
+    assert_eq!(
+        dir_files(&state_dir),
+        BTreeSet::from(["consumer.json".to_owned()]),
+        "first save has no previous state to back up"
+    );
+
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert_eq!(loaded.format, StateFormat::Json);
+    assert!(!loaded.from_backup);
+    assert_eq!(loaded.consumer.generation(), Some(1));
+    assert_eq!(load_state_dir(&state_dir).unwrap().0.generation(), Some(1));
+
+    // Second save promotes the previous valid current file to .bak and
+    // removes stale temp files left by an interrupted writer.
+    consumer.update_snapshot_dir(&modified_dir).unwrap();
+    fs::write(state_dir.join("consumer.json.tmp"), b"stale partial").unwrap();
+    fs::write(state_dir.join("store.csr.tmp"), b"stale partial").unwrap();
+    fs::write(state_dir.join("consumer.json.bak.tmp"), b"stale").unwrap();
+    consumer
+        .save_state_dir(&state_dir, StateFormat::Json)
+        .unwrap();
+    assert_eq!(
+        dir_files(&state_dir),
+        BTreeSet::from(["consumer.json".to_owned(), "consumer.json.bak".to_owned()])
+    );
+    assert_no_temp_files(&state_dir);
+    let current_backup = fs::read(state_dir.join("consumer.json.bak")).unwrap();
+    assert_eq!(recover_json(&current_backup).unwrap().generation(), Some(1));
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert_eq!(loaded.consumer.generation(), Some(2));
+    assert!(!loaded.from_backup);
+
+    // Failed saves leave the current state intact:
+    // 1. temp-path directory conflict;
+    let conflict = state_dir.join("consumer.json.tmp");
+    fs::create_dir(&conflict).unwrap();
+    let error = consumer
+        .save_state_dir(&state_dir, StateFormat::Json)
+        .unwrap_err();
+    assert_eq!(error.code, consumer::STATE_IO_ERROR);
+    fs::remove_dir(&conflict).unwrap();
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert_eq!(loaded.consumer.generation(), Some(2));
+    assert!(!loaded.from_backup);
+
+    // 2. no-generation export failure does not touch the state directory;
+    let error = ProjectionConsumer::new()
+        .save_state_dir(&state_dir, StateFormat::Json)
+        .unwrap_err();
+    assert_eq!(error.code, consumer::NO_GENERATION);
+    assert_eq!(load_state_dir(&state_dir).unwrap().0.generation(), Some(2));
+
+    // 3. state path is a regular file.
+    let file_path = temp.path().join("state-is-a-file");
+    fs::write(&file_path, b"keep").unwrap();
+    let error = consumer
+        .save_state_dir(&file_path, StateFormat::Json)
+        .unwrap_err();
+    assert_eq!(error.code, consumer::STATE_IO_ERROR);
+    assert_eq!(fs::read(&file_path).unwrap(), b"keep");
+
+    // Stale temp files are never treated as active state.
+    fs::write(state_dir.join("consumer.json.tmp"), b"not json").unwrap();
+    assert_eq!(
+        load_state_dir_with_info(&state_dir)
+            .unwrap()
+            .consumer
+            .generation(),
+        Some(2)
+    );
+    fs::remove_file(state_dir.join("consumer.json.tmp")).unwrap();
+
+    // Corrupt current + valid backup falls back to the backup.
+    fs::write(state_dir.join("consumer.json"), b"{truncated").unwrap();
+    assert_eq!(
+        recover_json(b"{truncated").unwrap_err().code,
+        consumer::STATE_CORRUPTED
+    );
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert!(loaded.from_backup);
+    assert_eq!(loaded.format, StateFormat::Json);
+    assert_eq!(loaded.consumer.generation(), Some(1));
+    assert_eq!(load_state_dir(&state_dir).unwrap().0.generation(), Some(1));
+    let bin = env!("CARGO_BIN_EXE_projection-prototype");
+    let out = Command::new(bin)
+        .args(["recover", "--state", state_dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let recovered: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(recovered["outcome"], "recovered");
+    assert_eq!(recovered["from_backup"], true);
+    assert_eq!(recovered["generation"], 1);
+
+    // Missing current file also falls back to a valid backup.
+    fs::remove_file(state_dir.join("consumer.json")).unwrap();
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert!(loaded.from_backup);
+    assert_eq!(loaded.consumer.generation(), Some(1));
+
+    // Corrupt current with no backup, or corrupt backup as well, still fails.
+    fs::write(state_dir.join("consumer.json"), b"{truncated").unwrap();
+    fs::remove_file(state_dir.join("consumer.json.bak")).unwrap();
+    let error = load_state_dir(&state_dir).unwrap_err();
+    assert_eq!(error.code, consumer::STATE_CORRUPTED);
+
+    fs::write(state_dir.join("consumer.json.bak"), b"{also-bad").unwrap();
+    assert!(load_state_dir(&state_dir).is_err());
+
+    // Empty directory with no current and no backup remains STATE_IO_ERROR.
+    let empty = temp.path().join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    assert_eq!(
+        load_state_dir(&empty).unwrap_err().code,
+        consumer::STATE_IO_ERROR
+    );
+}
+
+fn check_csr_atomic_save_and_format_switch() {
+    let complete_dir = fixture_dir("complete-snapshot");
+    let base_manifest = fixture_manifest(&complete_dir);
+    let temp = TempDir::new("csr-atomic");
+    let modified_dir = temp.path().join("modified");
+    write_snapshot(&modified_dir, &base_manifest, &modified_complete_records());
+
+    let mut consumer = ProjectionConsumer::new();
+    consumer.import_snapshot_dir(&complete_dir).unwrap();
+    let state_dir = temp.path().join("state-csr");
+    consumer
+        .save_state_dir(&state_dir, StateFormat::Csr)
+        .unwrap();
+    assert_eq!(
+        dir_files(&state_dir),
+        BTreeSet::from(["consumer.json".to_owned(), "store.csr".to_owned()])
+    );
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert_eq!(loaded.format, StateFormat::Csr);
+    assert!(!loaded.from_backup);
+    assert_eq!(loaded.consumer.generation(), Some(1));
+
+    // Second CSR save backs up both metadata and store coherently.
+    consumer.update_snapshot_dir(&modified_dir).unwrap();
+    fs::write(state_dir.join("store.csr.tmp"), b"stale partial").unwrap();
+    consumer
+        .save_state_dir(&state_dir, StateFormat::Csr)
+        .unwrap();
+    assert_eq!(
+        dir_files(&state_dir),
+        BTreeSet::from([
+            "consumer.json".to_owned(),
+            "consumer.json.bak".to_owned(),
+            "store.csr".to_owned(),
+            "store.csr.bak".to_owned(),
+        ])
+    );
+    assert_no_temp_files(&state_dir);
+    let backup_metadata = fs::read(state_dir.join("consumer.json.bak")).unwrap();
+    let backup_store = fs::read(state_dir.join("store.csr.bak")).unwrap();
+    assert_eq!(
+        recover_csr(&backup_metadata, &backup_store)
+            .unwrap()
+            .generation(),
+        Some(1)
+    );
+
+    // A CSR temp-path conflict fails without disturbing current state.
+    let conflict = state_dir.join("store.csr.tmp");
+    fs::create_dir(&conflict).unwrap();
+    let error = consumer
+        .save_state_dir(&state_dir, StateFormat::Csr)
+        .unwrap_err();
+    assert_eq!(error.code, consumer::STATE_IO_ERROR);
+    fs::remove_dir(&conflict).unwrap();
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert_eq!(loaded.consumer.generation(), Some(2));
+    assert!(!loaded.from_backup);
+
+    // Simulate an interrupted two-file replacement: current store is partial,
+    // new temp files are dangling, and backup remains the prior valid pair.
+    fs::write(state_dir.join("store.csr"), b"partial csr").unwrap();
+    fs::write(state_dir.join("store.csr.tmp"), b"partial new csr").unwrap();
+    fs::write(state_dir.join("consumer.json.tmp"), b"partial new meta").unwrap();
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert!(loaded.from_backup);
+    assert_eq!(loaded.format, StateFormat::Csr);
+    assert_eq!(loaded.consumer.generation(), Some(1));
+    let graph_before = loaded.consumer.work_unit_graph().unwrap();
+
+    // Retry save restores a valid current pair and preserves the older backup.
+    consumer
+        .save_state_dir(&state_dir, StateFormat::Csr)
+        .unwrap();
+    assert_no_temp_files(&state_dir);
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert!(!loaded.from_backup);
+    assert_eq!(loaded.consumer.generation(), Some(2));
+    assert_eq!(loaded.consumer.work_unit_graph().unwrap(), graph_before);
+    let backup_metadata = fs::read(state_dir.join("consumer.json.bak")).unwrap();
+    let backup_store = fs::read(state_dir.join("store.csr.bak")).unwrap();
+    assert_eq!(
+        recover_csr(&backup_metadata, &backup_store)
+            .unwrap()
+            .generation(),
+        Some(1)
+    );
+
+    // Partial metadata replacement also falls back to the backup pair.
+    fs::write(state_dir.join("consumer.json"), b"{\"partial\":").unwrap();
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert!(loaded.from_backup);
+    assert_eq!(loaded.consumer.generation(), Some(1));
+    consumer
+        .save_state_dir(&state_dir, StateFormat::Csr)
+        .unwrap();
+
+    // Saving JSON over CSR keeps a coherent CSR backup pair while the active
+    // state becomes single-file JSON.
+    consumer
+        .save_state_dir(&state_dir, StateFormat::Json)
+        .unwrap();
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert_eq!(loaded.format, StateFormat::Json);
+    assert!(!loaded.from_backup);
+    assert_eq!(loaded.consumer.generation(), Some(2));
+    fs::write(state_dir.join("consumer.json"), b"not-json").unwrap();
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert!(loaded.from_backup);
+    assert_eq!(loaded.format, StateFormat::Csr);
+    assert_eq!(loaded.consumer.generation(), Some(2));
+
+    // Corrupt current with no valid backup pair still errors.
+    fs::write(state_dir.join("consumer.json"), b"not-json").unwrap();
+    fs::remove_file(state_dir.join("store.csr.bak")).unwrap();
+    assert!(load_state_dir(&state_dir).is_err());
+}
+
+fn check_incremental_retry_persistence() {
+    let complete_dir = fixture_dir("complete-snapshot");
+    let base_manifest = fixture_manifest(&complete_dir);
+    let temp = TempDir::new("retry");
+    let modified_dir = temp.path().join("modified");
+    write_snapshot(&modified_dir, &base_manifest, &modified_complete_records());
+    let state_dir = temp.path().join("state");
+
+    let mut consumer = ProjectionConsumer::new();
+    consumer.import_snapshot_dir(&complete_dir).unwrap();
+    consumer
+        .save_state_dir(&state_dir, StateFormat::Json)
+        .unwrap();
+    let summary_before = consumer.summary();
+
+    // Invalid snapshot update leaves in-memory and persisted state intact.
+    let invalid = fixture_dir("invalid/duplicate_uuid");
+    let error = consumer.update_snapshot_dir(&invalid).unwrap_err();
+    assert_eq!(error.code, "duplicate_external_id");
+    assert_eq!(consumer.summary(), summary_before);
+    assert_eq!(load_state_dir(&state_dir).unwrap().0.generation(), Some(1));
+
+    // Injected failure inside the incremental transaction rolls back and the
+    // on-disk state remains generation 1.
+    let error = consumer
+        .update_snapshot_dir_with_options(
+            &modified_dir,
+            &ImportOptions {
+                inject_failure_after_inserts: Some(1),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.code, consumer::INJECTED_BUILD_FAILURE);
+    assert_eq!(consumer.summary(), summary_before);
+    assert_eq!(load_state_dir(&state_dir).unwrap().0.generation(), Some(1));
+
+    // Retry succeeds and saves generation 2 with generation 1 as backup.
+    let outcome = consumer.update_snapshot_dir(&modified_dir).unwrap();
+    assert!(matches!(
+        outcome,
+        ImportOutcome::Published(ref summary) if summary.generation == 2
+    ));
+    consumer
+        .save_state_dir(&state_dir, StateFormat::Json)
+        .unwrap();
+    assert_eq!(load_state_dir(&state_dir).unwrap().0.generation(), Some(2));
+
+    // Corrupt the current state, recover generation 1 from backup, apply the
+    // update again in the recovered consumer, and save.
+    fs::write(state_dir.join("consumer.json"), b"{corrupt").unwrap();
+    let recovered = load_state_dir_with_info(&state_dir).unwrap();
+    assert!(recovered.from_backup);
+    assert_eq!(recovered.consumer.generation(), Some(1));
+    let mut recovered = recovered.consumer;
+    recovered.update_snapshot_dir(&modified_dir).unwrap();
+    recovered
+        .save_state_dir(&state_dir, StateFormat::Json)
+        .unwrap();
+
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert!(!loaded.from_backup);
+    assert_eq!(loaded.consumer.generation(), Some(2));
+    // The corrupt current was not promoted over the previous valid backup.
+    fs::write(state_dir.join("consumer.json"), b"{corrupt").unwrap();
+    let loaded = load_state_dir_with_info(&state_dir).unwrap();
+    assert!(loaded.from_backup);
+    assert_eq!(loaded.consumer.generation(), Some(1));
+}
+
+fn check_snapshot_path_diagnostics() {
+    let complete_dir = fixture_dir("complete-snapshot");
+    let base_manifest = fixture_manifest(&complete_dir);
+    let base_records = fixture_records(&complete_dir);
+    let temp = TempDir::new("diagnostics");
+
+    // Missing manifest.
+    let missing_manifest = temp.path().join("missing-manifest");
+    fs::create_dir_all(&missing_manifest).unwrap();
+    let error = contract::read_snapshot_dir(&missing_manifest).unwrap_err();
+    assert_eq!(error.code, "invalid_manifest");
+    let message = || error.message.clone();
+    assert!(message().contains(&missing_manifest.display().to_string()));
+    assert!(message().contains("manifest.json"));
+
+    // Missing records.
+    let missing_records = temp.path().join("missing-records");
+    fs::create_dir_all(&missing_records).unwrap();
+    fs::write(
+        missing_records.join("manifest.json"),
+        base_manifest.canonical_bytes().unwrap(),
+    )
+    .unwrap();
+    let error = contract::read_snapshot_dir(&missing_records).unwrap_err();
+    assert_eq!(error.code, "invalid_record");
+    assert!(
+        error
+            .message
+            .contains(&missing_records.display().to_string())
+    );
+    assert!(error.message.contains("records.ndjson"));
+
+    // Truncated manifest JSON (no panic).
+    let truncated_manifest = temp.path().join("truncated-manifest");
+    fs::create_dir_all(&truncated_manifest).unwrap();
+    let manifest_bytes = fs::read(complete_dir.join("manifest.json")).unwrap();
+    fs::write(
+        truncated_manifest.join("manifest.json"),
+        &manifest_bytes[..manifest_bytes.len() / 2],
+    )
+    .unwrap();
+    fs::write(truncated_manifest.join("records.ndjson"), &base_records).unwrap();
+    let error = contract::read_snapshot_dir(&truncated_manifest).unwrap_err();
+    assert_eq!(error.code, "invalid_manifest");
+    assert!(
+        error
+            .message
+            .contains(&truncated_manifest.display().to_string())
+    );
+    assert!(
+        error.message.contains(
+            &truncated_manifest
+                .join("manifest.json")
+                .display()
+                .to_string()
+        )
+    );
+
+    // Invalid record line carries directory, records path and line number.
+    let bad_line_dir = temp.path().join("bad-record-line");
+    write_snapshot(&bad_line_dir, &base_manifest, "{not-json}\n");
+    let records_path = bad_line_dir.join("records.ndjson");
+    let error = contract::read_snapshot_dir(&bad_line_dir).unwrap_err();
+    assert_eq!(error.code, "invalid_record");
+    assert!(error.message.contains(&bad_line_dir.display().to_string()));
+    assert!(error.message.contains(&records_path.display().to_string()));
+    assert!(error.message.contains("line 1"), "{}", error.message);
+
+    // Truncated records (missing trailing LF) also carries path context.
+    let no_lf_dir = temp.path().join("no-lf");
+    write_snapshot(
+        &no_lf_dir,
+        &base_manifest,
+        base_records.trim_end_matches('\n'),
+    );
+    let error = contract::read_snapshot_dir(&no_lf_dir).unwrap_err();
+    assert_eq!(error.code, "invalid_record");
+    assert!(error.message.contains(&no_lf_dir.display().to_string()));
+    assert!(
+        error
+            .message
+            .contains(&no_lf_dir.join("records.ndjson").display().to_string())
+    );
+
+    // Invalid UTF-8 records do not panic and include path + line.
+    let binary_dir = temp.path().join("binary-records");
+    fs::create_dir_all(&binary_dir).unwrap();
+    let binary_records = b"\xff\xfe\n";
+    let mut binary_manifest = base_manifest.clone();
+    binary_manifest.snapshot_id = binary_manifest.compute_snapshot_id(binary_records).unwrap();
+    fs::write(
+        binary_dir.join("manifest.json"),
+        binary_manifest.canonical_bytes().unwrap(),
+    )
+    .unwrap();
+    fs::write(binary_dir.join("records.ndjson"), binary_records).unwrap();
+    let error = contract::read_snapshot_dir(&binary_dir).unwrap_err();
+    assert_eq!(error.code, "invalid_record");
+    assert!(error.message.contains(&binary_dir.display().to_string()));
+    assert!(
+        error
+            .message
+            .contains(&binary_dir.join("records.ndjson").display().to_string())
+    );
+    assert!(error.message.contains("line 1"), "{}", error.message);
+
+    // Import and incremental update surface the same path diagnostics.
+    let mut consumer = ProjectionConsumer::new();
+    let error = consumer.import_snapshot_dir(&bad_line_dir).unwrap_err();
+    assert_eq!(error.code, "invalid_record");
+    assert!(error.message.contains(&bad_line_dir.display().to_string()));
+    assert!(error.message.contains("line 1"), "{}", error.message);
+    assert_eq!(consumer.generation(), None);
+
+    consumer.import_snapshot_dir(&complete_dir).unwrap();
+    let error = consumer.update_snapshot_dir(&bad_line_dir).unwrap_err();
+    assert_eq!(error.code, "invalid_record");
+    assert!(error.message.contains(&bad_line_dir.display().to_string()));
+    assert!(error.message.contains("line 1"), "{}", error.message);
+
+    // CLI error JSON includes the snapshot directory and records path.
+    let bin = env!("CARGO_BIN_EXE_projection-prototype");
+    let out = Command::new(bin)
+        .args(["check", bad_line_dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["outcome"], "error");
+    assert_eq!(value["code"], "invalid_record");
+    let cli_message = value["message"].as_str().unwrap();
+    assert!(
+        cli_message.contains(&bad_line_dir.display().to_string()),
+        "{cli_message}"
+    );
+    assert!(
+        cli_message.contains(&records_path.display().to_string()),
+        "{cli_message}"
+    );
+    assert!(cli_message.contains("line 1"), "{cli_message}");
+
+    let state_dir = temp.path().join("cli-apply-state");
+    let out = Command::new(bin)
+        .args([
+            "apply",
+            "--state",
+            state_dir.to_str().unwrap(),
+            "--format",
+            "json",
+            bad_line_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["code"], "invalid_record");
+    let cli_message = value["message"].as_str().unwrap();
+    assert!(
+        cli_message.contains(&bad_line_dir.display().to_string()),
+        "{cli_message}"
+    );
+    assert!(cli_message.contains("line 1"), "{cli_message}");
+    assert!(!state_dir.join("consumer.json").exists());
+}
+
+fn digest_seed(seed: &str) -> String {
+    format!("sha256:{:x}", Sha256::digest(seed.as_bytes()))
+}
+
+fn project_uuid() -> String {
+    "10000000-0000-4000-8000-000000000001".to_owned()
+}
+
+fn task_uuid() -> String {
+    "02000000-0000-4000-8000-000000000001".to_owned()
+}
+
+fn work_unit_uuid(index: usize) -> String {
+    format!("30000000-0000-4000-8000-{:012x}", index + 1)
+}
+
+#[derive(Clone, Copy)]
+struct Layout {
+    base_work_units: usize,
+    remove_tail: usize,
+    add_count: usize,
+}
+
+impl Layout {
+    fn initial(total_entities: usize) -> Self {
+        Self {
+            base_work_units: total_entities - 2,
+            remove_tail: 0,
+            add_count: 0,
+        }
+    }
+
+    fn with_update(total_entities: usize, churn: usize) -> Self {
+        let base_work_units = total_entities - 2;
+        Self {
+            base_work_units,
+            remove_tail: churn,
+            add_count: churn,
+        }
+    }
+
+    fn active_base(&self) -> usize {
+        self.base_work_units - self.remove_tail
+    }
+}
+
+fn dependencies(index: usize, layout: &Layout) -> Vec<usize> {
+    let active_base = layout.active_base();
+    if index >= layout.base_work_units {
+        if active_base > 0 { vec![0] } else { Vec::new() }
+    } else {
+        let mut deps = Vec::new();
+        if index > 0 && index.is_multiple_of(3) {
+            deps.push(index - 1);
+        }
+        if index >= 10 && index.is_multiple_of(10) {
+            deps.push(index - 10);
+        }
+        deps.retain(|dep| *dep < active_base);
+        deps.sort_unstable();
+        deps
+    }
+}
+
+fn build_snapshot(layout: &Layout, version: u64) -> Snapshot {
+    let project_id = project_uuid();
+    let task_id = task_uuid();
+    let active_base = layout.active_base();
+    let mut records = Vec::with_capacity(2 + active_base + layout.add_count);
+    records.push(SnapshotRecord {
+        kind: EntityKind::Project,
+        id: project_id.clone(),
+        payload: Payload::Project(ProjectPayload {
+            status: "active".to_owned(),
+            active_period: None,
+            deadline: None,
+            tags: vec!["synthetic".to_owned()],
+        }),
+        refs: Vec::new(),
+        extra_attributes: BTreeMap::new(),
+        record_digest: digest_seed(&format!("project:{project_id}")),
+    });
+    records.push(SnapshotRecord {
+        kind: EntityKind::Task,
+        id: task_id.clone(),
+        payload: Payload::Task(TaskPayload {
+            status: "todo".to_owned(),
+            priority: "normal".to_owned(),
+            active_period: None,
+            deadline: None,
+            tags: Vec::new(),
+        }),
+        refs: vec![RefRecord {
+            rel: RefRel::Project,
+            target_kind: EntityKind::Project,
+            target_id: project_id.clone(),
+        }],
+        extra_attributes: BTreeMap::new(),
+        record_digest: digest_seed(&format!("task:{task_id}")),
+    });
+    let mut push_work_unit = |index: usize| {
+        let id = work_unit_uuid(index);
+        let cycle_tag = if index.is_multiple_of(100) {
+            format!("v{version}")
+        } else {
+            String::new()
+        };
+        let mut tags = vec!["synthetic".to_owned()];
+        if !cycle_tag.is_empty() {
+            tags.push(cycle_tag.clone());
+        }
+        let seed = if cycle_tag.is_empty() {
+            format!("work-unit:{index}")
+        } else {
+            format!("work-unit:{index}:{cycle_tag}")
+        };
+        let mut refs = vec![
+            RefRecord {
+                rel: RefRel::Project,
+                target_kind: EntityKind::Project,
+                target_id: project_id.clone(),
+            },
+            RefRecord {
+                rel: RefRel::ParentTask,
+                target_kind: EntityKind::Task,
+                target_id: task_id.clone(),
+            },
+        ];
+        for dep in dependencies(index, layout) {
+            refs.push(RefRecord {
+                rel: RefRel::DependsOn,
+                target_kind: EntityKind::WorkUnit,
+                target_id: work_unit_uuid(dep),
+            });
+        }
+        records.push(SnapshotRecord {
+            kind: EntityKind::WorkUnit,
+            id,
+            payload: Payload::WorkUnit(WorkUnitPayload {
+                status: if index.is_multiple_of(17) {
+                    "in_progress".to_owned()
+                } else {
+                    "todo".to_owned()
+                },
+                priority: "normal".to_owned(),
+                estimated_minutes: Some(30),
+                deadline: None,
+                time_blocks: Vec::new(),
+                workflow_revision: None,
+                tags,
+            }),
+            refs,
+            extra_attributes: BTreeMap::new(),
+            record_digest: digest_seed(&seed),
+        });
+    };
+    for index in 0..active_base {
+        push_work_unit(index);
+    }
+    for offset in 0..layout.add_count {
+        push_work_unit(layout.base_work_units + offset);
+    }
+    let snapshot_id = digest_seed(&format!(
+        "synthetic-fast:{}:{}:{}:{}",
+        layout.base_work_units, layout.remove_tail, layout.add_count, version
+    ));
+    let manifest = Manifest {
+        contract: "mcbtodo.projection".to_owned(),
+        contract_version: 1,
+        vault_id: "11111111-1111-4111-8111-111111111111".to_owned(),
+        snapshot_id,
+        observed_at: "2026-12-17T00:00:00Z".to_owned(),
+        exporter: Exporter {
+            name: "synthetic-hardening".to_owned(),
+            version: "1.0.0".to_owned(),
+        },
+        sources: Vec::new(),
+    };
+    Snapshot { manifest, records }
+}
+
+fn check_fast_synthetic_scale() {
+    let total_entities = 2_000usize;
+    let initial_layout = Layout::initial(total_entities);
+    let work_units = initial_layout.base_work_units;
+    let mut consumer = ProjectionConsumer::new();
+    let initial = build_snapshot(&initial_layout, 0);
+    let outcome = consumer
+        .import_snapshot(&initial, &ImportOptions::default())
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        ImportOutcome::Published(ref summary)
+            if summary.generation == 1 && summary.entity_count == total_entities
+    ));
+    let initial_graph = consumer.work_unit_graph().unwrap();
+    assert_eq!(initial_graph.order.len(), work_units);
+    assert_eq!(initial_graph.dependencies.len(), work_units);
+
+    let churn = 4usize;
+    let updated_layout = Layout::with_update(total_entities, churn);
+    let updated = build_snapshot(&updated_layout, 1);
+    let outcome = consumer
+        .update_snapshot(&updated, &ImportOptions::default())
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        ImportOutcome::Published(ref summary)
+            if summary.generation == 2 && summary.entity_count == total_entities
+    ));
+    assert_eq!(consumer.tombstones().len(), churn);
+    let updated_graph = consumer.work_unit_graph().unwrap();
+    assert_eq!(updated_graph.order.len(), work_units);
+    assert!(
+        updated_graph
+            .dependencies
+            .contains_key(&work_unit_uuid(work_units))
+    );
+    assert!(
+        !updated_graph
+            .dependencies
+            .contains_key(&work_unit_uuid(work_units - 1))
+    );
+
+    let (metadata, csr) = consumer.export_csr_files().unwrap();
+    let recovered_csr = recover_csr(&metadata, &csr).unwrap();
+    assert_eq!(recovered_csr.generation(), Some(2));
+    assert_eq!(recovered_csr.work_unit_graph().unwrap(), updated_graph);
+    let json = consumer.export_json().unwrap();
+    let recovered_json = recover_json(&json).unwrap();
+    assert_eq!(recovered_json.generation(), Some(2));
+    assert_eq!(recovered_json.work_unit_graph().unwrap(), updated_graph);
+
+    let cycles = 10u64;
+    for step in 0..cycles {
+        let version = 2 + step;
+        let snapshot = build_snapshot(&updated_layout, version);
+        let outcome = consumer
+            .update_snapshot(&snapshot, &ImportOptions::default())
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            ImportOutcome::Published(ref summary)
+                if summary.generation == 3 + step
+                    && summary.entity_count == total_entities
+        ));
+    }
+    assert_eq!(consumer.generation(), Some(12));
+    let final_graph = consumer.work_unit_graph().unwrap();
+    assert_eq!(final_graph.order.len(), work_units);
+    assert_eq!(
+        final_graph.dependencies.len(),
+        updated_graph.dependencies.len()
+    );
+}
+
+fn check_save_crash_points_in_subprocesses() {
+    let bin = env!("CARGO_BIN_EXE_projection-prototype");
+    let complete_dir = fixture_dir("complete-snapshot");
+    let base_manifest = fixture_manifest(&complete_dir);
+    let temp = TempDir::new("save-crash");
+    let modified_dir = temp.path().join("modified");
+    write_snapshot(&modified_dir, &base_manifest, &modified_complete_records());
+    let next_dir = temp.path().join("next");
+    write_snapshot(&next_dir, &base_manifest, &next_modified_records());
+
+    for format in ["json", "csr"] {
+        let state_dir = temp.path().join(format!("state-{format}"));
+        let run = |snapshot: &Path, crash: Option<&str>| {
+            let mut command = Command::new(bin);
+            command.args([
+                "apply",
+                "--state",
+                state_dir.to_str().unwrap(),
+                "--format",
+                format,
+                snapshot.to_str().unwrap(),
+            ]);
+            if let Some(point) = crash {
+                command.env("PROJECTION_TEST_SAVE_CRASH", point);
+            }
+            command.output().unwrap()
+        };
+        let assert_crashed = |out: &std::process::Output| {
+            assert!(!out.status.success(), "format {format}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                !stdout.contains("\"outcome\":\"saved\""),
+                "crash must abort before reporting a saved state: {stdout}"
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                assert_eq!(out.status.signal(), Some(6), "expected abort for {format}");
+            }
+        };
+        let assert_loaded_state = |expected_generation: u64, expected_backup: bool| {
+            let loaded = load_state_dir_with_info(&state_dir).unwrap();
+            assert_eq!(loaded.consumer.generation(), Some(expected_generation));
+            assert_eq!(loaded.from_backup, expected_backup);
+            assert_eq!(
+                loaded.format,
+                if format == "json" {
+                    StateFormat::Json
+                } else {
+                    StateFormat::Csr
+                }
+            );
+            loaded
+        };
+        let assert_backup_generation = |expected_generation: u64| {
+            let metadata = fs::read(state_dir.join("consumer.json.bak")).unwrap();
+            if format == "json" {
+                assert_eq!(
+                    recover_json(&metadata).unwrap().generation(),
+                    Some(expected_generation)
+                );
+            } else {
+                let store = fs::read(state_dir.join("store.csr.bak")).unwrap();
+                assert_eq!(
+                    recover_csr(&metadata, &store).unwrap().generation(),
+                    Some(expected_generation)
+                );
+            }
+        };
+
+        // Initial normal save (generation 1, no previous backup).
+        let out = run(&complete_dir, None);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let loaded = assert_loaded_state(1, false);
+        assert!(!loaded.consumer.work_unit_graph().unwrap().order.is_empty());
+
+        // Crash after synced temp write while promoting generation 1 -> 2.
+        let out = run(&modified_dir, Some("after_tmp"));
+        assert_crashed(&out);
+        let temp_metadata = fs::read(state_dir.join("consumer.json.tmp")).unwrap();
+        if format == "json" {
+            assert_eq!(recover_json(&temp_metadata).unwrap().generation(), Some(2));
+            assert!(!state_dir.join("consumer.json.bak").exists());
+        } else {
+            let temp_store = fs::read(state_dir.join("store.csr.tmp")).unwrap();
+            assert_eq!(
+                recover_csr(&temp_metadata, &temp_store)
+                    .unwrap()
+                    .generation(),
+                Some(2)
+            );
+        }
+        // Old current remains the active, self-consistent generation 1 state.
+        assert_loaded_state(1, false);
+
+        // Retry succeeds: generation 2 becomes current, generation 1 backup.
+        let out = run(&modified_dir, None);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert_no_temp_files(&state_dir);
+        assert_loaded_state(2, false);
+        assert_backup_generation(1);
+
+        // Crash after backup promotion while updating generation 2 -> 3.
+        let out = run(&next_dir, Some("after_backup"));
+        assert_crashed(&out);
+        // Current and backup are a coherent generation 2 pair; temp is complete gen 3.
+        assert_loaded_state(2, false);
+        assert_backup_generation(2);
+        let temp_metadata = fs::read(state_dir.join("consumer.json.tmp")).unwrap();
+        if format == "json" {
+            assert_eq!(recover_json(&temp_metadata).unwrap().generation(), Some(3));
+        } else {
+            let temp_store = fs::read(state_dir.join("store.csr.tmp")).unwrap();
+            assert_eq!(
+                recover_csr(&temp_metadata, &temp_store)
+                    .unwrap()
+                    .generation(),
+                Some(3)
+            );
+        }
+
+        // Retry succeeds and a fresh-process recovery observes generation 3.
+        let out = run(&next_dir, None);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert_no_temp_files(&state_dir);
+        assert_loaded_state(3, false);
+        assert_backup_generation(2);
+        let out = Command::new(bin)
+            .args(["recover", "--state", state_dir.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let recovered: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(recovered["outcome"], "recovered");
+        assert_eq!(recovered["generation"], 3);
+        assert_eq!(recovered["from_backup"], false);
+    }
 }

@@ -1,5 +1,7 @@
 # Stage A 裁决：v0.1-R1 Codec 正确性收敛
 
+> **Status**: Historical — Stage A decision record: 已裁决并实施的正确性收敛记录；路线上下文见 [Meros Roadmap](../roadmap.md)。
+
 > **状态**：已裁决并实施（2026-12-14，基线 `24ff7c9`）。本裁决处理 v0.1 复审发现的 Codec 身份边界、类型注册表一致性、计数器耗尽边界、ObjectRef 解析与调用者契约问题。**不重构 Core 既有语义，不修改既有七份冻结规范**；新增/修订规范仅限独立的 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)（R1 注记）。实现验证与红先证据见 [v0.1 Release Gate](v0.1-release-gate.md)。
 
 ## 1. P0-01 `BoundStore` 身份绕过修复

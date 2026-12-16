@@ -1,4 +1,6 @@
 # Stage A 裁决稿：Codec 与持久化身份（Codec & Persistent Identity）
+
+> **Status**: Historical — Stage A decision record: M-008 r2 历史裁决与实现记录；当前契约见 [specs/codec-and-identity.md](../../specs/codec-and-identity.md)，路线上下文见 [Meros Roadmap](../roadmap.md)。
 > **历史路径与证据注记**：本文保留裁定/验证时点的原始记录；其中 `crates/meros-core/src/*.rs`、`src/*.rs` 等路径属于 M6 前的单 Crate 布局，当前路径映射见 [specs/README.md](../../specs/README.md#historical-source-path-mapping)；测试数量等时点数字以当时记录为准，当前验证摘要见 [docs/engineering/architecture.md](../engineering/architecture.md)。
 
 

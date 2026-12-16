@@ -215,7 +215,7 @@ impl SchemaDef {
     }
 
     /// The asserted algebraic property of this schema, if one was declared via
-    /// [`Store::declare_algebra`](crate::Store::declare_algebra). A schema
+    /// `Store::declare_algebra`. A schema
     /// carries at most one annotation; an unannotated schema is `None`.
     pub fn algebra(&self) -> Option<&AlgebraicAnnotation> {
         self.algebra.as_ref()

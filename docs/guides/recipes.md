@@ -1,5 +1,7 @@
 # 配方集：同一个 Store 上的六个真实模式
 
+> **Status**: Current — 组合模式与配方；当前冻结范围与方向见 [Meros Roadmap](../roadmap.md)。
+
 > **导读**：Core 只提供原语，不提供引擎——「怎么用」的知识活在组合模式里。这份文档把 [`examples/poc.rs`](../../crates/meros-core/examples/poc.rs) 的六个领域场景改写成六篇配方：每篇先讲它回答的真实问题，再给建模选择与关键查询，最后标注它印证了哪条设计前提。运行 `cargo run -p meros-core --example poc` 可复现全部断言；六个场景共享同一个 Store 与同一套身份空间，没有任何场景需要修改 Core（AC-10：核心零领域知识）。变量名沿用 `poc.rs`，代码块为节选示意——完整可编译程序以该文件为准。教程用「校园事务」领域把十节原语走了一遍（见 [Getting Started](getting-started.md)）；这份配方集换到六个更贴近真实系统的场景，展示同一套原语在嵌套结构、多元关系与证据图上的表达力。
 
 ```text

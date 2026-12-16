@@ -4,7 +4,7 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
-/// An opaque, stable identifier for an object within a single [`Store`](Store).
+/// An opaque, stable identifier for an object within a single `Store`.
 ///
 /// Ids are issued monotonically from 1 and never reused: removing an object
 /// does not release its id, so an id always denotes at most one object ever
@@ -42,18 +42,18 @@ impl fmt::Display for ObjectId {
     }
 }
 
-/// A [`ObjectId`] known to denote a scope object (S ⊆ O).
+/// An [`ObjectId`] known to denote a scope object (S ⊆ O).
 ///
-/// Zero-cost over `ObjectId`; converts back losslessly with [`From`]. The
-/// handle is only produced by kind-checked constructors
-/// ([`Store::as_scope`](Store::as_scope),
-/// [`Store::create_scope`](Store::create_scope)), and P0 object kinds
+/// Zero-cost over `ObjectId`; converts back losslessly with [`From`]. Handles
+/// are normally produced by kind-checked constructors (`Store::as_scope`,
+/// `Store::create_scope`); `from_object_id` is an explicit unchecked wrapper
+/// for callers that already hold an id known to be a scope. P0 object kinds
 /// are immutable, so a `ScopeId` stays valid for the store's lifetime.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ScopeId(pub(crate) ObjectId);
 
 impl ScopeId {
-    /// Wrap an existing object id as a scope handle.
+    /// Wrap an existing object id as a scope handle without checking its kind.
     pub fn from_object_id(id: ObjectId) -> Self {
         Self(id)
     }
@@ -70,18 +70,18 @@ impl From<ScopeId> for ObjectId {
     }
 }
 
-/// A [`ObjectId`] known to denote a relation instance (R ⊆ O).
+/// An [`ObjectId`] known to denote a relation instance (R ⊆ O).
 ///
-/// Zero-cost over `ObjectId`; converts back losslessly with [`From`]. The
-/// handle is only produced by kind-checked constructors
-/// ([`Store::as_relation`](Store::as_relation),
-/// [`Store::insert_relation`](Store::insert_relation)), and P0 object
-/// kinds are immutable, so a `RelationId` stays valid for the store's lifetime.
+/// Zero-cost over `ObjectId`; converts back losslessly with [`From`]. Handles
+/// are normally produced by kind-checked constructors (`Store::as_relation`,
+/// `Store::insert_relation`); `from_object_id` is an explicit unchecked wrapper
+/// for callers that already hold an id known to be a relation. P0 object kinds
+/// are immutable, so a `RelationId` stays valid for the store's lifetime.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct RelationId(pub(crate) ObjectId);
 
 impl RelationId {
-    /// Wrap an existing object id as a relation handle.
+    /// Wrap an existing object id as a relation handle without checking its kind.
     pub fn from_object_id(id: ObjectId) -> Self {
         Self(id)
     }
@@ -101,7 +101,7 @@ impl From<RelationId> for ObjectId {
 /// A handle to a registered schema, distinct from the object identity space:
 /// schemas are contracts, not objects, and carry no `ObjectId`.
 ///
-/// Produced by [`Store::register_schema`](Store::register_schema);
+/// Produced by `Store::register_schema`;
 /// converts back to its registration key with [`From`].
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct SchemaId(Arc<str>);

@@ -1,5 +1,7 @@
 Meros — Project Bootstrap Prompt
 
+> **Status**: Historical — 原始 Bootstrap 设计文档，保留动机、不变量与验收标准；当前范围与方向见 [Meros Roadmap](../roadmap.md)。
+
 > **文档定位（2026-12 文档轮注记）**：本文件是 Meros 的 Bootstrap Prompt——生成该项目的原始设计指令书，作为**历史设计文档**原样保留；长期设计原则以[《设计哲学》](../philosophy.md)统一表述，本文不构成现行要求。§1–§3 给出项目动机与哲学前提（当前叙述见[《前提与计算思想》](../guides/concepts.md)）；§9–§10 是不变量记录与开放设计问题；§15 是验收标准 AC-01…AC-14。**注意**：§13 的 P0/P1 边界已被部分实现超越——受控变更、事务与时点快照、动态 Scope、角色连接、受限推导执行入口 `derive()`、事务读一致性修订等已落地，现状以代码、测试和 [README](../../README.md) 为准；正式语义契约在 [specs/](../../specs/)。
 
 0. Your Role

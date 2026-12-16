@@ -14,11 +14,15 @@
 //! persisted consumer state if present, applies fresh imports or incremental
 //! transactional updates, and saves the resulting state. Every command only
 //! reads the given snapshot/Vault directories and never writes to them.
+//!
+//! Test-only fault injection: setting `PROJECTION_TEST_SAVE_CRASH` to
+//! `after_tmp` or `after_backup` makes the saving command abort at that crash
+//! point (`SaveOptions` in the library). Production invocations leave it unset.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use projection_prototype::state::{self, StateFormat};
+use projection_prototype::state::{self, SaveCrashPoint, SaveOptions, StateFormat};
 use projection_prototype::{
     DriftReport, ImportOptions, ImportOutcome, ProjectionConsumer, load_state_dir,
 };
@@ -396,7 +400,9 @@ fn apply(state_dir: PathBuf, format: StateFormat, snapshots: Vec<PathBuf>) -> Ex
             Err(error) => return print_error(error),
         }
     }
-    if let Err(error) = consumer.save_state_dir(&state_dir, format) {
+    if let Err(error) =
+        consumer.save_state_dir_with_options(&state_dir, format, &test_save_options())
+    {
         return print_error(error);
     }
     let format_name = match format {
@@ -421,7 +427,7 @@ fn export(from: PathBuf, format: StateFormat, to: PathBuf) -> ExitCode {
         Ok((consumer, _)) => consumer,
         Err(error) => return print_error(error),
     };
-    if let Err(error) = consumer.save_state_dir(&to, format) {
+    if let Err(error) = consumer.save_state_dir_with_options(&to, format, &test_save_options()) {
         return print_error(error);
     }
     let format_name = match format {
@@ -443,16 +449,22 @@ fn export(from: PathBuf, format: StateFormat, to: PathBuf) -> ExitCode {
 }
 
 fn recover(state_dir: PathBuf, vault: Option<PathBuf>, work_unit: Option<String>) -> ExitCode {
-    let (consumer, format) = match load_state_dir(&state_dir) {
+    let loaded = match state::load_state_dir_with_info(&state_dir) {
         Ok(loaded) => loaded,
         Err(error) => return print_error(error),
     };
+    let state::LoadedState {
+        consumer,
+        format,
+        from_backup,
+    } = loaded;
     let mut value = state::summary_json(&consumer);
     value["outcome"] = json!("recovered");
     value["format"] = json!(match format {
         StateFormat::Json => "json",
         StateFormat::Csr => "csr",
     });
+    value["from_backup"] = json!(from_backup);
     value["state_dir"] = json!(state_dir.display().to_string());
     let mut exit = ExitCode::SUCCESS;
     match consumer.work_unit_graph() {
@@ -505,6 +517,18 @@ fn drift(state_dir: PathBuf, vault: PathBuf) -> ExitCode {
 
 fn report_json(report: &DriftReport) -> Value {
     report.to_json()
+}
+
+fn test_save_options() -> SaveOptions {
+    match std::env::var("PROJECTION_TEST_SAVE_CRASH").as_deref() {
+        Ok("after_tmp") => SaveOptions {
+            crash_point: Some(SaveCrashPoint::AfterTmpWrite),
+        },
+        Ok("after_backup") => SaveOptions {
+            crash_point: Some(SaveCrashPoint::AfterBackupPromotion),
+        },
+        _ => SaveOptions::default(),
+    }
 }
 
 fn print_error(error: projection_prototype::Error) -> ExitCode {

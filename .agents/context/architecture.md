@@ -1,6 +1,6 @@
 # 架构导航
 
-先读 [设计哲学](../../docs/philosophy.md) 确定长期设计哲学、三类标准与文档权威关系：根本哲学指导未来代码与契约演进；`specs/` 是唯一冻结的当前 Core 可观察行为契约（冲突时经正式裁决修订契约，不以实现现状限制哲学）；当前工程约束（单 Store、零依赖、受限推导范围等）与长期原则分开记录；`docs/architecture/` 是历史文档与演进提案，只有经维护者确认或裁决的部分才构成要求。下面的历史章节与提案用于追溯动机或评估候选方向，不自动构成现行要求。
+先读 [设计哲学](../../docs/philosophy.md) 确定长期设计哲学、三类标准与文档权威关系：根本哲学指导未来代码与契约演进；`specs/` 是唯一冻结的当前 Core 可观察行为契约（冲突时经正式裁决修订契约，不以实现现状限制哲学）；当前工程约束（单 Store、零依赖、受限推导范围等）与长期原则分开记录；`docs/architecture/` 是历史文档与演进提案，只有经维护者确认或裁决的部分才构成要求；文档状态只用 Current / Proposal / Historical / Archive，当前范围与条件性触发以 [Meros Roadmap](../../docs/roadmap.md) 为准；v0.1 操作边界与关系建模分别见 [操作边界指南](../../docs/guides/operating-boundaries.md) 与 [关系建模教程](../../docs/guides/relation-modeling.md)。下面的历史章节与提案用于追溯动机或评估候选方向，不自动构成现行要求。
 
 ## 模块化体系架构（[MMAS-001](../../docs/architecture/mmas-001-modular-architecture.md)，M0–M6 已落地）
 
@@ -23,9 +23,12 @@ MMAS-001 已落地 Meros 作为开放、模块化关系计算体系的三层结�
 
 | 要判断的问题 | 入口 |
 | --- | --- |
-| 九条根本设计原则：Relational First、Identity over Location、Recursive Composability、Orthogonality、Minimal Declaration、Emergent Behavior、Actor Autonomy、Mechanism over Policy、Correctness by Construction | [设计哲学](../../docs/philosophy.md) §三；当前工程约束见 §二末，不混同 |
+| 九条根本设计原则：Relational First、Layered Identity（分层身份，身份独立于位置）、Recursive Composability、Orthogonality、Minimal Declaration、Emergent Behavior、Actor Autonomy、Mechanism over Policy、Correctness by Construction | [设计哲学](../../docs/philosophy.md) §三；当前工程约束见 §二末，不混同 |
 | 三类标准（Fundamental Philosophy / Semantic Specification / Domain & Mechanism Specification）及文档约束力 | [设计哲学](../../docs/philosophy.md) §二；当前冻结语义仍查 [`specs/`](../../specs/) |
-| 增加基础抽象前的准入检查 | [设计哲学](../../docs/philosophy.md) §五（新抽象准入检查） |
+| Possible / Permitted / Selected / Realized 前置区分与 Provenance / Lineage / Attestation / EffectStatus 分离 | [设计哲学](../../docs/philosophy.md) §二（文档权威关系之后）与原则 06 |
+| Stable external identity and migration boundaries（外部身份权威范围、生命周期、转换规则；禁止全局身份自动合并）与五层身份表 | [设计哲学](../../docs/philosophy.md) §二；操作边界见 [操作边界指南](../../docs/guides/operating-boundaries.md) |
+| 增加基础抽象前的准入检查与发布门禁（至少两个独立真实消费者且 L2 组合无法更便宜；版本须声明消费者范围/资源规模/并发/恢复/错误语义） | [设计哲学](../../docs/philosophy.md) §五与 §十.3；当前范围见 [Meros Roadmap](../../docs/roadmap.md) |
+| `meros` facade helpers（Query/批量读、SchemaBuilder/Registry、ContextualError、关系替换 helper）与官方用户入口 | [关系建模教程](../../docs/guides/relation-modeling.md)、[`meros` README](../../crates/meros/README.md)、[API Friction](../../docs/engineering/api-friction.md)、[当前工程架构](../../docs/engineering/architecture.md) |
 
 ## Core 哲学与 L0/L1 基础（[Bootstrap 规范](../../docs/architecture/bootstrap.md)，历史）
 
@@ -54,9 +57,11 @@ MMAS-001 已落地 Meros 作为开放、模块化关系计算体系的三层结�
 | --- | --- | --- |
 | M-008 Codec 与持久化身份 | 契约 [`specs/codec-and-identity.md`](../../specs/codec-and-identity.md)、过程 [Stage A r2](../../docs/architecture/stage-a-codec-and-identity.md) | **已登记并完成实现**（`meros-codec`/`meros-codec-csr`，`tests/codec.rs`；基线 `9ebe36c`，2026-12-14）。持久化身份/导出恢复/复制导入/Lineage 结构校验以契约为准；真实耐久后端与崩溃故障注入不在此最小实现内 |
 | M-009 跨领域语义验证 | [验证记录](../../docs/architecture/m-009-cross-domain-validation.md)、[Common Mechanism Review](../../docs/architecture/m-009-common-mechanism-review.md) | 已完成：PoC A/B/C 运行时读取真实文件/记录、全 owned payload、Codec `--save`/新进程 `--load` 恢复验收；共同机制审查结论为不新增 Core 抽象/crate |
+| 独立知识/证据索引消费者 `evidence-index`（in-repo） | [`tools/evidence-index/README.md`](../../tools/evidence-index/README.md) | 第二独立消费者：真实 `docs/`/`specs/` Markdown 扫描 → 文档/链接关系事务增量更新 → CSR 恢复 → 查询（仅依赖 crates.io `meros-core = "0.3.0"`） |
+| 独立 L2 投影消费者 `projection-prototype`（in-repo） | [L2 验证记录](../../tools/projection-prototype/docs/l2-validation.md) | 真实 mcbtodo Vault 导出 → 严格校验 → Meros 导入 → Relation 查询 → 单事务增量更新 → JSON/CSR 导出 → 新进程恢复 → 漂移检测；仅依赖 crates.io `meros-core = "0.3.0"`，当前不新增 Core 抽象 |
 | 变更观测范围（v0.1） | [Stage A 裁决](../../docs/architecture/stage-a-change-observation.md) | 已裁决：v0.1 仅拉取式观测（Revision/Snapshot/查询/Codec 导出）；推送订阅/事件总线推迟 v0.2 |
-| v0.1 Release Gate / v0.1-R1 | [封版记录](../../docs/architecture/v0.1-release-gate.md)、[R1 正确性裁决](../../docs/architecture/stage-a-v0.1-r1-correctness.md) | 2026-12-14 条件满足并通过；R1 修复 BoundStore 身份边界、Registry/Store 类型一致性、计数器耗尽边界、ObjectRef 解析与调用者契约并红先回归；未创建 tag/发布 |
-| 真实消费者 `meros-repo-index` | [消费者说明](../../docs/architecture/meros-repo-index-consumer.md) | 持久化仓库关系索引 CLI：外部 `cargo metadata`/文件扫描 → 事务增量更新 Meros 状态 → Codec CSR（`.meros/repo-index.csr`）→ 关系查询/JSON 交换；CI 持续 `check` |
+| v0.1 Release Gate / v0.1-R1 | [封版记录](../../docs/architecture/v0.1-release-gate.md)、[R1 正确性裁决](../../docs/architecture/stage-a-v0.1-r1-correctness.md) | 2026-12-14 条件满足并通过；R1 修复 BoundStore 身份边界、Registry/Store 类型一致性、计数器耗尽边界、ObjectRef 解析与调用者契约并红先回归；v0.1.0 tag/release 后续已在 ed4ba84 发布（当前范围与状态以 [Meros Roadmap](../../docs/roadmap.md) 为准） |
+| 真实消费者 `meros-repo-index` | [消费者说明](../../docs/architecture/meros-repo-index-consumer.md) | 已移出主仓库的外部消费者历史记录：外部 `cargo metadata`/文件扫描 → 事务增量更新 Meros 状态 → Codec CSR → 关系查询/JSON 交换 |
 | 功能等价成本对照 | [等价对照](../../docs/architecture/meros-equivalent-cost-comparison.md)、[`benchmarks/meros-equivalent-control`](../../benchmarks/meros-equivalent-control/) | 纯 std 状态库 vs meros-core 驱动，具备稳定身份/Schema/事务回滚/持久化/谱系；两档各 44,490 断言一致；数据支持应用侧驱动更薄，不外推总成本/普遍性能优势 |
 | v0.2 机制范围 | [Stage A v0.2](../../docs/architecture/stage-a-v0.2-mechanisms.md) | 基于真实消费者证据：ChangeSet/持久化 Dynamic Scope/开放交换格式均不立即建设，记录准入与优先级；不建 Event Bus/Runtime |
 

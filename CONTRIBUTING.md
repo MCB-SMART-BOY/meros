@@ -12,12 +12,14 @@ The repository uses a root Cargo virtual workspace with `rust-toolchain.toml` (s
 - `crates/semantics/`: `meros-provenance`, `meros-object`, `meros-schema`, `meros-scope`, `meros-relation`
 - `crates/mechanisms/`: `meros-store`, `meros-query`, `meros-transaction`, `meros-derivation`, `meros-codec`
 - `crates/implementations/`: default `meros-store-memory`, `meros-query-indexed`, `meros-derivation-transitive`, `meros-codec-csr`
-- `crates/meros-core`: official default composition and compatibility facade
-- `crates/meros`: optional facade
+- `crates/meros-core`: official default composition and compatibility facade (under the user facade)
+- `crates/meros`: official user-facing facade entry (prelude + re-exports over `meros-core`; convenience helper modules `query.rs` (read-only Query facade / batch reads), `registry.rs` (SchemaBuilder/Registry registration helpers), `error.rs` (ContextualError/ResultContext) and `relations.rs` (transactional relation replacement helper) add no Core semantics)
 - `crates/meros-conformance`: public conformance suites and replacement fixtures
 - `specs/<module>/standard.md`: module standards; the eight original frozen specs at `specs/*.md` are preserved and mapped in [`specs/README.md`](specs/README.md)
 - `benchmarks/meros-equivalent-control`: independent research/benchmark workspace
 - `tools/meros-uah`: independent Agent Harness validation tool workspace
+- `tools/projection-prototype`: independent L2 mcbtodo projection consumer (crates.io `meros-core` only; includes L2-only `src/atomic.rs` atomic state-save helper and 24 tests: 15 consumer + 9 L2)
+- `tools/evidence-index`: independent Markdown knowledge/evidence index consumer (crates.io `meros-core` only; current test count/metrics in its README)
 - `apps/meros-repo-index` moved to the external `meros-repo-index` consumer repository
 - `docs/archive/`: historical validation material and archived PoCs; concise runnable examples remain in `crates/meros-core/examples/`
 - `xtask/` + `xtask/tasks.toml`: simplified project engineering task entry (`cargo xtask`)
@@ -31,12 +33,16 @@ cargo xtask ci             # CI entry (same read-only profile)
 cargo xtask docs           # Markdown link check
 cargo test --workspace --locked
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo doc --locked --workspace --no-deps
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps  # strict: broken intra-doc links fail
 cargo xtask benchmark      # independent performance baselines
 cargo xtask release-check  # release preflight; never tags or publishes
-cargo build --locked -p xtask && ./target/debug/xtask evidence --check  # verify generated test/count/version evidence
+cargo run -p meros --example facade_helpers  # smoke facade helpers (Query/registry/context errors/relation replacement)
+cargo build --locked -p xtask && "${CARGO_TARGET_DIR:-target}/debug/xtask" evidence --check  # verify generated test/count/version evidence
 cargo +nightly miri test --locked -p meros-codec-csr  # Miri memory-boundary check (nightly + miri component)
+python3 scripts/audit-published-crates.py  # compare repo source with cached crates.io archives (no network)
 ```
+
+Operational boundaries, relation modeling and current performance evidence live in [`docs/guides/operating-boundaries.md`](docs/guides/operating-boundaries.md), [`docs/guides/relation-modeling.md`](docs/guides/relation-modeling.md) and [`docs/engineering/performance-matrix.md`](docs/engineering/performance-matrix.md); scope/status/next items stay in [`docs/roadmap.md`](docs/roadmap.md).
 
 The external benchmark workspace can be run with `cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml`. UAH remains independent: `cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- check`.
 
@@ -65,4 +71,4 @@ Every formal crate has an independent SemVer version, `README.md`, `CHANGELOG.md
 
 ## Release policy
 
-Publishing, tagging and GitHub releases are explicit maintainer actions. `cargo xtask release-check` only runs read-only/artifact checks and packaging verification; it never publishes or tags. `meros-core` remains the official default composition during the compatibility period; `meros` is an optional facade.
+Publishing, tagging and GitHub releases are explicit maintainer actions. `cargo xtask release-check` only runs read-only/artifact checks and packaging verification; it never publishes or tags. `meros-core` remains the official default composition; `meros` is the official user-facing facade entry over it. API friction and non-goals are tracked in [`docs/engineering/api-friction.md`](docs/engineering/api-friction.md).

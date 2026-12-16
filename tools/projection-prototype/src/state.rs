@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::atomic;
 use crate::consumer::{
     ExternalKey, GenerationSummary, ImportOutcome, MEROS_STORE_ERROR, NO_GENERATION,
     ProjectionConsumer, PublishedGeneration, STATE_CORRUPTED, STATE_IO_ERROR, Tombstone,
@@ -28,13 +29,124 @@ pub const STATE_FORMAT_JSON: &str = "projection-prototype.json-state/v1";
 pub const STATE_FORMAT_CSR: &str = "projection-prototype.csr-state/v1";
 
 const CONSUMER_FILE: &str = "consumer.json";
+const CONSUMER_BACKUP_FILE: &str = "consumer.json.bak";
+const CONSUMER_TEMP_FILE: &str = "consumer.json.tmp";
+const CONSUMER_BACKUP_TEMP_FILE: &str = "consumer.json.bak.tmp";
 const CSR_FILE: &str = "store.csr";
+const CSR_BACKUP_FILE: &str = "store.csr.bak";
+const CSR_TEMP_FILE: &str = "store.csr.tmp";
+const CSR_BACKUP_TEMP_FILE: &str = "store.csr.bak.tmp";
+
+/// Test-only opt-in fault injection for atomic state saves.
+///
+/// Default options perform a normal durable save. A crash point aborts the
+/// process at the selected step so tests can prove that the files left on
+/// disk remain recoverable after an abrupt crash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SaveOptions {
+    pub crash_point: Option<SaveCrashPoint>,
+}
+
+/// Explicit point inside [`ProjectionConsumer::save_state_dir_with_options`]
+/// where the process aborts to simulate a crash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveCrashPoint {
+    /// Abort after synced `.tmp` files are written, before backup promotion.
+    AfterTmpWrite,
+    /// Abort after the previous valid current state is promoted to `.bak`,
+    /// before temp files are renamed into place.
+    AfterBackupPromotion,
+}
 
 /// Persisted state encoding selected for export/apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateFormat {
     Json,
     Csr,
+}
+
+/// Result of loading a state directory, including whether the previous
+/// `.bak` files were used after the current files were missing or corrupt.
+#[derive(Debug)]
+pub struct LoadedState {
+    pub consumer: ProjectionConsumer,
+    pub format: StateFormat,
+    /// True when current state files could not be loaded and a valid backup
+    /// pair/single file was recovered instead.
+    pub from_backup: bool,
+}
+
+enum NewState {
+    Json(Vec<u8>),
+    Csr { metadata: Vec<u8>, store: Vec<u8> },
+}
+
+enum ExistingState {
+    Json(Vec<u8>),
+    Csr { metadata: Vec<u8>, store: Vec<u8> },
+}
+
+const STATE_TEMP_FILES: [&str; 4] = [
+    CONSUMER_TEMP_FILE,
+    CONSUMER_BACKUP_TEMP_FILE,
+    CSR_TEMP_FILE,
+    CSR_BACKUP_TEMP_FILE,
+];
+
+fn remove_stale_temp_files(dir: &Path) {
+    atomic::remove_stale_temp_files(dir, &STATE_TEMP_FILES);
+}
+
+fn write_synced_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    atomic::write_synced_file(path, bytes)
+}
+
+fn ensure_replaceable(path: &Path) -> Result<()> {
+    atomic::ensure_replaceable(path)
+}
+
+/// Read and fully recover the current state pair without backup fallback.
+/// Returns `None` when the current files are missing or invalid.
+fn read_valid_existing_state(dir: &Path) -> Option<ExistingState> {
+    let metadata_path = dir.join(CONSUMER_FILE);
+    let metadata = fs::read(&metadata_path).ok()?;
+    let probe: FormatProbe = serde_json::from_slice(&metadata).ok()?;
+    match probe.format.as_str() {
+        STATE_FORMAT_JSON => recover_json(&metadata)
+            .ok()
+            .map(|_| ExistingState::Json(metadata)),
+        STATE_FORMAT_CSR => {
+            let store = fs::read(dir.join(CSR_FILE)).ok()?;
+            recover_csr(&metadata, &store).ok()?;
+            Some(ExistingState::Csr { metadata, store })
+        }
+        _ => None,
+    }
+}
+
+fn write_backup_pair(dir: &Path, existing: &ExistingState) -> Result<()> {
+    let consumer_backup = dir.join(CONSUMER_BACKUP_FILE);
+    let consumer_backup_temp = dir.join(CONSUMER_BACKUP_TEMP_FILE);
+    ensure_replaceable(&consumer_backup)?;
+    match existing {
+        ExistingState::Json(bytes) => {
+            write_synced_file(&consumer_backup_temp, bytes)?;
+            fs::rename(&consumer_backup_temp, &consumer_backup)
+                .map_err(|e| map_io(&format!("replace {}", consumer_backup.display()), e))?;
+        }
+        ExistingState::Csr { metadata, store } => {
+            let csr_backup = dir.join(CSR_BACKUP_FILE);
+            let csr_backup_temp = dir.join(CSR_BACKUP_TEMP_FILE);
+            ensure_replaceable(&csr_backup)?;
+            write_synced_file(&consumer_backup_temp, metadata)?;
+            write_synced_file(&csr_backup_temp, store)?;
+            fs::rename(&consumer_backup_temp, &consumer_backup)
+                .map_err(|e| map_io(&format!("replace {}", consumer_backup.display()), e))?;
+            fs::rename(&csr_backup_temp, &csr_backup)
+                .map_err(|e| map_io(&format!("replace {}", csr_backup.display()), e))?;
+        }
+    }
+    Ok(())
 }
 
 impl StateFormat {
@@ -462,22 +574,103 @@ impl ProjectionConsumer {
     }
 
     /// Write state into a directory as `consumer.json` (+ `store.csr`).
+    ///
+    /// Serialization/export completes before any file is touched. New files
+    /// are written and synced as `.tmp` files, the previous valid current
+    /// state is promoted to `.bak` files, and the temp files are renamed into
+    /// place. A failed save leaves the previous current files intact; stale
+    /// temp files are removed after success.
     pub fn save_state_dir(&self, dir: &Path, format: StateFormat) -> Result<()> {
+        self.save_state_dir_with_options(dir, format, &SaveOptions::default())
+    }
+
+    /// Write state into a directory with explicit test-only crash injection.
+    ///
+    /// Production callers use [`Self::save_state_dir`] (default options).
+    pub fn save_state_dir_with_options(
+        &self,
+        dir: &Path,
+        format: StateFormat,
+        options: &SaveOptions,
+    ) -> Result<()> {
+        let new_state = match format {
+            StateFormat::Json => NewState::Json(self.export_json()?),
+            StateFormat::Csr => {
+                let (metadata, store) = self.export_csr_files()?;
+                NewState::Csr { metadata, store }
+            }
+        };
         fs::create_dir_all(dir)
             .map_err(|e| map_io(&format!("create state dir {}", dir.display()), e))?;
-        match format {
-            StateFormat::Json => {
-                let bytes = self.export_json()?;
-                fs::write(dir.join(CONSUMER_FILE), bytes)
-                    .map_err(|e| map_io("write consumer.json", e))?;
+        remove_stale_temp_files(dir);
+
+        let write_temps = match &new_state {
+            NewState::Json(bytes) => write_synced_file(&dir.join(CONSUMER_TEMP_FILE), bytes),
+            NewState::Csr { metadata, store } => {
+                write_synced_file(&dir.join(CONSUMER_TEMP_FILE), metadata)
+                    .and_then(|()| write_synced_file(&dir.join(CSR_TEMP_FILE), store))
             }
-            StateFormat::Csr => {
-                let (metadata, csr) = self.export_csr_files()?;
-                fs::write(dir.join(CONSUMER_FILE), metadata)
-                    .map_err(|e| map_io("write consumer.json", e))?;
-                fs::write(dir.join(CSR_FILE), csr).map_err(|e| map_io("write store.csr", e))?;
-            }
+        };
+        if let Err(error) = write_temps {
+            remove_stale_temp_files(dir);
+            return Err(error);
         }
+        if options.crash_point == Some(SaveCrashPoint::AfterTmpWrite) {
+            std::process::abort();
+        }
+
+        let existing = read_valid_existing_state(dir);
+        if let Some(existing_state) = &existing
+            && let Err(error) = write_backup_pair(dir, existing_state)
+        {
+            remove_stale_temp_files(dir);
+            return Err(error);
+        }
+        if options.crash_point == Some(SaveCrashPoint::AfterBackupPromotion) {
+            std::process::abort();
+        }
+
+        let replace = || -> Result<()> {
+            let consumer_path = dir.join(CONSUMER_FILE);
+            ensure_replaceable(&consumer_path)?;
+            match &new_state {
+                NewState::Json(_) => {
+                    fs::rename(dir.join(CONSUMER_TEMP_FILE), &consumer_path)
+                        .map_err(|e| map_io(&format!("replace {}", consumer_path.display()), e))?;
+                }
+                NewState::Csr { .. } => {
+                    let csr_path = dir.join(CSR_FILE);
+                    ensure_replaceable(&csr_path)?;
+                    fs::rename(dir.join(CONSUMER_TEMP_FILE), &consumer_path)
+                        .map_err(|e| map_io(&format!("replace {}", consumer_path.display()), e))?;
+                    if let Err(error) = fs::rename(dir.join(CSR_TEMP_FILE), &csr_path) {
+                        // Restore the previous metadata file if the second
+                        // rename fails so the prior current state stays intact.
+                        if let Some(prior) = &existing {
+                            let bytes = match prior {
+                                ExistingState::Json(bytes) => Some(bytes),
+                                ExistingState::Csr { metadata, .. } => Some(metadata),
+                            };
+                            if let Some(bytes) = bytes
+                                && write_synced_file(&dir.join(CONSUMER_TEMP_FILE), bytes).is_ok()
+                            {
+                                let _ = fs::rename(dir.join(CONSUMER_TEMP_FILE), &consumer_path);
+                            }
+                        } else {
+                            let _ = fs::remove_file(&consumer_path);
+                        }
+                        return Err(map_io(&format!("replace {}", csr_path.display()), error));
+                    }
+                }
+            }
+            Ok(())
+        };
+        if let Err(error) = replace() {
+            remove_stale_temp_files(dir);
+            return Err(error);
+        }
+        atomic::sync_dir(dir)?;
+        remove_stale_temp_files(dir);
         Ok(())
     }
 
@@ -893,25 +1086,82 @@ pub fn recover_csr(metadata_bytes: &[u8], csr_bytes: &[u8]) -> Result<Projection
     Ok(ProjectionConsumer::from_parts(published, tombstones))
 }
 
-/// Load a previously saved state directory.
-pub fn load_state_dir(dir: &Path) -> Result<(ProjectionConsumer, StateFormat)> {
-    let metadata = fs::read(dir.join(CONSUMER_FILE))
-        .map_err(|e| map_io(&format!("read {}", dir.join(CONSUMER_FILE).display()), e))?;
-    let probe: FormatProbe = serde_json::from_slice(&metadata)
-        .map_err(|e| corrupt(format!("invalid state file: {e}")))?;
+fn load_state_files(
+    consumer_path: &Path,
+    csr_path: &Path,
+) -> Result<(ProjectionConsumer, StateFormat)> {
+    let metadata = fs::read(consumer_path)
+        .map_err(|e| map_io(&format!("read {}", consumer_path.display()), e))?;
+    let probe: FormatProbe = serde_json::from_slice(&metadata).map_err(|e| {
+        corrupt(format!(
+            "invalid state file {}: {e}",
+            consumer_path.display()
+        ))
+    })?;
     match probe.format.as_str() {
-        STATE_FORMAT_JSON => Ok((recover_json(&metadata)?, StateFormat::Json)),
+        STATE_FORMAT_JSON => match recover_json(&metadata) {
+            Ok(consumer) => Ok((consumer, StateFormat::Json)),
+            Err(error) => Err(Error::new(
+                error.code,
+                format!("{}: {}", consumer_path.display(), error.message),
+            )),
+        },
         STATE_FORMAT_CSR => {
-            let csr_path = dir.join(CSR_FILE);
-            let csr = fs::read(&csr_path)
+            let csr = fs::read(csr_path)
                 .map_err(|e| map_io(&format!("read {}", csr_path.display()), e))?;
-            Ok((recover_csr(&metadata, &csr)?, StateFormat::Csr))
+            match recover_csr(&metadata, &csr) {
+                Ok(consumer) => Ok((consumer, StateFormat::Csr)),
+                Err(error) => Err(Error::new(
+                    error.code,
+                    format!(
+                        "{} / {}: {}",
+                        consumer_path.display(),
+                        csr_path.display(),
+                        error.message
+                    ),
+                )),
+            }
         }
         other => Err(Error::new(
             UNSUPPORTED_STATE_FORMAT,
-            format!("unsupported state format marker {other:?}"),
+            format!(
+                "unsupported state format marker {other:?} in {}",
+                consumer_path.display()
+            ),
         )),
     }
+}
+
+/// Load a previously saved state directory, falling back to the previous valid
+/// `.bak` files when the current files are missing or corrupt.
+pub fn load_state_dir_with_info(dir: &Path) -> Result<LoadedState> {
+    let current_consumer = dir.join(CONSUMER_FILE);
+    let current_csr = dir.join(CSR_FILE);
+    match load_state_files(&current_consumer, &current_csr) {
+        Ok((consumer, format)) => Ok(LoadedState {
+            consumer,
+            format,
+            from_backup: false,
+        }),
+        Err(primary_error) => {
+            let backup_consumer = dir.join(CONSUMER_BACKUP_FILE);
+            let backup_csr = dir.join(CSR_BACKUP_FILE);
+            match load_state_files(&backup_consumer, &backup_csr) {
+                Ok((consumer, format)) => Ok(LoadedState {
+                    consumer,
+                    format,
+                    from_backup: true,
+                }),
+                Err(_) => Err(primary_error),
+            }
+        }
+    }
+}
+
+/// Load a previously saved state directory.
+pub fn load_state_dir(dir: &Path) -> Result<(ProjectionConsumer, StateFormat)> {
+    let loaded = load_state_dir_with_info(dir)?;
+    Ok((loaded.consumer, loaded.format))
 }
 
 impl ImportOutcome {

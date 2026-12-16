@@ -2,6 +2,7 @@
 /target
 /tools/meros-uah/target/
 /tools/projection-prototype/target/
+/tools/evidence-index/target/
 
 # OS and editor temporary files.
 .DS_Store

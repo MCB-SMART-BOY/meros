@@ -1,7 +1,7 @@
 # L2 Vertical Consumer Validation
 
-Date: 2026-12-15. Platform: Linux AArch64. Profile: release build of
-`projection-prototype` in
+Date: 2026-12-15 (Stage 2/3 hardening validation: 2026-12-17). Platform: Linux
+AArch64. Profile: release build of `projection-prototype` in
 `tools/projection-prototype` using `meros-core = "0.3.0"` from crates.io.
 The consumer has no path dependency on the Meros product workspace, no mcbtodo
 crate dependency, and does not use `meros-repo-index` as a substitute.
@@ -35,7 +35,8 @@ The script performs:
    revision 12, 8 entities, 10 relations, CSR metadata 4772 B + store 3176 B.
 4. **New-process recovery + Relation query**: `recover --state state --vault
    <vault>` in a separate process → CSR recovered, generation 1, revision 12,
-   dependency order `[...0001, ...0002]`, drift clean (8 sources).
+   dependency order `[...0001, ...0002]`, drift clean (8 sources),
+   `from_backup: false`.
 5. **Vault mutation**: edit real Markdown `projects/demo/units/implement.md`
    (`in_progress → completed`, `urgent → high`, `depends_on` cleared) and add
    real `projects/demo/units/verify.md`
@@ -71,34 +72,198 @@ process after the captured real-export snapshots:
 
 | Metric | Measured value |
 | --- | --- |
-| Import snapshot 1 | 1.265 ms |
-| Incremental transactional update | 0.102 ms |
-| Relation graph query (`work_unit_graph`, 200 iters) | avg 0.00005184 ms (~52 ns), worst 0.005344 ms |
-| CSR v1 export (gen 1 / after update) | 0.026 ms (4772 B metadata + 3176 B store) / 0.015 ms (3522 B store) |
-| CSR v1 recovery (gen 1 / after update) | 0.065 ms / 0.043 ms |
-| JSON state export / recovery | 0.026 ms / 0.059 ms (5799 B) |
-| Drift detection over 9 Vault sources | 0.069 ms |
-| Process peak RSS (`VmHWM`, probe) | 3184 kB |
+| Import snapshot 1 | 1.363 ms |
+| Incremental transactional update | 0.240 ms |
+| Relation graph query (`work_unit_graph`, 200 iters) | avg 0.0000604 ms (~60 ns), worst 0.017456 ms |
+| CSR v1 export (gen 1 / after update) | 0.0457 ms (4772 B metadata + 3176 B store) / 0.0403 ms (3522 B store) |
+| CSR v1 recovery (gen 1 / after update) | 0.1199 ms / 0.1253 ms |
+| JSON state export / recovery | 0.0448 ms / 0.1159 ms (5799 B) |
+| Drift detection over 9 Vault sources | 0.147 ms |
+| Process `VmHWM` / end `VmRSS` | 3164 kB / 3168 kB |
 
 These numbers are local single-process microbenchmarks on a tiny real fixture;
 they exclude process startup and should not be extrapolated to large Vaults or
 multi-tenant loads.
 
+## Stage 2/3 hardening validation (2026-12-17)
+
+### Atomic state directory saves, helper API and crash recovery
+
+State directory layout has explicit active, backup and temp roles:
+
+| Format | Active files | Previous valid backup | Temp staging |
+| --- | --- | --- | --- |
+| JSON | `consumer.json` | `consumer.json.bak` | `consumer.json.tmp` |
+| CSR | `consumer.json` + `store.csr` | `consumer.json.bak` + `store.csr.bak` | `consumer.json.tmp` + `store.csr.tmp` |
+
+A reusable L2 helper module `src/atomic.rs` exposes:
+`write_atomic(path, bytes)`, `write_atomic_with_backup(path, bytes)`,
+`write_synced_file`, `sync_dir`, `ensure_replaceable`, `temp_path` /
+`backup_path` and `remove_stale_temp_files` / `remove_stale_temp_file`.
+`write_atomic` writes and `sync_all`s `<path>.tmp`, rejects directory targets,
+renames it over `<path>`, syncs the parent directory and cleans its temp on
+failure. `write_atomic_with_backup` additionally promotes the previous current
+file to `<path>.bak` through a synced `.bak.tmp` rename before replacing the
+current file. This is an **L2 tool**, not a Meros Core API, CSR format change
+or WAL: CSR v1 remains a point-in-time `BoundStore::export` snapshot and the
+helper keeps only one previous file.
+
+`save_state_dir` refactors onto these same primitives while keeping the
+existing multi-file layout and backup behavior:
+
+1. completes `export_json` / `export_csr_files` in memory before touching the
+   state directory (export failures leave previous files intact);
+2. removes stale `.tmp` files and writes new `.tmp` files with `sync_all`;
+3. validates the previous current state and promotes it to `.bak` files
+   before replacing anything (the first save therefore has no `.bak`);
+4. renames temp files into place (both CSR files, with metadata rollback if
+   the second rename fails), syncs the state directory and cleans stray temp
+   files.
+
+A failed save (temp-path directory conflict, state path that is a regular
+file, no-generation export error) leaves the previous current files loadable.
+`load_state_dir_with_info` and CLI `recover` expose `from_backup`; the CLI
+emits `"from_backup": false` normally and `true` when a corrupt/missing
+current state recovered from a valid `.bak` file or backup pair. Backup
+fallback stays inside `load_state_dir`; direct `recover_json`/`recover_csr`
+on corrupted bytes still return `state_corrupted`, and an empty directory or
+first-save CSR with `store.csr` removed but no backup still returns
+`state_io_error`. Format switches keep the previous format's coherent backup
+pair while the active file follows the selected format marker.
+
+**Test-only crash-point injection (opt-in)** is available through library
+`SaveOptions { crash_point: Some(SaveCrashPoint::AfterTmpWrite |
+AfterBackupPromotion) }` with `save_state_dir_with_options`, and through the
+CLI environment hook `PROJECTION_TEST_SAVE_CRASH=after_tmp|after_backup`.
+Production callers use `save_state_dir` / leave the environment unset. The L2
+tests spawn the real `projection-prototype` binary with that hook, assert the
+subprocess aborts with signal 6 before reporting `saved`, and cover both JSON
+and CSR for both crash points: after temp sync (complete new `.tmp` state
+exists, old current remains active and has no premature backup) and after
+backup promotion (current and backup are a coherent old generation, complete
+new `.tmp` state exists), followed by retry and fresh-process recovery to the
+next generation with no data loss and no stale temp files.
+
+All Stage 2/3 hardening scenarios live inside the existing nine tests in
+`tests/l2.rs` (no separate hardening test binary or added test count). They
+cover stale/partial `.tmp` files, interrupted single-file and two-file
+replacement, corrupt current + valid backup fallback (JSON and CSR),
+corrupt/missing backup errors, repeated saves, format switching,
+directory/file save conflicts, no-generation save failure, corrupt-current
+recovery followed by an update/retry save, public `atomic.rs` helper
+behavior, and the subprocess crash points above.
+
+### Source file path diagnostics
+
+`contract::read_snapshot_dir` now includes the snapshot directory and the
+relevant `manifest.json` or `records.ndjson` path in every read/validation
+error message while preserving all existing diagnostic codes and the existing
+record line numbers. Digest-mismatch messages name both files. Import and
+incremental-update paths inherit this context, and CLI `check`/`apply` error
+JSON carries the path-qualified message. Truncated manifest JSON, missing
+files, records without trailing LF, malformed record lines and invalid UTF-8
+records were exercised as explicit errors with no panics.
+
+### Synthetic scale, repeated-update and long-running memory measurements
+
+`examples/scale_probe.rs` builds valid synthetic snapshots via public
+`Snapshot`/`SnapshotRecord` types (one project, one task, the rest work units
+with a sparse `depends_on` graph: ~0.43 edges per work unit). Each size import
+is followed by a small incremental update (~1% payload change plus 5 added and
+5 removed leaf work units), a graph query, CSR/JSON export+recovery, and N
+repeated incremental updates (`--cycles N`, default 20) with process `VmRSS`
+sampled after every cycle. Snapshot construction time is excluded from the
+timed operations. Runs were in separate release processes:
+
+```sh
+cargo run --release --example scale_probe -- --cycles 20 1000
+cargo run --release --example scale_probe -- --cycles 20 10000
+cargo run --release --example scale_probe -- --cycles 20 100000
+cargo run --release --example scale_probe -- --cycles 200 10000
+```
+
+| Metric | 1,000 entities (20 cycles) | 10,000 entities (20 cycles) | 100,000 entities (20 cycles) |
+| --- | --- | --- | --- |
+| Work units | 998 | 9,998 | 99,998 |
+| Relations after import / update | 2,428 / 2,431 | 24,328 / 24,331 | 243,328 / 243,331 |
+| Import | 4.382 ms | 22.322 ms | 203.879 ms |
+| Incremental update (1% + add/remove) | 2.799 ms | 24.281 ms | 236.136 ms |
+| Relation graph query (tracked edges) | 1.359 ms (434) | 13.368 ms (4,334) | 154.385 ms (43,334) |
+| CSR v1 export | 1.821 ms | 14.884 ms | 166.221 ms |
+| CSR v1 recovery | 5.845 ms | 38.569 ms | 432.934 ms |
+| CSR metadata / store bytes | 428,859 / 391,597 | 4,271,865 / 3,912,050 | 42,791,871 / 39,116,608 |
+| JSON export | 3.178 ms | 24.803 ms | 243.935 ms |
+| JSON recovery | 6.452 ms | 57.835 ms | 598.132 ms |
+| JSON state bytes | 584,305 | 5,819,563 | 58,172,126 |
+| 20 repeated updates: total / avg / max | 26.991 / 1.350 / 1.385 ms | 439.606 / 21.980 / 26.824 ms | 5,514.787 / 275.739 / 308.453 ms |
+| `VmRSS` before / after 20 updates | 10,772 / 10,772 kB | 81,224 / 81,224 kB | 836,624 / 836,624 kB |
+| RSS samples min / max across cycles | 10,772 / 10,772 kB | 81,224 / 81,224 kB | 836,624 / 836,624 kB |
+| Process `VmHWM` / end `VmRSS` | 11,576 / 10,772 kB | 95,420 / 81,224 kB | 836,624 / 836,624 kB |
+
+Long-running memory-growth run (10,000 entities, 200 repeated incremental
+updates, `--cycles 200`):
+
+| Metric | Measured value |
+| --- | --- |
+| Import / first incremental update | 19.346 ms / 18.419 ms |
+| CSR v1 export / recovery | 9.851 ms / 32.499 ms |
+| JSON export / recovery | 19.317 ms / 44.174 ms |
+| 200 repeated updates: total / avg / max | 4,270.970 / 21.355 / 27.071 ms |
+| Final generation / entities / relations | 202 / 10,000 / 24,331 |
+| `VmRSS` before / after 200 cycles | 80,952 / 80,952 kB |
+| RSS min / max over all 200 cycle samples | 80,952 / 80,952 kB (all 200 samples identical) |
+| Process `VmHWM` / end `VmRSS` | 95,288 / 80,952 kB |
+
+Observations:
+
+- All runs complete in release; 100,000 entities import in ~204 ms, update
+  incrementally in ~236 ms, and 20 repeated updates complete in ~5.5 s.
+- RSS does not grow across repeated update cycles: 10,000 entities x 200
+  cycles produced 200/200 identical `VmRSS` samples (80,952 kB), and before/
+  after `VmRSS` is identical at every size. Peak `VmRSS` grows with state size
+  and is dominated by holding the synthetic snapshot, Meros store, query graph
+  and full in-memory JSON/CSR export/recovery buffers simultaneously (~837 MB
+  at 100,000 entities).
+- Incremental update cost scales with the changed set plus current directory
+  size (steady ~275–308 ms per update at 100,000 entities), and the graph
+  query/exports/recovery are linear in the number of entities/relations.
+- The probe uses in-memory `Snapshot` structures rather than writing NDJSON
+  snapshot directories, so its import/update timings exclude directory file
+  parsing; real directory parsing is covered by `l2_probe` and the fixture
+  tests. The default test suite includes the fast 2,000-entity / 10-cycle
+  synthetic smoke assertion inside `tests/l2.rs` (the 15 + 9 tests finish in
+  ~0.8 s debug).
+
+## What Meros solves vs what remains in L2
+
+| Concern | Solved by Meros Core / this projection | Remains in the L2 consumer/adapter |
+| --- | --- | --- |
+| Identity and object lifecycle | Stable internal `StoreId`/`ObjectId`, transaction-scoped object creation/removal, revision tracking | External business UUID identity directory, tombstones and business-ID-to-`ObjectId` mapping |
+| Schema and payload types | Type-key registration, typed payload codecs (versioned JSON), codec registry consistency | Adapter-owned payload structs, contract JSON canonicalization and field validation |
+| Referential integrity | Relation target-kind checks, removal of referenced objects rejected, transaction atomicity | Snapshot-level ref shape/target existence, cross-entity contract rules and DAG/cycle diagnostics |
+| Transactions and recovery | All-or-nothing transactions, CSR v1 store export/recover with store-id and codec budgets | Whole-state JSON/CSR directory save, temp/backup rotation, cross-file directory/store consistency checks and `.bak` fallback |
+| Domain constraints | Generic schema relations and core invariants | Project/task ownership, unique dependency edges, temporal range ordering, canonical record ordering and snapshot digest |
+| Validation and diagnostics | Structured `MerosError`/`CodecError` variants | Stable consumer diagnostic codes, Vault source-path/line context, malformed/truncated input hardening |
+| Drift and source authority | Not Meros Core's role | Vault manifest-source SHA-256 drift detection and read-only source guarantees |
+| Persistence / deployment | In-memory `Store` (`!Sync`), CSR snapshot bytes | Single-writer state directory, atomic file helpers, explicit concurrency/deployment boundary and process-level fault injection |
+
 ## Adapter code size and duplication
 
-Source LOC (`wc -l src/*.rs`): **4865** total — `contract.rs` 1830,
-`consumer.rs` 1085, `state.rs` 938, `main.rs` 531, `model.rs` 427, `error.rs`
-34, `lib.rs` 20. Tests: 2417 LOC (`tests/consumer.rs` 1355 +
-`tests/l2.rs` 1062); probe example: 164 LOC.
+Source LOC (`wc -l src/*.rs`): **5361** total — `atomic.rs` 165,
+`consumer.rs` 1087, `contract.rs` 1881, `error.rs` 34, `lib.rs` 24,
+`main.rs` 555, `model.rs` 427, `state.rs` 1188. Tests: 3394 LOC
+(`tests/consumer.rs` 1355 + `tests/l2.rs` 2039); examples: 606 LOC
+(`examples/l2_probe.rs` 164 + `examples/scale_probe.rs` 442); total adapter
++ tests/examples: 9361 LOC.
 
 Duplication accounting:
 
 - **Meros domain algorithm duplication**: the work-unit DAG
-  topological/transitive query in `consumer.rs` (173 lines, mirroring
-  mcbtodo's `TaskGraph` behavior) = **3.56%** of source LOC. The rest of the
-  consumer/state/CLI is adapter integration logic.
-- **Contract-boundary validation duplication**: `contract.rs` (1830 lines =
-  **37.62%** of source LOC) re-implements consumer-side snapshot manifest /
+  topological/transitive query and graph result type in `consumer.rs` (~168
+  lines, mirroring mcbtodo's `TaskGraph` behavior) = **3.13%** of source LOC.
+  The rest of the consumer/state/CLI is adapter integration logic.
+- **Contract-boundary validation duplication**: `contract.rs` (1881 lines =
+  **35.09%** of source LOC) re-implements consumer-side snapshot manifest /
   canonical record / digest / reference-shape validation. This is deliberate
   trust-boundary validation of untrusted snapshot files (the consumer never
   assumes the exporter is trusted); it duplicates projection contract rules,
@@ -139,10 +304,12 @@ errors, no panics).
    records in one transaction, producing a fresh store revision. There is no
    public API to restore a logical Revision without CSR, so JSON state
    recovery is semantically identical for queries but not revision-identical.
-3. **`BoundStore` does not expose `objects_of_type` directly**: the consumer
-   filtered `object_ids()` with `type_key_of` (or would need to compose
-   `MerosCore` with `IndexedQuery`) to enumerate work units through the
-   public API.
+3. **`BoundStore` type enumeration (clarified 2026-12-17 — not a gap)**:
+   `BoundStore` derefs to `Store`, so `bound.objects_of_type(...)` is
+   directly available through the public API (the `meros` quickstart uses it).
+   This consumer's internal `object_ids()` + `type_key_of()` filter is merely
+   an implementation choice for its external directory; no facade/Core helper
+   is needed.
 4. **Relations cannot be replaced in place**: incremental updates remove old
    relation objects and insert new instances in the same transaction; schemas
    also cannot express unique business keys or source-level cardinality, so
@@ -156,37 +323,84 @@ errors, no panics).
    external synchronization wrapper.
 7. **Error mapping**: `MerosError` variants do not carry Vault paths/line
    diagnostics; adapter-local diagnostic codes map contract errors to stable
-   JSON outcomes.
+   JSON outcomes, and snapshot path context is attached at the adapter read
+   boundary.
+8. **No atomic multi-file swap primitive**: CSR state is a two-file pair
+   (`consumer.json` + `store.csr`). The adapter orders synced temp renames and
+   keeps a coherent `.bak` pair for crash fallback, but there is no filesystem
+   primitive that atomically swaps both current files at once; a crash between
+   the two renames is recovered through `from_backup` fallback rather than
+   seeing a mixed current pair. The new `atomic.rs` helper is a single-file L2
+   utility; it does not add a multi-file transaction or WAL.
+9. **No lightweight state validation or streaming export API**: to preserve
+   only a valid previous backup, `save_state_dir` re-validates existing current
+   state through full recovery, and `export_json`/`export_csr_files`
+   materialize complete byte buffers. This works at 100,000 entities (~58 MB
+   JSON state) but contributes to peak RSS (~837 MB `VmHWM` in the probe) and
+   makes backup validation/save cost linear in state size; there is no
+   streaming writer or metadata-only state validator.
 
-## Concurrency / persistence backend conclusion
+## Deployment model and concurrency / persistence conclusion
 
+- **Single writer**: this L2 consumer assumes one writer per state directory;
+  there is no cross-process lock. `save_state_dir` + backup fallback are
+  single-writer atomic-file discipline, not coincident-writer coordination.
+- **`Store` is `!Sync`**: a single-owner thread (message passing) or an
+  external `Mutex`/`RwLock` serializes access. An external mutex is a
+  serialization wrapper, **not true parallel readers**; `RwLock` cannot make
+  `Store` shared read-only across threads because `Store` is not `Sync`.
+- **Concurrent read/write requirements**: serving concurrent queries while
+  applying new snapshots, or supporting multiple processes/writers, requires a
+  future `Sync` or durable backend (ChangeSet/WAL-style). That is outside this
+  L2 prototype.
+- **Atomic L2 state save vs CSR snapshot vs WAL**:
+  - `atomic.rs` / `save_state_dir`: L2 consumer-side temp-write, `sync_all`,
+    rename and one-generation `.bak` file discipline; crash-safe at the file
+    level with explicit recovery, but not a transaction log across mutations.
+  - CSR v1 (`BoundStore::export`/`recover`): a point-in-time serialized store
+    snapshot encoded inside state files with checksummed header and store-id
+    checks; it is not a WAL.
+  - WAL / durable per-mutation history: **not provided**. Re-evaluate a
+    durable backend/ChangeSet only if a real consumer needs durable
+    per-mutation history, crash recovery without whole-state snapshots, or
+    concurrent multi-process access.
 - **Not required for this L2 read-only consumer path**: a single-writer
   projection cache with whole-state JSON/CSR export and process-restart
   recovery works on the in-memory Store; CSR v1 store snapshots and JSON state
-  round-trip in tens of microseconds at this size. The Vault remains the sole
+  round-trip in milliseconds at the fixture size. The Vault remains the sole
   authority and the consumer never writes back.
-- **Required if promoted to a concurrent daemon**: because `Store` is `!Sync`,
-  a daemon serving concurrent queries while applying new snapshots needs an
-  owning-thread/external-lock design (or a future `Sync`/durable backend);
-  CSR/JSON whole-state export is not a transactional WAL for concurrent
-  writers. Re-evaluate a durable backend/ChangeSet only if a real consumer
-  needs durable per-mutation history or concurrent multi-process access.
 
 ## Verification commands run
 
-- `cargo test --manifest-path tools/projection-prototype/Cargo.toml --offline`:
-  **24 passed** (15 `tests/consumer.rs` + 9 `tests/l2.rs`), 0 failed.
-- `cargo clippy --manifest-path tools/projection-prototype/Cargo.toml --offline --all-targets -- -D warnings`: clean.
+- `cargo test --offline --locked --manifest-path tools/projection-prototype/Cargo.toml`:
+  **24 passed** (15 `tests/consumer.rs` + 9 `tests/l2.rs`), 0 failed, including
+  the crash-point subprocess coverage and consolidated hardening assertions
+  (no separate hardening test binary).
+- `cargo clippy --offline --locked --manifest-path tools/projection-prototype/Cargo.toml --all-targets -- -D warnings`: clean.
 - `cargo fmt --manifest-path tools/projection-prototype/Cargo.toml -- --check`: clean.
+- Release scale probe (`cargo run --offline --locked --release --manifest-path
+  tools/projection-prototype/Cargo.toml --example scale_probe -- --cycles 20
+  <entities>` for 1000/10000/100000, plus `--cycles 200 10000`): all runs
+  completed with assertions passing and measurements recorded above.
 - `scripts/l2_real_vault.sh` against the real mcbtodo Vault/exporter above:
-  `l2_real_vault: ok` (all assertions passed, drift detection exited 1 then
+  `l2_real_vault: ok` (all assertions passed with atomic state save layout,
+  `from_backup: false` on normal recovery, drift detection exited 1 then
   cleared to 0 after restore).
 
 ## Limitations
 
 - Read-only projection consumer: no Vault write-back and no mutation of source
   snapshot/Vault files.
+- Single writer per state directory; no cross-process lock and no true
+  parallel-reader design (`Store` is `!Sync`; `Mutex`/owner-thread access is
+  serialized). Concurrent read/write or multi-writer use needs a future
+  `Sync`/durable backend.
 - Drift's extra-file check treats any non-hidden `.md` file under the Vault
   root not listed in `manifest.sources` as `added` (conservative).
-- Release timings/memory are from one small real fixture; no large-scale or
-  cross-platform performance claim.
+- State backup retains one previous valid generation; CSR two-file replacement
+  relies on `.bak` fallback for a crash in the small window between the two
+  renames. Crash-point fault injection (`SaveOptions`/`SaveCrashPoint`,
+  `PROJECTION_TEST_SAVE_CRASH`) is test-only and opt-in.
+- Release timings/memory include a small real fixture and an in-memory
+  synthetic 100,000-entity probe; they are single-process local measurements
+  and not a multi-tenant or cross-platform performance claim.

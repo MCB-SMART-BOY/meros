@@ -21,7 +21,7 @@ members = [
     "crates/meros",
     "xtask",
 ]
-exclude = ["tools/meros-uah", "tools/projection-prototype", "benchmarks/meros-equivalent-control"]
+exclude = ["tools/meros-uah", "tools/projection-prototype", "tools/evidence-index", "benchmarks/meros-equivalent-control"]
 
 [workspace.package]
 edition = "2024"

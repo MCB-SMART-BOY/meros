@@ -1,5 +1,7 @@
 # meros-repo-index：首个持续使用的 Meros 消费者
 
+> **Status**: Historical — 已移出主仓库的消费者历史记录；当前范围与方向见 [Meros Roadmap](../roadmap.md)。
+
 > **定位**：不是第四个 PoC 或静态示例，而是仓库实际使用的离线关系索引工具：持续读取真实仓库与外部 `cargo metadata` 输出，维护持久化 Meros 状态（提交于 `.meros/repo-index.csr`），供 CI 每次 push 检查漂移并提供开发者查询/JSON 交换。工具位于 `meros-repo-index`（外部仓库），`meros-core` 仍保持零外部依赖；工具按[工程依赖纪律](../guides/dependencies.md)复用成熟 `serde_json`/`toml`。
 
 ## 1. 它如何使用 Meros

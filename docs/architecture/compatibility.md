@@ -1,5 +1,7 @@
 # Meros Standard and Crate Compatibility Matrix
 
+> **Status**: Current — 标准、crate、Codec 与能力 Profile 兼容矩阵；路线上下文见 [Meros Roadmap](../roadmap.md)。
+
 Standards and Rust crates are versioned independently. A standard version is semantic/language-neutral; a crate version is Rust SemVer; codec format versions are separate again (CSR format `1`).
 
 ## Standard versions
@@ -42,7 +44,7 @@ Standards and Rust crates are versioned independently. A standard version is sem
 | `meros-conformance` | 0.2.0 | Conformance 1.0 | `conformance.store`, `conformance.module` |
 | `meros` | 0.2.0 | Facade 1.0 | `facade.default` |
 
-Independent external workspaces: `benchmarks/meros-equivalent-control` (research/benchmark, depends on `meros-core` 0.3.x) and `tools/meros-uah` (Agent Harness tool, no Meros product dependency). The external repository `meros-repo-index` is a consumer outside this workspace.
+Independent external workspaces: `benchmarks/meros-equivalent-control` (research/benchmark, depends on `meros-core` 0.3.x), `tools/meros-uah` (Agent Harness tool, no Meros product dependency), `tools/projection-prototype` (mcbtodo projection L2 consumer, crates.io `meros-core` 0.3.x only) and `tools/evidence-index` (Markdown knowledge/evidence index consumer, crates.io `meros-core` 0.3.x only). The external repository `meros-repo-index` is a consumer outside this workspace.
 
 ## Public conformance suites
 

@@ -427,13 +427,15 @@ impl ProjectionConsumer {
             .filter(|key| !new_keys.contains_key(*key))
             .cloned()
             .collect();
-        let mut added_keys: Vec<ExternalKey> = Vec::new();
-        let mut changed_keys: Vec<ExternalKey> = Vec::new();
+        let mut added_keys: BTreeSet<ExternalKey> = BTreeSet::new();
+        let mut changed_keys: BTreeSet<ExternalKey> = BTreeSet::new();
         for key in new_keys.keys() {
             match old_directory.get(key) {
-                None => added_keys.push(key.clone()),
+                None => {
+                    added_keys.insert(key.clone());
+                }
                 Some(entry) if entry.record_digest != new_keys[key].record_digest => {
-                    changed_keys.push(key.clone())
+                    changed_keys.insert(key.clone());
                 }
                 Some(_) => {}
             }
