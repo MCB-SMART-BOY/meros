@@ -52,25 +52,24 @@ fn release_metadata_and_documentation_are_consistent() {
     let root_manifest = parse(&root.join("Cargo.toml"));
     let workspace = root_manifest.get("workspace").expect("workspace table");
     let package = workspace.get("package").expect("workspace.package table");
-    for key in ["edition", "license", "repository", "rust-version"] {
+    for key in ["edition", "license", "repository"] {
         assert!(
             package.get(key).and_then(toml::Value::as_str).is_some(),
             "workspace.package.{key}"
         );
     }
+    assert!(
+        package.get("rust-version").is_none(),
+        "workspace.package must not pin rust-version; use the default toolchain"
+    );
     assert_eq!(
         package.get("license").and_then(toml::Value::as_str),
         Some("MIT OR Apache-2.0")
     );
-    let toolchain = parse(&root.join("rust-toolchain.toml"));
-    assert_eq!(toolchain["toolchain"]["channel"].as_str(), Some("stable"));
-    let components: Vec<&str> = toolchain["toolchain"]["components"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_str().unwrap())
-        .collect();
-    assert!(components.contains(&"rustfmt") && components.contains(&"clippy"));
+    assert!(
+        !root.join("rust-toolchain.toml").exists(),
+        "repository must not pin a toolchain file; use the default stable toolchain"
+    );
     let cargo_config = parse(&root.join(".cargo/config.toml"));
     assert_eq!(
         cargo_config["alias"]["xtask"].as_str(),
@@ -90,6 +89,25 @@ fn release_metadata_and_documentation_are_consistent() {
         .map(|m| parse(&root.join(m.as_str().unwrap()).join("Cargo.toml")))
         .collect();
     assert_eq!(member_manifests.len(), CRATES.len() + 1); // + xtask
+    for manifest in &member_manifests {
+        let name = manifest["package"]["name"].as_str().unwrap_or("member");
+        assert!(
+            manifest["package"].get("rust-version").is_none(),
+            "{name} must not declare rust-version"
+        );
+    }
+    for extra in [
+        "tools/meros-uah/Cargo.toml",
+        "tools/projection-prototype/Cargo.toml",
+        "tools/evidence-index/Cargo.toml",
+        "benchmarks/meros-equivalent-control/Cargo.toml",
+    ] {
+        let manifest = parse(&root.join(extra));
+        assert!(
+            manifest["package"].get("rust-version").is_none(),
+            "{extra} must not declare rust-version"
+        );
+    }
 
     for (name, standard, version) in CRATES {
         let manifest = member_manifests

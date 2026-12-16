@@ -77,32 +77,3 @@ jobs:
         run: |
           cargo test --locked --manifest-path tools/projection-prototype/Cargo.toml
           cargo test --locked --manifest-path tools/evidence-index/Cargo.toml
-
-  msrv:
-    name: MSRV 1.88 verification
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.88.0"
-          components: rustfmt, clippy
-      - name: Run workspace tests on Rust 1.88
-        run: cargo +1.88.0 test --locked --workspace --all-targets
-
-  miri:
-    name: Miri memory boundary check
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
-        with:
-          toolchain: nightly
-          components: miri, rust-src
-      - name: Run Miri on CSR codec resource/fuzz tests
-        run: cargo +nightly miri test --locked -p meros-codec-csr
-

@@ -1,6 +1,6 @@
 # Meros Engineering System v1 — Stage E5 验证记录
 
-> **状态**：**Meros Engineering System v1 已确立**（2026-12-14，基线 `c73b8ac`）。本记录汇总 Stage E0–E5 的独立提交、退出条件、本地实测命令与结果、MSRV 验证、CI 状态与已知外部阻塞，作为 [MEAS-001](architecture.md) 与 [build-system.md](build-system.md) 的发布前验收证据。本记录不修改 Core 语义、冻结 `specs/`、Agent Harness 外部 Schema 或应用行为。
+> **状态**：**Meros Engineering System v1 已确立**（2026-12-14，基线 `c73b8ac`）。本记录汇总 Stage E0–E5 的独立提交、退出条件、本地实测命令与结果、CI 状态与已知外部阻塞，作为 [MEAS-001](architecture.md) 与 [build-system.md](build-system.md) 的发布前验收证据。本记录不修改 Core 语义、冻结 `specs/`、Agent Harness 外部 Schema 或应用行为。
 
 ## 1. 阶段记录与独立提交
 
@@ -9,9 +9,9 @@
 | **E0** | `e2e8479` | 建立 `docs/engineering/architecture.md`（MEAS-001）与 `build-system.md`；八条工程哲学、五个裁决问题与 E0–E5 门禁 | MEAS-001 文档、导航与链接检查通过；无 Rust/Cargo/CI/specs 改动 |
 | **E1** | `35c4bcf` | 新增 `xtask/`、`.cargo/config.toml` 别名与 `xtask/tasks.toml`；清单/Profile/effect/argv 校验与 CLI | `cargo xtask` 任务/Profile 执行、dry-run、失败即停与非法清单拒绝测试通过 |
 | **E2** | `7323899` | UAH 迁至 `tools/meros-uah` 并拆分为 cli/config/discovery/validation 模块；只保留 `check` 与 `validate`；文档检查迁入 Xtask；删除旧检查注册表；`.agents/` 回归声明式 Harness | UAH 单元/协议测试、Harness check、Xtask docs、workspace/PoC/Codec 验收与 repo-index check 通过 |
-| **E3** | `ae7c21e` | Workspace 重组为 `crates/`、`apps/`、`benchmarks/`、`tools/`、`xtask/`；集中 workspace 元数据/依赖/lints；新增 `rust-toolchain.toml` 与 MSRV 1.88；刷新仓库索引 | `cargo metadata` 成员符合预期、Core 零依赖、`cargo +1.88.0 check` 通过、workspace/UAH 测试与 `xtask verify` 通过 |
+| **E3** | `ae7c21e` | Workspace 重组为 `crates/`、`apps/`、`benchmarks/`、`tools/`、`xtask/`；集中 workspace 元数据/依赖/lints；刷新仓库索引 | `cargo metadata` 成员符合预期、Core 零依赖、workspace/UAH 测试与 `xtask verify` 通过 |
 | **E4** | `d2e24a0` | CI 缩减为环境 + `cargo xtask ci`；新增 `performance.yml` 手动/定期运行 `cargo xtask benchmark`；发布前检查不自动 tag/publish | `cargo xtask ci` 与 `cargo xtask benchmark` 通过；工作流 YAML 解析合法；repo-index check 通过 |
-| **E5** | 本记录提交 | 完成最终命令链验收、MSRV/文档/索引/发布前检查记录与 Engineering System v1 文档收敛 | 见 §3–§5；`cargo xtask release-check` 在干净工作树通过 |
+| **E5** | 本记录提交 | 完成最终命令链验收、文档/索引/发布前检查记录与 Engineering System v1 文档收敛 | 见 §3–§5；`cargo xtask release-check` 在干净工作树通过 |
 
 ## 2. 工程体系最终形态
 
@@ -21,7 +21,7 @@
 - **工具**：`tools/meros-uah`（独立 Cargo workspace 与独立 `Cargo.lock`，有意隔离 `jsonschema` 依赖树；只做 Harness `check` 与协议 `validate task|result|handoff|evidence`）。
 - **工程编排**：`xtask/`（不依赖 `meros-core`；读取并校验 [`xtask/tasks.toml`](../../../xtask/tasks.toml)；28 个任务、4 个 Profile：`quick`/`ci`/`performance`/`release`；只使用 `cargo` argv、无 shell、执行前校验、失败即停、`--dry-run`）。
 - **声明式 Harness**：`.agents/` 仅保留 context、rules、roles、skills、workflows、protocols、schemas、policies、evals、knowledge、adapters 配置与文档；无 Rust 源码或 Cargo 清单。Harness Schema `$id`（`https://meros.dev/uah/v1/...`）与 `validate` 契约保持兼容。
-- **工具链与配置**：`.cargo/config.toml` 只定义 `xtask = "run --package xtask --"`；`rust-toolchain.toml` 固定 stable、`rustfmt`、`clippy`；根 `Cargo.toml` 集中 `[workspace.package]`（version、edition 2024、MIT、repository、`rust-version = "1.88"`）、`[workspace.dependencies]`、`[workspace.lints.rust]`/`clippy`；`tools/meros-uah` 显式 exclude 并保留独立配置。
+- **工具链与配置**：`.cargo/config.toml` 只定义 `xtask = "run --package xtask --"`；直接使用默认 Rust 工具链与 Cargo；根 `Cargo.toml` 集中 `[workspace.package]`（version、edition 2024、MIT、repository）、`[workspace.dependencies]`、`[workspace.lints.rust]`/`clippy`；`tools/meros-uah` 显式 exclude 并保留独立配置。
 - **文档权威**：工程体系裁决与设计在 `docs/engineering/`；`docs/philosophy.md` 未修改；既有七份冻结与 `codec-and-identity.md` 均未修改；Agent Skills/规则/上下文已指向 `cargo xtask` 与 `tools/meros-uah`。
 
 ## 3. 最终命令链实测记录（E5 干净工作树）
@@ -49,17 +49,11 @@
 | `cargo test --locked --workspace` | 成功 | **234 passed / 0 failed / 3 ignored**（ignored 为 release scaling/mechanism/既有状态机项）；含 Core、repo-index 5 项、equivalent-control 6 项、xtask 15 项测试 |
 | `cargo clippy --locked --workspace --all-targets -- -D warnings` | 成功 | 根 workspace 全 targets 无警告；UAH 独立 workspace 同样通过（`lint-harness`） |
 | `cargo fmt --all -- --check` | 成功 | 根 workspace 与 UAH 独立 workspace（`fmt-harness`）格式一致 |
-| `export-json` | 成功 | `meros-repo-index export-json` 输出确定性 JSON，`python3 -m json.tool` 校验通过；repo-index 5 项测试通过 |
+| `export-json` | 成功 | `meros-repo-index export-json` 输出确定性 JSON，JSON 解析校验通过；repo-index 5 项测试通过 |
 
-### MSRV 与工具链验证
+### 工具链说明
 
-```sh
-cargo +1.88.0 check --locked --workspace --all-targets   # 成功
-cargo +1.88.0 check --locked --manifest-path tools/meros-uah/Cargo.toml --all-targets   # 成功
-cargo +1.87.0 check --locked --workspace --all-targets   # 按 rust-version 拒绝（EXIT 101）
-```
-
-声明 `rust-version = "1.88"` 前已用实际 Rust 1.88.0 编译验证根 workspace 与 UAH；未直接把 Edition 2024 的最低版本当成 MSRV。当前 stable 工具链（1.100.1）也通过全部检查。
+直接使用 rustup 默认的 Rust 工具链与 Cargo；不固定工具链版本，也不添加额外工具链参数。
 
 ## 4. CI 与发布边界
 

@@ -45,11 +45,11 @@
 | [`meros` crate README](../crates/meros/README.md) | Current | 官方用户入口、facade helpers 与使用边界 |
 | [L2 Vertical Consumer Validation](../tools/projection-prototype/docs/l2-validation.md) | Current | 真实 mcbtodo 投影消费者验证记录、指标、规模/故障硬化与摩擦来源 |
 | [evidence-index README](../tools/evidence-index/README.md) | Current | 第二独立消费者：真实 `docs/`/`specs/` Markdown 知识/证据索引验证与指标 |
-| [`scripts/audit-published-crates.py`](../scripts/audit-published-crates.py) | Current | 发布源码归档审计助手（本地缓存/离线；只审计不发布） |
+| `cargo xtask published-audit` | Current | Rust xtask 发布版本/源码归档审计（本地缓存/离线；只审计不发布） |
 
 ## Next
 
-1. **Publish patch crates to align source archives**：发布补丁 crate，使 crates.io/本地 Cargo registry 缓存源码与仓库源码一致。审计事实（2026-12-16/17，可用 [`scripts/audit-published-crates.py`](../scripts/audit-published-crates.py) 对本地 Cargo registry 缓存/已下载 `.crate` 归档复核（`meros` 与 `meros-conformance` 归档不在默认缓存时用 `--archive-dir` 指定））：18 个 crate 的版本号全部匹配；发布后又累积了提交（`REQUIRED_PROFILES` change、`CodecError ResourceLimit` + CSR budgets、doc-path 与身份注释修复、`meros` facade prelude/helpers/文档等）而未重新发布，因此当前仓库源码与 crates.io 归档在 `meros-types 0.2.0`、`meros-store-memory 0.3.0`、`meros-core 0.3.0`、`meros-codec-csr 0.1.0`、`meros-schema 0.2.0`、`meros-scope 0.4.0`、`meros 0.2.0` 上存在差异（18 个 crate 中 11 个源码一致）。**不得宣称源码一致**；对齐源码归档的补丁发布是本项。
+1. **Publish patch crates to align source archives**：发布补丁 crate，使 crates.io/本地 Cargo registry 缓存源码与仓库源码一致。审计事实（2026-12-16/17，可用 `cargo xtask published-audit --versions-only`（版本核对）或 `cargo xtask published-audit`（额外对比本地 registry 缓存/已下载 `.crate` 源码归档）复核（`meros` 与 `meros-conformance` 归档不在默认缓存时用 `--archive-dir` 指定））：18 个 crate 的版本号全部匹配；发布后又累积了提交（`REQUIRED_PROFILES` change、`CodecError ResourceLimit` + CSR budgets、doc-path 与身份注释修复、`meros` facade prelude/helpers/文档等）而未重新发布，因此当前仓库源码与 crates.io 归档在 `meros-types 0.2.0`、`meros-store-memory 0.3.0`、`meros-core 0.3.0`、`meros-codec-csr 0.1.0`、`meros-schema 0.2.0`、`meros-scope 0.4.0`、`meros 0.2.0` 上存在差异（18 个 crate 中 11 个源码一致）。**不得宣称源码一致**；对齐源码归档的补丁发布是本项。
 2. **Expand independent consumer evidence**：在第二消费者 `evidence-index` 上扩展到更大文档集/不同更新模式与性能基线，并继续寻找更广泛独立真实消费者；把重复出现的公共摩擦收敛到 facade/L2 helper，而非新增 Core 抽象。触发新 Core 抽象前必须满足：**至少两个独立真实消费者命中同一问题，且 L2 组合无法更便宜地解决**。
 3. **Extend scale / failure / crash tests for L2 state files**：`projection-prototype` 已覆盖 1k/10k/100k 对象规模、10k×200 / 100k×20 重复更新 RSS 采样、真实 CLI 进程崩溃注入（`after_tmp`/`after_backup`）、原子保存/备份回退与路径诊断；`evidence-index` 已覆盖 100 次重复更新的真实/合成探针与备份回退。下一步扩展真实断电/文件系统故障模拟与更大真实 Vault/文档集。
 4. **Propagate atomic state persistence patterns**：`projection-prototype` 的 `src/atomic.rs` helper 与 `evidence-index` 的同步 temp+rename+`.bak` 已落地；下一步评估是否抽取跨工具共享的 L2 状态工具（仍需避免核心抽象，且不把 CSR 扩张为 WAL/崩溃恢复协议）。

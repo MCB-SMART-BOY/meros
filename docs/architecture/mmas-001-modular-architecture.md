@@ -120,7 +120,7 @@ Meros 的体系分为三个层次：
 ### 4.2 目标目录布局（未来迁移目标，M0 不执行）
 
 ```text
-Cargo.toml / Cargo.lock / rust-toolchain.toml / README.md / CONTRIBUTING.md / LICENSE-MIT / LICENSE-APACHE / specs/LICENSE / TRADEMARK.md
+Cargo.toml / Cargo.lock / README.md / CONTRIBUTING.md / LICENSE-MIT / LICENSE-APACHE / specs/LICENSE / TRADEMARK.md
 crates/
 ├── foundation/
 │   └── meros-types/
@@ -578,7 +578,7 @@ crates/meros-conformance/
 - 每个 Crate 的 README/Cargo 元数据/实现描述声明：
   - 实现的标准模块与版本范围（例如 `meros-scope` 实现 Scope Standard `^1.0`）；
   - 实现的 Profile 列表（`scope.base`、`scope.dynamic` 等）；
-  - 依赖的契约 Crate 兼容范围与最低支持 Rust 版本（MSRV 实际验证后声明）；
+  - 依赖的契约 Crate 兼容范围；
   - 对应 Codec 格式版本（如适用）。
 - 维护兼容矩阵文档（M5 置于 `docs/architecture/versioning.md` 或 `docs/architecture/compatibility.md`）：标准版本 × 参考 Crate 版本 × 官方默认实现版本 × 已验证第三方实现；`MerosCore` 发布时记录已验证组合。
 - **不锁定版本号**：不要求所有 Crate 同为 `0.x.y` 或跟随 workspace 版本；例如标准 `1.0` 允许参考绑定仍处于 `0.3.x`，只要兼容声明与符合性通过。独立版本发布不修改其他 Crate 版本，除非其依赖范围需要调整。
@@ -713,7 +713,7 @@ crates/meros-conformance/
   - M6-07 Query Separation：`QueryEngine` 方法不再由 trait 默认实现；`meros-query-indexed` 拥有查询算法并通过 Store 只读原语执行；Query 与 Store 索引职责分离。
   - M6-08 Source Cleanup：删除未编译的语义 crate 旧源码副本与 Store 内旧 derivation 文件；旧调用点迁移到显式扩展 trait/契约。
   - M6-09 Specification Completion：12 份模块标准扩写为包含操作顺序、错误优先级、可观察顺序、不变量、状态/失败边界与符合性映射的独立规范；明确 `CodecError` 的 Foundation 放置边界。
-  - M6-10 Release Validation：Crate 独立版本按破坏性变更递增；运行 workspace/xtask/MSRV/文档/打包/独立工作区全套验证。
+  - M6-10 Release Validation：Crate 独立版本按破坏性变更递增；运行 workspace/xtask/文档/打包/独立工作区全套验证。
 - **边界**：保留 18 个产品/符合性 Crate 布局；不新建空 Crate；不改变八份冻结 specs；不自动发布/tag。
 - **退出条件**：Store 不再拥有推导算法；Codec/Query/Derivation 可由第三方实现经 Builder 替换并运行同一套公共符合性；能力校验拒绝跨标准伪造；无未编译残留源码；标准具备独立实现所需细节；全部验证通过。
 
@@ -835,7 +835,6 @@ cargo xtask ci
 cargo xtask docs
 cargo xtask release-check
 cargo xtask benchmark
-cargo +1.88.0 check --locked --workspace --all-targets
 cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
 cargo run --locked -q --manifest-path tools/meros-uah/Cargo.toml -- check
 ```
@@ -853,6 +852,6 @@ cargo run --locked -q --manifest-path tools/meros-uah/Cargo.toml -- check
 4. **Provenance 语义边界**：`Realized` 保留为兼容槽位，Core 不解释其现实执行/授权含义，也不从 `Derived` 推导当前有效性；未来若引入执行状态模型，应拆分为独立维度（Origin 与 EffectStatus）而非复用 Core Provenance。
 5. **状态格式边界**：CSR v1 是官方默认的内部状态快照交换格式（snapshot/codec format v1），不是公共 WAL、崩溃耐久存储或跨语言开放互操作协议；耐久后端与开放交换格式待真实需求出现后另立标准。
 6. **发布边界**：v0.1 是 L1 关系语义核候选/冻结版本，不包含 Runtime、Workflow、Agent 编排、事件/调度、授权或分布式一致性能力。正式 tag 为 `v0.1.0`，发布记录见 [`docs/releases/v0.1.md`](../releases/v0.1.md)；独立 Crate 版本以 [`compatibility.md`](compatibility.md) 为准。
-7. **文档/证据治理**：冻结规范保持原样；旧路径（如 `crates/meros-core/src/*.rs`）在 [`specs/README.md`](../../specs/README.md) 给出到当前模块 Crate 的映射。历史 Stage A/M-009/Release Gate 文档标注为历史时点记录；当前验证摘要由 `docs/engineering/architecture.md` 维护并在 CI 中实际运行 MSRV 1.88。
+7. **文档/证据治理**：冻结规范保持原样；旧路径（如 `crates/meros-core/src/*.rs`）在 [`specs/README.md`](../../specs/README.md) 给出到当前模块 Crate 的映射。历史 Stage A/M-009/Release Gate 文档标注为历史时点记录；当前验证摘要由 `docs/engineering/architecture.md` 维护并在 CI 中实际运行。
 8. **发布后优先级**：以真实消费者（mcbtodo 投影消费者）验证 L1；P2 能力（ChangeSet、开放格式、Durable Backend、Dynamic Scope 持久化）与 L3 Runtime 均在真实需求出现后再建设。
-9. **可靠性与证据自动化**：CSR v1 对 stream/string/payload/sequence 强制执行资源预算（超限返回 `ResourceLimit`），新增截断前缀、随机变异/恶意头部与属性测试；随机事务状态机与回滚属性测试保留；Miri 在 CI 与本地运行 CSR codec 关键测试；`cargo build -p xtask && ./target/debug/xtask evidence --check` 在 CI 中核对测试数、版本矩阵与生成证据 `docs/engineering/verification.generated.md`。
+9. **可靠性与证据自动化**：CSR v1 对 stream/string/payload/sequence 强制执行资源预算（超限返回 `ResourceLimit`），新增截断前缀、随机变异/恶意头部与属性测试；随机事务状态机与回滚属性测试保留；CSR codec 的截断/随机变异/恶意头部与资源预算测试在本地与 CI 运行；`cargo build -p xtask && ./target/debug/xtask evidence --check` 在 CI 中核对测试数、版本矩阵与生成证据 `docs/engineering/verification.generated.md`。

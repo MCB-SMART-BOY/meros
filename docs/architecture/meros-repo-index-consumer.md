@@ -8,7 +8,7 @@
 
 - **外部计算组合**：`update`/`check` 调用 `cargo metadata --no-deps --format-version 1`（外部 Cargo 计算）并用 `serde_json` 解析 package/target/workspace 依赖；用 `git ls-files`（失败回退 std 文件遍历，排除 `.git`/`target`/`.meros`）读取真实文件；用 `toml` 解析 `xtask/tasks.toml`；读取 `specs/*.md` 标题与测试源码真实引用。不手写通用 JSON/TOML/Markdown/Rust 解析器。
 - **关系模型与更新**：owned L2 类型 `IndexEntity`/`IndexFact` 通过显式 `CodecRegistry` 注册；Schema 包括 `index.contains`、`index.validates`、`index.checked_by`、`index.depends_on`（有 `Transitive` 注记；真实 workspace 无依赖链时 derived=0，fixture 测试验证链式推导与 lineage）。`update` 在 `BoundStore::transaction` 内做实体/关系增量 diff、删除关系后删除过时实体、payload 变化用 `update_payload`，提交整笔 Revision +1（无变化则不推进）。持久化使用 `BoundStore::export`/`recover`（固定 `StoreId = meros-repo-index-v1`）原子写 CSR 文件。
-- **查询与交换**：`query` 使用 Core 查询原语（`objects_of_type`、`relations_of`、`involving_role`、`bindings_of`、`provenance_of`、`lineage_of`）计算 `summary`、`coverage`（spec→test→check 关系 join）、`checks`、`entities`、`relations`；`export-json` 将持久化状态交换为确定性 JSON（外部工具可用 `python3 -m json.tool` 校验）。
+- **查询与交换**：`query` 使用 Core 查询原语（`objects_of_type`、`relations_of`、`involving_role`、`bindings_of`、`provenance_of`、`lineage_of`）计算 `summary`、`coverage`（spec→test→check 关系 join）、`checks`、`entities`、`relations`；`export-json` 将持久化状态交换为确定性 JSON（可用任意 JSON 解析器校验）。
 - **CI 持续使用**：`.meros/repo-index.csr` 纳入版本控制；`.github/workflows/ci.yml` 每次 push/PR 运行 `meros-repo-index check --state .meros/repo-index.csr --repo .` 与 `query summary`。仓库文件发生漂移而 state 未更新时 `check` 退出非零；开发者运行 `update` 刷新状态。工程任务清单中的 `repo-index-check` 与 `repo-index-summary` 对应同一组命令，`repo-index-update` 是显式写任务。
 
 ## 2. 实测命令与持续使用证据
@@ -52,7 +52,7 @@ relations: 93
   index.validates: 13
 ```
 
-`export-json` 写出 `/tmp/opencode/repo-index.json`（确定性格式，`python3 -m json.tool` 通过）。已测试缺失 state 与截断 CSR 退出非零（`No such file or directory`、`CSR stream is truncated`）；修改临时 fixture 后 `check` 能报告 drift；失败事务使实体删除/更新/CSR 字节回滚零残留。
+`export-json` 写出 `/tmp/opencode/repo-index.json`（确定性格式，JSON 解析校验通过）。已测试缺失 state 与截断 CSR 退出非零（`No such file or directory`、`CSR stream is truncated`）；修改临时 fixture 后 `check` 能报告 drift；失败事务使实体删除/更新/CSR 字节回滚零残留。
 
 crate 内测试：`cargo test --locked -p meros-repo-index` **5 passed**（metadata/tasks/spec/target 扫描；update 幂等、check 通过、仅注记 schema 推导+lineage；fixture drift 检测；事务失败回滚；CSR 恢复后 query/export JSON 一致）。源码 4 个模块约 1919 行（非测试）加测试 387 行；使用成熟解析器 `serde_json`/`toml`，未引入自写通用解析器。
 

@@ -45,7 +45,7 @@ Meros 已有完整的工程工具，但工程行为的权威来源分散在三�
 | **03. Mechanism over Policy — 机制与策略分离** | 工程工具提供可独立调用、可替换的机制；组合方式由 Profile 或维护者决定。 | `format`、`lint`、`test`、`docs`、`benchmark`、`repo-index`、`release-check` 可单独运行；`quick`/`ci`/`performance`/`release` 只是任务组合。发布检查提供证据，不替维护者决定打标签或发布。 | 把“CI 应该跑什么”的完整策略写死在一个仓库管理脚本里；`release-check` 自动执行 `publish` 或 `git tag`。 |
 | **04. Minimal Orchestration — 最小编排** | Xtask 不重复实现 Cargo 已有的能力。 | 依赖图、并行编译、target 自动发现、缓存、feature 与 profile 全部归 Cargo；Xtask 只做固定顺序的任务执行、任务清单校验与组合。 | 在 Xtask 中重建包发现、编译缓存、条件表达式、任务 DAG 或通用工作流引擎。 |
 | **05. Explicit Effects — 显式副作用** | 每个工程任务声明其副作用类型，命令名称与执行行为一致。 | 任务标记 `read-only`、`artifact`、`repository-write` 或 `external`；验证 profile 只包含只读任务；仓库写入（如 `repo-index update`）必须显式调用，不允许藏在 `check` 中。 | 名为 `check` 的命令悄悄刷新 `.meros/repo-index.csr` 或生成文档；发布检查自动打 tag。 |
-| **06. Reproducibility — 可复现性** | 本地、CI 和其他开发环境执行同一份任务定义，并获得可比较的退出状态与证据。 | 固定工作目录为仓库根；任务使用显式参数数组；`Cargo.lock` 纳入版本控制并使用 `--locked`；工具链由 `rust-toolchain.toml` 声明；任务失败立即返回非零；验证记录保留实际命令与退出状态。 | CI 与本地使用不同命令；在任务字符串里 `cd` 到别处或隐式读取交互式环境；忽略 `Cargo.lock`。 |
+| **06. Reproducibility — 可复现性** | 本地、CI 和其他开发环境执行同一份任务定义，并获得可比较的退出状态与证据。 | 固定工作目录为仓库根；任务使用显式参数数组；`Cargo.lock` 纳入版本控制并使用 `--locked`；直接使用环境默认工具链（不固定版本）；任务失败立即返回非零；验证记录保留实际命令与退出状态。 | CI 与本地使用不同命令；在任务字符串里 `cd` 到别处或隐式读取交互式环境；忽略 `Cargo.lock`。 |
 | **07. Composability — 可组合性** | 小任务可独立运行，也可组合为不同执行 Profile；组合不引入新的行为定义。 | `format`、`lint`、`test`、`docs`、`harness`、`repo-index-check`、`benchmark` 等任务保持独立；`quick`、`ci`、`performance`、`release` 只是任务列表。应用/工具通过 Cargo 依赖和公开 API 组合，不通过 Xtask 代码耦合。 | 为 `ci` 单独复制实现一套检查逻辑；为了跑一个子检查必须启动完整 CI Profile。 |
 | **08. Correctness by Construction — 构造式正确性** | 工程体系自身也要用可检查的不变量和失败前验证保障正确性。 | 执行任何任务前验证整个任务清单与选中 Profile：任务 ID 存在、引用无重复、argv 合法、可执行文件受控、路径不逃逸、Profile 不包含禁止的 effect；失败即停止；不使用 `sh -c`；`--dry-run` 只打印不执行。 | 边解析边执行导致前半段已产生副作用；使用 shell 拼接参数；允许 `..` 路径或绝对路径逃出仓库；任务失败后继续运行后续步骤。 |
 
@@ -74,7 +74,7 @@ Meros 已有完整的工程工具，但工程行为的权威来源分散在三�
 | 任务清单、Profile、effect 与命令参数 | `xtask/tasks.toml` |
 | Xtask 机制与 CLI 行为 | `xtask` 源码、测试与本仓库 `docs/engineering/build-system.md` |
 | Workspace 成员、包元数据、共享依赖与 lint | 根 `Cargo.toml` 与各成员清单 |
-| Rust 工具链与组件要求 | `rust-toolchain.toml`（E3 引入） |
+| Rust 工具链与组件要求 | 使用默认工具链（不固定版本） |
 | Agent 发现、角色、技能、规则、Schema、策略与适配 | `.agents/` 配置及 UAH 验证 |
 | 检查通过/失败的正确性证据 | Rust 测试、契约测试、对照程序输出与实测记录 |
 | CI 触发条件与运行环境 | `.github/workflows/` |
@@ -136,7 +136,7 @@ UAH 已在 E2 迁至 `tools/meros-uah`，保留独立 Cargo workspace/lock，并
 | 性能/等价基线 | `cargo xtask benchmark`（Profile `performance`） | release 规模基准、机制基准、等价对照性能测量 | 正确性 Profile 的重复定义、发布动作 |
 | 发布前检查 | `cargo xtask release-check`（Profile `release`） | 完整正确性任务 + 许可证/元数据/锁文件/包清单/版本一致性检查 | **不自动执行** `git tag`、`git push`、`cargo publish` 或 GitHub release |
 
-- GitHub Actions 只负责检出代码、按 `rust-toolchain.toml` 准备 Rust 环境/缓存并调用 Profile；`.github/workflows/ci.yml` 调用 `cargo xtask ci`，`.github/workflows/performance.yml` 手动/定期调用 `cargo xtask benchmark`。工作流不再出现检查命令列表。
+- GitHub Actions 只负责检出代码、准备默认 Rust 环境/缓存并调用 Profile；`.github/workflows/ci.yml` 调用 `cargo xtask ci`，`.github/workflows/performance.yml` 手动/定期调用 `cargo xtask benchmark`。工作流不再出现检查命令列表。
 - 等价对照的**正确性测试**进入普通 CI；**性能测量**只进入 `performance` Profile，避免机器负载波动与正确性验证混在一起。
 - 发布检查是只读/产物检查；是否打 tag 或发布由维护者明确决定，Xtask 不提供自动发布任务。
 - 任务失败立即停止，退出码非零；本地与 CI 使用同一个工作目录（仓库根）与同一份 argv。
@@ -151,7 +151,7 @@ UAH 已在 E2 迁至 `tools/meros-uah`，保留独立 Cargo workspace/lock，并
 | 共享外部 crate 版本（根 workspace 成员使用） | 根 `Cargo.toml` `[workspace.dependencies]` | 统一版本，成员按需引用；`meros-core` 不引用任何依赖 |
 | Workspace lint 策略 | 根 `Cargo.toml` `[workspace.lints]` | 统一基线；Core 继续要求 Safe Rust；成员显式继承 |
 | Cargo xtask 别名 | `.cargo/config.toml` | 只定义 `xtask = "run --package xtask --"`，不承载业务参数 |
-| Rust 工具链与组件 | `rust-toolchain.toml`（E3 引入） | 统一 stable 工具链 + `rustfmt`/`clippy`；MSRV 经 Rust 1.88.0 实际编译验证后声明为 `1.88`，不直接把 Edition 2024 最低版本当 MSRV |
+| Rust 工具链与组件 | 使用默认工具链（不固定版本） | 直接使用环境默认稳定工具链与 `rustfmt`/`clippy`，不固定版本 |
 | 工程任务与 Profile | `xtask/tasks.toml` | 唯一权威；不在 CI、UAH 或文档中复制命令定义 |
 | CI 环境/触发器/权限 | `.github/workflows/` | 只负责运行环境与调用 Xtask |
 | 应用模型、StoreId、持久状态 | `apps/meros-repo-index` | 由应用自身维护；`repo-index` 任务只调用其 CLI |
@@ -168,7 +168,6 @@ meros/
 │   └── config.toml                 # Cargo 别名：xtask
 ├── Cargo.toml                      # 根 workspace：core + apps + benchmarks + xtask
 ├── Cargo.lock
-├── rust-toolchain.toml             # stable + rustfmt + clippy
 ├── xtask/
 │   ├── Cargo.toml
 │   ├── tasks.toml                  # 工程任务/Profile/effect 唯一权威
@@ -240,13 +239,13 @@ meros/
 
 ### Stage E3 · Workspace Reorganization（已完成，ae7c21e）
 
-- **范围**：将 `meros-repo-index` 迁至 `apps/`、`meros-equivalent-control` 迁至 `benchmarks/`；根 workspace 成员更新为 `crates/meros-core`、`apps/meros-repo-index`、`benchmarks/meros-equivalent-control`、`xtask`（UAH 保持独立）；集中 `[workspace.package]` 元数据、`[workspace.dependencies]` 与 `[workspace.lints]`；新增 `rust-toolchain.toml`；为应用/基准/xtask 设置 `publish = false`；同步任务清单中的路径/包名与文档；运行仓库索引更新任务刷新 `.meros/repo-index.csr`（显式 repository-write 任务）并提交。
-- **边界**：不改变 Core 公共 API 与零依赖边界；不改变应用 CLI 行为、StoreId/状态语义或等价对照功能；MSRV 必须先经实际编译验证才写入声明。
+- **范围**：将 `meros-repo-index` 迁至 `apps/`、`meros-equivalent-control` 迁至 `benchmarks/`；根 workspace 成员更新为 `crates/meros-core`、`apps/meros-repo-index`、`benchmarks/meros-equivalent-control`、`xtask`（UAH 保持独立）；集中 `[workspace.package]` 元数据、`[workspace.dependencies]` 与 `[workspace.lints]`；为应用/基准/xtask 设置 `publish = false`；同步任务清单中的路径/包名与文档；运行仓库索引更新任务刷新 `.meros/repo-index.csr`（显式 repository-write 任务）并提交。
+- **边界**：不改变 Core 公共 API 与零依赖边界；不改变应用 CLI 行为、StoreId/状态语义或等价对照功能。
 - **退出条件**：根 workspace `cargo metadata --locked` 仅包含预期成员；`meros-core` 普通依赖与开发依赖仍为空；workspace tests、UAH 独立 tests、示例、Codec 验收、Repo Index check、等价对照正确性全部通过；目录与 Q1 分类一致；旧路径在文档/工作流/任务中的引用清零；`repo-index check` 对刷新后的状态返回 `ok`。
 
 ### Stage E4 · Unified CI（已完成，d2e24a0）
 
-- **范围**：将 `.github/workflows/ci.yml` 缩减为检出、工具链（遵循 `rust-toolchain.toml` 与组件）、缓存/环境设置和 `cargo xtask ci`；新增 `.github/workflows/performance.yml`（`workflow_dispatch` + 定期计划）调用 `cargo xtask benchmark`；发布前检查通过本地或手动 `cargo xtask release-check` 执行；确认 `ci`/`performance` 的 effect 约束与本地一致。
+- **范围**：将 `.github/workflows/ci.yml` 缩减为检出、默认工具链/组件准备、缓存/环境设置和 `cargo xtask ci`；新增 `.github/workflows/performance.yml`（`workflow_dispatch` + 定期计划）调用 `cargo xtask benchmark`；发布前检查通过本地或手动 `cargo xtask release-check` 执行；确认 `ci`/`performance` 的 effect 约束与本地一致。
 - **边界**：不在 CI 中写命令列表或重复策略；CI 不自动发布/打 tag；不把性能噪声混入每次 push 的正确性检查；不改变 Xtask 任务语义。
 - **退出条件**：本地 `cargo xtask ci` 与 CI 运行的是同一清单/同一 Profile；工作流 YAML 合法且只负责环境与调用；CI 的 task effect 校验拒绝写任务；GitHub Actions 账户条件恢复后，远端真实运行成功并记录证据；性能工作流可手动触发且不阻塞常规 CI。
 
@@ -268,7 +267,7 @@ meros/
 
 ## 9. 文档维护
 
-- 本文件（MEAS-001）是工程体系架构的入口；[build-system.md](build-system.md) 记录 Xtask/任务体系的详细设计；[release.md](release.md) 记录 Stage E5 最终验证、MSRV/命令证据与 Engineering System v1 结论。
+- 本文件（MEAS-001）是工程体系架构的入口；[build-system.md](build-system.md) 记录 Xtask/任务体系的详细设计；[release.md](release.md) 记录 Stage E5 最终验证、命令证据与 Engineering System v1 结论。
 - `docs/philosophy.md` 与 `docs/architecture/meros-dynamic-engineering.md` 不因本裁决修改；计算语义与工程体系各自保持权威边界。
 - 后续阶段仅在内容成熟时补充 `docs/engineering/workspace.md`、`testing.md`、`documentation.md`、`release.md` 等文档，不预建空文档。
 - 修改工程架构分层/目录分类/工具边界时，先更新本文件并说明依据与阶段门禁；修改任务清单时，同步更新 `xtask/tasks.toml`、其测试与受影响的运维文档，不修改 Core 冻结契约。
@@ -276,6 +275,6 @@ meros/
 
 ## 10. Stage E5 验证与 Engineering System v1 结论
 
-Stage E5 已在提交后的干净工作树与本地工具链上验证：`cargo xtask help/list/doctor/check/verify/ci/docs/benchmark/repo-index/release-check` 均可用，`check`/`verify` 分别对应 `quick`/`ci` 只读 Profile，`docs` 检查全部 Markdown 链接，`benchmark` 运行 Performance Profile，`repo-index` 校验/显式更新持久状态，`release-check` 在干净工作树完成最终只读/产物检查且不执行 tag/publish；UAH 仅保留 `check` 与协议 `validate`，`.agents/` 无工程源码。MSRV `1.88` 已由 Rust 1.88.0 对根 workspace 与 UAH 的实际编译验证确认。完整命令、结果与 CI 外部阻塞记录见 [release.md](release.md)。
+Stage E5 已在提交后的干净工作树与本地工具链上验证：`cargo xtask help/list/doctor/check/verify/ci/docs/benchmark/repo-index/release-check` 均可用，`check`/`verify` 分别对应 `quick`/`ci` 只读 Profile，`docs` 检查全部 Markdown 链接，`benchmark` 运行 Performance Profile，`repo-index` 校验/显式更新持久状态，`release-check` 在干净工作树完成最终只读/产物检查且不执行 tag/publish；UAH 仅保留 `check` 与协议 `validate`，`.agents/` 无工程源码。完整命令、结果与 CI 外部阻塞记录见 [release.md](release.md)。
 
 **结论**：Meros Engineering System v1 正式确立；后续新增工程任务或工具须遵循本文件的八条工程原则与阶段门禁，更新 `xtask/tasks.toml` 与相应测试，不得重新在 `.agents/` 或 CI 中复制任务定义。

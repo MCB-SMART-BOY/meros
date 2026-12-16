@@ -4,7 +4,7 @@
 
 ## 工具链与 Cargo 目标
 
-Meros 的发布通道由 rustup 的 `stable` 决定，且 stable 是默认工具链：cargo 命令不加 `+stable` 参数。Cargo manifest 的 `edition` 是语义版本年份。查目标时使用 `cargo metadata --no-deps --format-version 1`。虚拟 workspace 根的 `tests/` 和 `examples/` 不会成为包级目标，脚手架下的 `0 tests` 只提供编译和命令执行证据。[包清单](../../crates/meros-core/Cargo.toml)
+Meros 直接使用 rustup 默认的 Rust 工具链与 Cargo，不固定工具链版本、不添加额外工具链参数。Cargo manifest 的 `edition` 是语义版本年份。查目标时使用 `cargo metadata --no-deps --format-version 1`。虚拟 workspace 根的 `tests/` 和 `examples/` 不会成为包级目标，脚手架下的 `0 tests` 只提供编译和命令执行证据。[包清单](../../crates/meros-core/Cargo.toml)
 
 ## OpenCode 的技能发现检查
 

@@ -21,7 +21,6 @@ E1–E3 逐步形成以下结构：
 .cargo/config.toml          # [alias] xtask = "run --package xtask --"
 Cargo.toml                  # 根 workspace 元数据/共享依赖/共享 lints
 Cargo.lock                  # 根 workspace 锁文件，纳入版本控制
-rust-toolchain.toml         # stable + rustfmt + clippy；MSRV rust-version = 1.88
 xtask/
 ├── Cargo.toml              # publish = false；不依赖 meros-core
 ├── tasks.toml              # 工程任务/Profile/effect 唯一权威
@@ -51,11 +50,10 @@ xtask/
 - `xtask` 可使用成熟解析库（如 workspace 管理的 `serde`、`toml`，需要时 `serde_json`），但**不得依赖 `meros-core`**，也不得依赖 `meros-repo-index`/`meros-equivalent-control`/`meros-uah` 的代码。Xtask 不是 Meros 计算体系的消费者或 Runtime。
 - 根 workspace 的 `[workspace.dependencies]` 只共享根成员（core、apps、benchmarks、xtask）使用的 crate 版本；`meros-core` 永远不引用这些依赖。UAH 保持独立 workspace/lock，独立管理其依赖版本。
 
-### 工具链与 MSRV
+### 工具链与 Cargo
 
-- `rust-toolchain.toml` 声明 `channel = "stable"` 及 `components = ["rustfmt", "clippy"]`，与仓库根 `AGENTS.md` 的 rustup stable 约定一致。
-- CI 与本地都从该文件和 `Cargo.lock` 出发；任务使用 `--locked`，避免解析漂移。
-- **MSRV 必须经过真实构建/测试验证后再声明**，不得直接把 Edition 2024 的最低编译器版本当作项目 MSRV。E3 使用 Rust 1.88.0 实际 `cargo check --locked --workspace --all-targets` 与 UAH 独立检查通过后声明 `rust-version = "1.88"`；Cargo 1.87.0 会按 `rust-version` 拒绝该工作区。
+- 直接使用 rustup 默认的 Rust 工具链与 Cargo；仓库不固定工具链版本，也不添加额外工具链参数。
+- CI 与本地都从默认工具链和 `Cargo.lock` 出发；任务使用 `--locked`，避免解析漂移。
 
 ## 3. CLI 契约
 
@@ -173,7 +171,7 @@ Xtask 在启动任何子进程前必须完成并报告全部校验错误：
 | `test-core` | `read-only` | `cargo test -p meros-core`（定向使用） |
 | `test-workspace` | `read-only` | 根 workspace 全部测试（含 Core、消费者、等价对照、xtask） |
 | `harness-tests` | `read-only` | UAH 独立 workspace 测试 |
-| `core-dependency-boundary` | `read-only` | 验证 `LICENSE` 存在且 `meros-core` 普通/开发依赖表均为空；由 xtask 的 `boundaries` 检查目标经显式 `cargo` argv 实现，替代 CI 中 Python 内联检查 |
+| `core-dependency-boundary` | `read-only` | 验证 `LICENSE` 存在且 `meros-core` 普通/开发依赖表均为空；由 xtask 的 `boundaries` 检查目标经显式 `cargo` argv 实现，替代早期外部脚本检查 |
 | `docs` | `read-only` | 全仓库 Markdown 链接/文档检查；从 UAH 迁移到 `xtask/src/commands/docs.rs`，由 xtask 的 `docs` 测试目标经显式 `cargo` argv 调用，保留原有接受/拒绝语义 |
 | `harness` | `read-only` | `cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- check` |
 | `example-tour` | `read-only` | `examples/tour.rs` 运行检查 |
@@ -234,8 +232,8 @@ jobs:
         run: cargo xtask ci
 ```
 
-- 工具链步骤必须与仓库 `rust-toolchain.toml` 一致（若工具链文件已存在，CI 配置不得覆盖为不同版本）；YAML 只保留检出、环境/工具链、缓存（若使用）和单一 Xtask 调用。
-- 不再出现 Python heredoc、`for` 示例循环、直接 `cargo test/clippy/fmt` 命令或性能基准命令。
+- 工具链步骤使用默认工具链与所需组件，不固定版本或覆盖工具链文件；YAML 只保留检出、环境/工具链、缓存（若使用）和单一 Xtask 调用。
+- 不再出现外部脚本 heredoc、`for` 示例循环、直接 `cargo test/clippy/fmt` 命令或性能基准命令。
 - 权限最小化（`contents: read`）。
 
 ### 6.2 `.github/workflows/performance.yml`（E4 已落地，当前配置）

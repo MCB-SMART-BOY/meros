@@ -22,7 +22,7 @@ SHA-256 `7eb894ffd031b27d803548748839f4a697e46b2a0b3e07d4741b1d8499d6d84d`.
 The exporter was executed twice on a mutable copy of the Vault; no snapshot
 fixture was hand-authored for this run.
 
-Reproducer: `MCBTODO_BIN=<mcbtodo> VAULT_SRC=<vault> tools/projection-prototype/scripts/l2_real_vault.sh`.
+Reproducer: `MCBTODO_BIN=<mcbtodo> VAULT_SRC=<vault> cargo run --release --manifest-path tools/projection-prototype/Cargo.toml --example l2_real_vault`.
 The script performs:
 
 1. **Real Vault → snapshot 1**: `mcbtodo projection export --vault <vault>
@@ -382,8 +382,8 @@ errors, no panics).
   tools/projection-prototype/Cargo.toml --example scale_probe -- --cycles 20
   <entities>` for 1000/10000/100000, plus `--cycles 200 10000`): all runs
   completed with assertions passing and measurements recorded above.
-- `scripts/l2_real_vault.sh` against the real mcbtodo Vault/exporter above:
-  `l2_real_vault: ok` (all assertions passed with atomic state save layout,
+- `cargo run --release --manifest-path tools/projection-prototype/Cargo.toml --example l2_real_vault` against the real mcbtodo Vault/exporter above:
+  `outcome=l2_real_vault_ok` (all assertions passed with atomic state save layout,
   `from_backup: false` on normal recovery, drift detection exited 1 then
   cleared to 0 after restore).
 

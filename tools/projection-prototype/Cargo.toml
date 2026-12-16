@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/MCB-SMART-BOY/meros"
-rust-version = "1.88"
 description = "Read-only mcbtodo projection v1 consumer prototype over meros-core"
 publish = false
 

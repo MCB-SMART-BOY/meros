@@ -4,7 +4,7 @@ Meros is an open, modular relational computing framework. The standards live in 
 
 ## Toolchain
 
-The repository uses a root Cargo virtual workspace with `rust-toolchain.toml` (stable Rust with `rustfmt` and `clippy`; verified MSRV 1.88).
+The repository uses a root Cargo virtual workspace with the default Rust toolchain and Cargo. Do not pin toolchain versions or add extra toolchain-manager arguments or version numbers: use the default toolchain directly. Prefer idiomatic Rust/xtask tools; do not add another scripting language to this pure Rust repository without explaining the necessity and getting maintainer approval.
 
 ## Workspace layout
 
@@ -38,8 +38,7 @@ cargo xtask benchmark      # independent performance baselines
 cargo xtask release-check  # release preflight; never tags or publishes
 cargo run -p meros --example facade_helpers  # smoke facade helpers (Query/registry/context errors/relation replacement)
 cargo build --locked -p xtask && "${CARGO_TARGET_DIR:-target}/debug/xtask" evidence --check  # verify generated test/count/version evidence
-cargo +nightly miri test --locked -p meros-codec-csr  # Miri memory-boundary check (nightly + miri component)
-python3 scripts/audit-published-crates.py  # compare repo source with cached crates.io archives (no network)
+cargo xtask published-audit --versions-only  # verify crate versions against the local crates.io index cache
 ```
 
 Operational boundaries, relation modeling and current performance evidence live in [`docs/guides/operating-boundaries.md`](docs/guides/operating-boundaries.md), [`docs/guides/relation-modeling.md`](docs/guides/relation-modeling.md) and [`docs/engineering/performance-matrix.md`](docs/engineering/performance-matrix.md); scope/status/next items stay in [`docs/roadmap.md`](docs/roadmap.md).

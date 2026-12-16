@@ -4,7 +4,6 @@ version = "0.2.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-rust-version.workspace = true
 description = "Meros schema, roles, multiplicity and algebraic annotation contracts"
 readme = "README.md"
 

@@ -26,8 +26,9 @@ recorded in [docs/l2-validation.md](docs/l2-validation.md). The current
 default test suite has **24 passing tests** (15 consumer + 9 L2); the Stage 2/3
 hardening scenarios are consolidated inside the existing nine L2 tests rather
 than a separate test binary. The reproducible real-Vault runner is
-[`scripts/l2_real_vault.sh`](scripts/l2_real_vault.sh), which invokes an
-external mcbtodo exporter binary only and never links mcbtodo crates.
+[`examples/l2_real_vault.rs`](examples/l2_real_vault.rs), a Rust-native example
+that invokes an external mcbtodo exporter binary only and never links mcbtodo
+crates.
 
 ## Layout
 
@@ -199,7 +200,7 @@ cargo run --manifest-path tools/projection-prototype/Cargo.toml -- \
 
 # Real mcbtodo Vault end-to-end run (requires an external mcbtodo binary)
 MCBTODO_BIN=/path/to/mcbtodo VAULT_SRC=/path/to/vault \
-  tools/projection-prototype/scripts/l2_real_vault.sh
+  cargo run --release --manifest-path tools/projection-prototype/Cargo.toml --example l2_real_vault
 
 # Release synthetic scale/update/RSS probe (default sizes: 1000, 10000; cycles: 20)
 cargo run --release --example scale_probe -- 1000 10000 100000

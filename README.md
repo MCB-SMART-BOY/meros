@@ -104,7 +104,6 @@ meros/
 ├── README.md              # 本文件：项目前门
 ├── CONTRIBUTING.md        # 构建、验证、模块契约、替换与发布流程
 ├── Cargo.toml             # 虚拟 workspace 清单（共享元数据/依赖/lints）
-├── rust-toolchain.toml    # stable + rustfmt/clippy 工具链、MSRV 声明
 ├── .cargo/config.toml     # cargo xtask 统一入口别名
 ├── crates/
 │   ├── foundation/meros-types/
@@ -120,7 +119,6 @@ meros/
 │   ├── meros-uah/         # 独立 Agent Harness 工具 workspace
 │   ├── projection-prototype/ # 独立 L2 消费者 workspace（仅依赖公开 meros-core）
 │   └── evidence-index/    # 独立 Markdown 知识/证据索引消费者（仅依赖公开 meros-core）
-├── scripts/               # 发布源码归档审计等辅助脚本
 ├── xtask/                 # 简化工程任务入口（tasks.toml 唯一权威）
 ├── docs/
 │   ├── roadmap.md         # 唯一权威路线图入口（Current / Next / Conditional / Archive）

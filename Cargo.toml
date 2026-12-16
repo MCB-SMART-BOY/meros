@@ -27,7 +27,6 @@ exclude = ["tools/meros-uah", "tools/projection-prototype", "tools/evidence-inde
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/MCB-SMART-BOY/meros"
-rust-version = "1.88"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

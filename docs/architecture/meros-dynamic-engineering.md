@@ -454,7 +454,7 @@ InvocationRequest: attempt_id, input_refs, allowed_tools,
 ProviderReport: attempt_id, observed_state, artifacts, evidence, error?
 ```
 
-这些字段按实际需要逐步引入；Provider 描述不是授权本身。可执行进程从受审查的能力定义和结构化参数启动，避免任意未授权命令串；Python/Shell/Agent 等通过进程/API 适配，Core 不需要绑定语言或模型 SDK。对不可信代码使用实际沙箱/操作系统隔离，角色文本或 Rust 类型不能替代它。
+这些字段按实际需要逐步引入；Provider 描述不是授权本身。可执行进程从受审查的能力定义和结构化参数启动，避免任意未授权命令串；外部语言/进程/Agent 等通过进程/API 适配，Core 不需要绑定语言或模型 SDK。对不可信代码使用实际沙箱/操作系统隔离，角色文本或 Rust 类型不能替代它。
 
 | 副作用性质 | 允许的恢复策略 |
 | --- | --- |
@@ -726,7 +726,7 @@ meros/
 | Planner/Policy API | 提出候选行为、约束或解释 | 跳过权威许可 |
 | Storage API | 原子持久批次、恢复、快照 | 由任意异步线程独立变更同一事实 |
 
-上层 SDK 可以提供 Rust 原生强类型包装、机器可读 CLI/IPC，后续再支持 Python 绑定或远程协议。协议版本、错误、身份和幂等规则应在出现实际第二个调用方时冻结，不提前发明复杂通用 RPC/DSL。
+上层 SDK 可以提供 Rust 原生强类型包装、机器可读 CLI/IPC，后续再支持外部语言绑定或远程协议。协议版本、错误、身份和幂等规则应在出现实际第二个调用方时冻结，不提前发明复杂通用 RPC/DSL。
 
 ## 14. 测试、验证与真实收益
 

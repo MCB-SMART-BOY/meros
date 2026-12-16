@@ -22,7 +22,7 @@ Meros 明确不做的事：提醒、调度算法、自动执行、推导——�
 
 ## 0. 环境与运行方式
 
-需要 rustup 管理的 stable 工具链（edition 2024）；本仓库通过 `rust-toolchain.toml` 固定 stable + rustfmt/clippy。产品 Crate 不依赖第三方外部库、`#![forbid(unsafe_code)]`（`meros-core` 仅依赖 Meros 内部契约/默认实现 Crate）；教程与 workspace 开发不使用 `+nightly`，仅可选 Miri 内存边界检查需要 nightly 工具链。
+使用 rustup 管理的默认 Rust 工具链与 Cargo（edition 2024）；仓库不固定工具链版本，也不添加额外工具链参数，直接使用默认工具链。产品 Crate 不依赖第三方外部库、`#![forbid(unsafe_code)]`（`meros-core` 仅依赖 Meros 内部契约/默认实现 Crate）。
 
 ```sh
 cargo build -p meros               # 构建官方用户入口（默认组合）

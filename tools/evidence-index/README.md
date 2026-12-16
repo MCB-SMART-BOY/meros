@@ -12,8 +12,8 @@ same `meros-core` public API from a different real domain without touching Core.
 ## Dependency boundary
 
 - Independent Cargo workspace under `tools/evidence-index` (own `[workspace]`, `Cargo.toml`,
-  `Cargo.lock`), package `evidence-index 0.1.0`, edition 2024, MSRV 1.88, license
-  `MIT OR Apache-2.0`, `#![forbid(unsafe_code)]`.
+  `Cargo.lock`), package `evidence-index 0.1.0`, edition 2024, license
+  `MIT OR Apache-2.0`, `#![forbid(unsafe_code)]` (uses the default Rust toolchain; no pinned version).
 - **Single direct dependency:** `meros-core = "0.3.0"` resolved from crates.io
   (`registry+https://github.com/rust-lang/crates.io-index`, checksum in `Cargo.lock`). No path
   dependency, no mcbtodo crate, and no third-party crates beyond `meros-core`'s own transitive
