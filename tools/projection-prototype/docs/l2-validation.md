@@ -372,13 +372,13 @@ errors, no panics).
 
 ## Verification commands run
 
-- `cargo test --offline --locked --manifest-path tools/projection-prototype/Cargo.toml`:
+- `cargo test --locked --manifest-path tools/projection-prototype/Cargo.toml`:
   **24 passed** (15 `tests/consumer.rs` + 9 `tests/l2.rs`), 0 failed, including
   the crash-point subprocess coverage and consolidated hardening assertions
   (no separate hardening test binary).
-- `cargo clippy --offline --locked --manifest-path tools/projection-prototype/Cargo.toml --all-targets -- -D warnings`: clean.
+- `cargo clippy --locked --manifest-path tools/projection-prototype/Cargo.toml --all-targets -- -D warnings`: clean.
 - `cargo fmt --manifest-path tools/projection-prototype/Cargo.toml -- --check`: clean.
-- Release scale probe (`cargo run --offline --locked --release --manifest-path
+- Release scale probe (`cargo run --locked --release --manifest-path
   tools/projection-prototype/Cargo.toml --example scale_probe -- --cycles 20
   <entities>` for 1000/10000/100000, plus `--cycles 200 10000`): all runs
   completed with assertions passing and measurements recorded above.

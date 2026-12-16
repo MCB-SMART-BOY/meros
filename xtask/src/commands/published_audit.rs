@@ -46,6 +46,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     let index_caches = registry_index_caches();
     let cache_dirs = registry_cache_dirs();
     let mut version_mismatches = 0usize;
+    let mut versions_checked = 0usize;
     let mut drifted = 0usize;
     let mut checked = 0usize;
     let mut unverified = 0usize;
@@ -58,6 +59,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
                 member.name, member.version
             ),
             Some(versions) => {
+                versions_checked += 1;
                 if !versions.contains(&member.version) {
                     version_mismatches += 1;
                     println!(
@@ -110,7 +112,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     }
 
     println!(
-        "summary: {checked} checked, {drifted} drifted, {unverified} unverified, {version_mismatches} version mismatches (local registry cache; no network)"
+        "summary: {versions_checked} versions checked, {version_mismatches} version mismatches; archives: {checked} checked, {drifted} drifted, {unverified} unverified (local registry cache; no network)"
     );
     if version_mismatches > 0 || (!versions_only && drifted > 0) {
         return Err(format!(

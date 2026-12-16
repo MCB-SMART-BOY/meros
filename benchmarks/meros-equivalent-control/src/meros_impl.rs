@@ -6,8 +6,8 @@
 //! `shared.rs`, identical to the plain std implementation.
 
 use meros_core::{
-    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, DeriveExt, MerosError, Multiplicity, ObjectId,
-    Provenance, RoleTarget, StoreId, Transaction, TypeKey,
+    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, DeriveExt, MerosError,
+    Multiplicity, ObjectId, Provenance, RoleTarget, StoreId, Transaction, TypeKey,
 };
 
 use crate::shared::{Backend, LineageView, Prov, TxBackend};

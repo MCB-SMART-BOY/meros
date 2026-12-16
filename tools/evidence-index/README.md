@@ -19,7 +19,7 @@ same `meros-core` public API from a different real domain without touching Core.
   dependency, no mcbtodo crate, and no third-party crates beyond `meros-core`'s own transitive
   Meros crates (std only in this adapter and its examples).
 - `Cargo.lock` locks 17 packages (this adapter plus 16 crates.io Meros crates), all from the
-  crates.io registry with checksums. `cargo tree --offline --locked` shows `evidence-index v0.1.0`
+  crates.io registry with checksums. `cargo tree --locked` shows `evidence-index v0.1.0`
   → `meros-core v0.3.0` (crates.io) only.
 - Root `Cargo.toml` adds `tools/evidence-index` to workspace `exclude = [...]`; no Core file was
   edited.
@@ -186,9 +186,9 @@ a crate or heavy default tests.
 
 ```sh
 cargo fmt --manifest-path tools/evidence-index/Cargo.toml -- --check
-cargo clippy --offline --locked --manifest-path tools/evidence-index/Cargo.toml --all-targets -- -D warnings
-cargo test --offline --locked --manifest-path tools/evidence-index/Cargo.toml
-cargo tree --offline --locked --manifest-path tools/evidence-index/Cargo.toml
+cargo clippy --locked --manifest-path tools/evidence-index/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path tools/evidence-index/Cargo.toml
+cargo tree --locked --manifest-path tools/evidence-index/Cargo.toml
 ```
 
 Results: format check clean; clippy clean (`-D warnings`); **13 tests passed** (3 unit + 10
@@ -197,8 +197,7 @@ provenance, transactional incremental modify/add/remove with payload identity pr
 tombstones, injected-failure rollback, CSR recover in-process and new subprocess CLI roundtrip,
 drift detection, corrupt CSR/metadata rejection (no panic), diagnostics with `metadata.txt:<line>`,
 source path/offset, non-UTF-8 path and payload `link[0]` context, backup pair creation and fallback
-recovery, root-derived stable StoreId, and static dependency-boundary checks. `cargo tree --offline
---locked` resolves `meros-core v0.3.0` from crates.io only.
+recovery, root-derived stable StoreId, and static dependency-boundary checks. `cargo tree --locked` resolves `meros-core v0.3.0` from crates.io only.
 
 ## Real repository run metrics
 

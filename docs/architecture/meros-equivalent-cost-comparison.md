@@ -45,7 +45,7 @@ workload scale=120n/240e meros PASS checks=32235 relations=2400 products=2160 by
 equivalent assertions matched across both implementations (44490 checks per implementation across both scales)
 ```
 
-性能（`cargo run --offline --locked --release -q --manifest-path benchmarks/meros-equivalent-control/Cargo.toml`，2026-12-17 本机单次实跑；阈值/数字受机器噪声影响，仅作本次可复现记录）：
+性能（`cargo run --locked --release -q --manifest-path benchmarks/meros-equivalent-control/Cargo.toml`，2026-12-17 本机单次实跑；阈值/数字受机器噪声影响，仅作本次可复现记录）：
 
 ```text
 benchmark scale=60n/120e
@@ -63,9 +63,9 @@ benchmark scale=120n/240e
 ## 3. 可复现验证与结论
 
 ```sh
-cargo run --offline --locked --release -q --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
-cargo test --offline --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
-cargo clippy --offline --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml --all-targets -- -D warnings
+cargo run --locked --release -q --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
+cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
+cargo clippy --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml --all-targets -- -D warnings
 ```
 
 - **正确性**：两档规模、每个实现各 44,490 次断言，全部一致通过；plain 单测覆盖 ID 不复用、Schema/引用/基数拒绝、事务提交/回滚零残留、derive 与独立参考闭包一致、持久化格式版本/label/截断/尾随/校验和拒绝；meros 驱动测试覆盖同一 shared 工作负载。

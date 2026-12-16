@@ -34,6 +34,27 @@ const CRATES: &[(&str, &str, &str)] = &[
     ("meros", "Meros Facade", "0.2.0"),
 ];
 
+fn assert_no_foreign_scripts(dir: &Path) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if name == ".git" || name == "target" {
+            continue;
+        }
+        let path = entry.path();
+        let file_type = entry.file_type().unwrap();
+        if file_type.is_dir() {
+            assert_no_foreign_scripts(&path);
+        } else if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
+            assert!(
+                !matches!(ext, "py" | "sh" | "bash" | "js" | "ts"),
+                "pure Rust repository must not contain foreign-language scripts: {}",
+                path.display()
+            );
+        }
+    }
+}
+
 #[test]
 fn release_metadata_and_documentation_are_consistent() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -70,6 +91,7 @@ fn release_metadata_and_documentation_are_consistent() {
         !root.join("rust-toolchain.toml").exists(),
         "repository must not pin a toolchain file; use the default stable toolchain"
     );
+    assert_no_foreign_scripts(root);
     let cargo_config = parse(&root.join(".cargo/config.toml"));
     assert_eq!(
         cargo_config["alias"]["xtask"].as_str(),

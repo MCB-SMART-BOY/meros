@@ -20,7 +20,7 @@ The existing `benchmarks/meros-equivalent-control` main binary is a **separate**
 Measured on 2026-12-17 with a release build:
 
 ```sh
-cargo run --offline --locked --release \
+cargo run --locked --release \
   --manifest-path benchmarks/meros-equivalent-control/Cargo.toml \
   --example performance_matrix > /tmp/opencode/performance_matrix.out
 ```
@@ -152,6 +152,6 @@ Total: 8 scenarios, wall 7901.8 ms, child `total_ms` sum 7692.0 ms, max `VmHWM` 
 ## Verification run (this change)
 
 - `cargo fmt --manifest-path benchmarks/meros-equivalent-control/Cargo.toml`
-- `cargo clippy --offline --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml --all-targets -- -D warnings` — pass
-- `cargo test --offline --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml` — 6 passed, 0 failed
-- `cargo run --offline --locked --release --manifest-path benchmarks/meros-equivalent-control/Cargo.toml --example performance_matrix > /tmp/opencode/performance_matrix.out` — 8 scenarios, 7901.8 ms wall
+- `cargo clippy --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml --all-targets -- -D warnings` — pass
+- `cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml` — 6 passed, 0 failed
+- `cargo run --locked --release --manifest-path benchmarks/meros-equivalent-control/Cargo.toml --example performance_matrix > /tmp/opencode/performance_matrix.out` — 8 scenarios, 7901.8 ms wall
