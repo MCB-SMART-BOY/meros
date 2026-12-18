@@ -1,256 +1,121 @@
-# 关系建模教程：从实体到 Schema、查询与更新
+# 关系建模教程
 
-本教程回答「怎样在一个 Meros `Store` 里把领域里的实体和关系表达清楚，并且写对、查对、改对」。基础原语见 [Getting Started](getting-started.md)，更多组合模式见 [配方集](recipes.md)，精确语义以 [`specs/relation-semantics.md`](../../specs/relation-semantics.md)、[`specs/object-model.md`](../../specs/object-model.md)、[`specs/query-and-invariants.md`](../../specs/query-and-invariants.md) 为准；并发/持久化边界见 [操作边界指南](operating-boundaries.md)。
+一篇计划原先引用草稿，现在要改成引用定稿。我们要能找出谁引用了草稿，还要保证修改失败时旧引用仍然存在。下面用 `meros 0.3.0` 做一次完整替换。
 
 ## 1. 先决定：什么放进实体，什么放进关系
 
-| 领域概念 | 放进 Meros 的形态 | 判断依据 |
+| 信息 | 放在哪里 | 理由 |
 | --- | --- | --- |
-| 有独立身份与载荷的实体（任务、人、文档） | 注册的 **Data** 类型键 + Rust 载荷 | 需要被引用、进入 Scope、被关系绑定 |
-| 需要被查询的关联（谁负责什么、依赖什么、评论哪条关系） | **Relation** 实例（Schema + 具名角色绑定） | 关系本身是对象，可被引用、可进 Scope，也可作为其他关系目标 |
-| 实体的属性（优先级、标题、状态文本） | Data 载荷字段 | 不需要单独以角色绑定参与查询 |
-| 逻辑分组（本周计划、课程资料） | **Scope** | 无序、不重复集合；与 Relation 正交，不能沿关系绑定查成员 |
-
-关键边界：**Schema 约束的是单个关系实例的角色绑定**（目标种类/类型键、同一角色绑定数量、必需角色），不是跨实例的业务唯一性、图无环或外部身份映射；后者留在 L2/应用（见 §6）。
+| 标题、正文 | `Note` 的字段 | 读取或更新一篇笔记时一起处理 |
+| 本周选读 | `Scope` 的成员 | 只需要集合、交集、差集 |
+| 哪篇笔记引用了哪篇 | `Relation` 的 `source` 和 `target` 角色 | 两端都需要按身份查询 |
+| 谁核实过这次引用 | 另一条关系，角色指向原关系 | 被核实的对象是本次引用，替换它会影响核实记录 |
 
 ## 2. Schema、角色、RoleTarget 与 Multiplicity
 
-一个关系 Schema 用稳定字符串键注册，声明一组不可变的角色契约。`RoleTarget` 五档：
+先决定**一条实例代表的事实**。若每条链接各自有行号和来源，适合每条存一对 `source` 和 `target`。若一组引用需要一起被核实，可以用一个源和多个目标。本页采用后一种约定。
 
-| `RoleTarget` | 允许绑定的对象 | 注意 |
-| --- | --- | --- |
-| `Data(TypeKey)` | 类型键等于给定值的 Data 对象 | 类型键必须先 `register_type` |
-| `AnyScope` | 任意 Scope | 不沿成员边展开 |
-| `AnyRelation` | 任意 Relation 实例 | 表达「关于关系的声明」 |
-| `RelationOf(SchemaId)` | 指定 Schema 的 Relation 实例 | 目标 Schema 必须先注册；`RelationOf` 保存 `SchemaId` |
-| `Any` | 任意对象（Data / Scope / Relation） | 异构参与和关系互引用 |
+| 想约束什么 | `RoleTarget` |
+| --- | --- |
+| 已注册类型的对象 | `Data(TypeKey)` |
+| 集合或关系 | `AnyScope` 或 `AnyRelation` |
+| 指定 Schema 下的关系 | `RelationOf(SchemaId)`，先注册被引用的 Schema |
+| 任意对象 | `Any` |
 
-`Multiplicity` 四档（按**单个关系实例内同一角色**计数）：`ExactlyOne`、`AtMostOne`、`ZeroOrMore`、`OneOrMore`。重复绑定同一 `(role, object)` 被拒绝（`DuplicateBinding`），不会静默去重；缺少必需角色返回 `MissingRole`，数量不符合返回 `MultiplicityViolation`。Schema 注册时还会拒绝空键、空角色名、重复角色、零角色、未注册的 `Data` 类型键或 `RelationOf` 目标。
-
-Schema 契约一经注册不可改写；要演进契约，**声明新的 Schema 键**，旧关系实例继续对应旧契约。
+每种角色的基数按**单条关系**计算。`ExactlyOne` 为 1，`AtMostOne` 为 0 或 1，`OneOrMore` 至少 1，`ZeroOrMore` 可空。同一个角色重复绑定同一对象会报 `DuplicateBinding`。两个不同角色可以指向同一对象，要禁止自引须加业务校验。
 
 ## 3. 建模步骤（推荐顺序）
 
-1. **列出实体类型与稳定键**：为每个 Data 载荷类型选一个稳定字符串键（如 `campus.task`），进程启动时注册一次。键是跨进程身份，不是 Rust `TypeId`。
-2. **把可查询关联提升为关系**：对每条需要按角色查询/绑定/参与约束的关联，定义一个 Schema 与具名角色；方向不靠位置隐式表达，而靠角色名（如 `task`/`owner`、`task`/`prerequisite`）。双向查询不需要把同一事实存两份——可用 `involving_role` 按另一角色反查。
-3. **选择目标与基数**：实体引用用 `Data(...)`；可引用任意对象用 `Any`；关系之间引用用 `AnyRelation` 或 `RelationOf(schema_id)`。需要恰好一个绑定用 `ExactlyOne`，可空用 `AtMostOne`/`ZeroOrMore`，至少一个用 `OneOrMore`。
-4. **插入对象与关系并显式声明来源**：所有写路径都要求 `Provenance`（`Declared` / `Observed` / `Derived`；`Realized` 只是兼容槽位，不代表执行成功/授权/当前事实，见[设计哲学](../philosophy.md)）。
-5. **批量变更放事务**：多个关系/载荷变更用 `store.transaction(|tx| ...)`；失败整笔回滚、不推进 `Revision`。关系更新用 remove+insert（见 §5 的 facade helper）。
-6. **查询用 `Query` facade 或公开读契约**：只读借用 Store，不改语义；`StoreRead` 的任何实现（`Store`、`BoundStore`、快照、自定义后端）都可查询。
-7. **业务约束在 L2 显式实现**：业务唯一性、DAG 无环、外部身份目录等不能只靠 Schema 表达，必须由适配器校验或查询检测（§6）。
+1. 先写出要查的问题，根据查询方向命名角色。反查可以直接用同一条关系。
+2. 注册类型和 Schema，按角色插入绑定。要改变已注册的契约，请选新键并明确如何迁移旧实例。
+3. 写两条断言，分别验证反向查询和替换后的身份。另测一笔不满足基数的变更，确认旧关系不会丢失。
 
-## 4. 完整建模示例（概念 sketch）
+<a id="4-完整建模示例概念-sketch"></a>
+## 4. 完整建模示例
 
-以下片段基于 `meros::prelude::*`，展示注册 helper（`Registry` / `SchemaBuilder` / `SchemaRole`）、关系插入、关系作为对象目标与 `Query` facade：
+按[入门指南](getting-started.md)新建项目，将下面的程序放入 `src/main.rs`。执行 `cargo run` 应输出 `计划 引用 定稿`。
 
 ```rust
 use meros::prelude::*;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Person {
-    name: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Task {
-    title: String,
-    priority: u8,
-}
-
-fn register_model<S: StoreWrite>(store: &mut S) -> Result<(), MerosError> {
-    let mut registry = Registry::new(store);
-    registry.register_type::<Person>("campus.person")?;
-    registry.register_type::<Task>("campus.task")?;
-
-    let assigned_to = SchemaBuilder::new("campus.assigned_to")
-        .exactly_one("task", RoleTarget::Data(TypeKey::from("campus.task")))
-        .exactly_one("owner", RoleTarget::Data(TypeKey::from("campus.person")));
-
-    let depends_on = SchemaBuilder::new("campus.depends_on")
-        .exactly_one("task", RoleTarget::Data(TypeKey::from("campus.task")))
-        .one_or_more(
-            "prerequisite",
-            RoleTarget::Data(TypeKey::from("campus.task")),
-        );
-
-    let comment_on = SchemaBuilder::new("campus.comment_on")
-        .exactly_one("author", RoleTarget::Data(TypeKey::from("campus.person")))
-        .exactly_one("target", RoleTarget::AnyRelation);
-
-    registry.register_schema(&assigned_to)?;
-    registry.register_schema(&depends_on)?;
-    registry.register_schema(&comment_on)?;
-    Ok(())
-}
+#[derive(Clone)]
+struct Note(&'static str);
 
 fn main() -> Result<(), MerosError> {
     let mut store = Store::new();
-    register_model(&mut store)?;
+    store.register_type::<Note>("note")?;
+    let note = RoleTarget::Data(TypeKey::from("note"));
+    let schema = SchemaBuilder::new("links")
+        .exactly_one("source", note.clone())
+        .one_or_more("target", note);
+    register_schema(&mut store, &schema)?;
 
-    let alice = store.insert(
-        Person { name: "Alice".into() },
-        Provenance::Declared,
-    )?;
-    let bob = store.insert(
-        Person { name: "Bob".into() },
-        Provenance::Observed,
-    )?;
-    let report = store.insert(
-        Task { title: "报告".into(), priority: 2 },
-        Provenance::Declared,
-    )?;
-    let review = store.insert(
-        Task { title: "评审".into(), priority: 1 },
-        Provenance::Declared,
+    let a = store.insert(Note("计划"), Provenance::Declared)?;
+    let b = store.insert(Note("草稿"), Provenance::Declared)?;
+    let c = store.insert(Note("定稿"), Provenance::Declared)?;
+    let old = store.insert_relation(
+        "links", &[("source", a), ("target", b)], Provenance::Declared,
     )?;
 
-    let assignment = store.insert_relation(
-        "campus.assigned_to",
-        &[("task", report), ("owner", alice)],
-        Provenance::Declared,
-    )?;
-    store.insert_relation(
-        "campus.depends_on",
-        &[("task", review), ("prerequisite", report)],
-        Provenance::Declared,
-    )?;
+    let q = Query::new(&store);
+    assert!(q.involving_role("links", "target", b)?.eq([old.object_id()]));
+    assert_eq!(q.binding_pair(old.object_id(), "source", "target")?, Some((a, b)));
 
-    // 关系本身也是对象：这里把一条关系绑定为另一条关系的 target。
-    store.insert_relation(
-        "campus.comment_on",
-        &[("author", bob), ("target", assignment.object_id())],
-        Provenance::Declared,
+    let replacements = [vec![("source".into(), a), ("target".into(), c)]];
+    let ids = replace_relations_involving(
+        &mut store, "links", "source", a, &replacements, Provenance::Declared,
     )?;
-
-    let query = Query::new(&store);
-    let tasks: Vec<&Task> = query.get_many::<Task>(&[report, review])?;
-    assert_eq!(tasks.len(), 2);
-    assert!(query.involving_role("campus.assigned_to", "owner", alice)?
-        .eq([assignment.object_id()]));
-    assert_eq!(
-        query.binding_pair(assignment.object_id(), "owner", "task")?,
-        Some((alice, report))
-    );
+    assert_ne!(ids[0], old);
+    let q = Query::new(&store);
+    assert!(!q.exists(old.object_id()));
+    assert_eq!(q.binding_pair(ids[0].object_id(), "source", "target")?, Some((a, c)));
+    println!("{} 引用 {}", q.get::<Note>(a)?.0, q.get::<Note>(c)?.0);
     Ok(())
 }
 ```
-
-说明：`SchemaRole::data("task", "campus.task", Multiplicity::ExactlyOne)` 也可用于声明角色，`SchemaBuilder::from_roles(...)` 可从角色集合构造 builder；`Registry::new` 只是借用 Store 的 setup helper，所有校验仍由 Store 后端完成。不使用 `Registry` 时，prelude 同样导出自由函数 `register_type` 与 `register_schema`（或调用 `SchemaBuilder::register`）：
-
-```rust
-use meros::prelude::*;
-
-fn register_one<S: StoreWrite>(store: &mut S) -> Result<(), MerosError> {
-    register_type::<Task, _>(store, "campus.task")?;
-    let assigned = SchemaBuilder::new("campus.assigned_to")
-        .exactly_one("task", RoleTarget::Data(TypeKey::from("campus.task")))
-        .exactly_one("owner", RoleTarget::Data(TypeKey::from("campus.person")));
-    register_schema(store, &assigned)?;
-    Ok(())
-}
-```
-
-`BoundStore` 同样实现 `StoreWrite`/`StoreRead`，因此 `register_type`/`register_schema` 与 `Query::new(&bound)` 用法相同。
 
 ## 5. Query facade、批量读取、上下文错误与关系替换
 
 ### Query facade 与批量读取
 
-`Query<'a, S: StoreRead>` 是只读借用 facade，不缓存、不改变事务读一致性，只委托公开读契约：
+`Query::new(&store)` 可以借用 `StoreRead`，包括 `Store` 与 `BoundStore`。把需要保留的 ID 收集好，结束读取借用，再开始更新。
 
-| 方法 | 作用 |
+| 情况 | 使用方法 |
 | --- | --- |
-| `Query::new(&store)` | 在任何 `StoreRead` 上构造（`Store`、`BoundStore`、快照、自定义后端） |
-| `objects_of_type(type_key)` | 按类型键枚举 Data 对象 id（升序） |
-| `get::<T>(id)` | 类型化读取单个载荷 |
-| `get_many::<T>(&[id, ...])` | 批量读取；遇到第一个错误立即返回 `Err` |
-| `get_many_each::<T>(&[id, ...])` | 批量读取；逐项返回 `Result<&T, MerosError>`，不短路其余项 |
-| `relations_of(schema)` / `involving_role(schema, role, obj)` | 按 ID 升序迭代关系或按角色反查。需要保留结果再写入时先 `collect::<Vec<_>>()` |
-| `binding_pair(id, first, second)` | 实例恰好有指定的两个角色绑定时按请求顺序返回 `Some((a, b))`。形状不符返回 `None`，读取错误由 `Result` 传递 |
-| `bindings_of(id)` / `scope_members(scope)` | 按插入顺序遍历借用角色名的绑定，支持多元和多值关系。后者读取 Scope 直接成员 |
-| `provenance_of(id)` / `type_key_of(id)` / `exists(id)` / `revision()` | 元数据与存在性读取 |
-
-查询顺序不作为语义（关系/对象结果按确定性 id 升序，绑定按存储插入顺序）；不要在查询结果上假设业务顺序。
+| 查一类关系或按角色筛选 | `relations_of` 或 `involving_role`，迭代结果是关系实例的 ID |
+| 只要恰好两个不同角色的实例 | `binding_pair` 按指定顺序返回角色对。额外绑定、重复角色或形状不匹配返回 `Ok(None)`，查找错误仍会返回 `Err` |
+| 需要全部目标 | `bindings_of` 返回角色和值，按角色筛选。上面的 Schema 允许多个目标，一旦增添第二个目标就要改用此方法 |
+| 多项读取要求全部成功 | `get_many::<Note>` 保持传入顺序，遇到错误即返回 |
+| 需要展示部分成功 | `get_many_each::<Note>` 为每个位置保留独立的 `Result` |
 
 ### 上下文错误（`ContextualError`）
 
-Core 的 `MerosError`/`CodecError` 保持领域无关、不携带文件路径。需要附加调用点或 `path:line` 上下文时，用 facade 的 `ResultContext`：
-
-```rust
-use meros::prelude::*;
-
-fn task_title_at(
-    query: &Query<'_, Store>,
-    id: ObjectId,
-    location: &str,
-) -> Result<String, MerosContextError> {
-    query
-        .get::<Task>(id)
-        .context(location)
-        .map(|task| task.title.clone())
-}
-
-fn describe_error(err: &MerosContextError) -> String {
-    // Display 为 "{context}: {source}"，并保留原始 MerosError 与 source chain。
-    format!("context={} source={:?}", err.context(), err.source())
-}
-```
-
-`ContextualError` 的 `source` 字段保存原始错误，`into_source()` 可取回；`MerosContextError`/`CodecContextError` 是常用别名，不需要改变 Core 错误类型。
+导入文件时用 `ResultContext` 提供的 `.with_context(|| format!("{path}:{line}"))`，只在失败时构造位置。`MerosContextError` 保留原始 `MerosError`，调用 `into_source()` 后仍可按错误变体处理。
 
 ### 关系替换便利 helper（facade convenience）
 
-Core 的关系实例是对象，没有原地替换 API；两个独立消费者都需要「在一个事务里删除旧关系并插入新关系」，因此 facade 提供 `replace_relations_involving`：
+`replace_relations_involving` 在一笔事务里删除**所有**匹配指定 Schema、角色和对象的旧实例，再逐条插入你传入的新实例。每个内部向量代表一条完整关系。外层传空切片会清空匹配项。
 
-```rust
-use meros::prelude::*;
+**特别注意**，筛选条件只约束要删除的旧实例。新实例由调用方指定，若要求始终引用同一个源，构造参数时就要固定它。任何旧实例仍被其他对象引用，或新绑定不合法，都会让整笔事务回滚。成功会分配新的关系 ID。
 
-fn reassign_owner(
-    store: &mut Store,
-    report: ObjectId,
-    bob: ObjectId,
-) -> Result<RelationId, MerosError> {
-    let new_ids = replace_relations_involving(
-        store,
-        "campus.assigned_to",
-        "task",
-        report,
-        &[vec![
-            ("task".to_string(), report),
-            ("owner".to_string(), bob),
-        ]],
-        Provenance::Declared,
-    )?;
-    Ok(new_ids[0])
-}
-```
-
-它的语义是**事务内 remove + insert**，不是原地替换：
-
-- 先按 `involving_role(schema_key, role, object)` 收集旧实例并逐个 `remove`，再把 `new_relations` 中每一项作为新关系插入，返回新 `RelationId`（输入顺序）；
-- 每个替换关系获得**新的 `RelationId`**，旧身份不保留；
-- 任一旧实例被其他对象引用导致无法删除，或任一插入失败，整笔事务回滚，旧关系保持；
-- `new_relations` 传空切片仍会原子删除匹配的旧关系。
-
-如果只改变了部分绑定对，先按应用定义的键求差集。例如 [evidence-index](../../tools/evidence-index/README.md) 把一对文档之间的链接视为唯一。把 A 的出链从 B、C 改成 B、D 时，程序保留 A → B 的原关系 ID，在同一笔事务中删除 A → C 并插入 A → D。若业务允许同一对对象有多条关系，还需明确按哪个实例或业务键匹配。更多取舍见 [API Friction](../engineering/api-friction.md)。
+**只想修改一条链接时，先按业务身份求差集。** [evidence-index](../../tools/evidence-index/README.md) 把每个目标分成单独的关系。从 B、C 改为 B、D 时，只删除指向 C 的关系并插入指向 D 的关系。B 的关系 ID 保持不变。若一个实例包含多个目标，变更其中一个目标仍需要替换整个实例。
 
 ## 6. 哪些约束留在 L2，而不是 Schema/Core
 
-| 约束 | 为什么不在 Core | 应在 L2 怎么做 |
+全图无环、每篇笔记只有一组当前引用、行号是否仍对应原文、权限和外部文件发布均由应用决定。若一批修改还需更新载荷、移动成员或重建核实记录，可自行在 `commit` 里安排删除和插入。上面的替换函数自己开启事务。
+
+| 约束 | Core 的保证 | 应用选择 |
 | --- | --- | --- |
-| **业务唯一性**（例如「一个任务同时只有一个负责人」跨实例、业务键唯一） | Schema 只校验单个关系实例的角色目标与基数，不定义跨实例唯一索引 | 应用维护唯一性目录/查询检测，并在同一 Meros 事务中更新目录与关系；需要原子性时由事务回滚保护 |
-| **DAG 无环性**（如 `depends_on` 不能成环） | Core 提供通用关系与查询，不内置领域图算法；`derive()` 也仅限显式 Transitive 单调闭包 | 适配器/消费者在写入前做图查询或拓扑检查；检测到环时拒绝事务，详见 [`tools/projection-prototype`](../../tools/projection-prototype/README.md) 的领域图实现 |
-| **外部业务身份与映射**（业务 UUID、路径、外部主键） | Core 只拥有 Store 本地 `ObjectId`，不解释外部身份 | 应用维护外部键 → 本地引用的显式目录与生命周期（插入/墓碑/重建），导入/导出显式校验映射；见[操作边界指南](operating-boundaries.md) 与[设计哲学](../philosophy.md) |
-| **源级基数/引用形态、权限、状态机与外部效果** | 属于领域适配、授权与运行时边界，Core 不执行也不授权 | 适配器校验、上层策略/执行方处理；`Provenance::Realized` 不等于执行成功或当前事实 |
+| 全图无环 | 校验角色绑定与个数 | 通过拓扑排序或反向搜索判断能否插入新依赖，见[投影原型](../../tools/projection-prototype/README.md) |
+| 业务唯一性 | 每个实例有独立身份 | 在事务内核对旧绑定。若缓存了业务键到 ID 的映射，提交后再发布缓存 |
 | **动态计算 / 规则维护** | 仅支持显式 `Transitive` 闭包，无撤回/无 TMS；Dynamic Scope 闭包不可持久化 | 临时计算用只读查询/filter 组合；需要可持久化谓词时按 Roadmap Conditional 走 Stage A，不引入通用 DSL |
 
 ## 7. 常见陷阱与检查清单
 
-- **把唯一性交给 Schema**：`ExactlyOne` 只约束单实例内的该角色；跨实例「一任务一负责人」必须在 L2 检查。
-- **删除被 `Referenced` 阻断**：先按 `blockers` 拆解引用（可在事务中 `delete_batch` 处理互含环）；错误是正常控制流，不是异常崩溃。
-- **Schema 键复用/改写**：契约不可改写；演进用新键，旧实例保持旧契约。
-- **替换关系以为身份不变**：`replace_relations_involving` 会生成新 `RelationId`；引用旧关系的关系/Scope 成员需显式处理。
-- **把 `Revision` 当业务版本或全局序号**：它是 Store 本地版本；JSON 重建会重置，CSR 保留。
-- **用内容等价代替身份**：内容相同的对象不会自动合并；外部身份映射显式维护。
+在仓库根目录运行[完整示例](../../crates/meros/examples/facade_helpers.rs)，核对无效绑定回滚、清空、批量读取和 `BoundStore` 的行为。
 
-继续阅读：[Getting Started](getting-started.md) · [配方集](recipes.md) · [操作边界指南](operating-boundaries.md) · [API Friction](../engineering/api-friction.md) · [`specs/relation-semantics.md`](../../specs/relation-semantics.md) · [`specs/provenance-and-derivation.md`](../../specs/provenance-and-derivation.md) · [Meros Roadmap](../roadmap.md)。
+```sh
+cargo run --locked -p meros --example facade_helpers
+```
+
+继续阅读[配方集](recipes.md)、[操作边界](operating-boundaries.md)和[实际应用反馈](../engineering/api-friction.md)。角色、来源与推导的正式约定见[关系语义](../../specs/relation-semantics.md)与[来源和推导](../../specs/provenance-and-derivation.md)。

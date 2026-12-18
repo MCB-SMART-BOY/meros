@@ -1,13 +1,13 @@
 # meros-derivation
 
-Derivation contract, Lineage records and rule interfaces.
+Implement `Deriver::plan` over `DerivationRead`. Describe products and their inputs in a `DerivationPlan`, then let the transaction layer apply the plan atomically. Consumers can inspect a committed product through `LineageRead::lineage_of`.
 
-- **Standard**: Meros Derivation Standard 1.0
-- **Profiles**: derivation.base
-- **Dependencies**: Depends on foundation/semantic contracts.
-- **Compatibility**: implements the declared Meros Standard version range `^1.0`; crate version `meros-derivation` is independently versioned (SemVer).
-- **Semantic specification**: see [`specs/`](../../../specs/) module standards and the mapped existing specifications: `specs/provenance-and-derivation.md`.
-- **Module standard**: [`specs/derivation/standard.md`](../../../specs/derivation/standard.md)
-- **Conformance**: official implementations run `meros-conformance`; third-party implementations may depend only on public contract crates and run the same suite.
+The [transitive implementation](../../implementations/meros-derivation-transitive/README.md) expands explicitly annotated schemas. Check repeated execution on an unchanged store and preserve the original lineage when no new facts appear.
 
-See [`CHANGELOG.md`](CHANGELOG.md), [docs/README.md](../../../docs/README.md) (documentation portal), and [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) for build, test, conformance and release commands.
+## Standard and conformance
+
+[Meros Derivation Standard 1.0](../../../specs/derivation/standard.md) · `derivation.base`
+
+The supported standard range is `^1.0`. The [crate version and dependencies](Cargo.toml) evolve independently. Related semantics include [provenance-and-derivation](../../../specs/provenance-and-derivation.md).
+
+[Public API](src/lib.rs) · [Conformance suites](../../../crates/meros-conformance/README.md) · [Changelog](CHANGELOG.md) · [Documentation](../../../docs/README.md) · [Contributing](../../../CONTRIBUTING.md)

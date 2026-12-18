@@ -1,85 +1,64 @@
 # meros-equivalent-control
 
-Independent research/benchmark workspace comparing a plain `std`-Rust implementation with the
-public `meros-core` API on the same workload, data, operation sequence and assertion count.
+同样的图和操作交给普通 Rust 实现与仓库内的 `meros-core 0.4.0`，先核对结果，再测量成本。这里可以分别回答三个问题。构建成本花在哪里？只改变一条关系要重算多少？保留推导结果会增加多少存储？
 
-## Layout
+这是[独立的研究工作区](Cargo.toml)，使用本地 Core 的公开接口。对照组也实现身份分配、引用校验、事务回滚、持久化、推导和谱系。测量结果取决于图形状、操作序列和实现方式。
 
-- `src/plain.rs` — plain Rust implementation (stable identity, validation, transaction rollback,
-  persistence, derivation/lineage).
-- `src/meros_impl.rs` — implementation driven by public `meros-core` APIs.
-- `src/shared.rs` — shared workload and assertions used by both sides.
-- `src/main.rs` — equivalent-control comparison entry point.
-- `src/stages.rs` — per-phase timings, planner read counts and result comparisons.
-- `examples/incremental.rs` — repeated closure, single edits, rollback, locality and reachability.
-- `examples/performance_matrix.rs` — 10k/100k scale, density, derivation and operational matrix.
+<a id="commands"></a>
+## 选择一组实验
 
-## Commands
-
-Run from the repository root:
+在 **Meros 仓库根目录**用最新 stable Rust 运行。先跑等价性测试和小图对照，两边通过后再拆分成本。
 
 ```sh
 cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
-cargo run --locked --release --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
+cargo xtask run equivalent-control-bench
 cargo xtask run derive-stages
 cargo xtask run incremental-derive
-cargo run --locked --release --manifest-path benchmarks/meros-equivalent-control/Cargo.toml \
-  --example performance_matrix
 ```
 
-`cargo xtask benchmark` runs the project's performance profiles; `cargo xtask run
-performance-matrix` runs the scale/density/derivation matrix.
+| 命令 | 回答的问题 | 首先核对 |
+| --- | --- | --- |
+| `equivalent-control-bench` | 两侧完成同一工作负载的成本各是多少？ | 两个规模的 `PASS`、相同断言数和最后的 `equivalent_control: all checks passed` |
+| `derive-stages` | 构建、规划、写入和提交分别耗时多少？ | 图规模、输入边数和 `products` |
+| `incremental-derive` | 一条编辑能否只影响局部？ | 图形状 `shape`、编辑步骤 `step`、新增结果数 `products` |
+| `cargo xtask run performance-matrix` | 10k 和 100k 规模下，密度和推导如何影响内存与导出？ | 图规模、是否推导、是否超出编码预算 |
 
-## Reading the build and derivation timings
+第一组对照在 60 节点 / 120 条边和 120 节点 / 240 条边上运行。`build+derive` 进行五次完整构建，另测提交、回滚和保存恢复。`us` 一列给出每轮耗时的中位数，`ns/op` 用总耗时除以轮数计算均值。两者的统计量不同。两边导出数据的字节数也可以不同。
 
-`cargo xtask run derive-stages` passes `--stages` to the release binary. Each
-graph uses 11 fresh stores per implementation, alternating which runs first.
-Each number is a median in nanoseconds for a whole batch. The default command
-still measures the ordinary `derive()` call in five full build runs.
+若从仓库外层脚本复用普通对照命令，底层入口为 `cargo run --locked --release --manifest-path benchmarks/meros-equivalent-control/Cargo.toml`。项目性能组合任务为 `cargo xtask benchmark`，实验清单见 [tasks.toml](../../xtask/tasks.toml)。
 
-- `open` includes Meros codec registration. Type, schema and algebra registration
-  are timed separately. `objects` includes copying labels and collecting IDs.
-  `relations` includes adapter conversions, validation, storage and indexes.
-- `plan` includes reads and closure computation. Meros `apply` includes opening
-  the transaction, validation, writes, lineage and undo. `commit` and
-  `drop_plan` are separate. Plain writes directly and advances its revision
-  during `apply`.
-- `wall` spans opening through dropping the temporary node IDs. Graph generation,
-  reference closure, checks and final store destruction are outside the timer.
-  Medians are independent, so the columns need not sum to `wall`.
-- `listings` and `bindings` count Meros planner calls on an untimed store.
-  Checks compare both implementations against the reference closure and each
-  other by ID, ordered bindings, provenance, lineage, revision and fixed point.
-  The staged and ordinary Meros paths must export identical CSR bytes.
+<a id="reading-the-build-and-derivation-timings"></a>
+## 拆开构建与推导
 
-## Reading the incremental timings
+`derive-stages` 给发布模式的主程序传入 `--stages`。每种图上两边各新建 11 个 Store，交替先后顺序。每列是整批操作的独立中位数，单位为纳秒。各列相加未必等于 `wall`。
 
-`cargo xtask run incremental-derive` builds fresh stores in four rotating modes.
-After validation, each field reports the median of five trials in nanoseconds.
+| 字段 | 计入内容 |
+| --- | --- |
+| `open`、`type`、`schema`、`annotation` | 打开实例与逐类注册。Meros 的 `open` 包含载荷编解码器注册 |
+| `objects`、`relations` | 复制标签、收集 ID，再转换关系参数、校验、写入与维护索引 |
+| `plan` | 读取输入和计算传递闭包 |
+| `apply` | Meros 开启事务、校验、写入、谱系和撤销记录。普通实现直接写入并在此推进修订号 |
+| `commit`、`drop_plan` | Meros 单独计时提交和释放推导计划 |
+| `wall` | 从打开到释放临时节点 ID。生成图、计算参考闭包、校验和最终销毁 Store 在计时外 |
 
-- `derive` rows report initial edge count, new products, input edit, full planning,
-  transaction opening and application, commit, and independent `derive()` wall
-  time. Wall time excludes the edit. `session_edit_ns`, `session_plan_ns` and
-  `session_ns` measure the same operations with `TransitiveSession`.
-  Session planning and wall time use independent stores.
-- Steps build on previous materialized facts. The last two steps use one open
-  transaction through the ordinary interface. Its `tx_repeat` settle field
-  times rollback of both steps. A graph with no initial products skips product
-  removal. The warmup checks an independent closure, revisions, exact ordered
-  plans including triggers, in-transaction results and the rolled-back graph.
-- `locality` grows the number of disconnected six-node chains in one schema.
-  Each update extends a different chain by a single edge. Timed plans alternate
-  order on the same view. The initial pair count excludes the warmup and edits.
-- `reachability` compares whole target sets on the original graph by BFS and
-  the closed graph by direct lookup. CSR byte counts include lineage and all
-  97 objects, including a reserved endpoint. Encoding is outside the timer.
+`listings` 和 `bindings` 在另一个不计时的 Store 上统计规划器调用次数。校验会比对参考闭包、ID、绑定顺序、来源、谱系、修订号和再次推导的结果。Meros 的普通与分阶段路径还必须导出相同的 CSR 字节。
 
-See [repeated derivation](../../docs/engineering/performance-matrix.md#repeated-derivation)
-for results and materialization trade-offs.
+<a id="reading-the-incremental-timings"></a>
+## 一次只改一条关系
 
-## Results
+`incremental-derive` 在八种图上轮换四种模式。每种模式重新构建 Store，先校验再测五轮，分别报告各项纳秒中位数。
 
-- Historical equivalent-control record (plain Rust vs `meros-core`, 60/120-node workloads):
-  [功能等价成本对照](../../docs/archive/evidence/meros-equivalent-cost-comparison.md).
-- [Build and derivation comparison](../../docs/engineering/performance-matrix.md#build-and-derivation)
-  and [scale, density and resource limits](../../docs/engineering/performance-matrix.md).
+- **重复推导。** `derive` 行中的 `edit_ns` 是输入修改时间。`wall_ns` 只计普通 `derive()`。与 `session_edit_ns`、`session_plan_ns`、`session_ns` 比较时，注意会话规划与整体运行使用各自的 Store。各步骤沿用前面已物化的结果。最后两步共用一个普通事务，`tx_repeat` 的 `settle_ns` 包含两步的回滚。没有初始产物时跳过删除产物。
+- **局部变化。** `locality` 逐步增加互不相连的六节点链。每次为另一条链增加一条边，比较同一视图上普通和会话规划的耗时。若 `products` 不变而 `plan_ns` 持续增长，检查是否读了无关分量。
+- **是否物化。** `reachability` 比较原图上的广度优先搜索与闭包图上的直接查询，两者都返回完整目标集。CSR 字节数包含谱系与全部 97 个对象，其中一个是预留端点。编码在计时之外。读得很少时，省下的遍历时间可能不足以覆盖维护和保存成本。
+
+<a id="layout"></a>
+## 源码与核对方法
+
+- [入口](src/main.rs)和[共同负载与断言](src/shared.rs)分别驱动[普通 Rust 实现](src/plain.rs)和 [Meros 实现](src/meros_impl.rs)。
+- [阶段计时](src/stages.rs)负责分段对照。[增量实验](examples/incremental.rs)在预热时核对有序计划、触发输入、事务内视图和回滚后的图。[规模矩阵](examples/performance_matrix.rs)覆盖规模、密度与资源上限。
+
+<a id="results"></a>
+## 结果与适用范围
+
+[初始功能等价成本记录](../../docs/archive/evidence/meros-equivalent-cost-comparison.md)保留当时的实现和数据。当前讨论请查[构建与推导对照](../../docs/engineering/performance-matrix.md#build-and-derivation)、[重复推导和物化取舍](../../docs/engineering/performance-matrix.md#repeated-derivation)与[完整规模矩阵](../../docs/engineering/performance-matrix.md)。

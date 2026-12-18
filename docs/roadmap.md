@@ -8,23 +8,23 @@ v0.1 冻结的范围是 L1 关系语义。Rust 接口可以调整，涉及对象
 
 ## Current
 
-**v0.1 L1 关系语义核已冻结**。发布 tag `v0.1.0` 指向提交 `ed4ba84`。当前工作区有 18 个独立版本化的 product/conformance crates，实测 **240 passed / 0 failed / 3 ignored**。证据见 [Generated Verification Evidence](engineering/verification.generated.md)、[Verification Summary](engineering/verification.md)、[Engineering Architecture](engineering/architecture.md) 与 [v0.1 Release Notes](releases/v0.1.md)。
+[v0.3.0](releases/v0.3.md) 已发布。应用从 [`meros`](../crates/meros/README.md) 接入。`meros-core` 组合默认实现，契约与实现可以独立替换。18 个包分别版本化，见[生成记录](engineering/verification.generated.md)。[v0.1.0](releases/v0.1.md) 在 `ed4ba84` 冻结 L1 关系语义。
 
-**已验证范围与产品承诺**：
+### 已验证范围与产品承诺
 
-- 默认内存实现的事务范围是本地单个 Store，每个 Store 同时只有一个写者。`Store` / `DefaultMerosCore` 为 `!Sync`。独立实例可以通过不同的所有者并行工作。
-- CSR v1 是确定性状态快照交换格式，用于导出与全有或全无恢复；它不是 WAL，也不是崩溃耐久存储后端；包含 Dynamic Scope 的 Store 会被显式拒绝导出/恢复（闭包不可持久化）。
-- 开发分支的 `meros` facade 提供同步 `commit` 和可选的[进程内 Runtime 原型](engineering/runtime.md)。每个分区按入队顺序执行，完成后可将同一份回执交给多个读者。独立 Store 可并行。工作流、Agent 编排、事件订阅与跨进程投递由应用选择。
 - 具体产品承诺：**稳定的本地对象身份、显式关系、可验证的变更、受限推导、确定性的状态快照**；业务身份、权限、外部效果与运行时由应用拥有。Core 只冻结并保证 L1 关系语义核，不接管应用执行。
 - 当前优先用本地投影和文档索引验证 `meros` 的接入、增量更新与快照恢复。
-- 官方用户入口是 [`meros` facade crate](../crates/meros/README.md)：它重导出官方默认组合与常用 prelude，用户无需先学习全部 18 个 crate；[`meros-core`](../crates/meros-core/README.md) 仍是其下的官方默认组合与兼容 Facade，契约与实现模块可替换。
 - 长期愿景（跨系统组合的关系计算框架、L2/L3 可选方向）保留，但不得与上述 v0.1 已验证范围混同。
+
+默认内存事务覆盖本地单个 Store，单写者，`Store` 与 `DefaultMerosCore` 为 `!Sync`。同步 `commit` 可直接调用。可选的[进程内 Runtime](engineering/runtime.md)按分区排队，允许共享成功回执和并行处理独立 Store。应用决定工作流、事件订阅和跨进程传递。
+
+CSR v1 提供确定性快照和全有或全无恢复。含 Dynamic Scope 的 Store 无法用 CSR 保存闭包。需要崩溃恢复的应用自行维护持久化与日志，见[操作边界](guides/operating-boundaries.md)。
 
 ### 当前消费者
 
 | 消费者 | Meros 依赖 | 已验证的工作流 |
 | --- | --- | --- |
-| mcbtodo 图服务 | 相邻源码仓库的 `meros` facade，启用 `runtime` | 一个 Vault 会话和一个图分区。按业务批次提交直接边和状态，在依赖图、日历、提醒、大纲和搜索间复用观察结果。[分区和回执实测](engineering/runtime.md) |
+| mcbtodo 图服务 | [mcbtodo 0.2.3](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.2.3) 使用 crates.io 的 `meros 0.3.0`，启用 `runtime` | 一个 Vault 会话和一个图分区。按业务批次提交直接边和状态，在依赖图、日历、提醒、大纲和搜索间复用观察结果。[分区和回执实测](engineering/runtime.md) |
 | [evidence-index](../tools/evidence-index/README.md) | 仓库内的 `meros` facade，随源码一起演进 | [关系差集与反向链接](../tools/evidence-index/docs/validation.md#relation-queries-and-incremental-updates)保留未变关系 ID，处理断链和恢复。[完整更新分段测量](../tools/evidence-index/docs/validation.md#full-update-stages)定位到文件同步和备份。改为单文件快照并减少重复分配后，本机 Btrfs 仓库正文更新从 48.78 ms 降到 21.14 ms。 |
 | [projection-prototype](../tools/projection-prototype/README.md) | crates.io 的 `meros-core = "0.3.0"` | [Vault 依赖策略对照](../tools/projection-prototype/docs/dependency-strategies.md)覆盖两个实际导出的测试库及合成压力图。提交报告变化源，直接图按需复用。身份与覆盖检查、恢复、备份、进程崩溃和规模测试见 [L2 验证记录](../tools/projection-prototype/docs/l2-validation.md)。 |
 

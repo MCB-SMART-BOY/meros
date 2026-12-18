@@ -1,6 +1,6 @@
-# Meros Standard and Crate Compatibility Matrix
+# 标准、crate 与实现的兼容矩阵
 
-Standards and Rust crates are versioned independently. A standard version is semantic/language-neutral; a crate version is Rust SemVer; codec format versions are separate again (CSR format `1`).
+应用集成先查[发布版本](../releases/v0.3.md)。替换模块时，在下方依次核对标准、实现的能力声明和一致性套件。标准 1.0、`meros 0.3.0`、`meros-core 0.4.0` 与 CSR 格式 1 分别描述语义、Rust 入口、默认组合和快照字节，可以同时成立。
 
 ## Standard versions
 
@@ -20,6 +20,20 @@ Standards and Rust crates are versioned independently. A standard version is sem
 | Meros Conformance Standard | 1.0 | `conformance.store`, `conformance.module` |
 
 ## Reference crates
+
+### 按包名进入源码说明
+
+[应用入口](../../crates/meros/README.md)与[默认组合](../../crates/meros-core/README.md)串起各层。自定义实现可以直接使用对应契约，并通过[一致性套件](../../crates/meros-conformance/README.md)复核行为。
+
+| 涉及的行为 | 契约或基础类型 | 默认实现 |
+| --- | --- | --- |
+| 身份与可引用对象 | [types](../../crates/foundation/meros-types/README.md) · [object](../../crates/semantics/meros-object/README.md) · [provenance](../../crates/semantics/meros-provenance/README.md) | 由 Store 保存 |
+| 关系、角色与作用域 | [schema](../../crates/semantics/meros-schema/README.md) · [relation](../../crates/semantics/meros-relation/README.md) · [scope](../../crates/semantics/meros-scope/README.md) | 在事务和查询中使用 |
+| 读写和原子提交 | [store](../../crates/mechanisms/meros-store/README.md) · [transaction](../../crates/mechanisms/meros-transaction/README.md) | [store-memory](../../crates/implementations/meros-store-memory/README.md) |
+| 索引查询 | [query](../../crates/mechanisms/meros-query/README.md) | [query-indexed](../../crates/implementations/meros-query-indexed/README.md) |
+| 推导计划 | [derivation](../../crates/mechanisms/meros-derivation/README.md) | [derivation-transitive](../../crates/implementations/meros-derivation-transitive/README.md) |
+| 快照编解码 | [codec](../../crates/mechanisms/meros-codec/README.md) | [codec-csr](../../crates/implementations/meros-codec-csr/README.md) |
+
 
 | Crate | Version | Standard | Profiles |
 | --- | --- | --- | --- |
@@ -53,7 +67,7 @@ The independent workspaces exercise different dependency sources.
 | `benchmarks/meros-equivalent-control` | Current checkout of `meros-core` |
 | `tools/meros-uah` | None |
 
-The external repository `meros-repo-index` is maintained separately.
+仓库外的 `meros-repo-index` 独立维护。[mcbtodo 0.2.3](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.2.3) 使用 crates.io 的 `meros 0.3.0` 与 `runtime` 特性。
 
 ## Public conformance suites
 
@@ -73,22 +87,24 @@ The external repository `meros-repo-index` is maintained separately.
 
 ## Compatibility rules
 
-- Meros tracks the latest stable Rust without an MSRV or a pinned toolchain. During `0.x`, `master` can introduce breaking Rust API changes. Record migration steps in the changelog and test affected consumers. Published versions are snapshots, and the code on `master` can change before a version bump.
-- A crate declares the standard module, standard version and capability profiles in `[package.metadata.meros]` and `CapabilityProvider`.
-- Standard SemVer: breaking observable semantics bumps MAJOR; compatible additions/profiles bump MINOR; clarifications bump PATCH.
-- Crate SemVer is independent; a crate can stay `0.x` while implementing Standard `1.0`.
-- `MerosCore::builder()` validates component ownership and required capabilities:
-  - Store component: standard `Meros Store Standard`, allowed profiles `store.base`, `store.transactional`, `scope.dynamic`.
-  - Query component: standard `Meros Query Standard`, allowed profiles `query.base`, `query.indexed`.
-  - Derivation component: standard `Meros Derivation Standard`, allowed profiles `derivation.base`, `derivation.transitive`.
-  - Codec component: standard `Meros Codec Standard`, allowed profiles `codec.base`, `codec.clone-import`.
-  - Required composition profiles: `store.base`, `store.transactional`, `query.base`, `derivation.base`, `derivation.transitive`, `codec.base` (aligned with MMAS-001 §9.3). `scope.dynamic` is an explicit **optional** Profile (trusted in-process extension), not required by the default Builder; the default Store/Query and `SnapshotStore` fixture implement it, while third-party stores without it compose normally and reject dynamic-scope operations. Components declare only profiles owned by their standard (`ComponentKind::Store/Query/Transaction/Derivation/Codec`); cross-standard profile claims are rejected.
-  - Wrong standard, foreign profile, missing capability or unsupported standard version fail with explicit `BuildError` variants.
-- Compile-time Trait bounds bind each component to its contract (`StoreRead+StoreWrite+TransactionalStore`, `QueryEngine`, `Deriver`, `StateCodec`); assembly-time descriptors are not trusted alone. Transaction capability is bound to the Store component in v0.1 (no independent fifth Builder parameter).
-- Codec format versions are independent from Codec Standard and crate versions; CSR v1 is the current default format. `meros-codec::BoundStore<S, C>` is generic over Store and Codec (`S` satisfies Store read/write/transaction + `CodecState` where applicable; `C: StateCodec`), with `meros-core::DefaultBoundStore = BoundStore<Store, CsrCodec>` (and compatibility alias `BoundStore`).
-- CodecError is owned semantically by the Codec Standard categories but the type is defined in `meros-types` Foundation so shared `StoreId`/`ObjectRef` constructors can return it without a dependency cycle; format implementations map their failures into it.
-- Derivation engines compute read-only `DerivationPlan`s from `DerivationRead`; products and Lineage are applied atomically through `meros-transaction::apply_derivation_plan` and `TransactionWrite::insert_derived_relation`. StoreWrite owns no derivation algorithm.
-- Transaction boundary (v0.1 adjudication): backends implement `meros-store::StoreTransaction` session primitives; `meros-transaction` owns `TransactionalStore`/`TransactionCoordinator`, RYOW mutation contract and cross-module plan application. Transaction is a **Store Backend capability** in v0.1: `MerosCoreBuilder` has four components (Store, Query, Derivation, Codec), requires the Store component to implement `TransactionalStore` and declare `store.transactional`, and does not take a separate fifth Transaction generic. `ComponentKind::Transaction`/`transaction.base` are retained for standalone standard descriptor validation only.
-- Query responsibility: Store owns derived indexes and indexed read primitives; QueryEngine owns query algorithms; `query.indexed` is declared only by QueryEngine implementations using indexed StoreRead primitives.
-- Scope contracts: `ScopeRead`, `ScopeRecord`, `ScopePredicate`, `ScopeMaterializer`, and optional `DynamicScopeWrite`; dynamic predicate resolution is read-only with revision-keyed cache invalidation and transaction RYOW bypass.
-- Third-party implementations need only depend on public contract crates, declare their capability profile, and pass the corresponding `meros-conformance` suite(s).
+标准版本与 crate 版本分别演进。标准的可观察语义不兼容时升主版本，兼容扩展或新能力升次版本，澄清升补丁。Rust crate 可以在 `0.x` 实现标准 1.0。开发使用最新 stable，破坏性接口变化见[迁移记录](../releases/changelog.md)。
+
+### 组合前的检查
+
+实现先满足类型约束，再由 `MerosCore::builder()` 核对标准名、版本、能力归属和必需项。声明来自 `[package.metadata.meros]` 及 `CapabilityProvider`。错误的标准、越界能力、缺项和不支持的版本会产生对应的 `BuildError`。
+
+| 组件标准 | 类型约束 | 组合必需 | 可选 |
+| --- | --- | --- | --- |
+| Meros Store Standard | `StoreRead + StoreWrite + TransactionalStore` | `store.base`、`store.transactional` | `scope.dynamic` |
+| Meros Query Standard | `QueryEngine` | `query.base` | `query.indexed` |
+| Meros Derivation Standard | `Deriver` | `derivation.base`、`derivation.transitive` | — |
+| Meros Codec Standard | `StateCodec` | `codec.base` | `codec.clone-import` |
+
+### 实现边界
+
+- Store 后端实现 `StoreTransaction` 会话原语。`meros-transaction` 负责 `TransactionalStore`、`TransactionCoordinator`、事务内读己之写和跨模块应用。Builder 只有上表四个组件，`ComponentKind::Transaction` 与 `transaction.base` 用于独立声明校验。
+- Store 持有索引与读取原语。使用这些原语的查询引擎才能声明 `query.indexed`。Scope 通过 `ScopeRead`、`ScopeRecord`、`ScopePredicate`、`ScopeMaterializer` 及可选的 `DynamicScopeWrite` 访问。动态谓词只读，按修订失效，事务内绕过缓存。默认实现与 `SnapshotStore` 支持动态作用域，未实现该项的第三方后端可正常组合并拒绝相应操作。
+- 推导引擎从 `DerivationRead` 生成只读计划。`apply_derivation_plan` 通过 `TransactionWrite::insert_derived_relation` 原子写入产品与谱系。
+- `meros-codec::BoundStore<S, C>` 按操作约束读取、写入、事务及 `CodecState`，要求 `C: StateCodec`。`meros-core` 的 `DefaultBoundStore` 组合 `Store` 与 `CsrCodec`，保留 `BoundStore` 别名。Codec 标准定义错误类别，`meros-types` 提供 `CodecError` 类型，让 `StoreId` 和 `ObjectRef` 在构造时返回错误且避免循环依赖。
+
+第三方实现按公开契约声明能力并运行上方相应套件。[模块裁决原文](mmas-001-modular-architecture.md) · [验证命令](../engineering/verification.md)

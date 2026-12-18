@@ -1,27 +1,32 @@
-# Meros Release Changelog
+# Meros 变更记录
 
 ## v0.3.0
 
-Development follows the latest stable Rust without an MSRV or toolchain pin. The `0.x` API may change on `master`, including breaking changes. Published crates capture release snapshots. See the [roadmap](../roadmap.md).
+[安装与版本表](v0.3.md) · [上一版冻结范围](v0.1.md) · [最新 stable 与版本策略](../roadmap.md)
 
-- **Breaking projection-prototype API.** `work_unit_graph()` now returns `Result<Arc<WorkUnitGraph>>`. Borrow the fields or clone an individual row to retain it. `update_with_dependency_changes` reports changed direct sources after commit. `drift` and `recover --vault` require a matching explicit Vault identity and reject `work-items/*.md` outside projection v1. The stored state formats are unchanged. See the [dependency study](../../tools/projection-prototype/docs/dependency-strategies.md).
+### 使用默认组合
 
-- **Breaking derivation read API.** Return `Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError>` from `DerivationRead::derivation_bindings_of`. Backends can forward `bindings_of(id)` directly. Iterate once and copy a role name only when it must outlive the view.
-- Added `meros::TransitiveSession` for explicitly closing a store between relation edits. Ordinary store and transaction derivation still recompute on each call. See [repeated derivation and materialization](../engineering/performance-matrix.md#repeated-derivation).
-- **Breaking derivation API.** Custom engines now construct `DerivationProduct` with a `SchemaId`, `endpoints: [from, to]` in rule order, the rule and `inputs: [first, second]`. Replace `Ok(DerivationPlan::new(products))` with `DerivationPlan::try_new(products)`. Repeated triggers, forward references and references to products of another schema are rejected before application. `binding_refs()` returns a borrowed array. The ordinary `derive()` call and CSR v1 are unchanged.
-- **Breaking transaction API.** Backends implement `TransactionWrite::check_write(&self) -> Result<(), MerosError>`. Return the first mutation error after an abort so even an empty derivation rejects the write. `meros_core::apply_derivation_plan` exposes the transaction helper for callers working with the same view used to plan.
-- Transitive planning reads each input once and propagates read errors. The memory store shares registered names and orders participation by instance ID. Run `cargo xtask run derive-stages` for the [measured breakdown](../engineering/performance-matrix.md#build-and-derivation).
-- **Breaking Rust API**. [`RelationRead`](../../crates/semantics/meros-relation/src/lib.rs) and [`Query`](../../crates/meros/src/query.rs) return iterators from `relations_of`, `involving_role` and `bindings_of`. Replace `.len()` with `.count()`, use `.next()` for the first result, and collect IDs before mutating the read view. Bindings borrow role names. Backends must update all three signatures. `QueryEngine` and `relation_record` keep their owned results.
-- Added `Query::binding_pair` for exact two-role reads. [evidence-index](../../tools/evidence-index/README.md) uses indexed backlinks and preserves IDs for surviving links. Its `EvidenceIndex` fields now have read-only accessors. Use `apply_scan` for mutations. Relation counts in update reports describe actual insertions and removals.
-- **Breaking codec API.** `CodecObject::Relation` uses `Arc<str>` for schema keys and binding names. Construct names with `.into()` and borrow them with `.as_ref()`. The CSR v1 byte format and binding order are unchanged.
-- **Breaking evidence-index state and directory API.** [Rebuild in a fresh directory](../../tools/evidence-index/README.md#rebuilding-after-the-state-format-change) from Markdown. The new `index.bin` embeds CSR v1 and replaces `metadata.txt` plus `store.csr`. Rebuilding resets ID allocation, tombstones and revision history. Use directory and tombstone map keys for paths, and `index.store_id()` and `index.generation()` for index-wide fields. See [stage measurements](../../tools/evidence-index/docs/validation.md#full-update-stages) for release comparisons and the memory trade-off.
+- `meros::prelude` 提供常用类型。`Query` 支持 `get_many`、`get_many_each` 与按指定顺序读取两个角色的 `binding_pair`。注册使用 `SchemaBuilder` 和 `Registry`，错误可用 `ResultContext` 附加调用方上下文。
+- `meros::commit` 返回 `Commit<T>`。可选的 [`runtime`](../engineering/runtime.md) 提供同步执行、异步提交与共享提交结果。独立分区可以并行。
+- `replace_relations_involving` 适合整体替换。要保留未变化关系的 ID，请计算差集。`TransitiveSession` 可在独占借用期间复用已闭合的状态，普通推导仍逐次规划。[推导实测](../engineering/performance-matrix.md#repeated-derivation)
 
-- Expanded the official `meros` facade: documented `meros::prelude`, read-only `Query` facade and batch reads (`get_many` / `get_many_each`), type/schema registration helpers (`SchemaBuilder` / `Registry`), contextual errors (`ContextualError` / `ResultContext`), and transactional relation replacement convenience (`replace_relations_involving`). These are facade convenience layers and add no Core semantics or frozen `specs/` changes.
-- Added or extended L2 consumer evidence: [projection-prototype](../../tools/projection-prototype/README.md) atomic state saves/crash recovery, source path diagnostics, 1k/10k/100k scale and repeated-update memory probes; [evidence-index](../../tools/evidence-index/README.md) as a second independent Markdown knowledge/evidence consumer.
-- Migrated [evidence-index](../../tools/evidence-index/docs/validation.md#facade-migration-record) to the checkout's `meros` facade. It uses `SchemaBuilder`, `Query` and `ResultContext`. Build it inside the repository so Cargo can resolve the relative path. `projection-prototype` continues to exercise the published `meros-core`.
-- Added the [performance matrix](../engineering/performance-matrix.md), [API Friction](../engineering/api-friction.md) tracker, [operation boundaries](../guides/operating-boundaries.md), [relation modeling tutorial](../guides/relation-modeling.md), and the [documentation portal](../README.md) with a classified `docs/` layout.
-- Added Rust-native `cargo xtask published-audit` for crate version and source archive checks and removed the Python audit script and shell real-Vault runner.
-- Added strict rustdoc/link/evidence checks and updated architecture/engineering/history documentation; frozen Core contracts in `specs/` remain unchanged.
+### 有破坏性变化的接口
+
+| 如果实现或调用了 | 迁移方式 |
+| --- | --- |
+| [`RelationRead`](../../crates/semantics/meros-relation/src/lib.rs) 或 [`Query`](../../crates/meros/src/query.rs) | `relations_of`、`involving_role`、`bindings_of` 返回迭代器。改用 `.count()` 或 `.next()`，写入前先收集仍需使用的 ID。角色名借用读取视图。`QueryEngine` 和 `relation_record` 保留自有结果 |
+| `DerivationRead::derivation_bindings_of` | 返回 `Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError>`，可直接转交 `bindings_of(id)`。仅在视图结束后仍需保留角色名时复制 |
+| 自定义推导引擎 | 构造 `DerivationProduct` 时传入 `SchemaId`、规则、按规则顺序的 `endpoints: [from, to]` 和 `inputs: [first, second]`。`binding_refs()` 借用数组。使用 `DerivationPlan::try_new(products)` 在应用前拒绝重复触发、前向引用与跨 Schema 产品引用 |
+| `TransactionWrite` | 实现 `check_write(&self) -> Result<(), MerosError>`，中止后返回首个写错误，空计划同样受检。`meros_core::apply_derivation_plan` 可在规划所用视图内应用 |
+| `CodecObject::Relation` | Schema 键和绑定名采用 `Arc<str>`，用 `.into()` 构造、`.as_ref()` 借用。CSR v1 字节和绑定顺序不变 |
+
+### 工具与验证
+
+[evidence-index](../../tools/evidence-index/README.md) 通过相对路径使用当前 facade。旧的 `metadata.txt` 与 `store.csr` 合并为内嵌 CSR 的 `index.bin`。从 Markdown 在新目录[重建](../../tools/evidence-index/README.md#从旧状态格式重建)，原 ID 分配、墓碑和修订历史会重置。字段改用只读访问器，路径取自目录与墓碑映射键，全局值用 `index.store_id()`、`index.generation()`。通过 `apply_scan` 更新，按实际插入和删除数报告差集。
+
+[projection-prototype](../../tools/projection-prototype/docs/dependency-strategies.md) 保持独立的已发布 Core 依赖。`work_unit_graph()` 返回 `Result<Arc<WorkUnitGraph>>`，可借用字段或复制单行。`update_with_dependency_changes` 在提交后报告变化源。`drift` 与 `recover --vault` 要求显式身份匹配，发现投影 v1 不支持的 `work-items/*.md` 时拒绝继续。存储格式不变。
+
+[验证流程](../engineering/verification.md)增加 Rust 实现的 `cargo xtask published-audit`、严格文档检查和版本证据。原 Python 审计与 shell 实库执行器已移除。
 
 ## v0.1.0 — 2026-12-15
 

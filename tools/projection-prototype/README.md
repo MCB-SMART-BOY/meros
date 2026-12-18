@@ -1,251 +1,117 @@
 # projection-prototype
 
-Standalone, read-only L2 consumer/adapter for the mcbtodo projection v1
-snapshot contract, built only on the public `meros-core` API. It is an
-independent Cargo workspace (excluded from the root product workspace) and
-depends on no mcbtodo crate or source. The consumer directly references the
-published `meros-core` crate from crates.io (`meros-core = "0.3.0"`); its
-transitive `meros-*` crates are registry crates with lockfile checksums and
-there is no path dependency on the Meros product workspace.
+将 **mcbtodo projection v1** 的只读导出转换成可查询的任务依赖图。可以复放连续导出，比较按需查询、热点缓存、完整物化和增量维护，在新进程恢复结果并核对 Vault 漂移。
 
-The consumer covers the complete L2 chain over a real mcbtodo Markdown Vault:
+原型独立使用 crates.io 发布的 `meros-core = "0.3.0"`。此处的版本号属于 Core。新应用接入当前的 [meros 0.3.0 入口库](../../crates/meros/README.md)和[进程内 Runtime](../../docs/engineering/runtime.md)时，请使用那里的示例。
 
-```text
-real Vault → mcbtodo projection export → strict snapshot validation
-  → Meros import → relation/graph queries
-  → transactional incremental update → JSON or CSR v1 export
-  → new-process recovery → Vault drift detection
+**适用范围**限定为投影 v1，包含 Task 和 WorkUnit。原型的漂移检查会拒绝独立的 `work-items/*.md` 命名空间。需要核对原生 WorkItem v2 或迁移 Vault 时，请使用 mcbtodo 自己的工具。原型只写入它的状态目录，权威数据仍在 Vault。
+
+<a id="state-formats-and-commands"></a>
+## 用仓库样例跑一次完整恢复
+
+在 **Meros 仓库根目录**用最新 stable Rust 依次运行。这里已经有匹配的 Markdown 和导出快照，无需安装 mcbtodo。
+
+```sh
+manifest=tools/projection-prototype/Cargo.toml
+fixtures=tools/projection-prototype/tests/fixtures
+snapshot="$fixtures/complete-snapshot"
+work=$(mktemp -d)
+cargo run --locked --quiet --manifest-path "$manifest" -- check "$snapshot"
+cargo run --locked --quiet --manifest-path "$manifest" -- import "$snapshot" "$snapshot"
+cargo run --locked --quiet --manifest-path "$manifest" -- apply --state "$work/csr" --format csr "$snapshot"
+cargo run --locked --quiet --manifest-path "$manifest" -- apply --state "$work/csr" --format csr "$snapshot"
+cargo run --locked --quiet --manifest-path "$manifest" -- recover --state "$work/csr" --vault "$fixtures/projection-vault"
+cargo run --locked --quiet --manifest-path "$manifest" -- export --from "$work/csr" --format json --to "$work/json"
+cargo run --locked --quiet --manifest-path "$manifest" -- drift --state "$work/json" --vault "$fixtures/projection-vault"
 ```
 
-The validation run over a real exported Vault, atomic save/backup behavior,
-public atomic-write helper API, process-crash/recovery fault injection, source
-path diagnostics, synthetic scale/memory measurements (including 10,000
-entities × 200 cycles and 100,000 entities × 20 cycles), failure/retry
-coverage, API friction points and persistence/deployment conclusions are
-recorded in [docs/l2-validation.md](docs/l2-validation.md). The current
-default test suite has **32 passing tests** (15 consumer, 12 L2 and 5 dependency
-updates on Linux). See the [dependency study](docs/dependency-strategies.md)
-for two exported test Vaults, four query strategies and storage measurements.
-The reproducible real-Vault runner is
-[`examples/l2_real_vault.rs`](examples/l2_real_vault.rs), a Rust-native example
-that invokes an external mcbtodo exporter binary only and never links mcbtodo
-crates.
+- `check` 只校验快照。`import` 在内存中导入并复放同一份快照。
+- 第一次 `apply` 建立状态，第二次复用同一目录。输入未变时，检查代次与修订号是否保持原值。也可在一次调用中按时间顺序传入多份同库导出，全部成功后才保存最终状态。
+- `recover` 在新进程中读取状态和依赖图。`export` 把一个状态目录转换到另一个目录。最后的 `drift` 应返回 `"outcome":"clean"`。检测到源文件漂移时，`recover --vault` 与 `drift` 的退出码均为 1。
 
-## Layout
+### 用 mcb 导出两次
 
-- `src/contract.rs` — strict manifest/records/sources validation, snapshot
-  digest recomputation and diagnostic codes.
-- `src/model.rs` — adapter-owned payload types, type keys, relation schemas and
-  versioned JSON payload codecs for CSR v1.
-- `src/consumer.rs` — staged generation import, atomic publish, incremental
-  transactional update in place, external identity directory + tombstones and
-  graph queries.
-- `src/state.rs` — self-contained JSON state and CSR v1 metadata/store
-  export/recovery with atomic temp-file saves, `.bak` fallback recovery, plus
-  Vault drift detection.
-- `src/atomic.rs` — reusable L2 atomic state-file write helpers:
-  `write_atomic`, `write_atomic_with_backup`, `write_synced_file`,
-  `sync_dir`, `ensure_replaceable`, `temp_path`/`backup_path` and stale-temp
-  cleanup. This is an L2 consumer utility, not a Meros Core API, CSR encoding
-  change or WAL.
-- `src/main.rs` — CLI (`check`, `import`, `apply`, `export`, `recover`,
-  `drift`).
-- `examples/l2_probe.rs` measures cold and repeated graph reads separately.
-- `examples/dependency_strategies.rs` replays ordered snapshots and validates
-  on-demand, hot, full and incremental views against direct traversal.
-- `tests/dependency_updates.rs` covers alternate paths, changed sources,
-  duplicate reference instances, replay, rollback and recovery.
-- `examples/scale_probe.rs` — release-mode synthetic scale/update/RSS probe
-  with configurable sizes and `--cycles N`, sampling RSS after every repeated
-  update cycle (default 20).
-- `tests/consumer.rs` — snapshot contract/import acceptance tests.
-- `tests/l2.rs` — JSON/CSR recovery, corruption/malicious input, incremental
-  update rollback, drift detection, new-process CLI and core rejection tests,
-  plus the consolidated atomic-save/backup/crash-recovery, incremental
-  failure/retry, source path diagnostics and fast synthetic scale scenarios.
-- `tests/fixtures/` — valid/invalid contract snapshot vectors and the real
-  mcbtodo `projection-vault` Markdown source (hashes match
-  `complete-snapshot` manifest sources).
+若已安装提供 `projection export` 的 `mcb`，以下示例会在临时目录复制自带的 `projection-vault`，先导出一次，再修改并新增 WorkUnit，导出第二次，然后比较 JSON、CSR 两种恢复结果。最后它会改动副本中的项目文件，确认检测到漂移，再还原文件。
 
-## Design summary
+```sh
+mcb projection export --help
+MCBTODO_BIN="$(command -v mcb)" \
+  cargo run --locked --quiet --manifest-path tools/projection-prototype/Cargo.toml --example l2_real_vault
+```
 
-- **Import/validation**: reads only `manifest.json` and `records.ndjson`,
-  rejects unknown manifest/record/ref fields, unsupported contract/kind,
-  duplicate external UUIDs, out-of-order records, dangling/wrong-kind refs,
-  malformed attributes, invalid/unsorted/duplicate sources and any
-  `snapshot_id` mismatch before touching current state. Source paths must be
-  normalized relative POSIX paths; records must be strictly sorted by
-  `(kind, id)` byte order (with duplicate-ID diagnostics taking precedence).
-  Date/date-time spans, time blocks, and recurring reminder ranges must not
-  have `start` later than `end`/`through` (actual instants are compared for
-  RFC 3339 timestamps, including differing offsets; equal endpoints are
-  accepted). Each `records.ndjson` line must be byte-identical to the
-  contract's canonical compact JSON: fixed top-level, refs and nested field
-  order, known attributes in whitelist order followed by unknown optional
-  attributes in lexicographic key order, no inline/trailing whitespace, no CR
-  or CRLF, and exactly LF line endings; mismatches return `invalid_record`.
-  Snapshot read/validation errors keep their stable diagnostic codes and
-  include the snapshot directory plus the relevant `manifest.json` or
-  `records.ndjson` path; record diagnostics keep their line number, and CLI
-  error JSON carries the same path-qualified message. Malformed/truncated
-  files return errors without panicking.
-- **Adapter registration**: six adapter-owned payload types are registered
-  under the contract kind strings as Meros type keys; five relation schemas
-  (`project`, `parent_task`, `depends_on`, `template`, `target`) model `refs`.
-  Payloads never contain Meros `ObjectId`s. Payloads are encoded in CSR via
-  versioned JSON payload codecs (version 1).
-- **Staging/publish**: a new `BoundStore<Store, CsrCodec>` and directory are
-  built locally inside a Meros transaction; only after full success are the
-  current-generation pointer and tombstones swapped in one infallible publish
-  step. Failure drops the staging store; the previous generation stays
-  current.
-- **Incremental transactional update**: `update_snapshot` / `update_snapshot_dir`
-  (and the CLI `apply` path after the first import) compares the new snapshot
-  with the current directory. A single Meros transaction updates changed
-  payloads and adds or removes entities and reference instances. Retained
-  references keep their original relation IDs. Object
-  identities stay stable for changed/unchanged entities; any validation or
-  injected failure rolls the transaction back with generation, revision,
-  directory and tombstones unchanged. Unchanged records are skipped by
-  `record_digest`.
-- **External identity directory**: maps `(vault_id, kind, business_uuid)` to
-  `(StoreId, ObjectId, generation, snapshot_id, record_digest)`. A full
-  `import` rebuild still allocates fresh generation/object ids; incremental
-  updates keep the same StoreId and stable ObjectIds. Absent keys from the same
-  vault become tombstones; reappearing keys clear them.
-- **Graph reads** return a shared immutable `Arc<WorkUnitGraph>` from
-  `work_unit_graph()`. The first read builds sorted direct and reverse rows
-  from the directory, `involving_role` and `bindings_of`, then checks the
-  global topological order. Held views survive updates. The next read after
-  a topology change rebuilds the graph. `transitive_dependencies()` traverses
-  it on demand. Neither the graph nor closure rows enter the state file.
-  `update_with_dependency_changes()` also returns the work-unit UUIDs added,
-  removed or given a different set of direct prerequisites. Replay, metadata
-  changes and payload-only edits report an empty set.
-- **JSON state export**: `export_json` / `apply --format json` writes
-  self-contained `consumer.json` with manifest, generation, records (typed
-  payloads + external refs + record digests) and tombstones; no Meros
-  `ObjectId`s appear in JSON. Recovery validates the manifest canonically,
-  record shape/kind/payload/refs/digests, tombstone invariants and rebuilds a
-  fresh Meros store in one transaction.
-- **CSR v1 state export**: `export_csr_files` / `apply --format csr` writes
-  `consumer.json` metadata + `store.csr` through public `BoundStore::export`
-  with the payload `CodecRegistry`. Recovery uses `BoundStore::recover`
-  (store id, codec budgets, all-or-nothing) and cross-checks every directory
-  entry and relation against the recovered store; corrupted/truncated/oversized
-  CSR and metadata fail with `state_corrupted` or `state_io_error`.
-- **Atomic state directory save + backup fallback**: `atomic::write_atomic` /
-  `atomic::write_atomic_with_backup` provide the reusable single-file
-  temp-write + `sync_all` + rename + directory-sync + optional `.bak` helper;
-  `save_state_dir` uses the same primitives for its multi-file layout. It
-  exports bytes first (so export errors touch no files), writes and `sync_all`s
-  `consumer.json.tmp` (+ `store.csr.tmp` for CSR), promotes the previous valid
-  current state to `consumer.json.bak` (+ `store.csr.bak` for CSR), renames
-  the temp files into place, syncs the directory and removes stale temp files.
-  A failed save leaves the previous current files intact; no `.tmp` file is
-  ever loaded as active state. `load_state_dir_with_info` / CLI `recover`
-  report `from_backup`; `load_state_dir` falls back to `.bak` files only when
-  the current files are missing or corrupt and the backup recovers cleanly,
-  while direct `recover_json`/`recover_csr` remain strict.
-- **Crash-point fault injection (test-only, opt-in)**: library
-  `SaveOptions` / `SaveCrashPoint::AfterTmpWrite` / `AfterBackupPromotion`
-  plus `save_state_dir_with_options` let a process abort mid-save; the CLI
-  exposes the same hook through the `PROJECTION_TEST_SAVE_CRASH=after_tmp` or
-  `after_backup` environment variable. Production code leaves it unset. Tests
-  spawn the CLI, assert an abort, and prove `.tmp`/current/backup remain
-  recoverable and consistent for both JSON and CSR before retrying.
-- **Drift detection** verifies `.mcbtodo-vault.json` and SHA-256 digests of
-  v1 documents under `projects/*/{project.md,tasks/*.md,units/*.md}` and
-  `{calendar,reminders,inbox}/*.md`. Root aliases resolve to the same Vault.
-  Internal symlinks on these paths, missing or mismatched identities and a
-  separate `work-items/*.md` namespace fail the check. Files outside the
-  source set such as a root README do not count as added documents.
-- **Core rejection evidence**: `tests/l2.rs` covers 10 invalid-state classes
-  (7 rejected by Meros Core contracts/codec/schema/transaction plus 3 adapter
-  guards around recovered state).
+检查最后的 `l2_real_vault_ok` 和 `drift_clean_after_restore`。这个[演练程序](examples/l2_real_vault.rs)依赖示例的项目路径和固定 UUID。`VAULT_SRC` 只适合与示例结构匹配的来源，`L2_WORKDIR` 应指向专用的空目录。要查看自己的导出，请单独使用 `mcb projection export --vault "$vault" --output "$work/snapshot"`，再把上节的 `snapshot` 变量指向该目录，并为这份 Vault 单独分配状态目录。
 
-## Deployment model and persistence boundaries
+<a id="design-summary"></a>
+## 从快照到可复用的图
 
-- **Single writer per state directory**: the L2 consumer is a single-writer
-  process; there is no cross-process lock or multi-writer coordination.
-- **`Store` is `!Sync`**: sharing a store across threads requires a
-  single-owner thread (message passing) or an external `Mutex`/`RwLock` that
-  serializes access. A shared mutex serializes access; it is **not** a
-  lock-free parallel-reader design.
+### 校验导出的内容
+
+只读取 `manifest.json` 和 `records.ndjson`。校验在更新当前状态之前完成。定位失败时，先按诊断中的文件路径和行号检查以下条件。
+
+| 输入 | 限制 |
+| --- | --- |
+| 清单与源路径 | 契约版本、种类、`snapshot_id` 要匹配。源路径为规范化 POSIX 相对路径，按序且不重复 |
+| 记录 | 外部 UUID 唯一，按 `(kind, id)` 字节序严格递增。重复 ID 诊断优先。引用必须存在且类型正确 |
+| 时间 | 日期区间、时间块与周期提醒起点不得晚于结束点。RFC 3339 时间按实际时刻比较，允许端点相同 |
+| 编码 | 紧凑规范 JSON，每行以 LF 结尾。顶层、引用与嵌套字段顺序固定。已知属性按约定顺序，未知可选属性按键排序。拒绝未知清单、记录、引用字段以及多余空白或 CRLF |
+
+如果手工格式化后遇到 `invalid_record`，从 Vault 重新导出，避免通过改动摘要绕过校验。
+
+### 处理身份和更新
+
+适配器注册六类数据，使用 `project`、`parent_task`、`depends_on`、`template`、`target` 五类关系保存引用。载荷只包含领域值。外部目录将 `(vault_id, kind, business_uuid)` 映射到 Store 身份、对象 ID、代次、快照 ID 和记录摘要。
+
+- 首次导入在临时 `BoundStore` 和目录中构造完整结果，成功才发布。全量重建会重新分配对象身份。
+- `update_snapshot_dir` 通过 `record_digest` 跳过未变化记录。一笔事务更新载荷、增删实体和引用。保留的实体和关系保持身份。消失的业务键留下删除记录，重现后清除。校验或写入失败时保留原代次、修订号、目录和删除记录。
+- `work_unit_graph()` 首次读取时按角色构建排序后的正反向依赖表并校验拓扑顺序，返回共享的 `Arc<WorkUnitGraph>`。已持有的视图保持可读。拓扑改变后，下次读取重建图。`transitive_dependencies()` 按需遍历。图和传递闭包行均不进入状态文件。
+- `update_with_dependency_changes()` 只报告新增、删除或直接前置集合改变的工作单元 UUID。单纯改标题、更新元数据或复放同一快照会得到空的依赖变更集。
+
+<a id="deployment-model-and-persistence-boundaries"></a>
+## 状态格式与中断恢复
+
+| 格式 | 当前文件 | 恢复方式 |
+| --- | --- | --- |
+| JSON | `consumer.json` | 校验清单、记录、引用、摘要与删除记录，重新构建 Store。保留业务身份，修订号重新计算 |
+| CSR | `consumer.json` 和 `store.csr` | 通过注册的载荷编解码器与 `BoundStore::recover` 恢复快照并核对目录、关系、身份和预算，保留 Store 修订号 |
+
+一个状态目录只应有一个写入方。默认 Store 为 `!Sync`。这里没有跨进程锁，也没有协调多个写入方的事务日志。
+
 - **Concurrent read/write requirements**: truly concurrent readers/writers, or
   durable per-mutation history across processes, require a future `Sync` or
   durable backend (ChangeSet/WAL-style). They are outside this L2 prototype.
-- **Persistence roles**: `atomic.rs` is an L2 state-file durability helper
-  (temp file + fsync + rename, optional one-generation `.bak`); CSR v1 is a
-  point-in-time `BoundStore::export` snapshot inside state files, not a WAL;
-  neither provides a transactional log across mutations or a multi-process
-  coordinator. The Vault remains the sole source of truth and the consumer
-  never writes back to it.
 
-## State formats and commands
+[文件发布代码](src/atomic.rs)提供 `write_atomic` 和 `write_atomic_with_backup` 等单文件操作。保存状态时先导出所有字节，再写入并同步 `.tmp` 文件，保留上一代有效文件为 `.bak`，替换当前文件并同步目录。首次保存没有备份。切换格式也按旧格式保留一组备份。多个文件的替换之间可能中断。
 
-```sh
-# Validate a snapshot directory
-cargo run --manifest-path tools/projection-prototype/Cargo.toml -- \
-  check tools/projection-prototype/tests/fixtures/complete-snapshot
+恢复时 `load_state_dir_with_info` 和 `recover` 会报告 `from_backup`。仅当主文件缺失或损坏且备份校验成功时回退。临时文件永远不作为活动状态。直接调用 `recover_json` 或 `recover_csr` 会严格校验传入数据。若遇到 `state_corrupted` 或 `state_io_error`，先保留出错目录，核对备份和源数据后再重建。
 
-# In-memory import and replay
-cargo run --manifest-path tools/projection-prototype/Cargo.toml -- \
-  import tools/projection-prototype/tests/fixtures/complete-snapshot \
-         tools/projection-prototype/tests/fixtures/complete-snapshot
+[故障测试](tests/l2.rs)在独立进程中用 `PROJECTION_TEST_SAVE_CRASH=after_tmp` 或 `after_backup` 主动中断保存，验证两种格式的恢复与重试。日常运行不要设置该变量。
 
-# Persisted state: import or incrementally update, saving CSR (default) or JSON
-cargo run --manifest-path tools/projection-prototype/Cargo.toml -- \
-  apply --state /tmp/projection-state --format csr <snapshot-dir>...
+### 漂移检查覆盖的文件
 
-# Convert exported state format
-cargo run --manifest-path tools/projection-prototype/Cargo.toml -- \
-  export --from /tmp/projection-state --format json --to /tmp/projection-state-json
+核对 `.mcbtodo-vault.json` 和以下源文件的 SHA-256 摘要。根目录别名可指向同一 Vault。身份缺失、不符、源路径内的符号链接和独立 WorkItem 命名空间会被拒绝。根目录 README 等范围外文件不算新增源文件。
 
-# Recover in a new process, query the graph, optionally check Vault drift
-cargo run --manifest-path tools/projection-prototype/Cargo.toml -- \
-  recover --state /tmp/projection-state --vault <vault-dir>
-
-# Drift only (exit 1 with outcome "drifted" on mismatch)
-cargo run --manifest-path tools/projection-prototype/Cargo.toml -- \
-  drift --state /tmp/projection-state --vault <vault-dir>
-
-# Four dependency policies over bundled inputs or two or more ordered exports
-cargo xtask run dependency-strategies
-cargo run --locked --release --manifest-path tools/projection-prototype/Cargo.toml \
-  --example dependency_strategies -- <snapshot-1> <snapshot-2>
-
-# Real mcbtodo Vault end-to-end run (requires an external mcbtodo binary)
-MCBTODO_BIN=/path/to/mcbtodo VAULT_SRC=/path/to/vault \
-  cargo run --release --manifest-path tools/projection-prototype/Cargo.toml --example l2_real_vault
-
-# Release synthetic scale/update/RSS probe (default sizes: 1000, 10000; cycles: 20)
-cargo run --release --manifest-path tools/projection-prototype/Cargo.toml \
-  --example scale_probe -- 1000 10000 100000
-cargo run --release --manifest-path tools/projection-prototype/Cargo.toml \
-  --example scale_probe -- --cycles 200 10000
-cargo run --release --manifest-path tools/projection-prototype/Cargo.toml \
-  --example scale_probe -- --cycles 20 100000
-
-cargo test --manifest-path tools/projection-prototype/Cargo.toml
-cargo clippy --manifest-path tools/projection-prototype/Cargo.toml --all-targets -- -D warnings
-cargo fmt --manifest-path tools/projection-prototype/Cargo.toml -- --check
+```text
+projects/*/project.md
+projects/*/tasks/*.md
+projects/*/units/*.md
+calendar/*.md
+reminders/*.md
+inbox/*.md
 ```
 
-State directory layout:
+## 复测查询和更新成本
 
-| Format | Active files | Previous valid backup | Temp staging |
-| --- | --- | --- | --- |
-| JSON | `consumer.json` | `consumer.json.bak` | `consumer.json.tmp` |
-| CSR | `consumer.json` + `store.csr` | `consumer.json.bak` + `store.csr.bak` | `consumer.json.tmp` + `store.csr.tmp` |
+```sh
+cargo test --locked --manifest-path tools/projection-prototype/Cargo.toml
+cargo xtask run dependency-strategies
+cargo run --locked --release --quiet --manifest-path tools/projection-prototype/Cargo.toml --example scale_probe -- --cycles 3 1000
+```
 
-The first save has no backup; each later successful save promotes the previous
-valid current state. Switching formats preserves the previous pair as a
-coherent backup under its own format marker. `apply` loads existing state (or
-its valid backup) in the state directory when present, applies fresh imports
-(no generation yet) or incremental transactional updates (existing
-generation), and saves the final state only after all snapshot jobs succeed.
-`recover` reports `from_backup`; `recover` and `drift` return exit code 1 when
-drift is detected. The prototype never writes to snapshot or Vault source
-directories. The `PROJECTION_TEST_SAVE_CRASH` environment hook is test-only
-fault injection and is documented here for reproducibility.
+[四种策略对照](docs/dependency-strategies.md)包含真实导出与单独标注的合成压力测试。要换成自己的数据，向 [dependency_strategies](examples/dependency_strategies.rs) 按时间顺序传入至少两份同一 Vault 的完整导出。比较首次构图、重复读取、每批维护和占用空间时，请同时核对查询频率和返回行数。[完整验证记录](docs/l2-validation.md)还包含长时间内存采样、错误分层和恢复实验。
+
+<a id="layout"></a>
+## 源码入口
+
+- [CLI](src/main.rs) → [输入契约](src/contract.rs) → [载荷与 Schema](src/model.rs) → [导入和图查询](src/consumer.rs) → [状态和漂移](src/state.rs)。
+- [契约测试](tests/consumer.rs) · [依赖变更测试](tests/dependency_updates.rs) · [样例数据](tests/fixtures/)。
+- [首次和重复读图](examples/l2_probe.rs) · [规模与内存探针](examples/scale_probe.rs)。工具是[独立工作区](Cargo.toml)，只在导出演练中调用外部 mcbtodo 命令。

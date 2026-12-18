@@ -1,4 +1,13 @@
-# Meros Core Performance Matrix
+# Meros Core 性能与复现实验
+
+| 要做的决定 | 从哪组实验读起 | 比较时保持一致 |
+| --- | --- | --- |
+| 首次构图慢在哪里 | [构建与推导](#build-and-derivation) | 相同的对象、关系、推导产品和谱系。分开计时构造、规划和写入 |
+| 已闭合的图又插入一条边 | [重复推导](#repeated-derivation) | 同时报新增产品数量和触及的连通分量。连通两条链可能引入平方量级的关系 |
+| 该不该存下所有推导结果 | [物化取舍](#when-to-materialize)与[消费者负载](../../tools/projection-prototype/docs/dependency-strategies.md) | 初建成本、读写比、更新后的第一次查询和峰值内存 |
+| 大图能否保存和恢复 | [原始结果](#actual-measured-results) | 检查成功与预算拒绝。10 万节点多层森林触及 CSR v1 的 16 MiB 限制 |
+
+原始数据保留各轮的机器、命令和计量单位。先运行 `cargo xtask run performance-matrix`，再用 `cargo xtask run derive-stages` 和 `cargo xtask run incremental-derive` 拆分成本。跨线程等待另见 [Runtime 实测](runtime.md#实测的调度成本)。
 
 ## Purpose
 
@@ -20,7 +29,7 @@ Measured on 2026-12-17 with a release build:
 ```sh
 cargo run --locked --release \
   --manifest-path benchmarks/meros-equivalent-control/Cargo.toml \
-  --example performance_matrix > /tmp/opencode/performance_matrix.out
+  --example performance_matrix > /tmp/performance_matrix.out
 ```
 
 Environment: Linux `7.3.8-15-omarchy` `aarch64` (local machine), `rustc 1.100.1` / `cargo 1.100.1`, release profile. The example has no third-party dependencies.

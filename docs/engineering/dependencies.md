@@ -1,32 +1,24 @@
-# 工程依赖纪律
+# 怎样选择依赖
 
-本文界定 `meros-core` 的零依赖语义核与独立应用/工具复用成熟库之间的边界。它属于当前工程约束（见[设计哲学](../philosophy.md)），不改变任何冻结语义契约；`specs/` 仍是 Core 行为唯一权威。
+Meros 跟随最新 stable Rust。仓库使用 rustup 默认工具链，直接运行 Cargo，不固定 MSRV、`rust-version` 或工具链文件。`0.x` 的 Rust 接口允许快速演进。遇到破坏性改动，同步改调用方、测试、示例和[迁移说明](../releases/changelog.md)。冻结语义由[规范](../../specs/README.md)单独管理。
 
-## 工具链与脚本语言纪律
+## 先找到依赖的使用者
 
-- 跟随最新 stable Rust，直接使用 rustup 默认的 Rust 工具链与 Cargo。仓库不设置 MSRV，不维护 `rust-version`、工具链版本配置文件或额外工具链参数。
-- `0.x` 允许按消费者需求快速调整 Rust API。开发分支与 crates.io 快照的关系见[路线图](../roadmap.md)。
-- 纯 Rust 项目优先使用 `xtask` 等 Rust 原生工程任务与工具；不引入其他脚本语言文件，除非先说明必要性并取得维护者明确同意。
+| 需要解决的问题 | 放在哪里 | 原因 |
+| --- | --- | --- |
+| 关系、事务、推导、快照语义 | 内部契约与默认实现 | `meros-core` 的普通依赖限于 Meros 内部 crate，无外部开发依赖，使用 `std` 并禁止 unsafe |
+| 线程间交接、异步等待 | facade 的可选 [`runtime`](runtime.md) | 使用标准库。调用方继续选择自己的异步执行环境 |
+| JSON、TOML、语法解析 | 独立工具、基准或应用 | 复用成熟解析器。`xtask` 可用 `serde` 和 `toml` |
+| 文件、数据库、远程传输 | 独立后端或消费应用 | 应用选择持久化、故障恢复和外部权限策略。CSR 的格式单独版本化 |
 
-## 三个目标分开表述
+仓库工具优先用 Rust 和 `xtask`。引入其他脚本语言的文件之前，说明必要性并取得维护者同意。早期 [PoC](../archive/pocs/) 中的手写解析器只供追溯。外部 `meros-repo-index`、基准和 UAH 分别维护自己的依赖。
 
-- **纯 Rust**：整个项目可以使用 Rust 实现；这不是「不依赖任何 crate」。
-- **零外部运行时**：`meros-core` 不引入异步运行时、网络、数据库或脚本运行时。
-- **零第三方外部依赖**：`meros-core` 的普通/开发依赖不引入第三方外部库（仅依赖 Meros 内部契约与默认实现 Crate；无外部 dev-dependencies）；独立应用、工具与 CI 辅助程序可以使用成熟 Rust crate，不反向给 Core 增加外部依赖。
+## 检查一次变更
 
-## 分层依赖策略
+```sh
+cargo tree --locked -p meros-core
+cargo tree --locked -p meros --features runtime
+cargo xtask run dependency-graph
+```
 
-| 层面 | 依赖策略 |
-| --- | --- |
-| `meros-core` | 零第三方外部依赖（依赖仅限 Meros 内部 Crate，开发依赖为空）、`#![forbid(unsafe_code)]`；Core 语义只用 `std` |
-| Codec 核心语义 | Rust 原生、显式版本化 CSR；不依赖具体序列化库或存储后端 |
-| 独立应用与工具 | 新应用优先使用 `meros` facade，按需直接使用契约 crate 或 `meros-core`。工具可以使用成熟 Rust crate（如 `serde_json`、`toml`）与标准库 |
-| JSON / TOML | 新工具与消费者优先复用成熟解析器；不新写通用子集解析器 |
-| 程序语法分析 | 按实际需要复用成熟解析设施；不为了演示重复实现编译器/解析器 |
-| 网络与数据库 | 不重复实现成熟基础设施；不在 Core 内引入；边界与后端由独立机制/上层负责 |
-
-## 与现有代码的关系
-
-- 外部消费者 `meros-repo-index`（已移出主仓库）使用 `serde_json` 与 `toml` 解析外部 `cargo metadata`；根 workspace 中的模块化契约/语义/默认实现 Crate 保持零第三方外部依赖，`xtask` 可使用 `serde`/`toml`，独立基准与 UAH 工具各自管理依赖。
-- 三个 M-009 PoC 与 `plain_baseline.rs` 已归档到 `docs/archive/pocs/`，**不再扩展**；其中历史遗留的 std-only 子集解析代码仅作为原型历史保留，不代表新工具应重复实现 JSON/TOML/语法解析。
-- 新代码评审时须区分业务数据、验收/测试代码与框架接入样板；不因原型中的解析样板扩大 Core 依赖或抽象。
+先确认新依赖落在哪个包，再看有无环和越层引用。工具使用新的解析库时，在该工具自己的工作区运行[对应检查](verification.md)。若接入代码在多个应用中重复，按 [API 分工记录](api-friction.md)区分领域规则、便利接口和需要裁决的新语义。

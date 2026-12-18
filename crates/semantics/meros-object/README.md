@@ -1,13 +1,13 @@
 # meros-object
 
-Object kinds, payload records and stable TypeKey registry.
+Implement `ObjectRead` for typed reads, object enumeration and metadata. `ObjectLookup` supplies the object checks needed when validating references. Use `ObjectKind` to distinguish data, scopes and relation instances in a shared ID space.
 
-- **Standard**: Meros Object Standard 1.0
-- **Profiles**: object.base
-- **Dependencies**: Depends on meros-types and meros-provenance.
-- **Compatibility**: implements the declared Meros Standard version range `^1.0`; crate version `meros-object` is independently versioned (SemVer).
-- **Semantic specification**: see [`specs/`](../../../specs/) module standards and the mapped existing specifications: `specs/object-model.md`.
-- **Module standard**: [`specs/object/standard.md`](../../../specs/object/standard.md)
-- **Conformance**: official implementations run `meros-conformance`; third-party implementations may depend only on public contract crates and run the same suite.
+`TypeRegistry` associates one Rust type with one stable key. Repeat registration of the same pair is harmless. Test both conflict directions and preserve the original mapping after an error. Persist the stable key across process restarts.
 
-See [`CHANGELOG.md`](CHANGELOG.md), [docs/README.md](../../../docs/README.md) (documentation portal), and [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) for build, test, conformance and release commands.
+## Standard and conformance
+
+[Meros Object Standard 1.0](../../../specs/object/standard.md) · `object.base`
+
+The supported standard range is `^1.0`. The [crate version and dependencies](Cargo.toml) evolve independently. Related semantics include [object-model](../../../specs/object-model.md).
+
+[Public API](src/lib.rs) · [Conformance suites](../../../crates/meros-conformance/README.md) · [Changelog](CHANGELOG.md) · [Documentation](../../../docs/README.md) · [Contributing](../../../CONTRIBUTING.md)

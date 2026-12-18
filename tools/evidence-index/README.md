@@ -1,148 +1,101 @@
 # evidence-index
 
-An independent Markdown knowledge/evidence index built on the current `meros` facade. It scans
-the repository's real Markdown files under `docs/` and `specs/`, records document metadata, indexes
-links as typed `evidence.links_to` relations, and supports transactional incremental updates,
-CSR snapshot recovery, backlinks, broken-link reports and drift checks.
+查出仓库里谁引用了某份文档、哪些相对链接已失效，以及索引和工作目录是否一致。工具只读取仓库下 `docs/` 和 `specs/` 中的 Markdown。索引单独保存，原文档保持不变。
 
-The adapter defines its own `EvidenceDocument` payload, link schema, reconciliation rules and
-persistence format. The facade's `SchemaBuilder` declares both endpoints of a link, `Query`
-reads typed payloads and role bindings, and `ResultContext` adds the document path and object
-ID to a failed lookup.
+## 从扫描到反查
 
-## Dependency boundary
-
-- Build from the repository checkout with the latest stable Rust. This tool has its own Cargo
-  workspace and lockfile, outside the root workspace. It uses edition 2024 and forbids unsafe code.
-- Its sole direct dependency is `meros = { path = "../../crates/meros" }`. The facade and its
-  transitive dependencies resolve to the same checkout. Changes to the facade are picked up on
-  rebuild. See the [migration record](docs/validation.md#facade-migration-record).
-- The independent `tools/projection-prototype` workspace continues to use the published
-  `meros-core = "0.3.0"` for its mcbtodo projection.
-
-## Architecture
-
-- **Payload / type key:** `EvidenceDocument { path, title, status, bytes, lines, digest, links }`
-  under stable type key `evidence.document/v1`. `title` is the first ATX heading (fallback file
-  stem); `status` is parsed conservatively from a `Status:` / `状态：` line (blockquote, bullet and
-  bold markers tolerated; no roadmap-specific wording hardcoded; fallback `unspecified`).
-- **Digest:** deterministic FNV-1a 64 labelled `fnv1a64:<16 hex>`, used **only** as a change
-  fingerprint (explicitly not a cryptographic hash).
-- **Relation schema:** `evidence.links_to` with `source: Document` and `target: Document`, both
-  `ExactlyOne`. Markdown inline relative links are extracted; URLs/schemes, anchors, images,
-  non-`.md` targets, backslash paths, paths escaping the repo root and targets outside `docs/`/`specs/` are
-  ignored. `..` is normalized lexically and safely (pop failure => ignored). Payload `links` keeps
-  sorted unique resolved in-scope `.md` targets, including targets not currently indexed; Meros
-  relations are created only for targets that exist (Meros referential integrity forbids dangling
-  relations).
-- **Broken links definition:** an in-scope resolved `.md` target present in a document's Meros
-  payload links but absent from the external path directory. Links to files outside
-  `docs/`/`specs/` are external/unindexed, not broken.
-- **Identity and persistence:** stable `BoundStore` per canonical repository root with
-  `StoreId = "evidence-index/<fnv1a64(canonical root)>"`. The index maps each root-relative
-  path to an object ID and digest, and keeps tombstones for removed paths. The map key replaces
-  `DirectoryEntry.path` and `Tombstone.path`. Read `store_id()` and `generation()` on the index
-  instead of individual entries. Writes use `Provenance::Observed`.
-- **Incremental transaction.** Every scan reads, fingerprints and parses the full tree, even
-  when timestamps and file sizes match. The scanner processes paths in sorted order.
-  `apply_scan` compares payloads including their digests, plans changes against one read
-  view, then commits all
-  document and relation writes together. Only sources with changed link lists need their old
-  outgoing edges read. Removing a document collects both roles and deduplicates relation IDs.
-  A previously missing target can resolve a link from an unchanged document.
-  A body-only edit keeps every relation ID. Changing A's targets from B and C to B and D
-  deletes A → C, inserts A → D and keeps A → B. The report counts only those actual writes.
-  The directory and tombstones change after commit. An error rolls back the transaction.
-- **Rust API.** Use `store()`, `directory()`, `generation()`, `tombstones()`, `root()` and
-  `store_id()` for inspection. These fields are private so changes cannot bypass reconciliation.
-  Use `apply_scan` with a complete scan, including sorted unique in-scope targets.
-- **Snapshot v2.** `index.bin` holds the `EVINDEX2` header, generation, canonical root,
-  tombstones, one complete CSR v1 stream and an FNV-1a 64 checksum for accidental corruption.
-  `BoundStore::export` and `BoundStore::recover` use the registered `evidence.document/v1`
-  payload codec. Recovery derives the StoreId from the root, rebuilds the directory from typed
-  documents and verifies path uniqueness, link targets, relation pairs and tombstone ranges.
-- **Queries.** `backlinks(path)` looks up one target with `Query::involving_role`, reads matching
-  pairs with `binding_pair` and sorts source paths. Missing targets return an empty list.
-  `query(Some(path))` also counts all relations and reads all documents for broken links and
-  status counts. CLI queries recover and validate the snapshot first. `--root` adds a file scan
-  for drift. `links()` explicitly materializes all pairs.
-
-## Rebuilding after the state format change
-
-The previous `metadata.txt` and `store.csr` pair and its backups cannot be loaded as v2.
-If only legacy files exist, the CLI returns `corrupt_state` and leaves them untouched.
-Keep the old directory and build a new index from the original Markdown, for example from
-the repository root with a fresh state path outside the document tree.
+在 **Meros 仓库根目录**用最新 stable Rust 依次执行以下命令。状态目录由 `mktemp` 新建，避免覆盖旧数据。
 
 ```sh
-cargo run --locked --release --manifest-path tools/evidence-index/Cargo.toml -- update --root . --state ../evidence-state-v2
+manifest=tools/evidence-index/Cargo.toml
+state=$(mktemp -d)
+cargo run --locked --quiet --manifest-path "$manifest" -- scan --root .
+cargo run --locked --quiet --manifest-path "$manifest" -- update --root . --state "$state"
+cargo run --locked --quiet --manifest-path "$manifest" -- recover --state "$state"
+cargo run --locked --quiet --manifest-path "$manifest" -- query --state "$state" --root . --backlinks docs/README.md
+cargo run --locked --quiet --manifest-path "$manifest" -- update --root . --state "$state"
 ```
 
-A fresh import starts a new generation and revision history, discards old tombstones and
-allocates object IDs afresh. Resolve paths again after rebuilding or falling back to an earlier
-snapshot. An ID allocated after that snapshot may be reused.
+| 命令 | 怎样看结果 |
+| --- | --- |
+| `scan` | 直接读文件。先看 `broken_link_count`，再按 `broken_links` 中的 `source` 与 `target` 查原文 |
+| `update` | 空目录首次返回 `fresh`。文件有变化时返回 `incremental`，列出新增、更新、删除的路径和关系变更数 |
+| `recover` | 从主文件或有效备份恢复。可在新进程重新读取已保存状态 |
+| `query` | `--backlinks` 接受相对于仓库根目录的路径。加 `--root` 会扫描源文件并返回漂移报告，列出缺失、改动和新增路径 |
+| 再次 `update` | 源文件不变时返回 `noop`，不重写状态文件 |
 
-## Diagnostics and error locations
+在 Arch Linux 上，AUR 软件包 `meros-evidence-index` 安装的命令名是 `evidence-index`。安装后可直接执行 `evidence-index --help`。例如 `evidence-index scan --root .` 等价于第一条扫描命令。要持续更新，选定一个专用状态目录并在后续调用中复用 `--state`。
 
-The CLI reports `io_error`, `corrupt_state`, `state_missing`, `root_mismatch`, `meros_error` or
-`injected_failure`. Snapshot errors identify the file and include a byte offset where available.
-Scan errors name the source path. Validation identifies the document, payload link index or
-relation pair. A broken-link record still contains only `source` and `target`.
+## 哪些链接会被报告
 
-## Deployment model
+只处理范围内的 Markdown 行内相对链接。工具按词法规范化路径，忽略外部 URL、纯锚点、图片、非 Markdown 目标、反斜杠路径以及越出根目录或扫描范围的目标。它检验文档是否存在，不验证标题锚点。因而 `broken_link_count` 为零只说明范围内的目标文件都存在。
 
-- **Single writer.** One process/owner owns a state directory at a time; updates are serialized.
-  `BoundStore` is `!Sync`, so it cannot be shared across threads for parallel readers/writers.
-  Run the index in a single owner thread, or protect it with an external `Mutex` (all reads and
-  writes through that owner). There is no multi-process lock, daemon, or concurrent-writer
-  coordination; two `update` processes targeting the same state directory are unsupported.
-- **Publishing.** A changed update writes and syncs a new temporary file, renames a validated
-  primary to `index.bin.bak`, renames the temporary file to `index.bin`, then syncs the state
-  directory. A directory sync failure can be reported after the new primary is visible.
-  `save_state_dir` checks the destination before a standalone save. The update path already
-  knows which file it recovered. A no-op update writes nothing, including after fallback.
-- **Recovery.** If the primary is absent or invalid, recovery tries the backup. This also
-  covers an interruption between renames. A subsequent changed update keeps that valid backup
-  in place. Other read failures abort the operation. With no current, backup or legacy files,
-  `load_state_dir` returns `None` and `recover_state_dir` reports `state_missing`. There is no
-  WAL. This protocol assumes one owner and a filesystem supporting replacement by rename
-  and directory sync.
+每篇文档保存去重排序后的全部目标路径，包括尚不存在的目标。只有两端都存在时，才写入 `evidence.links_to` 关系。若链接目标缺失，反查该目标会得到空列表，断链报告仍会保留这条引用。
 
-## Commands
+<a id="architecture"></a>
+## 一次编辑会改动什么
+
+假设 A 同时引用 B 和 C。把 C 改成 D 后，索引保留 A → B 的关系身份，删除 A → C，若 D 存在则新增 A → D。只改正文会保留全部关系 ID。稍后新建 D 时，即便 A 没有再次编辑，索引也会补上关系。
+
+1. **扫描。** 每次完整读取和解析文档，按路径排序。即使大小和修改时间都没变，也会比较载荷和内容指纹。`fnv1a64` 用于检测变化，不能证明数据来源可信。
+2. **核对。** `apply_scan` 要求完整扫描结果。它在同一只读视图上规划差异，只有链接列表变化的源文档才需读旧出边。删除文档时同时收集两侧引用并去重。
+3. **提交。** 文档和关系在同一笔事务内更新。成功后再更新路径目录和删除记录。写入标记为 `Observed`。要检查状态，可用 `store()`、`directory()`、`generation()`、`tombstones()`、`root()` 和 `store_id()`。
+4. **反查。** 库方法 `backlinks(path)` 用 `Query::involving_role` 找目标，再用 `binding_pair` 提取来源并排序。`links()` 会收集全部关系对。命令行 `query` 还要恢复快照、统计状态和断链，加 `--root` 还会重读文件。测热点反查时请单独计时。
+
+[数据模型](src/model.rs)用 `evidence.document/v1` 注册 `EvidenceDocument`。它保存路径、标题、状态、字节数、行数、指纹和引用目标。标题取首个 ATX 标题，缺失时用文件主名。状态从 `Status:` 或 `状态：` 行提取，缺失时为 `unspecified`。`SchemaBuilder` 将 `source` 和 `target` 都限定为一个文档。
+
+<a id="deployment-model"></a>
+## 文件发布和中断恢复
+
+**一个状态目录同时交给一个写入方。** 没有跨进程锁。每次更新使用规范化仓库根路径派生的 `StoreId`，移动仓库后请重新建索引。默认 `BoundStore` 为 `!Sync`，进程内也需串行化访问。
+
+[状态文件](src/state.rs) `index.bin` 以 `EVINDEX2` 开头，包含代次、规范化根路径、删除记录、完整的 CSR v1 流和校验和。恢复时从类型化文档重建目录，并核对路径唯一性、目标、关系对和删除记录范围。
+
+- 有修改时，先写入并同步临时文件，把有效的旧主文件提升为 `index.bin.bak`，再替换主文件并同步目录。目录同步报错时新文件可能已经可见，应先恢复核对。
+- 主文件缺失或无效时尝试备份，覆盖两次重命名之间的中断窗口。其他读取错误会停止操作。回退后若没有变化，`noop` 也不会重写主文件。下一次有变化时保留有效备份。
+- 此流程依赖文件系统支持重命名替换和目录同步。索引只保存快照，没有逐笔事务日志。原始 Markdown 是重建依据。
+
+<a id="rebuilding-after-the-state-format-change"></a>
+## 从旧状态格式重建
+
+旧版 `metadata.txt` 和 `store.csr` 及其备份不能作为 v2 状态加载。只有旧文件时会返回 `corrupt_state`，原文件保留。请保留旧目录，在前述命令中为 `update` 换一个空的状态目录，从源文档重新导入。
+
+新导入会重置代次和修订历史，重新分配对象 ID，并丢弃旧删除记录。回退到早期快照后，快照之后分配过的 ID 也可能重新出现。两种情况下都要按路径重新解析身份。
+
+<a id="diagnostics-and-error-locations"></a>
+## 排查失败
+
+数据命令成功时输出一行 JSON。执行失败时退出码为 1，JSON 中包含 `outcome=error`、`code` 和 `message`。参数错误退出码为 2，用法写到标准错误。
+
+| 诊断码 | 先检查 |
+| --- | --- |
+| `state_missing` | 路径是否正确，是否已运行 `update` |
+| `root_mismatch` | 当前仓库根路径是否与创建索引时相同 |
+| `corrupt_state` | 主文件、备份和旧版文件。快照错误会尽量给出字节偏移 |
+| `io_error` | 诊断所指的文件、目录或读取权限 |
+| `meros_error` | 文档路径、对象 ID、链接下标或关系对。`ResultContext` 保留底层错误 |
+| `injected_failure` | 测试注入的失败 |
+
+<a id="dependency-boundary"></a>
+## 开发依赖
+
+此工具有独立的 [Cargo 工作区](Cargo.toml)和锁文件，edition 2024，禁止不安全代码。唯一直接依赖为当前仓库的 [meros](../../crates/meros/README.md)。对照[迁移记录](docs/validation.md#facade-migration-record)和使用独立发布版 `meros-core` 的 [Vault 投影原型](../projection-prototype/README.md)，可以比较两种接入方式。
+
+<a id="commands"></a>
+## 运行测试与测量
 
 ```sh
-cargo run --manifest-path tools/evidence-index/Cargo.toml -- scan --root <repo>
-cargo run --manifest-path tools/evidence-index/Cargo.toml -- update --state <dir> --root <repo>
-cargo run --manifest-path tools/evidence-index/Cargo.toml -- recover --state <dir>
-cargo run --manifest-path tools/evidence-index/Cargo.toml -- query --state <dir> [--root <repo>] [--backlinks <path>]
-
-# Evidence/benchmark examples (not part of default tests)
-cargo run --release --manifest-path tools/evidence-index/Cargo.toml --example scale_probe -- --root <repo> --cycles 100
-cargo run --release --manifest-path tools/evidence-index/Cargo.toml --example scale_probe -- --synthetic 500 --cycles 100
-cargo run --locked --release --manifest-path tools/evidence-index/Cargo.toml --example scale_probe -- --stages --root . --cycles 100
-cargo run --manifest-path tools/evidence-index/Cargo.toml --example plain_equivalence -- --root <repo>
+cargo test --locked --manifest-path tools/evidence-index/Cargo.toml
+cargo run --locked --release --quiet --manifest-path tools/evidence-index/Cargo.toml --example plain_equivalence -- --root .
+cargo run --locked --release --quiet --manifest-path tools/evidence-index/Cargo.toml --example scale_probe -- --stages --root . --cycles 3
+cargo run --locked --release --quiet --manifest-path tools/evidence-index/Cargo.toml --example scale_probe -- --synthetic 500 --cycles 3
 ```
 
-All commands print one line of JSON. `scan` is read-only. `update` imports fresh state when the
-state directory is empty, applies an incremental transaction otherwise, and reports `fresh` /
-`incremental` / `noop` with added/updated/removed paths, document/relation counts, relation changes,
-broken link count, status counts and committed revision. `query --root` adds a drift object
-(`clean`, `checked_sources`, `missing`, `changed`, `added`); `--backlinks <path>` adds backlinks.
-Errors print `{"outcome":"error","code":...,"message":...}` and exit non-zero.
+`incremental_avg_ms` 包含完整更新。`apply_scan_avg_ms` 只测内存核对，排除扫描、恢复和写盘。`backlinks_avg_us` 单独测一个目标的反查。
 
-The release example `scale_probe` times the full update in `incremental_avg_ms`. It also
-reports one-target lookup cost in `backlinks_avg_us` and in-memory reconciliation in
-`apply_scan_avg_ms`. The latter excludes filesystem scanning, recovery and persistence.
+`--stages` 将正文修改、无变化和单条链接变化分开，每种重复 `--cycles` 次。`avg_ms.*.wall` 含索引释放，扫描的三类 `*_work` 相加得到 `scan`。该实验使用源文件的临时副本，要求至少一个文档可新增自链接。若要保留副本并选择文件系统，使用 `--work-dir` 指向已存在父目录下尚未创建的新目录。
 
-With `--stages`, the probe times complete body edits, no-ops and single link changes separately
-with `profile_update`. Each scenario gets `--cycles` iterations. `avg_ms.*.wall` includes index
-disposal. The three `*_work` totals sum to `scan`. The link scenario needs at least one path
-that can take a new Markdown self-link. The probe copies source files into a temporary directory.
-Use `--work-dir <new-dir>` to choose a filesystem and retain the copy. Its parent must exist and
-the leaf must be unused. Omitting `--stages` runs the ordinary update without stage timers.
+<a id="validation-record"></a>
+## 验证记录
 
-## Validation record
-
-Tests, real-repository runs, repeated-update/memory probes, plain Rust equivalence comparison and
-consumer friction are recorded in [docs/validation.md](docs/validation.md). Current default test
-suite has **32 passing tests** (11 unit and 21 integration). See the [complete update timings](docs/validation.md#full-update-stages) and [relation measurements](docs/validation.md#relation-queries-and-incremental-updates).
+参考[完整更新各阶段](docs/validation.md#full-update-stages)、[关系查询与增量更新](docs/validation.md#relation-queries-and-incremental-updates)以及[真实仓库、长期运行与等价对照记录](docs/validation.md)。

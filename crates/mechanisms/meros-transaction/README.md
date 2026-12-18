@@ -1,13 +1,13 @@
 # meros-transaction
 
-Transaction boundary, RYOW, atomic commit/rollback and consistency contracts.
+Use `TransactionalStore` for closures that must commit together. `TransactionWrite` exposes staged changes to the next read. `TransactionControl` provides commit, rollback and checks for a failed write.
 
-- **Standard**: Meros Transaction Standard 1.0
-- **Profiles**: transaction.base
-- **Dependencies**: Depends on store/semantic contracts. `meros-store::StoreTransaction` is the backend session primitive; `TransactionalStore`/`TransactionCoordinator` layer write, commit/rollback, RYOW and derivation-plan application on top. In v0.1 Transaction is a Store Backend capability (checked via `store.transactional`), not an independent `MerosCoreBuilder` generic parameter.
-- **Compatibility**: implements the declared Meros Standard version range `^1.0`; crate version `meros-transaction` is independently versioned (SemVer).
-- **Semantic specification**: see [`specs/`](../../../specs/) module standards and the mapped existing specifications: `specs/transaction-read-consistency.md`, `specs/object-model.md`.
-- **Module standard**: [`specs/transaction/standard.md`](../../../specs/transaction/standard.md)
-- **Conformance**: official implementations run `meros-conformance`; third-party implementations may depend only on public contract crates and run the same suite.
+Test a closure that catches a write error and then returns success. A failed write must still prevent the batch from committing. Also test explicit rollback and dropping the handle. The backend supplies the session through [meros-store](../meros-store/README.md). A single transaction can apply a derivation plan alongside its inputs.
 
-See [`CHANGELOG.md`](CHANGELOG.md), [docs/README.md](../../../docs/README.md) (documentation portal), and [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) for build, test, conformance and release commands.
+## Standard and conformance
+
+[Meros Transaction Standard 1.0](../../../specs/transaction/standard.md) · `transaction.base`
+
+The supported standard range is `^1.0`. The [crate version and dependencies](Cargo.toml) evolve independently. Related semantics include [transaction-read-consistency](../../../specs/transaction-read-consistency.md) · [object-model](../../../specs/object-model.md).
+
+[Public API](src/lib.rs) · [Conformance suites](../../../crates/meros-conformance/README.md) · [Changelog](CHANGELOG.md) · [Documentation](../../../docs/README.md) · [Contributing](../../../CONTRIBUTING.md)

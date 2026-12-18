@@ -1,13 +1,13 @@
 # meros-query
 
-Query engine contract, snapshots, lazy composition and RoleJoin.
+Implement `QueryEngine` to supply query algorithms over `StoreRead`. Use `StoreSnapshot` to anchor a borrowed view and `RoleJoinExt::role_join` to stream pairs of objects bound in the same relation.
 
-- **Standard**: Meros Query Standard 1.0
-- **Profiles**: query.base
-- **Dependencies**: Depends on foundation/semantic contracts, derivation and store.
-- **Compatibility**: implements the declared Meros Standard version range `^1.0`; crate version `meros-query` is independently versioned (SemVer).
-- **Semantic specification**: see [`specs/`](../../../specs/) module standards and the mapped existing specifications: `specs/query-and-invariants.md`, `specs/snapshot-semantics.md`.
-- **Module standard**: [`specs/query/standard.md`](../../../specs/query/standard.md)
-- **Conformance**: official implementations run `meros-conformance`; third-party implementations may depend only on public contract crates and run the same suite.
+Preserve the input order, relation order and multiplicity of repeated matches. Collect IDs into a `ScopeView` only when the caller needs a set. The [indexed implementation](../../implementations/meros-query-indexed/README.md) shows how to consume the Store's role lookups.
 
-See [`CHANGELOG.md`](CHANGELOG.md), [docs/README.md](../../../docs/README.md) (documentation portal), and [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) for build, test, conformance and release commands.
+## Standard and conformance
+
+[Meros Query Standard 1.0](../../../specs/query/standard.md) · `query.base`
+
+The supported standard range is `^1.0`. The [crate version and dependencies](Cargo.toml) evolve independently. Related semantics include [query-and-invariants](../../../specs/query-and-invariants.md) · [snapshot-semantics](../../../specs/snapshot-semantics.md).
+
+[Public API](src/lib.rs) · [Conformance suites](../../../crates/meros-conformance/README.md) · [Changelog](CHANGELOG.md) · [Documentation](../../../docs/README.md) · [Contributing](../../../CONTRIBUTING.md)

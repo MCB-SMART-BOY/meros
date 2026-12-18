@@ -1,42 +1,44 @@
-# Meros Verification Summary
+# 怎样验证一次修改
 
-本页汇总当前工作区的检查结果与验证矩阵。Workspace 测试计数与 18 个可发布 Crate 版本记录在 [verification.generated.md](verification.generated.md)；本页的人工摘要行由 `cargo xtask evidence --write` 同步，范围与计划见 [Meros Roadmap](../roadmap.md)。
+从仓库根目录运行。默认工作区记录为 **241 passed / 0 failed / 3 ignored**。这个计数只对应 `cargo test --locked --workspace`。启用 Runtime、显式运行忽略测试和独立工程会得到不同的数字。
 
-当前 workspace 测试结果：**241 passed / 0 failed / 3 ignored**（完整计数与 18 个可发布 Crate 版本见 [verification.generated.md](verification.generated.md)）。
+## 选择检查范围
 
-## Verification summary (2026-12-17)
+| 改动 | 命令 | 关注点 |
+| --- | --- | --- |
+| 入门说明与链接 | `cargo xtask docs`、`cargo test --locked -p xtask --test docs` | 路径存在性。另检查标题锚点和复制出来的示例 |
+| 默认实现 | `cargo xtask check`，交付前 `cargo xtask verify` | 格式、严格 lint、工作区测试、依赖方向、模块一致性、示例与发布元数据 |
+| 异步提交和回执 | `cargo test --locked -p meros --features runtime` | 队满、重入、唤醒、分区隔离、所有者异常退出 |
+| 替换模块 | `cargo xtask run dependency-graph`、[一致性套件](../../crates/meros-conformance/README.md) | 组件类型与能力归属、独立 Store、事务回滚、错误顺序 |
+| 公开 API | `cargo test --locked --workspace --all-features` 和下方 rustdoc 检查 | 公开示例、跨模块引用及可选功能 |
+| 性能 | `cargo xtask benchmark`、`cargo xtask run performance-matrix` | 先验证等价性，再比较[分段成本](performance-matrix.md) |
+| 发行材料 | `cargo xtask release-check`、`cargo xtask run package-check` | 预检 18 个包和归档内容。实际发布另行执行 |
 
-| Check | Result |
-| --- | --- |
-| `cargo fmt --all -- --check` | pass |
-| `cargo clippy --locked --workspace --all-targets -- -D warnings` | pass |
-| `cargo test --locked --workspace` | **241 passed / 0 failed / 3 ignored** |
-| `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps` | pass (broken intra-doc links fixed; CI enforces strict rustdoc link check) |
-| `cargo xtask check` / `verify` / `ci` / `docs` / `release-check` / `run docs-build` | all pass; read-only paths do not mutate repository state |
-| `cargo xtask benchmark` | 通过。两档图每种实现各完成 44,490 项检查。另用 `cargo xtask run derive-stages` 核对闭包、首次触发谱系、固定点和快照。`cargo xtask run incremental-derive` 检查八种图的重复推导、会话、事务和物化收益。详见[分段对照](performance-matrix.md#build-and-derivation)与[重复推导](performance-matrix.md#repeated-derivation)。 |
-| `cargo run -p meros --example facade_helpers` | `facade_helpers ok: store_objects=3 bound_objects=2` (Query / registry / ContextualError / relation replacement helper smoke path) |
-| `cargo xtask run package-check` | pass; 18 publishable crates produce valid `cargo package --list` output |
-| `cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml` | 7 passed |
-| `cargo run --locked -q --manifest-path tools/meros-uah/Cargo.toml -- check` | `check: ok` |
-| Dependency DAG / classification test (`xtask --test dependencies`) | pass; 19 workspace packages, no cycles/forbidden edges; docs and code DAG aligned after M6 derivation/codec dependency changes |
-| Markdown link check (`xtask --test docs`) | pass |
-| CI workflow YAML | `.github/workflows/ci.yml` parses; module matrix + workspace job (incl. strict rustdoc link check and evidence check) + package verification + independent benchmarks/tools/consumers |
-| Standards | eight frozen root specs preserved; 12 module standards expanded with operations/error-order/state/failure/conformance detail; compatibility matrix present |
-| Compatibility / metadata | every formal crate has independent SemVer (M6 minor bumps applied), README, CHANGELOG, `[package.metadata.meros]` standard/version/profiles and workspace lints |
-| Legacy component disposition | external `meros-repo-index` moved out; `benchmarks/meros-equivalent-control` independent workspace; `tools/meros-uah` independent; PoCs + plain baseline archived under `docs/archive/pocs/`; concise examples retained; engineering docs slimmed to current architecture + `CONTRIBUTING.md`; historical engineering records archived |
-| M6 conformance / replacement | public per-module suites (object/schema/scope/dynamic/relation/provenance/transaction/query/derivation/codec) run against MemoryStore, SnapshotStore (including `scope.dynamic` and `CodecState`), independent QueryEngine, Deriver and StateCodec; Builder rejects wrong standard/foreign profile; `scope.dynamic` is an explicit optional profile (Builder does not require it); StoreWrite owns no derivation algorithm |
-| Source cleanup | no uncompiled legacy source files; legacy scope/relation/derivation/bound_store copies removed; boundary tests assert absence |
-| Transaction/scope contracts | `StoreTransaction` backend session primitive + `TransactionCoordinator`; `ScopePredicate`/`ScopeMaterializer`/`ScopeRead`/`ScopeRecord`; `validate_capability(ComponentKind, Capability)` covers Store/Query/Transaction/Derivation/Codec |
-| License | code `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`); specs/docs `CC-BY-4.0` (`specs/LICENSE`); DCO contribution policy in `CONTRIBUTING.md`; name/marks policy in [legal/trademark.md](../legal/trademark.md) |
-| Generated evidence | `cargo build --locked -p xtask && ./target/debug/xtask evidence --write` updates [verification.generated.md](verification.generated.md), test counts and crate-version rows; `evidence --check` is enforced in CI |
-| Reliability | CSR v1 resource limits (`MAX_STREAM_BYTES`, `MAX_STRING_BYTES`, `MAX_PAYLOAD_BYTES`, `MAX_SEQUENCE_ITEMS`), truncation-prefix/fuzz/malicious-header tests, seeded random transaction state-machine property tests |
-| Published crate audit | On 2026-12-17, all 18 versions matched the local registry index. The default cache covered 16 archives, with 6 differences. Supplying the checksum-verified `meros` and `meros-conformance` archives via `cargo xtask published-audit --archive-dir <dir>` gave 11 matches and 7 differences, exit 1. The checkout adds the prelude and helpers missing from the published `meros 0.2.0`. See [release follow-up](../roadmap.md#next). |
-| L2 vertical consumer | [projection-prototype](../../tools/projection-prototype/docs/l2-validation.md) passed 32 Linux tests (15 consumer, 12 L2 and 5 dependency updates). Real fixture exports, [four query policies](../../tools/projection-prototype/docs/dependency-strategies.md), identity and drift checks, transaction rollback, crash recovery, JSON/CSR, 1k/10k/100k scale and 200 repeated updates. |
-| Facade consumer | [evidence-index](../../tools/evidence-index/README.md) passed 32 tests (11 unit and 21 integration). [Relation checks](../../tools/evidence-index/docs/validation.md#relation-queries-and-incremental-updates) cover indexed backlinks, deltas, retained IDs and rollback. [Complete update measurements](../../tools/evidence-index/docs/validation.md#full-update-stages) cover scanning, recovery, validation, mutation, snapshot publication and memory. |
-| Performance matrix | `cargo xtask run performance-matrix` 的 8 个独立进程场景通过。[性能矩阵](performance-matrix.md#build-and-derivation)记录新旧结果、查询、事务和快照预算。100k 多层森林仍按预期拒绝导出。 |
-| Documentation and governance | Operating boundaries guide, relation modeling tutorial, roadmap status unification, philosophy layered identity + Possible/Permitted/Selected/Realized front-loading and evidence gates; documentation portal at [docs/README.md](../README.md); Markdown link check (`cargo test --locked -p xtask --test docs`) passes |
+```sh
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
+cargo build --locked -p xtask
+"${CARGO_TARGET_DIR:-target}/debug/xtask" evidence --check
+```
 
-## Notes
+`evidence --check` 重新运行默认测试，比较[自动汇总](verification.generated.md)、[工程架构](architecture.md)与本页的计数，并核对[兼容矩阵](../architecture/compatibility.md)和[发布表](../releases/v0.3.md)。确认计数或版本确实变化后，用同一个可执行文件的 `evidence --write` 更新记录，检查差异再复跑。
 
-- This page records the current check matrix and links to the detailed evidence. If one row drifts from generated counts, `verification.generated.md` and `cargo xtask evidence --check` are authoritative.
-- Historical point-in-time records are in [`docs/archive/`](../archive/README.md), including the [v0.1 Release Gate](../archive/evidence/v0.1-release-gate.md) and [M-009 validation](../archive/evidence/m-009-cross-domain-validation.md).
+## 独立工程也要单独验证
+
+```sh
+cargo test --locked --manifest-path tools/evidence-index/Cargo.toml
+cargo test --locked --manifest-path tools/projection-prototype/Cargo.toml
+cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
+cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- check
+```
+
+- [evidence-index](../../tools/evidence-index/docs/validation.md)使用当前 facade。回归关注未变化的关系 ID、断链恢复、事务回滚和快照写入。
+- [projection-prototype](../../tools/projection-prototype/docs/l2-validation.md)使用独立发布的 Core。覆盖外部身份、数据漂移、JSON 与 CSR 恢复，以及[查询策略](../../tools/projection-prototype/docs/dependency-strategies.md)。
+- [等价对照](../../benchmarks/meros-equivalent-control/README.md)先核对输出，再测量。单看一次耗时无法判断语义是否一致。
+
+## 如何解读发布证据
+
+[v0.3.0 的 CI](https://github.com/MCB-SMART-BOY/meros/actions/runs/50301927587)对应发布提交 `96ba0c6`。发布核验中，全特性工作区有 250 项通过、4 项默认忽略，后者另在 release 模式通过。复查时以当前提交、特性和命令为准。
+
+`cargo xtask published-audit --versions-only` 使用本地 registry 索引。比较源文件要有对应版本的归档，必要时通过 `--archive-dir` 提供已校验的文件。2026-12-17 对旧发布包的比较得到 11 项相同、7 项差异，彼时 `meros 0.2.0` 尚无新的 prelude。该结果只适用于当时的源码与归档。
+
+[CI 定义](../../.github/workflows/ci.yml) · [早期发布验收](../archive/evidence/v0.1-release-gate.md) · [跨领域验证](../archive/evidence/m-009-cross-domain-validation.md) · [文档目录](../README.md)

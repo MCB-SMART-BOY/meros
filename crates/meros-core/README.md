@@ -1,13 +1,15 @@
 # meros-core
 
-Official default composition (Builder) and compatibility facade beneath the
-[`meros`](../meros/README.md) user entry point.
+Use `MerosCore::builder()` to assemble the default `Store`, `IndexedQuery`, `TransitiveDeriver` and `CsrCodec`. Application developers can access this same builder through the [meros facade](../meros/README.md).
 
-- **Standard**: Meros Composition Contract 1.0
-- **Profiles**: composition.default
-- **Dependencies**: Depends only on standard contracts and official default implementations (no third-party external dependencies). Exposes `DefaultBoundStore = BoundStore<Store, CsrCodec>` (and `GenericBoundStore` alias) and `DefaultMerosCore`; capability validation is component-bound (`ComponentKind`). Builder composes four components: Store, Query, Derivation and Codec. Transaction is a Store Backend capability (`StoreTransaction` + `TransactionalStore`, profile `store.transactional`), not an independent generic parameter in v0.1.
-- **Compatibility**: implements the declared Meros Standard version range `^1.0`; crate version `meros-core` is independently versioned (SemVer); see the [compatibility matrix](../../docs/architecture/compatibility.md).
-- **Semantic specification**: see [`specs/README.md`](../../specs/README.md) and the mapped existing specifications: `specs/object-model.md`, `specs/query-and-invariants.md`, `specs/codec-and-identity.md`; composition/facade crates declare their standards in README and package metadata.
-- **Conformance**: official implementations run `meros-conformance`; third-party implementations may depend only on public contract crates and run the same suite.
+To replace one component, call `store`, `query`, `derivation` or `codec` before `build()`. The builder checks standard versions, profile ownership and required capabilities. Transactions are supplied by the backend through `StoreTransaction` and `TransactionalStore`. Use `DefaultBoundStore` for the default Store and CSR codec pair.
 
-See [`CHANGELOG.md`](CHANGELOG.md), [docs/README.md](../../docs/README.md) (documentation portal), and [`CONTRIBUTING.md`](../../CONTRIBUTING.md) for build, test, conformance and release commands.
+Run `cargo run --locked -p meros --example modular_architecture` in the repository root to compare the default backend with an independent fixture. Review the [example](../meros/examples/modular_architecture.rs) and [compatibility matrix](../../docs/architecture/compatibility.md) when adding an implementation.
+
+## Standard and conformance
+
+[Meros Composition Contract 1.0](../../specs/README.md) · `composition.default`
+
+The supported standard range is `^1.0`. The [crate version and dependencies](Cargo.toml) evolve independently. Related semantics include [object-model](../../specs/object-model.md) · [query-and-invariants](../../specs/query-and-invariants.md) · [codec-and-identity](../../specs/codec-and-identity.md).
+
+[Public API](src/lib.rs) · [Conformance suites](../../crates/meros-conformance/README.md) · [Changelog](CHANGELOG.md) · [Documentation](../../docs/README.md) · [Contributing](../../CONTRIBUTING.md)

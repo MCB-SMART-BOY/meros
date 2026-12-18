@@ -1,13 +1,13 @@
 # meros-types
 
-Shared identity, references, type keys, revisions and errors.
+Use this dependency-free crate when an interface needs Meros identity or error types without a Store implementation. Keep an `ObjectId` inside its issuing store. Pass an `ObjectRef` containing the `StoreId` when the caller needs to check where an object belongs.
 
-- **Standard**: Meros Foundation / Identity & Types Standard 1.0
-- **Profiles**: foundation.base
-- **Dependencies**: No dependencies.
-- **Compatibility**: implements the declared Meros Standard version range `^1.0`; crate version `meros-types` is independently versioned (SemVer).
-- **Semantic specification**: see [`specs/`](../../../specs/) module standards and the mapped existing specifications: `specs/object-model.md`, `specs/codec-and-identity.md`.
-- **Module standard**: [`specs/foundation/standard.md`](../../../specs/foundation/standard.md)
-- **Conformance**: official implementations run `meros-conformance`; third-party implementations may depend only on public contract crates and run the same suite.
+`ScopeId` and `RelationId` preserve the expected object kind at a typed boundary. `TypeKey` identifies a registered payload type. A `Revision` orders local writes within one store history. Comparing revisions from independent stores cannot establish which edit happened first.
 
-See [`CHANGELOG.md`](CHANGELOG.md), [docs/README.md](../../../docs/README.md) (documentation portal), and [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) for build, test, conformance and release commands.
+## Standard and conformance
+
+[Meros Foundation / Identity & Types Standard 1.0](../../../specs/foundation/standard.md) · `foundation.base`
+
+The supported standard range is `^1.0`. The [crate version and dependencies](Cargo.toml) evolve independently. Related semantics include [object-model](../../../specs/object-model.md) · [codec-and-identity](../../../specs/codec-and-identity.md).
+
+[Public API](src/lib.rs) · [Conformance suites](../../../crates/meros-conformance/README.md) · [Changelog](CHANGELOG.md) · [Documentation](../../../docs/README.md) · [Contributing](../../../CONTRIBUTING.md)

@@ -1,13 +1,13 @@
 # meros-store-memory
 
-Official in-memory Store backend with incremental indexes and undo-log transactions.
+The default `Store` maintains objects, secondary indexes and an undo log for one active writer. Use `Transaction` for atomic batches and `StoreSnapshot` for borrowed reads. A rollback restores visible facts and revision while allocated IDs remain consumed.
 
-- **Standard**: Meros Store Standard 1.0
-- **Profiles**: store.base, store.transactional, scope.dynamic
-- **Dependencies**: Depends on Meros foundation, semantic and mechanism contracts (including `meros-store`, `meros-query`, `meros-transaction`, `meros-derivation` and `meros-codec`); no third-party crates. See `Cargo.toml` and the [MMAS-001 dependency DAG](../../../docs/architecture/mmas-001-modular-architecture.md).
-- **Compatibility**: implements the declared Meros Standard version range `^1.0`; crate version `meros-store-memory` is independently versioned (SemVer).
-- **Semantic specification**: see [`specs/`](../../../specs/) module standards and the mapped existing specifications: `specs/object-model.md`, `specs/transaction-read-consistency.md`.
-- **Module standard**: [`specs/store/standard.md`](../../../specs/store/standard.md)
-- **Conformance**: official implementations run `meros-conformance`; third-party implementations may depend only on public contract crates and run the same suite.
+Keep this `!Sync` store on one owner thread. Applications with several producers can use the optional [Meros Runtime](../../../docs/engineering/runtime.md). To retain state after exit, bind an identity and export a snapshot through [meros-codec](../../mechanisms/meros-codec/README.md).
 
-See [`CHANGELOG.md`](CHANGELOG.md), [docs/README.md](../../../docs/README.md) (documentation portal), and [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) for build, test, conformance and release commands.
+## Standard and conformance
+
+[Meros Store Standard 1.0](../../../specs/store/standard.md) · `store.base` · `store.transactional` · `scope.dynamic`
+
+The supported standard range is `^1.0`. The [crate version and dependencies](Cargo.toml) evolve independently. Related semantics include [object-model](../../../specs/object-model.md) · [transaction-read-consistency](../../../specs/transaction-read-consistency.md).
+
+[Public API](src/lib.rs) · [Conformance suites](../../../crates/meros-conformance/README.md) · [Changelog](CHANGELOG.md) · [Documentation](../../../docs/README.md) · [Contributing](../../../CONTRIBUTING.md)

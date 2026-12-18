@@ -1,22 +1,15 @@
 # meros-derivation-transitive
 
-Official default Transitive derivation implementation.
+Use `TransitiveDeriver` for a full pass over schemas marked `Transitive`. For repeated edits, start `TransitiveSession::new(&mut store)` and call `derive()` once to compute the initial closure.
 
-Use `TransitiveDeriver` for a full pass on any read view. For repeated edits,
-`TransitiveSession::new(&mut store)` starts with a full pass on the first
-`derive()`. Call `insert_relation` or `remove` on the session, then explicitly
-call `derive()` again. A single eligible edit uses the role indexes. Multiple
-eligible edits use the ordinary planner. `view()` borrows the store for reads.
-Dropping the session discards its closure status. Inputs commit separately
-from products. Use an open transaction for one atomic input-and-product write.
-Deleting an input retains earlier products and their recorded lineage.
+Apply `insert_relation` or `remove` through the session and call `derive()` again. One eligible edit can use role indexes. Multiple eligible edits use the ordinary planner. Read through `view()`. Dropping the session discards its closure status.
 
-- **Standard**: Meros Derivation Standard 1.0
-- **Profiles**: derivation.base, derivation.transitive
-- **Dependencies**: Implements meros-derivation Deriver.
-- **Compatibility**: implements the declared Meros Standard version range `^1.0`; crate version `meros-derivation-transitive` is independently versioned (SemVer).
-- **Semantic specification**: see [`specs/`](../../../specs/) module standards and the mapped existing specifications: `specs/provenance-and-derivation.md`.
-- **Module standard**: [`specs/derivation/standard.md`](../../../specs/derivation/standard.md)
-- **Conformance**: official implementations run `meros-conformance`; third-party implementations may depend only on public contract crates and run the same suite.
+Inputs commit separately from products. For one atomic input-and-product write, derive inside a regular transaction. Deleting inputs retains earlier products and their lineage. See [repeated derivation measurements](../../../docs/engineering/performance-matrix.md#repeated-derivation).
 
-See [`CHANGELOG.md`](CHANGELOG.md), [docs/README.md](../../../docs/README.md) (documentation portal), and [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) for build, test, conformance and release commands.
+## Standard and conformance
+
+[Meros Derivation Standard 1.0](../../../specs/derivation/standard.md) · `derivation.base` · `derivation.transitive`
+
+The supported standard range is `^1.0`. The [crate version and dependencies](Cargo.toml) evolve independently. Related semantics include [provenance-and-derivation](../../../specs/provenance-and-derivation.md).
+
+[Public API](src/lib.rs) · [Conformance suites](../../../crates/meros-conformance/README.md) · [Changelog](CHANGELOG.md) · [Documentation](../../../docs/README.md) · [Contributing](../../../CONTRIBUTING.md)

@@ -1,17 +1,13 @@
 # meros-codec-csr
 
-Official CSR v1 state codec implementation with strict recovery validation.
+`CsrCodec` implements [StateCodec](../../mechanisms/meros-codec/README.md) for deterministic CSR v1 snapshots. Configure payload codecs before export and supply the expected store identity on recovery. Dynamic scopes contain Rust predicates and cannot be exported.
 
-- **Standard**: Meros Codec Standard 1.0
-- **Profiles**: codec.base, codec.clone-import
-- **Dependencies**: Implements meros-codec StateCodec generically over CodecState.
-- **Compatibility**: implements the declared Meros Standard version range `^1.0`; crate version `meros-codec-csr` is independently versioned (SemVer).
-- **Semantic specification**: see [`specs/`](../../../specs/) module standards and the mapped existing specifications: `specs/codec-and-identity.md`.
-- **Module standard**: [`specs/codec/standard.md`](../../../specs/codec/standard.md)
-- **Conformance**: official implementations run `meros-conformance`; third-party implementations may depend only on public contract crates and run the same suite.
+Budget the final encoded state, including derived relations and lineage. The default limits are 16 MiB per stream, 8 MiB per payload, 256 KiB per string and 1,000,000 sequence items. Keep a known-good copy when replacing a snapshot. See [the evidence index publication protocol](../../../tools/evidence-index/README.md).
 
-See [`CHANGELOG.md`](CHANGELOG.md), [docs/README.md](../../../docs/README.md) (documentation portal), and [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) for build, test, conformance and release commands.
+## Standard and conformance
 
-CSR v1 is the official default internal state snapshot format; it is not a WAL, crash-durable storage engine, or public cross-language interoperability protocol.
+[Meros Codec Standard 1.0](../../../specs/codec/standard.md) · `codec.base` · `codec.clone-import`
 
-Resource limits: `MAX_STREAM_BYTES=16 MiB`, `MAX_STRING_BYTES=256 KiB`, `MAX_PAYLOAD_BYTES=8 MiB`, `MAX_SEQUENCE_ITEMS=1_000_000`; oversized/truncated/malicious input returns explicit `CodecError::ResourceLimit`/`Truncated` before unbounded allocation.
+The supported standard range is `^1.0`. The [crate version and dependencies](Cargo.toml) evolve independently. Related semantics include [codec-and-identity](../../../specs/codec-and-identity.md).
+
+[Public API](src/lib.rs) · [Conformance suites](../../../crates/meros-conformance/README.md) · [Changelog](CHANGELOG.md) · [Documentation](../../../docs/README.md) · [Contributing](../../../CONTRIBUTING.md)
