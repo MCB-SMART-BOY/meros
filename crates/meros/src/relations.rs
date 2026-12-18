@@ -42,7 +42,7 @@ where
     S: TransactionalStore,
 {
     store.transaction(|tx| {
-        let existing = tx.involving_role(schema_key, role, object)?;
+        let existing: Vec<_> = tx.involving_role(schema_key, role, object)?.collect();
         for relation in existing {
             tx.remove(relation)?;
         }

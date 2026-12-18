@@ -1,10 +1,11 @@
 //! # meros — official user-facing facade
 //!
-//! `meros` is the official, stable user entry point for the Meros framework. It
-//! is a thin facade over [`meros_core`]'s default composition: it hides the
-//! modular crate wiring and builder types for everyday use while re-exporting
-//! the public Meros API. New users should start here; implementations and
-//! architecture-level extension belong in `meros-core` and the contract crates.
+//! `meros` is the official user entry point for the Meros framework. It is a
+//! thin facade over [`meros_core`]'s default composition and hides modular crate
+//! wiring and builder types for everyday use while re-exporting the public
+//! Meros API. New users should start here. Implementations and architecture-level
+//! extension belong in `meros-core` and the contract crates. The `0.x` API may
+//! evolve with the development branch.
 //!
 //! ## Composition
 //!
@@ -68,11 +69,12 @@
 //!
 //! ## Facade helpers
 //!
-//! The facade adds a small set of convenience layers over the public Core
-//! contracts; none adds Core semantics or changes `meros-core`:
+//! The facade composes public Core contracts and preserves their semantics.
 //!
 //! - [`query::Query`]: unified read-only queries over any [`StoreRead`],
-//!   including `Store`, `BoundStore` and transaction read views.
+//!   including `Store`, `BoundStore` and transaction read views. Relation
+//!   reads yield iterators. [`query::Query::binding_pair`] matches exactly
+//!   two named bindings in the caller's requested order.
 //! - [`registry`]: [`registry::SchemaRole`], [`registry::SchemaBuilder`],
 //!   [`registry::Registry`], [`registry::register_type`] and
 //!   [`registry::register_schema`] for concise type/schema setup.
@@ -81,6 +83,10 @@
 //!   types.
 //! - [`relations::replace_relations_involving`]: transactional remove+insert
 //!   replacement of relation instances (relation identity is not preserved).
+//!
+//! Call [`commit()`] to return the local revision pair and a value after a
+//! successful transaction. Enable the optional `runtime` feature to submit
+//! jobs to a dedicated owner and share committed results across threads.
 //!
 //! ## Resource, concurrency and recovery boundaries
 //!
@@ -103,10 +109,14 @@
 
 pub use meros_core::*;
 
+mod commit;
+pub use commit::{Commit, commit};
 pub mod error;
 pub mod query;
 pub mod registry;
 pub mod relations;
+#[cfg(feature = "runtime")]
+pub mod runtime;
 
 /// Common user-facing items for Meros programs.
 ///
@@ -118,6 +128,7 @@ pub mod prelude {
         Registry, SchemaBuilder, SchemaRole, register_schema, register_type,
     };
     pub use crate::relations::replace_relations_involving;
+    pub use crate::{Commit, commit};
     pub use meros_core::{
         BoundStore, CodecRegistry, DefaultBoundStore, DefaultMerosCore, DerivationRead,
         LineageRead, MerosCore, MerosCoreBuilder, MerosError, Multiplicity, ObjectId, ObjectKind,

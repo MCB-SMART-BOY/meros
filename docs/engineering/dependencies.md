@@ -4,7 +4,8 @@
 
 ## 工具链与脚本语言纪律
 
-- 直接使用 rustup 默认的 Rust 工具链与 Cargo，不固定 Rust 版本，也不添加额外工具链参数；仓库不维护工具链版本配置文件或版本元数据字段。
+- 跟随最新 stable Rust，直接使用 rustup 默认的 Rust 工具链与 Cargo。仓库不设置 MSRV，不维护 `rust-version`、工具链版本配置文件或额外工具链参数。
+- `0.x` 允许按消费者需求快速调整 Rust API。开发分支与 crates.io 快照的关系见[路线图](../roadmap.md)。
 - 纯 Rust 项目优先使用 `xtask` 等 Rust 原生工程任务与工具；不引入其他脚本语言文件，除非先说明必要性并取得维护者明确同意。
 
 ## 三个目标分开表述
@@ -19,7 +20,7 @@
 | --- | --- |
 | `meros-core` | 零第三方外部依赖（依赖仅限 Meros 内部 Crate，开发依赖为空）、`#![forbid(unsafe_code)]`；Core 语义只用 `std` |
 | Codec 核心语义 | Rust 原生、显式版本化 CSR；不依赖具体序列化库或存储后端 |
-| 独立应用与工具 | 可以使用成熟 Rust crate（如 `serde_json`、`toml`）与标准库；通过 `meros-core` 的公开 API / Codec 交互 |
+| 独立应用与工具 | 新应用优先使用 `meros` facade，按需直接使用契约 crate 或 `meros-core`。工具可以使用成熟 Rust crate（如 `serde_json`、`toml`）与标准库 |
 | JSON / TOML | 新工具与消费者优先复用成熟解析器；不新写通用子集解析器 |
 | 程序语法分析 | 按实际需要复用成熟解析设施；不为了演示重复实现编译器/解析器 |
 | 网络与数据库 | 不重复实现成熟基础设施；不在 Core 内引入；边界与后端由独立机制/上层负责 |

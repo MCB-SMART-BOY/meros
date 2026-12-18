@@ -2,6 +2,15 @@
 
 Official default Transitive derivation implementation.
 
+Use `TransitiveDeriver` for a full pass on any read view. For repeated edits,
+`TransitiveSession::new(&mut store)` starts with a full pass on the first
+`derive()`. Call `insert_relation` or `remove` on the session, then explicitly
+call `derive()` again. A single eligible edit uses the role indexes. Multiple
+eligible edits use the ordinary planner. `view()` borrows the store for reads.
+Dropping the session discards its closure status. Inputs commit separately
+from products. Use an open transaction for one atomic input-and-product write.
+Deleting an input retains earlier products and their recorded lineage.
+
 - **Standard**: Meros Derivation Standard 1.0
 - **Profiles**: derivation.base, derivation.transitive
 - **Dependencies**: Implements meros-derivation Deriver.

@@ -1,8 +1,8 @@
 # Changelog — meros-schema
 
-## Unreleased (patch pending)
+## 0.2.1
 
-- Post-release working-tree changes are present; see the [repository changelog](../../../docs/releases/changelog.md) and [Meros Roadmap](../../../docs/roadmap.md) Next for the pending patch release.
+- Add `SchemaDef::shared_key` and `resolve_bindings` to reuse registered names in storage. Binary inputs check for duplicate bindings without allocating a set.
 
 ## 0.2.0
 

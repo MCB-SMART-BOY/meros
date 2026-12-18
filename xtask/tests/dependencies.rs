@@ -171,7 +171,6 @@ fn workspace_members_and_dependency_dag_are_frozen_and_acyclic() {
                 "meros-types",
                 "meros-provenance",
                 "meros-schema",
-                "meros-relation",
                 "meros-derivation",
                 "meros-transaction",
                 "meros-store",

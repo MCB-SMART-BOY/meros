@@ -330,18 +330,24 @@ impl<S: meros_scope::ScopeRead, C> meros_scope::ScopeRead for BoundStore<S, C> {
 }
 
 impl<S: meros_relation::RelationRead, C> meros_relation::RelationRead for BoundStore<S, C> {
-    fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
+    fn relations_of<'a>(
+        &'a self,
+        schema_key: &'a str,
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
         self.store.relations_of(schema_key)
     }
-    fn involving_role(
-        &self,
-        schema_key: &str,
-        role: &str,
+    fn involving_role<'a>(
+        &'a self,
+        schema_key: &'a str,
+        role: &'a str,
         object: ObjectId,
-    ) -> Result<Vec<ObjectId>, MerosError> {
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
         self.store.involving_role(schema_key, role, object)
     }
-    fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+    fn bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
         self.store.bindings_of(id)
     }
 }
@@ -362,7 +368,10 @@ impl<S: DerivationRead, C> DerivationRead for BoundStore<S, C> {
     fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
         self.store.derivation_relations_of(schema_key)
     }
-    fn derivation_bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+    fn derivation_bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
         self.store.derivation_bindings_of(id)
     }
 }
@@ -452,6 +461,13 @@ impl<S: TransactionalStore, C> TransactionalStore for BoundStore<S, C> {
 
     fn begin(&mut self) -> Self::Tx<'_> {
         self.store.begin()
+    }
+
+    fn transaction<R>(
+        &mut self,
+        body: impl FnOnce(&mut S::Tx<'_>) -> Result<R, MerosError>,
+    ) -> Result<R, MerosError> {
+        BoundStore::transaction(self, body)
     }
 }
 

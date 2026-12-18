@@ -125,11 +125,12 @@ fn main() -> Result<(), MerosError> {
     let query = Query::new(&store);
     let tasks: Vec<&Task> = query.get_many::<Task>(&[report, review])?;
     assert_eq!(tasks.len(), 2);
+    assert!(query.involving_role("campus.assigned_to", "owner", alice)?
+        .eq([assignment.object_id()]));
     assert_eq!(
-        query.involving_role("campus.assigned_to", "owner", alice)?,
-        vec![assignment.object_id()]
+        query.binding_pair(assignment.object_id(), "owner", "task")?,
+        Some((alice, report))
     );
-    assert_eq!(query.bindings_of(assignment.object_id())?.len(), 2);
     Ok(())
 }
 ```
@@ -164,8 +165,9 @@ fn register_one<S: StoreWrite>(store: &mut S) -> Result<(), MerosError> {
 | `get::<T>(id)` | 类型化读取单个载荷 |
 | `get_many::<T>(&[id, ...])` | 批量读取；遇到第一个错误立即返回 `Err` |
 | `get_many_each::<T>(&[id, ...])` | 批量读取；逐项返回 `Result<&T, MerosError>`，不短路其余项 |
-| `relations_of(schema)` / `involving_role(schema, role, obj)` | 关系枚举/角色反查 |
-| `bindings_of(id)` / `scope_members(scope)` | 关系绑定/直接成员 |
+| `relations_of(schema)` / `involving_role(schema, role, obj)` | 按 ID 升序迭代关系或按角色反查。需要保留结果再写入时先 `collect::<Vec<_>>()` |
+| `binding_pair(id, first, second)` | 实例恰好有指定的两个角色绑定时按请求顺序返回 `Some((a, b))`。形状不符返回 `None`，读取错误由 `Result` 传递 |
+| `bindings_of(id)` / `scope_members(scope)` | 按插入顺序遍历借用角色名的绑定，支持多元和多值关系。后者读取 Scope 直接成员 |
 | `provenance_of(id)` / `type_key_of(id)` / `exists(id)` / `revision()` | 元数据与存在性读取 |
 
 查询顺序不作为语义（关系/对象结果按确定性 id 升序，绑定按存储插入顺序）；不要在查询结果上假设业务顺序。
@@ -230,7 +232,7 @@ fn reassign_owner(
 - 任一旧实例被其他对象引用导致无法删除，或任一插入失败，整笔事务回滚，旧关系保持；
 - `new_relations` 传空切片仍会原子删除匹配的旧关系。
 
-若需要保留旧关系身份，目前没有 Core API；不要假设替换保持了引用者或历史身份（见 [API Friction](../engineering/api-friction.md) 与 Roadmap Conditional 的「Core in-place relation replacement」记录）。
+如果只改变了部分绑定对，先按应用定义的键求差集。例如 [evidence-index](../../tools/evidence-index/README.md) 把一对文档之间的链接视为唯一。把 A 的出链从 B、C 改成 B、D 时，程序保留 A → B 的原关系 ID，在同一笔事务中删除 A → C 并插入 A → D。若业务允许同一对对象有多条关系，还需明确按哪个实例或业务键匹配。更多取舍见 [API Friction](../engineering/api-friction.md)。
 
 ## 6. 哪些约束留在 L2，而不是 Schema/Core
 

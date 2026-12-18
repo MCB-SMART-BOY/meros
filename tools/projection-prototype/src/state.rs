@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use meros_core::{BoundStore, MerosError, ObjectId, ObjectRead, Provenance, RelationRead, StoreId};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ use crate::atomic;
 use crate::consumer::{
     ExternalKey, GenerationSummary, ImportOutcome, MEROS_STORE_ERROR, NO_GENERATION,
     ProjectionConsumer, PublishedGeneration, STATE_CORRUPTED, STATE_IO_ERROR, Tombstone,
-    UNSUPPORTED_STATE_FORMAT, insert_payload, rel_from_schema,
+    UNSUPPORTED_STATE_FORMAT, VAULT_ID_MISMATCH, insert_payload, rel_from_schema,
 };
 use crate::contract::{self, Manifest, Payload, RefRecord};
 use crate::error::{Error, Result};
@@ -27,6 +27,15 @@ use crate::model::{
 pub const STATE_FORMAT_JSON: &str = "projection-prototype.json-state/v1";
 /// Format marker for CSR v1 + metadata consumer state.
 pub const STATE_FORMAT_CSR: &str = "projection-prototype.csr-state/v1";
+
+/// The Vault has no explicit identity metadata.
+pub const MISSING_VAULT_ID: &str = "missing_vault_id";
+/// The Vault identity metadata does not conform to mcbtodo.vault/v1.
+pub const INVALID_VAULT_ID: &str = "invalid_vault_id";
+/// A Vault path is not a regular document or directory as expected.
+pub const INVALID_VAULT_DOCUMENT: &str = "invalid_vault_document";
+/// A known business document namespace lies outside projection v1.
+pub const UNSUPPORTED_VAULT_LAYOUT: &str = "unsupported_vault_layout";
 
 const CONSUMER_FILE: &str = "consumer.json";
 const CONSUMER_BACKUP_FILE: &str = "consumer.json.bak";
@@ -674,19 +683,30 @@ impl ProjectionConsumer {
         Ok(())
     }
 
-    /// Detect drift between the active manifest `sources[].sha256` and the
-    /// current Vault files.
+    /// Check the Vault identity, then compare the active manifest against the
+    /// six v1 document locations. This read-only check does not parse Markdown
+    /// or guarantee a stable snapshot in the presence of concurrent edits.
     pub fn detect_drift(&self, vault_dir: &Path) -> Result<DriftReport> {
         let current = self
             .current
             .as_ref()
             .ok_or_else(|| Error::new(NO_GENERATION, "no projection generation is published"))?;
+        let root = vault_dir
+            .canonicalize()
+            .map_err(|_| invalid_vault_path(vault_dir))?;
+        if !root.is_dir() {
+            return Err(invalid_vault_path(&root));
+        }
+        check_vault_identity(&root, &current.vault_id)?;
+        let mut present = vault_sources(&root)?;
         let mut missing = Vec::new();
         let mut changed = Vec::new();
-        let mut source_paths = BTreeSet::new();
         for source in &current.manifest.sources {
-            source_paths.insert(source.path.clone());
-            let path = vault_dir.join(&source.path);
+            // Only read paths obtained from the Vault, never arbitrary manifest paths.
+            let Some(path) = present.remove(&source.path) else {
+                missing.push(source.path.clone());
+                continue;
+            };
             match fs::read(&path) {
                 Ok(bytes) => {
                     let digest = format!("{:x}", Sha256::digest(&bytes));
@@ -700,58 +720,131 @@ impl ProjectionConsumer {
                 Err(error) => return Err(map_io(&format!("read {}", path.display()), error)),
             }
         }
-        let mut present_md = BTreeSet::new();
-        collect_markdown(vault_dir, vault_dir, &mut present_md)?;
-        let added: Vec<String> = present_md
-            .into_iter()
-            .filter(|path| !source_paths.contains(path))
-            .collect();
         missing.sort();
         changed.sort();
         Ok(DriftReport {
-            clean: missing.is_empty() && changed.is_empty() && added.is_empty(),
+            clean: missing.is_empty() && changed.is_empty() && present.is_empty(),
             checked_sources: current.manifest.sources.len(),
             missing,
             changed,
-            added,
+            added: present.into_keys().collect(),
         })
     }
 }
 
-fn collect_markdown(root: &Path, dir: &Path, out: &mut BTreeSet<String>) -> Result<()> {
-    let entries = fs::read_dir(dir)
-        .map_err(|e| map_io(&format!("read Vault directory {}", dir.display()), e))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| map_io("read Vault directory entry", e))?;
-        let path = entry.path();
-        let file_type = entry
-            .file_type()
-            .map_err(|e| map_io(&format!("stat {}", path.display()), e))?;
-        if file_type.is_dir() {
-            if entry.file_name().to_string_lossy().starts_with('.') {
-                continue;
-            }
-            collect_markdown(root, &path, out)?;
-        } else if file_type.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("md")
-        {
-            let relative = path
-                .strip_prefix(root)
-                .map_err(|_| corrupt("Vault file escaped Vault root"))?;
-            let mut parts = Vec::new();
-            for component in relative.components() {
-                let part = component.as_os_str().to_string_lossy();
-                if part.starts_with('.') {
-                    parts.clear();
-                    break;
-                }
-                parts.push(part.into_owned());
-            }
-            if !parts.is_empty() {
-                out.insert(parts.join("/"));
+fn check_vault_identity(root: &Path, expected: &str) -> Result<()> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct VaultMetadata {
+        schema: String,
+        vault_id: String,
+    }
+
+    let path = root.join(".mcbtodo-vault.json");
+    let invalid =
+        |detail: String| Error::new(INVALID_VAULT_ID, format!("{}: {detail}", path.display()));
+    let metadata = fs::symlink_metadata(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            Error::new(MISSING_VAULT_ID, format!("missing {}", path.display()))
+        } else {
+            invalid(e.to_string())
+        }
+    })?;
+    if !metadata.is_file() || metadata.len() > 4096 {
+        return Err(invalid(
+            "expected a regular file of at most 4096 bytes".into(),
+        ));
+    }
+    let bytes = fs::read(&path).map_err(|e| invalid(e.to_string()))?;
+    let identity: VaultMetadata =
+        serde_json::from_slice(&bytes).map_err(|e| invalid(e.to_string()))?;
+    if identity.schema != "mcbtodo.vault/v1" || !contract::is_canonical_uuid(&identity.vault_id) {
+        return Err(invalid(
+            "expected mcbtodo.vault/v1 and a canonical UUID".into(),
+        ));
+    }
+    if identity.vault_id != expected {
+        return Err(Error::new(
+            VAULT_ID_MISMATCH,
+            format!("expected Vault {expected}, found {}", identity.vault_id),
+        ));
+    }
+    Ok(())
+}
+
+fn invalid_vault_path(path: &Path) -> Error {
+    Error::new(
+        INVALID_VAULT_DOCUMENT,
+        format!("invalid Vault path {}", path.display()),
+    )
+}
+
+fn vault_entries(dir: &Path) -> Result<Vec<fs::DirEntry>> {
+    match fs::symlink_metadata(dir) {
+        Ok(metadata) if !metadata.is_dir() => return Err(invalid_vault_path(dir)),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(map_io(&format!("stat {}", dir.display()), e)),
+    }
+    fs::read_dir(dir)
+        .and_then(Iterator::collect)
+        .map_err(|e| map_io(&format!("read Vault directory {}", dir.display()), e))
+}
+
+// Mirror mcbtodo's Vault::load. A directory such as inbox/ is optional and
+// contains only direct *.md documents, including names beginning with a dot.
+fn vault_sources(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
+    // WorkItem previews use a separate root. A v1-only comparison could
+    // otherwise report clean even when the entire task list is invisible.
+    for entry in vault_entries(&root.join("work-items"))? {
+        if entry.path().extension().is_some_and(|ext| ext == "md") {
+            return Err(Error::new(
+                UNSUPPORTED_VAULT_LAYOUT,
+                "work-items/*.md is outside the v1 projection",
+            ));
+        }
+    }
+    let mut sources = BTreeMap::new();
+    let mut add = |path: PathBuf| -> Result<()> {
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if !metadata.is_file() => return Err(invalid_vault_path(&path)),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(map_io(&format!("stat {}", path.display()), e)),
+        }
+        let relative = path
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or_else(|| invalid_vault_path(&path))?;
+        sources.insert(relative.replace(std::path::MAIN_SEPARATOR, "/"), path);
+        Ok(())
+    };
+    let mut dirs = vec![
+        root.join("calendar"),
+        root.join("inbox"),
+        root.join("reminders"),
+    ];
+    for project in vault_entries(&root.join("projects"))? {
+        let kind = project.file_type().map_err(|e| map_io("stat project", e))?;
+        if kind.is_symlink() {
+            return Err(invalid_vault_path(&project.path()));
+        }
+        if kind.is_dir() {
+            let dir = project.path();
+            add(dir.join("project.md"))?;
+            dirs.extend([dir.join("tasks"), dir.join("units")]);
+        }
+    }
+    for dir in dirs {
+        for entry in vault_entries(&dir)? {
+            let path = entry.path();
+            if path.extension().is_some_and(|extension| extension == "md") {
+                add(path)?;
             }
         }
     }
-    Ok(())
+    Ok(sources)
 }
 
 /// Recover a consumer from self-contained JSON state bytes.

@@ -20,4 +20,4 @@
 
 ## Verification
 
-当前 workspace 测试结果：**224 passed / 0 failed / 3 ignored**。完整计数与 Crate 版本见 [verification.generated.md](verification.generated.md)，逐项检查矩阵与证据链接见 [verification.md](verification.md)；`cargo xtask evidence --check` 在 CI 中运行。
+当前 workspace 测试结果：**241 passed / 0 failed / 3 ignored**。完整计数与 Crate 版本见 [verification.generated.md](verification.generated.md)，逐项检查矩阵与证据链接见 [verification.md](verification.md)；`cargo xtask evidence --check` 在 CI 中运行。

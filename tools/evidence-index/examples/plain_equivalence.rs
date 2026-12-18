@@ -48,6 +48,8 @@ struct PlainReport {
     removed: Vec<String>,
     documents: usize,
     relations: usize,
+    relations_added: usize,
+    relations_removed: usize,
     broken_links: usize,
     status_counts: BTreeMap<String, usize>,
 }
@@ -305,6 +307,16 @@ fn compare_reports(
         &adapter.relations,
     );
     checks.eq(
+        &format!("{phase} relations added"),
+        &plain.relations_added,
+        &adapter.relations_added,
+    );
+    checks.eq(
+        &format!("{phase} relations removed"),
+        &plain.relations_removed,
+        &adapter.relations_removed,
+    );
+    checks.eq(
         &format!("{phase} broken links"),
         &plain.broken_links,
         &adapter.broken_links,
@@ -450,6 +462,7 @@ fn plain_backlinks(index: &PlainIndex, target: &str) -> Vec<String> {
 }
 
 fn plain_apply(index: &mut PlainIndex, mut scan: BTreeMap<String, PlainDoc>) -> PlainReport {
+    let previous = plain_relation_pairs(index);
     let old_paths: BTreeSet<String> = index.docs.keys().cloned().collect();
     let new_paths: BTreeSet<String> = scan.keys().cloned().collect();
     let added: Vec<String> = new_paths.difference(&old_paths).cloned().collect();
@@ -472,6 +485,8 @@ fn plain_apply(index: &mut PlainIndex, mut scan: BTreeMap<String, PlainDoc>) -> 
         removed,
         documents: index.docs.len(),
         relations: pairs.len(),
+        relations_added: pairs.difference(&previous).count(),
+        relations_removed: previous.difference(&pairs).count(),
         broken_links: broken.len(),
         status_counts,
     }
@@ -697,7 +712,7 @@ fn plain_resolve_link(source_path: &str, raw_target: &str) -> Option<String> {
     }
     let resolved = stack.join("/");
     let in_scope = resolved.starts_with("docs/") || resolved.starts_with("specs/");
-    if in_scope && resolved.ends_with(".md") {
+    if in_scope && resolved.ends_with(".md") && !resolved.contains('\\') {
         Some(resolved)
     } else {
         None

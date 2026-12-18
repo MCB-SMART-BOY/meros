@@ -590,6 +590,10 @@ impl Store {
     }
 
     pub fn derive(&mut self) -> Result<usize, PlainError> {
+        self.derive_measured(|| {})
+    }
+
+    fn derive_measured(&mut self, planned: impl FnOnce()) -> Result<usize, PlainError> {
         let annotated: Vec<(String, Rule)> = self
             .schemas
             .iter()
@@ -602,6 +606,7 @@ impl Store {
                 batches.push((key, rule, plans));
             }
         }
+        planned();
         if batches.is_empty() {
             return Ok(0);
         }
@@ -1310,6 +1315,12 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 
 pub struct PlainBackend {
     store: Store,
+}
+
+impl PlainBackend {
+    pub(crate) fn derive_measured(&mut self, planned: impl FnOnce()) -> usize {
+        self.store.derive_measured(planned).unwrap()
+    }
 }
 
 fn prov(prov: crate::shared::Prov) -> Provenance {

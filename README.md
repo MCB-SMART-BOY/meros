@@ -6,6 +6,8 @@ Meros 是一个可嵌入 Rust 应用的关系计算内核。它把**领域对象
 
 领域类型和业务规则完全留在你的代码里：Meros 不定义 Task、Person、Document，也不执行工作流、不调度资源、不调用模型。它提供一套可组合、可校验、可替换的关系底座，适合本地工具、桌面应用、知识/证据索引、Agent 共享结构化状态、依赖/资源关系图等需要复杂关系但不想自己造数据库或图引擎的 Rust 程序。
 
+在开发分支上，应用可以直接调用 `meros::commit` 获取事务前后的修订号和自选返回值。需要从多个线程提交工作时，启用 facade 的可选 `runtime` 特性。每个分区持有自己的 Store，独立分区可以并行。用法和开销见[进程内执行与事务回执](docs/engineering/runtime.md)。
+
 ## 项目全貌
 
 ### 核心模型
@@ -22,8 +24,8 @@ Meros 是一个可嵌入 Rust 应用的关系计算内核。它把**领域对象
 
 - **官方用户入口**：`meros` facade crate 提供 `meros::prelude::*`、统一 `Query` 只读 facade、批量读取（`get_many`/`get_many_each`）、类型/Schema 注册 helper、带上下文的 `ContextualError` 以及事务内关系替换 helper，不需要先理解全部 18 个 crate。
 - **模块化与可替换性**：`meros-core` 通过 Builder 组合 Store、Query、Derivation、Codec 四个可替换组件；契约、默认实现、公共符合性套件与标准版本/能力 Profile 分离维护，第三方实现可以只依赖契约 Crate 并运行 `meros-conformance`。
-- **依赖与安全边界**：产品 Crate 零第三方外部依赖、`#![forbid(unsafe_code)]`；支持库使用默认 Rust stable 工具链，不固定版本。
-- **真实消费者与验证**：仓库包含两个独立 L2 消费者（mcbtodo Vault 投影、Markdown 知识/证据索引）、功能等价普通 Rust 对照与性能矩阵，以及基于 `xtask`/CI 的契约、属性、恢复、性能与文档检查。
+- 产品 Crate 只依赖标准库与 Meros 内部模块，使用 `#![forbid(unsafe_code)]`。
+- **[Markdown 证据索引](tools/evidence-index/README.md)** 直接使用仓库内的 `meros` facade。**[mcbtodo Vault 投影](tools/projection-prototype/README.md)** 使用已发布的 `meros-core`。两者都覆盖增量更新、关系查询和快照恢复。
 
 ### 工程结构
 
@@ -110,13 +112,12 @@ fn main() -> Result<(), MerosError> {
     }
 
     // 7. 读取。Query facade 是对任意 StoreRead 的只读包装，不修改 Store、不缓存结果。
-    //    involving_role 返回绑定指定角色对象的关系实例；bindings_of 读出关系绑定，
-    //    再通过 get::<Task> 按注册类型取回原始载荷。
+    //    involving_role 找出相关实例，binding_pair 按指定角色顺序读取两个绑定。
     let query = Query::new(core.store());
     println!("Lin 负责:");
     for relation in query.involving_role("demo.assigned_to", "owner", lin)? {
-        let task_id = query.bindings_of(relation)?.into_iter()
-            .find(|(role, _)| role == "task").expect("assigned_to has a task binding").1;
+        let (task_id, _) = query.binding_pair(relation, "task", "owner")?
+            .expect("assigned_to binds one task and one owner");
         println!("  - {}", query.get::<Task>(task_id)?.title);
     }
 
@@ -124,8 +125,8 @@ fn main() -> Result<(), MerosError> {
     // 再读出它的 prerequisite 角色指向哪个任务。
     println!("「实现核心」的前置任务:");
     for relation in query.involving_role("demo.depends_on", "task", code)? {
-        let task_id = query.bindings_of(relation)?.into_iter()
-            .find(|(role, _)| role == "prerequisite").expect("depends_on has a prerequisite binding").1;
+        let (_, task_id) = query.binding_pair(relation, "task", "prerequisite")?
+            .expect("depends_on binds one task and one prerequisite");
         println!("  - {}", query.get::<Task>(task_id)?.title);
     }
 
@@ -171,7 +172,7 @@ Lin 负责:
 
 ## 快速开始
 
-使用 rustup 默认的 stable Rust 工具链（edition 2024）：
+Meros 跟随最新 stable Rust（edition 2024），直接使用 rustup 默认工具链，不固定版本或设置 MSRV。`0.x` 的 Rust API 允许快速演进，包括破坏性变更。以下示例使用当前仓库源码。使用 crates.io 版本时，请查阅对应版本的文档与[变更记录](docs/releases/changelog.md)。
 
 ```sh
 cargo run -p meros --example readme_demo       # 上面的完整示例
@@ -190,7 +191,7 @@ cargo xtask ci                                 # 完整只读验证入口
 - **开始使用**：[Getting Started](docs/guides/getting-started.md) · [关系建模教程](docs/guides/relation-modeling.md) · [配方集](docs/guides/recipes.md) · [`meros` crate README](crates/meros/README.md)
 - **操作边界与性能**：[操作边界指南](docs/guides/operating-boundaries.md) · [性能矩阵](docs/engineering/performance-matrix.md) · [API Friction](docs/engineering/api-friction.md)
 - **设计与语义**：[设计哲学](docs/philosophy.md) · [前提与计算思想](docs/guides/concepts.md) · [`specs/`](specs/README.md) · [MMAS-001](docs/architecture/mmas-001-modular-architecture.md)
-- **规划、工程与发布**：[Meros Roadmap](docs/roadmap.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [工程架构](docs/engineering/architecture.md) · [验证摘要](docs/engineering/verification.md) · [发布说明](docs/releases/v0.1.md) · [变更记录](docs/releases/changelog.md)
+- **规划、工程与发布**：[Meros Roadmap](docs/roadmap.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [工程架构](docs/engineering/architecture.md) · [验证摘要](docs/engineering/verification.md) · [发布说明](docs/releases/v0.3.md) · [变更记录](docs/releases/changelog.md)
 - **真实消费者**：[projection-prototype](tools/projection-prototype/README.md) · [evidence-index](tools/evidence-index/README.md)
 - **参与开发与 Agent Harness**：[CONTRIBUTING.md](CONTRIBUTING.md) · [`AGENTS.md`](AGENTS.md) · [`.agents/`](.agents/README.md)
 

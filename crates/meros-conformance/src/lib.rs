@@ -640,6 +640,9 @@ where
 
 fn relation_suite<S: StoreWrite + Default>() -> Result<(), String> {
     let (mut store, item) = setup::<S>()?;
+    let second = store
+        .insert(Item(2), Provenance::Declared)
+        .map_err(|e| e.to_string())?;
     store
         .register_type::<Other>("conformance.other")
         .map_err(|e| e.to_string())?;
@@ -653,7 +656,7 @@ fn relation_suite<S: StoreWrite + Default>() -> Result<(), String> {
                 (
                     "item",
                     RoleTarget::Data(TypeKey::from("conformance.item")),
-                    Multiplicity::ExactlyOne,
+                    Multiplicity::OneOrMore,
                 ),
                 (
                     "other",
@@ -663,21 +666,49 @@ fn relation_suite<S: StoreWrite + Default>() -> Result<(), String> {
             ],
         )
         .map_err(|e| e.to_string())?;
+    let expected = [("item", second), ("other", other), ("item", item)];
     let rel = store
-        .insert_relation(
-            "conformance.link",
-            &[("other", other), ("item", item)],
-            Provenance::Derived,
-        )
+        .insert_relation("conformance.link", &expected, Provenance::Derived)
         .map_err(|e| e.to_string())?;
     let id = rel.object_id();
-    if store.bindings_of(id).map_err(|e| e.to_string())?
-        != vec![("other".to_owned(), other), ("item".to_owned(), item)]
+    let next = store
+        .insert_relation(
+            "conformance.link",
+            &[("other", other), ("item", second)],
+            Provenance::Observed,
+        )
+        .map_err(|e| e.to_string())?
+        .object_id();
+    if !store
+        .relations_of("conformance.link")
+        .map_err(|e| e.to_string())?
+        .eq([id, next])
+        || !store
+            .involving_role("conformance.link", "item", second)
+            .map_err(|e| e.to_string())?
+            .eq([id, next])
+        || !store
+            .involving_role("conformance.link", "item", item)
+            .map_err(|e| e.to_string())?
+            .eq([id])
+    {
+        return Err("relation iterators must filter and preserve ascending ID order".into());
+    }
+    if !store
+        .bindings_of(id)
+        .map_err(|e| e.to_string())?
+        .eq(expected)
     {
         return Err("relation bindings order must be preserved".into());
     }
+    if store.bindings_of(item).err() != Some(MerosError::NotARelation(item)) {
+        return Err("bindings_of must reject non-relation objects".into());
+    }
     let record = store.relation_record(id).map_err(|e| e.to_string())?;
-    if record.schema_key != "conformance.link" || record.provenance != Provenance::Derived {
+    if record.schema_key != "conformance.link"
+        || record.provenance != Provenance::Derived
+        || record.bindings != expected.map(|(role, id)| (role.to_owned(), id))
+    {
         return Err("relation_record mismatch".into());
     }
     if store
@@ -694,6 +725,20 @@ fn relation_suite<S: StoreWrite + Default>() -> Result<(), String> {
         return Err("referenced object removal must be refused".into());
     }
     store.remove(id).map_err(|e| e.to_string())?;
+    if store.bindings_of(id).err() != Some(MerosError::NotFound(id)) {
+        return Err("bindings_of must reject deleted relations".into());
+    }
+    if !matches!(
+        store.relations_of("missing"),
+        Err(MerosError::SchemaNotFound(_))
+    ) || !matches!(
+        store.involving_role("conformance.link", "missing", id),
+        Err(MerosError::UnknownRole { .. })
+    ) || store.involving_role("conformance.link", "item", id).err()
+        != Some(MerosError::NotFound(id))
+    {
+        return Err("relation reads must validate schema, role and object before iteration".into());
+    }
     store.remove(item).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -897,7 +942,6 @@ where
     let products: Vec<ObjectId> = store
         .relations_of("conformance.derive")
         .map_err(|e| e.to_string())?
-        .into_iter()
         .filter(|id| store.provenance_of(*id) == Some(Provenance::Derived))
         .collect();
     if products.len() != 1 {
@@ -1060,6 +1104,7 @@ struct SnapshotState {
     revision: u64,
     types: TypeRegistry,
     schemas: BTreeMap<String, SchemaDef>,
+    // Increasing IDs are appended, removal retains order, and restore reads a BTreeMap.
     objects: Vec<Entry>,
     lineages: BTreeMap<ObjectId, Lineage>,
 }
@@ -1230,30 +1275,30 @@ impl meros_scope::ScopeRead for SnapshotStore {
 }
 
 impl meros_relation::RelationRead for SnapshotStore {
-    fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
+    fn relations_of<'a>(
+        &'a self,
+        schema_key: &'a str,
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
         if !self.state.schemas.contains_key(schema_key) {
             return Err(MerosError::SchemaNotFound(schema_key.to_owned()));
         }
-        let mut ids: Vec<ObjectId> = self
+        Ok(self
             .state
             .objects
             .iter()
-            .filter_map(|entry| match &entry.kind {
+            .filter_map(move |entry| match &entry.kind {
                 EntryKind::Relation {
                     schema_key: key, ..
                 } if key == schema_key => Some(entry.id),
                 _ => None,
-            })
-            .collect();
-        ids.sort();
-        Ok(ids)
+            }))
     }
-    fn involving_role(
-        &self,
-        schema_key: &str,
-        role: &str,
+    fn involving_role<'a>(
+        &'a self,
+        schema_key: &'a str,
+        role: &'a str,
         object: ObjectId,
-    ) -> Result<Vec<ObjectId>, MerosError> {
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
         let Some(schema) = self.state.schemas.get(schema_key) else {
             return Err(MerosError::SchemaNotFound(schema_key.to_owned()));
         };
@@ -1266,11 +1311,11 @@ impl meros_relation::RelationRead for SnapshotStore {
         if !self.exists(object) {
             return Err(MerosError::NotFound(object));
         }
-        let mut ids: Vec<ObjectId> = self
+        Ok(self
             .state
             .objects
             .iter()
-            .filter_map(|entry| match &entry.kind {
+            .filter_map(move |entry| match &entry.kind {
                 EntryKind::Relation {
                     schema_key: key,
                     bindings,
@@ -1281,15 +1326,17 @@ impl meros_relation::RelationRead for SnapshotStore {
                     Some(entry.id)
                 }
                 _ => None,
-            })
-            .collect();
-        ids.sort();
-        Ok(ids)
+            }))
     }
-    fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+    fn bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
         let entry = find_entry(&self.state.objects, id).ok_or(MerosError::NotFound(id))?;
         match &entry.kind {
-            EntryKind::Relation { bindings, .. } => Ok(bindings.clone()),
+            EntryKind::Relation { bindings, .. } => Ok(bindings
+                .iter()
+                .map(|(role, object)| (role.as_str(), *object))),
             _ => Err(MerosError::NotARelation(id)),
         }
     }
@@ -1315,9 +1362,12 @@ impl DerivationRead for SnapshotStore {
         self.schema(key)
     }
     fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
-        self.relations_of(schema_key)
+        Ok(self.relations_of(schema_key)?.collect())
     }
-    fn derivation_bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+    fn derivation_bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
         self.bindings_of(id)
     }
 }
@@ -1601,6 +1651,7 @@ impl StoreWrite for SnapshotStore {
 pub struct SnapshotTx<'a> {
     store: &'a mut SnapshotStore,
     original: SnapshotState,
+    aborted: Option<MerosError>,
     effective: bool,
     committed: bool,
 }
@@ -1615,27 +1666,26 @@ impl SnapshotStore {
         SnapshotTx {
             store: self,
             original,
+            aborted: None,
             effective: false,
             committed: false,
         }
     }
 }
 
-impl<'a> SnapshotTx<'a> {
+impl SnapshotTx<'_> {
+    // Reuse StoreWrite's validation and no-op detection, deferring the
+    // revision change until the whole transaction commits.
     fn mutate<T>(
         &mut self,
         f: impl FnOnce(&mut SnapshotStore) -> Result<T, MerosError>,
-        changed: bool,
     ) -> Result<T, MerosError> {
-        match f(self.store) {
-            Ok(value) => {
-                if changed {
-                    self.effective = true;
-                }
-                Ok(value)
-            }
-            Err(error) => Err(error),
-        }
+        self.check_write()?;
+        let revision = self.store.state.revision;
+        let result = f(self.store);
+        self.effective |= self.store.state.revision != revision;
+        self.store.state.revision = revision;
+        result.inspect_err(|error| self.aborted = Some(error.clone()))
     }
 }
 
@@ -1689,18 +1739,24 @@ impl meros_scope::ScopeRead for SnapshotTx<'_> {
 }
 
 impl meros_relation::RelationRead for SnapshotTx<'_> {
-    fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
+    fn relations_of<'a>(
+        &'a self,
+        schema_key: &'a str,
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
         self.store.relations_of(schema_key)
     }
-    fn involving_role(
-        &self,
-        schema_key: &str,
-        role: &str,
+    fn involving_role<'a>(
+        &'a self,
+        schema_key: &'a str,
+        role: &'a str,
         object: ObjectId,
-    ) -> Result<Vec<ObjectId>, MerosError> {
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
         self.store.involving_role(schema_key, role, object)
     }
-    fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+    fn bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
         self.store.bindings_of(id)
     }
 }
@@ -1719,186 +1775,69 @@ impl StoreRead for SnapshotTx<'_> {
 
 impl DerivationRead for SnapshotTx<'_> {
     fn derivation_schema_names(&self) -> Vec<String> {
-        self.schema_keys()
+        self.store.derivation_schema_names()
     }
     fn derivation_schema(&self, key: &str) -> Option<&SchemaDef> {
-        self.schema(key)
+        self.store.derivation_schema(key)
     }
     fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
-        self.relations_of(schema_key)
+        self.store.derivation_relations_of(schema_key)
     }
-    fn derivation_bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
-        self.bindings_of(id)
+    fn derivation_bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
+        self.store.derivation_bindings_of(id)
     }
 }
 
 impl TransactionWrite for SnapshotTx<'_> {
+    fn check_write(&self) -> Result<(), MerosError> {
+        self.aborted.clone().map_or(Ok(()), Err)
+    }
+
     fn insert<T: Any + Send + Sync>(
         &mut self,
         value: T,
         provenance: Provenance,
     ) -> Result<ObjectId, MerosError> {
-        self.mutate(
-            |store| {
-                let key = store
-                    .state
-                    .types
-                    .key_of::<T>()
-                    .ok_or_else(|| {
-                        MerosError::UnregisteredType(std::any::type_name::<T>().to_owned())
-                    })?
-                    .as_str()
-                    .to_owned();
-                let id = store.state.allocate()?;
-                store.state.objects.push(Entry {
-                    id,
-                    kind: EntryKind::Data {
-                        type_key: key,
-                        payload: Arc::new(value),
-                        provenance,
-                    },
-                });
-                Ok(id)
-            },
-            true,
-        )
+        self.mutate(|store| store.insert(value, provenance))
     }
+
     fn update_payload<T: Any + Send + Sync>(
         &mut self,
         id: ObjectId,
         value: T,
         provenance: Provenance,
     ) -> Result<(), MerosError> {
-        self.mutate(
-            |store| {
-                let entry =
-                    find_entry_mut(&mut store.state.objects, id).ok_or(MerosError::NotFound(id))?;
-                let expected = store
-                    .state
-                    .types
-                    .key_of::<T>()
-                    .ok_or_else(|| {
-                        MerosError::UnregisteredType(std::any::type_name::<T>().to_owned())
-                    })?
-                    .clone();
-                match &mut entry.kind {
-                    EntryKind::Data {
-                        type_key,
-                        payload,
-                        provenance: p,
-                    } => {
-                        if type_key != expected.as_str() {
-                            return Err(MerosError::TypeMismatch {
-                                object: id,
-                                role: None,
-                                expected: expected.to_string(),
-                                actual: Some(type_key.clone()),
-                            });
-                        }
-                        *payload = Arc::new(value);
-                        *p = provenance;
-                    }
-                    _ => return Err(MerosError::NotADataObject(id)),
-                }
-                Ok(())
-            },
-            true,
-        )
+        self.mutate(|store| store.update_payload(id, value, provenance))
     }
+
     fn create_scope<I: IntoIterator<Item = ObjectId>>(
         &mut self,
         members: I,
         provenance: Provenance,
     ) -> Result<ScopeId, MerosError> {
-        let set: BTreeSet<ObjectId> = members.into_iter().collect();
-        for member in &set {
-            if !self.store.exists(*member) {
-                return Err(MerosError::NotFound(*member));
-            }
-        }
-        self.mutate(
-            |store| {
-                let id = store.state.allocate()?;
-                store.state.objects.push(Entry {
-                    id,
-                    kind: EntryKind::Scope {
-                        members: set,
-                        provenance,
-                    },
-                });
-                Ok(ScopeId::from_object_id(id))
-            },
-            true,
-        )
+        self.mutate(|store| store.create_scope(members, provenance))
     }
+
     fn add_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
-        if !self.store.exists(member) {
-            return Err(MerosError::NotFound(member));
-        }
-        let entry = find_entry_mut(&mut self.store.state.objects, scope)
-            .ok_or(MerosError::NotFound(scope))?;
-        match &mut entry.kind {
-            EntryKind::Scope { members, .. } => {
-                if members.insert(member) {
-                    self.effective = true;
-                }
-                Ok(())
-            }
-            EntryKind::Dynamic { .. } => Err(MerosError::PredicateDefinedMembership(scope)),
-            _ => Err(MerosError::NotAScope(scope)),
-        }
+        self.mutate(|store| store.add_member(scope, member))
     }
+
     fn remove_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
-        if !self.store.exists(member) {
-            return Err(MerosError::NotFound(member));
-        }
-        let entry = find_entry_mut(&mut self.store.state.objects, scope)
-            .ok_or(MerosError::NotFound(scope))?;
-        match &mut entry.kind {
-            EntryKind::Scope { members, .. } => {
-                if members.remove(&member) {
-                    self.effective = true;
-                }
-                Ok(())
-            }
-            EntryKind::Dynamic { .. } => Err(MerosError::PredicateDefinedMembership(scope)),
-            _ => Err(MerosError::NotAScope(scope)),
-        }
+        self.mutate(|store| store.remove_member(scope, member))
     }
+
     fn insert_relation(
         &mut self,
         schema_key: &str,
         bindings: &[(&str, ObjectId)],
         provenance: Provenance,
     ) -> Result<RelationId, MerosError> {
-        let schema = self
-            .store
-            .state
-            .schemas
-            .get(schema_key)
-            .cloned()
-            .ok_or_else(|| MerosError::SchemaNotFound(schema_key.to_owned()))?;
-        schema.validate(bindings, &*self.store, &self.store.state.schemas)?;
-        self.mutate(
-            |store| {
-                let id = store.state.allocate()?;
-                let stored = bindings
-                    .iter()
-                    .map(|(r, o)| ((*r).to_owned(), *o))
-                    .collect();
-                store.state.objects.push(Entry {
-                    id,
-                    kind: EntryKind::Relation {
-                        schema_key: schema_key.to_owned(),
-                        bindings: stored,
-                        provenance,
-                    },
-                });
-                Ok(RelationId::from_object_id(id))
-            },
-            true,
-        )
+        self.mutate(|store| store.insert_relation(schema_key, bindings, provenance))
     }
+
     fn insert_derived_relation(
         &mut self,
         schema_key: &str,
@@ -1906,58 +1845,23 @@ impl TransactionWrite for SnapshotTx<'_> {
         rule: AlgebraicAnnotation,
         inputs: BTreeSet<ObjectId>,
     ) -> Result<RelationId, MerosError> {
-        let schema = self
-            .store
-            .state
-            .schemas
-            .get(schema_key)
-            .cloned()
-            .ok_or_else(|| MerosError::SchemaNotFound(schema_key.to_owned()))?;
-        schema.validate(bindings, &*self.store, &self.store.state.schemas)?;
-        let produced_at = self.store.revision().after_one_advance();
-        let id = self.store.state.allocate()?;
-        let stored = bindings
-            .iter()
-            .map(|(r, o)| ((*r).to_owned(), *o))
-            .collect();
-        self.store.state.objects.push(Entry {
-            id,
-            kind: EntryKind::Relation {
-                schema_key: schema_key.to_owned(),
-                bindings: stored,
-                provenance: Provenance::Derived,
-            },
-        });
+        let id = self.insert_relation(schema_key, bindings, Provenance::Derived)?;
+        let produced_at = self.revision().after_one_advance();
         self.store
             .state
             .lineages
-            .insert(id, Lineage::new(rule, inputs, produced_at));
-        self.effective = true;
-        Ok(RelationId::from_object_id(id))
+            .insert(id.object_id(), Lineage::new(rule, inputs, produced_at));
+        Ok(id)
     }
-    fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
-        let changed = self.store.remove_in_snapshot(id)?;
-        if changed {
-            self.effective = true;
-        }
-        Ok(())
-    }
-}
 
-impl SnapshotStore {
-    fn remove_in_snapshot(&mut self, id: ObjectId) -> Result<bool, MerosError> {
-        let rev = self.state.revision;
-        self.remove(id)?;
-        let changed = self.state.revision != rev;
-        if changed {
-            self.state.revision = rev;
-        }
-        Ok(changed)
+    fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
+        self.mutate(|store| store.remove(id))
     }
 }
 
 impl TransactionControl for SnapshotTx<'_> {
     fn commit(mut self) -> Result<(), MerosError> {
+        self.check_write()?; // On error Drop restores the original state.
         if self.effective {
             self.store.state.bump();
         }
@@ -1981,6 +1885,24 @@ impl Drop for SnapshotTx<'_> {
             self.store.transaction_active = false;
         }
     }
+}
+
+#[test]
+fn snapshot_transaction_replays_first_error_and_rolls_back_on_commit() {
+    let (mut store, existing) = setup::<SnapshotStore>().unwrap();
+    let revision = store.revision();
+    let mut tx = store.begin();
+    let added = tx.insert(Item(2), Provenance::Declared).unwrap();
+    assert_eq!(tx.revision(), revision);
+    let first = tx.add_member(existing, added).unwrap_err();
+    assert_eq!(first, MerosError::NotAScope(existing));
+    assert_eq!(tx.check_write(), Err(first.clone()));
+    assert_eq!(tx.remove(existing), Err(first.clone()));
+    assert_eq!(tx.commit(), Err(first));
+    assert_eq!(store.revision(), revision);
+    assert!(store.exists(existing));
+    assert!(!store.exists(added));
+    assert!(store.insert(Item(3), Provenance::Declared).unwrap() > added);
 }
 
 impl meros_store::StoreTransaction for SnapshotStore {
@@ -2047,8 +1969,11 @@ impl CodecState for SnapshotStore {
                         bindings,
                         provenance,
                     } => CodecObject::Relation {
-                        schema_key: schema_key.clone(),
-                        bindings: bindings.clone(),
+                        schema_key: Arc::from(schema_key.as_str()),
+                        bindings: bindings
+                            .iter()
+                            .map(|(r, o)| (Arc::from(r.as_str()), *o))
+                            .collect(),
                         provenance: *provenance,
                     },
                     EntryKind::Dynamic { .. } => CodecObject::Dynamic,
@@ -2092,8 +2017,11 @@ impl CodecState for SnapshotStore {
                     bindings,
                     provenance,
                 } => EntryKind::Relation {
-                    schema_key,
-                    bindings,
+                    schema_key: schema_key.to_string(),
+                    bindings: bindings
+                        .into_iter()
+                        .map(|(r, o)| (r.to_string(), o))
+                        .collect(),
                     provenance,
                 },
             };

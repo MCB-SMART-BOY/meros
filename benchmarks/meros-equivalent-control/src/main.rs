@@ -7,6 +7,7 @@
 mod meros_impl;
 mod plain;
 mod shared;
+mod stages;
 
 use meros_impl::MerosBackend;
 use plain::PlainBackend;
@@ -48,6 +49,10 @@ fn print_suite(scale: &shared::Scale, plain: &BenchSuite, meros: &BenchSuite) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--stages") {
+        stages::run();
+        return;
+    }
     println!("=== equivalent control ===");
     let mut total_checks = 0usize;
     for scale in &SCALES {

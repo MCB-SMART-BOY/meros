@@ -79,16 +79,22 @@ pub fn validate_relation_bindings(
 /// Read-only relation contract implemented by state backends.
 pub trait RelationRead: ObjectRead {
     /// Relation instances of a schema in deterministic id order.
-    fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError>;
+    fn relations_of<'a>(
+        &'a self,
+        schema_key: &'a str,
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError>;
     /// Instances binding an object under a role, ascending id order.
-    fn involving_role(
-        &self,
-        schema_key: &str,
-        role: &str,
+    fn involving_role<'a>(
+        &'a self,
+        schema_key: &'a str,
+        role: &'a str,
         object: ObjectId,
-    ) -> Result<Vec<ObjectId>, MerosError>;
-    /// Binding pairs of a relation instance in storage insertion order.
-    fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError>;
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError>;
+    /// Binding pairs in insertion order, with role names borrowed from this read view.
+    fn bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError>;
     /// Full relation record reconstructed from contract reads.
     fn relation_record(&self, id: ObjectId) -> Result<RelationRecord, MerosError> {
         if !self.exists(id) {
@@ -98,7 +104,10 @@ pub trait RelationRead: ObjectRead {
             .relation_schema_of(id)
             .ok_or(MerosError::NotARelation(id))?
             .to_owned();
-        let bindings = self.bindings_of(id)?;
+        let bindings = self
+            .bindings_of(id)?
+            .map(|(role, object)| (role.to_owned(), object))
+            .collect();
         let provenance = self.provenance_of(id).ok_or(MerosError::NotFound(id))?;
         Ok(RelationRecord {
             schema_key,

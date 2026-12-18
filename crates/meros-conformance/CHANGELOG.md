@@ -1,5 +1,13 @@
 # Changelog — meros-conformance
 
+## 0.3.0
+
+- Exercise borrowed derivation bindings in the independent snapshot backend, transaction and replacement engine.
+
+- Migrate the custom deriver to checked two-input products. Check the snapshot transaction's first failure before further writes and commit.
+
+- Adapt the independent `SnapshotStore` fixture to borrowed relation reads and shared codec names while retaining its own string storage.
+
 ## 0.2.0
 
 - Add per-module public conformance suites, CodecState fixture and replacement tests.

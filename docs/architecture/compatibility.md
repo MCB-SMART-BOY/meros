@@ -23,26 +23,37 @@ Standards and Rust crates are versioned independently. A standard version is sem
 
 | Crate | Version | Standard | Profiles |
 | --- | --- | --- | --- |
-| `meros-types` | 0.2.0 | Foundation 1.0 | `foundation.base` |
+| `meros-types` | 0.2.1 | Foundation 1.0 | `foundation.base` |
 | `meros-provenance` | 0.1.0 | Provenance 1.0 | `provenance.base` |
 | `meros-object` | 0.2.0 | Object 1.0 | `object.base` |
-| `meros-schema` | 0.2.0 | Schema 1.0 | `schema.base` |
-| `meros-scope` | 0.4.0 | Scope 1.0 | `scope.base`, `scope.dynamic` |
-| `meros-relation` | 0.2.0 | Relation 1.0 | `relation.base` |
-| `meros-store` | 0.3.0 | Store 1.0 | `store.base` |
-| `meros-query` | 0.2.0 | Query 1.0 | `query.base` |
-| `meros-transaction` | 0.2.0 | Transaction 1.0 | `transaction.base` |
-| `meros-derivation` | 0.2.0 | Derivation 1.0 | `derivation.base` |
-| `meros-codec` | 0.2.0 | Codec 1.0 | `codec.base`, `codec.clone-import` |
-| `meros-store-memory` | 0.3.0 | Store 1.0 | `store.base`, `store.transactional`, `scope.dynamic` |
-| `meros-query-indexed` | 0.2.0 | Query 1.0 | `query.base`, `query.indexed` |
-| `meros-derivation-transitive` | 0.2.0 | Derivation 1.0 | `derivation.base`, `derivation.transitive` |
-| `meros-codec-csr` | 0.1.0 | Codec 1.0 | `codec.base`, `codec.clone-import`; CSR v1 |
-| `meros-core` | 0.3.0 | Composition 1.0 | `composition.default` |
-| `meros-conformance` | 0.2.0 | Conformance 1.0 | `conformance.store`, `conformance.module` |
-| `meros` | 0.2.0 | Facade 1.0 | `facade.default` |
+| `meros-schema` | 0.2.1 | Schema 1.0 | `schema.base` |
+| `meros-scope` | 0.4.1 | Scope 1.0 | `scope.base`, `scope.dynamic` |
+| `meros-relation` | 0.3.0 | Relation 1.0 | `relation.base` |
+| `meros-store` | 0.4.0 | Store 1.0 | `store.base` |
+| `meros-query` | 0.3.0 | Query 1.0 | `query.base` |
+| `meros-transaction` | 0.3.0 | Transaction 1.0 | `transaction.base` |
+| `meros-derivation` | 0.3.0 | Derivation 1.0 | `derivation.base` |
+| `meros-codec` | 0.3.0 | Codec 1.0 | `codec.base`, `codec.clone-import` |
+| `meros-store-memory` | 0.4.0 | Store 1.0 | `store.base`, `store.transactional`, `scope.dynamic` |
+| `meros-query-indexed` | 0.3.0 | Query 1.0 | `query.base`, `query.indexed` |
+| `meros-derivation-transitive` | 0.3.0 | Derivation 1.0 | `derivation.base`, `derivation.transitive` |
+| `meros-codec-csr` | 0.2.0 | Codec 1.0 | `codec.base`, `codec.clone-import`; CSR v1 |
+| `meros-core` | 0.4.0 | Composition 1.0 | `composition.default` |
+| `meros-conformance` | 0.3.0 | Conformance 1.0 | `conformance.store`, `conformance.module` |
+| `meros` | 0.3.0 | Facade 1.0 | `facade.default` |
 
-Independent external workspaces: `benchmarks/meros-equivalent-control` (research/benchmark, depends on `meros-core` 0.3.x), `tools/meros-uah` (Agent Harness tool, no Meros product dependency), `tools/projection-prototype` (mcbtodo projection L2 consumer, crates.io `meros-core` 0.3.x only) and `tools/evidence-index` (Markdown knowledge/evidence index consumer, crates.io `meros-core` 0.3.x only). The external repository `meros-repo-index` is a consumer outside this workspace.
+Meros v0.3.0 changes the [`RelationRead` methods](../../crates/semantics/meros-relation/CHANGELOG.md). Implementations now return iterators for instance enumeration, role lookup and binding reads. The Relation 1.0 ordering and error contracts and the CSR v1 format are unchanged.
+
+The independent workspaces exercise different dependency sources.
+
+| Workspace | Meros dependency |
+| --- | --- |
+| `tools/evidence-index` | Current checkout of the `meros` facade via a relative path |
+| `tools/projection-prototype` | Published `meros-core` 0.3.x from crates.io |
+| `benchmarks/meros-equivalent-control` | Current checkout of `meros-core` |
+| `tools/meros-uah` | None |
+
+The external repository `meros-repo-index` is maintained separately.
 
 ## Public conformance suites
 
@@ -62,6 +73,7 @@ Independent external workspaces: `benchmarks/meros-equivalent-control` (research
 
 ## Compatibility rules
 
+- Meros tracks the latest stable Rust without an MSRV or a pinned toolchain. During `0.x`, `master` can introduce breaking Rust API changes. Record migration steps in the changelog and test affected consumers. Published versions are snapshots, and the code on `master` can change before a version bump.
 - A crate declares the standard module, standard version and capability profiles in `[package.metadata.meros]` and `CapabilityProvider`.
 - Standard SemVer: breaking observable semantics bumps MAJOR; compatible additions/profiles bump MINOR; clarifications bump PATCH.
 - Crate SemVer is independent; a crate can stay `0.x` while implementing Standard `1.0`.

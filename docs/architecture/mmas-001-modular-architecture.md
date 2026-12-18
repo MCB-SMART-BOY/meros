@@ -366,7 +366,7 @@ meros-types
   │     ├── meros-codec ──(types, object, provenance, schema, scope, relation, derivation, store, transaction)
   │     ├── meros-store-memory ──(types, provenance, object, schema, scope, relation, derivation, store, query, transaction, codec)
   │     ├── meros-query-indexed ──(types, object, schema, scope, relation, query, store)
-  │     ├── meros-derivation-transitive ──(types, provenance, schema, relation, derivation, transaction, store)
+  │     ├── meros-derivation-transitive ──(types, provenance, schema, derivation, transaction, store)
   │     ├── meros-codec-csr ──(types, object, provenance, schema, scope, relation, derivation, store, codec)
   │     └── meros-conformance ──(全部契约 Crate，不依赖默认实现)
   └── meros-core ──(全部契约 + 全部默认实现；含 transaction/query/derivation/codec 组合)
@@ -394,7 +394,7 @@ meros-types
 | `meros-codec` | `meros-types`, `meros-object`, `meros-provenance`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-derivation`, `meros-store`, `meros-transaction` | 编解码契约、泛型 `BoundStore<S,C>`、恢复/复制/导入；格式实现另 Crate |
 | `meros-store-memory` | `meros-types`, `meros-provenance`, `meros-object`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-derivation`, `meros-store`, `meros-query`, `meros-transaction`, `meros-codec` | 默认内存 Store/索引/回滚原语；另实现 TransactionalStore/CodecState 与 Snapshot 适配，不实现 Query/Derivation 算法 |
 | `meros-query-indexed` | `meros-types`, `meros-object`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-query`, `meros-store` | 默认 Query 实现；不依赖 `meros-core` |
-| `meros-derivation-transitive` | `meros-types`, `meros-provenance`, `meros-schema`, `meros-relation`, `meros-derivation`, `meros-transaction`, `meros-store` | 闭包计算与 Lineage 产线；通过事务契约写入 |
+| `meros-derivation-transitive` | `meros-types`, `meros-provenance`, `meros-schema`, `meros-derivation`, `meros-transaction`, `meros-store` | 计算闭包并通过事务契约写入产品与 Lineage。显式会话转发调用方指定的输入来源 |
 | `meros-codec-csr` | `meros-types`, `meros-object`, `meros-provenance`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-derivation`, `meros-store`, `meros-codec` | CSR v1 格式实现 |
 | `meros-conformance` | `meros-types`, `meros-object`, `meros-provenance`, `meros-schema`, `meros-scope`, `meros-relation`, `meros-derivation`, `meros-store`, `meros-query`, `meros-transaction`, `meros-codec` | 只依赖契约，不依赖默认实现/Core |
 | `meros-core` | 全部契约 Crate + 全部默认 Implementation Crate | 官方默认组合入口 |
@@ -568,7 +568,7 @@ crates/meros-conformance/
 | 版本对象 | 版本规则 | 示例/说明 |
 | --- | --- | --- |
 | **Meros Standards（模块标准）** | 每模块独立 SemVer；MAJOR = 语义/可观察契约破坏性变化；MINOR = 兼容新增/新可选 Profile；PATCH = 澄清/缺陷修正不改变契约 | `Meros Scope Standard 1.0`（目标示例；M0 当前既有 spec 基线映射为预发布标准，M5 达标后发布正式版本） |
-| **Rust Crate SemVer** | 每个 Crate 独立 SemVer；公开 Trait/类型/签名破坏性变化升 MAJOR；0.x 也遵守兼容规则；不要求与标准同号 | `meros-scope 0.3.0`、`meros-scope-bitset 1.1.0`、`meros-core 0.2.0` 可并存 |
+| **Rust Crate SemVer** | 每个 Crate 独立 SemVer，公开 Trait/类型/签名破坏性变化按实际影响递增版本。`0.x` 开发线允许快速演进，发布时必须记录影响范围与迁移说明，不要求与标准同号 | `meros-scope 0.3.0`、`meros-scope-bitset 1.1.0`、`meros-core 0.2.0` 可并存 |
 | **Codec 格式版本** | 独立显式整数/格式版本（当前 CSR v1）；与标准版本、Crate 版本独立 | CSR `format_version=1`；Codec 标准 1.x 不要求 CSR 字节格式升版/降版 |
 | **符合性套件版本** | 跟随对应模块标准版本（套件声明覆盖标准版本）；独立报告实现通过情况 | `meros-conformance` 声明 `supported_standards` |
 
@@ -588,7 +588,7 @@ crates/meros-conformance/
 
 - M0 不发布/不创建新 Crate；现有 `specs/` 作为 pre-1.0 基线映射，不把当前文本声称为已独立发布的正式标准 1.0。
 - M5 在符合性套件、两 Store 替换实验与默认组合验证通过后，发布模块标准正式版本与兼容矩阵；是否到 1.0 由各模块标准成熟度与维护者裁决，不强行统一。
-- 遵循 SemVer 的兼容期承诺：标准 MAJOR、Crate MAJOR、Codec format 变更都需要迁移/弃用说明与符合性证据；不把未验证的兼容性写成保证。
+- 已发布的标准与 Codec 格式继续独立版本化。标准、格式或 crate 的破坏性发布需要迁移说明与验证记录。开发中的 `0.x` API 可以先在 `master` 上调整，随下一次发布确定相应的 crate 版本。
 
 ## 12. M0-09 `meros-core` 的默认组合职责
 
@@ -655,7 +655,7 @@ crates/meros-conformance/
 
 ### 13.3 分阶段迁移计划与退出门禁
 
-每个阶段独立提交/独立验收；先保全行为再迁移结构，禁止一次性大搬迁或契约未定义前强行拆 Crate。所有阶段默认保持现有冻结 Core 语义、公开 API 兼容性与应用行为（除非另立 Stage A 裁决）。
+本节记录已完成的 M0–M6 迁移。各阶段独立提交、独立验收，迁移期间默认保持冻结 Core 语义、公开 API 兼容性与应用行为。当前 `0.x` 开发策略见[兼容矩阵](compatibility.md)与 [Meros Roadmap](../roadmap.md)。
 
 #### Stage M0 · Architecture Adjudication（已完成；本文件）
 

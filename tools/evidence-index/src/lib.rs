@@ -1,7 +1,8 @@
-//! Independent Markdown evidence index consumer over the public `meros-core`
-//! crate from crates.io. The adapter owns all payload, schema, scanning,
-//! persistence and query semantics; Meros Core only provides object identity,
-//! typed payload storage, relation integrity, transactions and CSR recovery.
+//! Independent Markdown evidence index consumer over the current `meros` facade
+//! from the repository checkout. The adapter owns all payload, schema,
+//! scanning, persistence and query semantics; Meros provides the user-facing
+//! composition while Core supplies object identity, typed payload storage,
+//! relation integrity, transactions and CSR recovery.
 #![forbid(unsafe_code)]
 
 pub mod model;
@@ -53,7 +54,7 @@ pub use model::{
     resolve_link, scan_repo,
 };
 pub use state::{
-    BrokenLink, DirectoryEntry, DriftReport, EvidenceIndex, QueryReport, Tombstone, UpdateMode,
-    UpdateOptions, UpdateReport, detect_drift, load_state_dir, query_state, recover_state_dir,
-    update_state_dir, update_state_dir_with_options,
+    BrokenLink, DirectoryEntry, DriftReport, EvidenceIndex, QueryReport, StageTimes, Tombstone,
+    UpdateMode, UpdateOptions, UpdateReport, detect_drift, load_state_dir, profile_update,
+    query_state, recover_state_dir, update_state_dir, update_state_dir_with_options,
 };

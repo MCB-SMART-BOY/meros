@@ -10,7 +10,7 @@
 | 长期设计指导 | [philosophy.md](philosophy.md) | 指导未来设计；不是冻结契约，不引入新 API | 做设计取舍、判断抽象边界前 |
 | 当前范围与计划 | [roadmap.md](roadmap.md) | 唯一路线图入口；只用 `Current` / `Next` / `Conditional` / `Archive` 四个分区 | 判断某能力是否已支持、是否值得做、文档状态时 |
 | 当前工程与架构 | [engineering/](engineering/architecture.md)、[architecture/](architecture/mmas-001-modular-architecture.md)、[guides/](guides/operating-boundaries.md) | 反映当前实现与流程；不覆盖 `specs/` | 使用、集成、替换、验证前 |
-| 发布记录与法律 | [releases/](releases/v0.1.md)、[legal/](legal/trademark.md) | 时点发布事实与项目政策 | 升级、发布、合规与贡献前 |
+| 发布记录与法律 | [releases/](releases/v0.3.md)、[legal/](legal/trademark.md) | 时点发布事实与项目政策 | 升级、发布、合规与贡献前 |
 | 待审查提案 | [proposals/](proposals/meros-dynamic-requirements.md) | **不构成当前要求**；待维护者确认或 Stage A 裁决 | 评估参考应用与远期方向时 |
 | 历史与归档 | [archive/](archive/README.md) | 保留时点证据与动机；不构成当前要求 | 追溯设计原因、评审过程与历史证据时 |
 | 代码与工具文档 | [`crates/`](../crates/meros/README.md)、[`tools/`](../tools/projection-prototype/README.md)、[`benchmarks/`](../benchmarks/meros-equivalent-control/README.md) | 描述对应组件；组件契约仍以 `specs/` 为准 | 使用或维护具体 crate/tool 时 |
@@ -31,7 +31,7 @@
 | --- | --- |
 | 第一次了解 Meros | [根 README](../README.md) → [操作边界指南](guides/operating-boundaries.md) → [Getting Started](guides/getting-started.md) → [`meros` crate README](../crates/meros/README.md) |
 | 应用开发者：建模、查询与更新 | [Getting Started](guides/getting-started.md) → [关系建模教程](guides/relation-modeling.md) → [配方集](guides/recipes.md) → [`specs/`](../specs/README.md) |
-| 集成/消费者作者：持久化、并发与错误 | [操作边界指南](guides/operating-boundaries.md) → [API Friction](engineering/api-friction.md) → [性能矩阵](engineering/performance-matrix.md) → [projection-prototype](../tools/projection-prototype/README.md) 与 [evidence-index](../tools/evidence-index/README.md) |
+| 集成/消费者作者：持久化、并发与错误 | [操作边界指南](guides/operating-boundaries.md) → [进程内执行与事务回执](engineering/runtime.md) → [API Friction](engineering/api-friction.md) → [性能矩阵](engineering/performance-matrix.md) → [projection-prototype](../tools/projection-prototype/README.md) 与 [evidence-index](../tools/evidence-index/README.md) |
 | 贡献者：构建、验证、替换与发布 | [CONTRIBUTING.md](../CONTRIBUTING.md) → [工程架构](engineering/architecture.md) → [验证摘要](engineering/verification.md) → [兼容矩阵](architecture/compatibility.md) → [`specs/`](../specs/README.md) |
 | Core 设计/评审者 | [设计哲学](philosophy.md) → [`specs/`](../specs/README.md) → [MMAS-001](architecture/mmas-001-modular-architecture.md) → [API Friction](engineering/api-friction.md) → [Meros Roadmap](roadmap.md) |
 | 研究参考应用与远期方向 | [Meros Roadmap](roadmap.md) 的 `Conditional` → [SRS-001](proposals/meros-dynamic-requirements.md) 与 [SAD-001](proposals/meros-dynamic-engineering.md)（Proposal） |
@@ -59,7 +59,7 @@
 | [engineering/architecture.md](engineering/architecture.md) | 工程体系职责分层、Xtask、CI、工具边界与文档组织 |
 | [engineering/verification.md](engineering/verification.md) | 当前验证矩阵与检查摘要；计数以生成证据为准 |
 | [engineering/verification.generated.md](engineering/verification.generated.md) | 由 `cargo xtask evidence --write` 生成的测试计数与 Crate 版本；不要手工编辑 |
-| [engineering/performance-matrix.md](engineering/performance-matrix.md) | 10k/100k、稀疏/稠密、推导与事务/恢复/内存/资源预算测量 |
+| [engineering/performance-matrix.md](engineering/performance-matrix.md) | 纯 Rust 对照、对象与关系构建、闭包规划与应用、10k/100k 规模、事务和快照预算 |
 | [engineering/api-friction.md](engineering/api-friction.md) | 真实消费者暴露的 API 摩擦、helper 落地状态与决策门禁 |
 | [engineering/dependencies.md](engineering/dependencies.md) | 依赖纪律、工具链与纯 Rust 脚本语言约束 |
 
@@ -69,6 +69,7 @@
 | --- | --- |
 | [architecture/mmas-001-modular-architecture.md](architecture/mmas-001-modular-architecture.md) | 模块化架构规范：标准所有权、Crate 边界、依赖 DAG、替换与符合性 |
 | [architecture/compatibility.md](architecture/compatibility.md) | 标准版本、Crate SemVer、Codec 格式与能力 Profile 兼容矩阵 |
+| [releases/v0.3.md](releases/v0.3.md) | v0.3.0 Runtime、增量推导与 Crate 版本矩阵 |
 | [releases/v0.1.md](releases/v0.1.md) | v0.1.0 L1 语义核发布说明、冻结范围与 Crate 版本矩阵 |
 | [releases/changelog.md](releases/changelog.md) | 发布变更历史与当前 Unreleased 变更记录 |
 | [legal/trademark.md](legal/trademark.md) | 名称、商标与官方符合性标识使用政策 |
@@ -97,8 +98,8 @@
 | --- | --- |
 | [crates/meros/README.md](../crates/meros/README.md) | 官方用户入口 `meros` facade：prelude、helper、默认组合边界与示例 |
 | [crates/meros-core/README.md](../crates/meros-core/README.md) | 官方默认组合与兼容 Facade；各 crate README/CHANGELOG 位于对应目录 |
-| [tools/projection-prototype/README.md](../tools/projection-prototype/README.md) | 独立 L2 mcbtodo 投影消费者；验证记录见其 `docs/l2-validation.md` |
-| [tools/evidence-index/README.md](../tools/evidence-index/README.md) | 第二独立消费者（Markdown 文档/链接索引）；测量记录见其 `docs/validation.md` |
+| [tools/projection-prototype/README.md](../tools/projection-prototype/README.md) | 独立 L2 mcbtodo 消费者，[验证记录](../tools/projection-prototype/docs/l2-validation.md)与 [Vault 依赖策略实测](../tools/projection-prototype/docs/dependency-strategies.md) |
+| [tools/evidence-index/README.md](../tools/evidence-index/README.md) | 通过当前 `meros` facade 建立 Markdown 文档与链接索引，迁移与测量记录见工具的 `docs/validation.md` |
 | [tools/meros-uah/README.md](../tools/meros-uah/README.md) | Agent Harness 校验工具（独立 workspace） |
 | [benchmarks/meros-equivalent-control/README.md](../benchmarks/meros-equivalent-control/README.md) | 功能等价对照与性能矩阵基准（独立 workspace） |
 | [.agents/README.md](../.agents/README.md) | 声明式 Agent Harness 入口、上下文索引、规则、角色、技能与工作流 |
@@ -108,6 +109,6 @@
 1. **根目录只保留标准入口。** 根 `README.md` 面向第一次打开项目的人：一眼说明 Meros 是什么、为什么有用、一个具体可运行示例、快速开始、简短导航与许可证；`CONTRIBUTING.md`、`AGENTS.md` 与许可证/政策入口保持标准位置。当前范围/下一步、发布审计、测试计数、性能结果、完整文档地图不写进根 README，分别进入 [Meros Roadmap](roadmap.md)、[changelog](releases/changelog.md)、[engineering/](engineering/architecture.md) 或本页。
 2. **按生命周期归档，而不是按写作时间堆放。** 当前架构只放 `docs/architecture/`；待审查提案放 `docs/proposals/`；已裁决过程与历史证据放 `docs/archive/decisions/` 与 `docs/archive/evidence/`；被取代的历史设计放 `docs/archive/history/` 或 `docs/archive/engineering/`。`docs/archive/` 中的文档不再随当前实现更新，只在开头保留回链与定位注记。
 3. **每篇文档只有一个权威职责。** 语义唯一权威是 `specs/`；范围/优先级由 `docs/roadmap.md` 决定；测试计数与版本以 [`verification.generated.md`](engineering/verification.generated.md)（由 `cargo xtask evidence --write` 生成）为准；消费者测度只在对应工具文档记录。其他文档只链接，不复制成长段事实。
-4. **发布与变更同步。** 冻结语义或公开 API 变更先走 Stage A/Stage B 并更新 `specs/`；然后按影响更新 `docs/releases/changelog.md`、当前 release notes、[兼容矩阵](architecture/compatibility.md)、[API Friction](engineering/api-friction.md)、教程与 [Meros Roadmap](roadmap.md)。不要修改 `docs/archive/` 中历史记录来掩盖变化。
+4. **发布与变更同步。** `0.x` Rust API 可随最新 stable 快速演进。调整接口时同步更新调用方、示例、测试与[变更记录](releases/changelog.md)，破坏性变更说明迁移方式。涉及冻结的 Core 语义时走 Stage A/Stage B 并更新 `specs/`。发布时按影响同步[兼容矩阵](architecture/compatibility.md)、[API Friction](engineering/api-friction.md) 与 [Meros Roadmap](roadmap.md)，保持历史记录原貌。
 5. **链接与生命周期标记是检查项。** 新增或移动 Markdown 后使用相对链接；提案、归档与重定向页写明对应的生命周期标记，普通当前文档直接围绕主题写作，不需要重复“Status: Current — 路线见 Roadmap”之类的模板化横幅。运行 `cargo test --locked -q -p xtask --test docs`（或 `cargo xtask docs`）检查链接；涉及生成证据时运行 `cargo xtask evidence --check`。不要在仓库根新增另一套文档索引。
 6. **纯 Rust 仓库工具纪律。** 文档构建、链接检查和发布审计使用 `cargo xtask` 等 Rust 原生工具；不新增其他语言脚本（详见 [engineering/dependencies.md](engineering/dependencies.md) 与 [`AGENTS.md`](../AGENTS.md)）。

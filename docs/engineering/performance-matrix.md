@@ -11,7 +11,7 @@ Provide an explicit, reproducible performance baseline separating:
 
 The benchmark artifact is [`benchmarks/meros-equivalent-control/examples/performance_matrix.rs`](../../benchmarks/meros-equivalent-control/examples/performance_matrix.rs). It uses only `std` plus the public `meros-core` API and runs in the existing independent benchmark workspace; no new crate or workspace is added.
 
-The existing `benchmarks/meros-equivalent-control` main binary is a **separate** comparison workload (plain `std` Rust vs `meros-core` implementation on small 60/120-node graphs, with build+derive, transactions, and save/recover). Its historical record is [meros-equivalent-cost-comparison.md](../archive/evidence/meros-equivalent-cost-comparison.md). This performance matrix is a `meros-core`-only scale/density/derivation matrix and does not replace or overwrite that equivalent-control comparison.
+See [repeated derivation](#repeated-derivation) for the latest closure and materialization results. The [build and derivation comparison](#build-and-derivation) covers the preceding optimization of the 60/120-node graphs and the paired 10k/100k rerun. The earlier tables retain the original matrix including query, transaction and snapshot timings. The [historical comparison](../archive/evidence/meros-equivalent-cost-comparison.md) records the original plain Rust control.
 
 ## Exact command and environment
 
@@ -38,7 +38,7 @@ All scenarios use one payload type key `n` (a `u32` with a 4-byte little-endian 
 - **Derivation forests** declare `AlgebraicAnnotation::Transitive { r_from: "a", r_to: "b" }` on chain schemas. Chains are disjoint, so transitive closure is bounded by the chain length and products stay linear in `N`. The density axis (`sparse`/`dense`) is applied only to the non-transitive base graphs; dense transitive closure is not run because it is not a bounded linear workload.
   - **single-level forest** (`single`): `floor(N / 3)` disjoint 2-hop chains over 3 nodes each; remaining nodes are isolated data objects. Base edges = `2 * floor(N/3)`; each chain derives exactly 1 product (start -> end), so products = `floor(N/3)` (~`N/3`). For 10k: 6,666 base edges, 3,333 products; for 100k: 66,666 base edges, 33,333 products. Forest base average out-degree (`base_edges / N`) = 0.6666 for 10k and 0.66666 for 100k.
   - **multi-level forest** (`multi`): `floor(N / 6)` disjoint 5-hop chains over 6 nodes each; remaining nodes are isolated data objects. Base edges = `5 * floor(N/6)`; each chain derives `C(6,2) - 5 = 10` products (all non-adjacent pairs in the chain), so products = `10 * floor(N/6)` (~`1.667N`). For 10k: 8,330 base edges, 16,660 products; for 100k: 83,330 base edges, 166,660 products. Forest base average out-degree = 0.8330 for 10k and 0.83330 for 100k.
-  - To keep the transitive planner tractable at 100k, each forest is partitioned round-robin across up to **400 relation schemas** `s0..s399` (one schema contains a disjoint subset of chains; there are no cross-chain edges). The partition is part of the measured workload and keeps the per-schema duplicate-equivalence scan bounded; it does not change total base edges, products, or total relation instances. `relations_of` query timings enumerate **all** relation schemas present in the scenario (one `e` schema for base graphs, all `s*` schemas for forests).
+  - For comparability each forest retains the original round-robin partition across up to **400 schemas** `s0..s399`. The previous planner benefited from limiting the size of each rescan. Chains stay disjoint. `relations_of` enumerates all schemas in the scenario. The [scale check](#scale-check) also measures one schema.
 
 ### Matrix (scale × density × derivation mode)
 
@@ -71,7 +71,7 @@ All scales, both base densities, and all three derivation modes are covered. The
 
 ## Actual measured results
 
-Results below are the complete measured run from the command above (one run on the local machine).
+These tables preserve the original single run before the planner and write-path changes. See [Build and derivation](#build-and-derivation) for current measurements.
 
 ### Workload, build, derivation
 
@@ -135,21 +135,260 @@ Total: 8 scenarios, wall 7901.8 ms, child `total_ms` sum 7692.0 ms, max `VmHWM` 
 
 - Query iterators are lazy index iterators; dropping one after reading a prefix stops client-side iteration (measured `iter_drop`), but there is no server-side in-flight query to cancel.
 - Transactions are cancellation-safe at rollback boundaries: explicit `rollback()`, closure error/abort, or dropping the handle without commit replays the incremental undo log completely and restores the prior revision (measured explicit rollback, failed-mid-transaction, and implicit `Drop` rollback after 8 node+relation pairs). There is no mid-transaction preemption token.
-- Derivation computes a read-only `DerivationPlan` and applies it atomically in one transaction (`apply_derivation_plan`); there is no cancellation hook inside a plan computation. At 100k multi-level the planning phase dominates (4356.971 ms for 166,660 products across 400 bounded forest schemas).
+- Derivation computes a read-only `DerivationPlan` and applies it atomically in one transaction. Neither phase offers a cancellation hook. The original 4,356.971 ms at 100k multi-level measured the full `derive()` call including application.
 - CSR export/recovery are synchronous one-shot operations. Resource budgets are enforced by returning `CodecError::ResourceLimit` rather than by cooperative cancellation. Recovering a `16 MiB + 1` byte stream returned `ResourceLimit { kind: "stream" }` in sub-microsecond time; recovering a small malformed header with `type_count = u32::MAX` returned `ResourceLimit { kind: "type_keys" }` in sub-microsecond time (timings above; both checked against `CodecError` via public `BoundStore::recover`).
 - The `100k-multi-forest` state itself exceeds the CSR v1 16 MiB stream budget during export: export is rejected with `ResourceLimit:stream` after 55.354 ms and no bytes are returned, so recovery is not run. This is a real resource-budget consequence of the 16 MiB stream cap on a large derived state (249,990 relations + 166,660 lineages), not a crash or malformed input.
 
+## Build and derivation
+
+On 2026-12-17 the [equivalent control](../../benchmarks/meros-equivalent-control/README.md#reading-the-build-and-derivation-timings) reproduced the [historical slowdown](../archive/evidence/meros-equivalent-cost-comparison.md). **The old planner spent most of its time proving the absence of relations it had already indexed.** With 120 nodes, planning took 59.91 ms out of 61.08 ms in the staged run. Object insertion took 0.011 ms.
+
+### Ordinary build plus derive
+
+Times in milliseconds include registration, all base data and the normal `derive()` call. The baseline was the local working tree before the planner changes, including the earlier codec and relation read changes. The plain algorithm stayed fixed. The speedup column divides old Meros by current Meros.
+
+| Nodes / base edges | Products | Old Meros | Current Meros | Plain Rust | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 60 / 120 | 780 | 11.512 | 0.405 | 0.988 | 28.4× |
+| 120 / 240 | 2,160 | 63.297 | 1.212 | 2.894 | 52.2× |
+
+Release builds on the Linux aarch64 host above ran on logical CPU 19, alternating version order across seven processes per version. The table uses the median of seven process medians, five samples per process. Current Meros process medians ranged from 0.379 to 0.424 ms and from 1.126 to 1.386 ms. The plain column comes from the current binary. The original binary measured 0.966 and 2.966 ms for plain. Both implementations passed 44,490 checks each across the two graphs.
+
+As a separate correctness check, the pre-change and final engines also exported byte-identical CSR v1 snapshots for 128 deterministic graphs of 2–10 nodes. Inputs varied in density and included self-links, reversed binding order and duplicate edges. A second derivation produced zero new relations and left the bytes unchanged.
+
+### Stage measurements
+
+Run `cargo xtask run derive-stages` for phase medians in nanoseconds. This table converts to **microseconds** and uses seven process medians of 11 alternating samples. Timings include the public adapters. Each column has its own median. Wall time excludes graph generation, independent correctness checks and final store destruction.
+
+| Nodes | Backend | Objects | Base relations | Plan | Apply | Commit | Drop plan | Wall |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 60 | Old Meros | 5.26 | 37.91 | 10948.20 | 305.78 | 1.23 | 38.27 | 11333.04 |
+| 60 | Current Meros | 5.25 | 29.89 | 127.47 | 233.56 | 1.23 | 10.02 | 409.32 |
+| 60 | Plain | 3.70 | 67.76 | 461.37 | 451.16 | — | — | 979.79 |
+| 120 | Old Meros | 10.61 | 75.97 | 59913.65 | 953.80 | 3.52 | 107.92 | 61082.55 |
+| 120 | Current Meros | 10.18 | 62.27 | 424.36 | 657.90 | 3.31 | 27.89 | 1189.55 |
+| 120 | Plain | 7.66 | 147.15 | 1465.41 | 1299.76 | — | — | 2919.08 |
+
+Opening the current Meros store, registering the type, registering the schema and declaring the annotation took 0.32, 0.19, 0.40 and 0.13 µs respectively at 120 nodes. Object construction still costs more than plain for that batch. It includes a type lookup and heterogeneous payload storage. The measured gap of about 2.5 µs gives little reason to redesign object identity or payload representation. Base relation insertion includes the Meros adapter's ID conversions. Meros applies products with undo and lineage in a transaction. Plain includes its revision update in direct application.
+
+### Why the gap changed
+
+1. **Repeated equivalence checks.** For each new product the old planner listed and sorted the entire schema again, copied every binding and grouped both sides by role into ordered maps and sets. With E input relations and P new products, each of these graphs incurred E × (P + 1) binding reads. Untimed counters measured 781 listings and 93,720 reads at 60 nodes, then 2,161 listings and 518,640 reads at 120. Both now make one listing, with 120 and 240 reads respectively. Plain originally narrowed its equivalent candidates through an index.
+2. **A single content key.** The declared transitive rule has two distinct roles. Only exactly one binding per role participates. The ordered endpoint pair completely identifies eligible content within the schema. The adjacency map records both existing and planned pairs and selects the first trigger by ascending input ID, FIFO expansion and ordered destinations. Other shapes cannot equal a product. Duplicates retain separate store identities. This removes repeated reads and a second facts set. Expansion still visits combinations of reachable pairs.
+3. **Allocation and writes.** Products now share the schema name and carry two endpoints and two inputs inline. The store compares participation IDs first, shares declared names and checks binary duplicates with one comparison. Validation, transaction undo, revision semantics and lineage still run. Planning errors propagate. Plan-local trigger references are checked before application.
+
+A separate series of seven processes per version isolated each change on the 120-node graph. Values are cumulative staged medians in ms. The last row predates the final transaction abort check. The tables above include that check.
+
+| Change | Plan | Apply | Wall |
+| --- | ---: | ---: | ---: |
+| Original planner | 60.205 | 0.927 | 61.478 |
+| Remove only the per-product scan | 1.060 | 0.861 | 2.128 |
+| Use adjacency for membership and emit directly | 0.477 | 0.876 | 1.555 |
+| Inline endpoints and triggers | 0.413 | 0.840 | 1.383 |
+| Order participation by instance ID | 0.427 | 0.742 | 1.302 |
+| Check binary duplicates directly | 0.417 | 0.713 | 1.261 |
+| Share declared names | 0.406 | 0.642 | 1.155 |
+| Validate plan references up front | 0.413 | 0.649 | 1.163 |
+
+In a temporary release build after inlining, 31 samples put reading and indexing inputs at 23 µs and expanding the closure at 400 µs. For 2,160 derived writes the secondary indexes took 475 µs, validation 238 µs, ID and record construction 113 µs and object-map insertion 97 µs. These probes time each relation, exclude lineage and have visible overhead (53 µs for adjacent timer reads across the batch). Use them to rank costs. Only the batch timings above measure the speedups.
+
+A separate temporary system allocator wrapper counted allocation, zeroed allocation and reallocation requests in one release sample per graph. The 120-node planning phase fell from **4,688,990 requests to 1,199**. Cumulative requested bytes fell from 731,800,198 to 1,076,774. These totals include short-lived allocations. See the process high-water marks below for peak memory. Requests during base insertion fell from 1,660 to 700 and during product application from 16,863 to 6,131. Both object batches made 261 requests at 120 nodes. No allocation probes are active in the timing binaries.
+
+As a sensitivity check a temporary plain variant also skipped its indexed `find_equivalent` inside `compute_transitive_plans` after the facts check. It passed the same workload and took 0.776 and 2.363 ms in the ordinary benchmark. Plain still uses different indexes, product storage and transaction machinery. These comparisons measure specific implementations on two synthetic graphs. For a file-backed consumer, see the separate measurements of [evidence-index updates](../../tools/evidence-index/docs/validation.md#full-update-stages).
+
+### Scale check
+
+The original eight scenarios ran in three alternating old/new pairs on CPU 19 using the same 400-schema partition. The table reports medians in ms for the ordinary matrix call. Each row preserved the product count. Base-only scenarios produced zero products. Their empty derive calls were below 0.15 ms in all runs.
+
+| Scenario | Products | Build before | Build after | Derive before | Derive after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10k-base-sparse | 0 | 7.918 | 7.716 | 0.004 | 0.074 |
+| 10k-base-dense | 0 | 17.522 | 13.505 | 0.003 | 0.006 |
+| 100k-base-sparse | 0 | 105.573 | 91.675 | 0.002 | 0.012 |
+| 100k-base-dense | 0 | 226.650 | 180.146 | 0.004 | 0.009 |
+| 10k-single-forest | 3,333 | 6.910 | 5.497 | 13.140 | 3.902 |
+| 10k-multi-forest | 16,660 | 5.563 | 5.397 | 64.280 | 16.257 |
+| 100k-single-forest | 33,333 | 85.963 | 81.362 | 851.274 | 86.819 |
+| 100k-multi-forest | 166,660 | 101.089 | 96.672 | 4858.731 | 237.908 |
+
+The 100k multi-level forest still exceeds the 16 MiB CSR stream limit. Export returned `ResourceLimit:stream` and recovery was skipped. Its median process high-water mark was 294,252 KiB before and 270,820 KiB after. This covers the whole scenario. The 100k dense base snapshot still fits at 16,200,098 bytes.
+
+In a separate sensitivity run, changing only `SCHEMA_PARTITION` from 400 to 1 in the example and alternating five pairs of `--one 100k-multi-forest` calls produced the same 166,660 products. Current derivation medians were 111.4 ms with 400 schemas and 106.4 ms with one. Absolute times varied substantially across sessions. Compare paired runs within the same series. Schema splitting is no longer needed to bound the removed rescan. Short disconnected chains still bound the output. A long chain or large cycle can generate a quadratic number of products and a much larger number of joins.
+
+## Repeated derivation
+
+Run `cargo xtask run incremental-derive` from the repository root. The
+[example](../../benchmarks/meros-equivalent-control/examples/incremental.rs)
+uses the public Core API. The [measurement guide](../../benchmarks/meros-equivalent-control/README.md#reading-the-incremental-timings)
+defines each field. Measured 2026-12-17 on Linux aarch64, CPU 19, rustc 1.100.1,
+release. Five alternating process groups, each reporting five-sample medians.
+The tables take the median across processes. Each run checked identical product
+counts. Warmup also checked every reachable pair against Warshall and every
+session product, in order, against the full planner including both triggers.
+
+The baseline was the working tree after the [build optimization](#build-and-derivation),
+including its uncommitted changes. The same two-mode harness measured ordinary
+full passes before and after. A separate four-mode run added the session,
+locality and CSR measurements. Input edits, graph setup and checks are outside
+the derivation wall times. All times below are **microseconds** unless indicated.
+
+### Full passes and single insertions
+
+Each graph has 96 node slots plus a spare endpoint. The chain has 95 edges,
+the ring adds a return edge, the star points outwards, the diamonds share
+endpoints, and the duplicate chain repeats the 95 instances four times.
+The forest has 16 chains of six. The bridge joins two chains of 48. The
+closed DAG contains every ascending pair. Each insertion extends a terminal
+vertex to the spare endpoint, except the bridge. Each starts from the
+materialized graph after an unrelated write and one equivalent edge.
+
+| Graph | First products | First before → after | Repeat before → after | New products | Insert then full before → after | Session plan | Session derive |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chain | 4,465 | 2,359 → 1,659 | 1,842 → 480 | 95 | 1,901 → 509 | 170 | 206 |
+| Star | 0 | 5.01 → 3.03 | 4.66 → 2.86 | 1 | 5.10 → 3.42 | 0.35 | 0.66 |
+| Diamonds | 4,216 | 2,205 → 1,592 | 1,690 → 456 | 93 | 1,742 → 476 | 163 | 198 |
+| Ring | 9,120 | 9,654 → 3,517 | 9,665 → 1,015 | 95 | 9,641 → 1,026 | 178 | 213 |
+| Forest | 160 | 56.5 → 60.0 | 16.9 → 15.6 | 5 | 17.7 → 17.2 | 1.54 | 2.96 |
+| Bridge | 2,162 | 916 → 800 | 554 → 221 | 2,303 | 1,828 → 994 | 164 | 806 |
+| Duplicates | 4,465 | 2,331 → 1,671 | 1,877 → 497 | 95 | 1,924 → 526 | 188 | 221 |
+| Closed DAG | 0 | 1,837 → 428 | 1,821 → 436 | 95 | 1,850 → 468 | 368 | 400 |
+
+A full pass still reads every instance. In the closed ring the previous
+algorithm examined 96 × 95 × 96 = 875,520 possible compositions and wrote
+zero products. The [planner](../../crates/implementations/meros-derivation-transitive/src/lib.rs)
+now borrows binding names and subtracts known targets one 64-bit block at a
+time. For these contiguous IDs there are two blocks per row, or 18,240 block
+comparisons. Only missing targets require trigger lookup. Empty blocks occupy
+no space. IDs spread far apart reduce the gain. The short forest's first pass
+regressed about 6% in this series. Three more paired runs of the 400-schema
+multi-level forest gave 17.85 → 17.91 ms at 10k nodes and 241.06 → 238.24 ms
+at 100k. The 166,660 products still exceed the CSR stream budget.
+
+### Scope of reuse
+
+Ordinary store, snapshot planning and open-transaction paths recompute from
+current facts as specified by [P1-3](../../specs/provenance-and-derivation.md).
+The opt-in [TransitiveSession](../../crates/implementations/meros-derivation-transitive/src/session.rs)
+holds an exclusive borrow. Its first call plans in full. A successful closure
+makes the next unchanged call constant work. Unannotated edits leave it closed.
+Two or more eligible edits before deriving fall back to a full plan. The
+session has no persistent index, automatic execution or restoration state.
+Input edits commit separately. Use a normal transaction to roll inputs and
+products back together.
+
+For an insertion `a → b` into a closed graph, the candidate set is
+`({a} ∪ predecessors(a)) × ({b} ∪ successors(b))` minus known pairs.
+Only sources missing a path to b need work. Old left edges can initially
+produce only a new edge to b. Merge those sources' iterators by instance ID,
+publish each new right trigger immediately, and stop each row at its first
+witness. Then visit b's successors in target order, starting with the new
+edge and continuing with those planned in the first phase. The old relation
+is closed, so those successors already cover all continuations. A direct
+cross product alone could select different lineage. Ordered witness search,
+duplicates, incident edges and shared successors can still cost more than
+the output size. The closed DAG and the chain produce identical counts but
+have very different first-witness positions.
+
+For a deletion only the removed pair can be missing. Search the surviving
+two-hop witnesses and retain the earliest left instance. A removed endpoint
+precludes a witness. Previously recorded products and their lineage remain
+facts. Applications that need current reachability after deletion must use
+surviving direct edges or rebuild the projection.
+
+| Ring step | Full derive | Session derive | New products |
+| --- | ---: | ---: | ---: |
+| Repeat | 1,015 | <1 | 0 |
+| Unannotated edit | 995 | <1 | 0 |
+| Duplicate | 980 | 13.0 | 0 |
+| Delete input | 1,005 | 20.9 | 1 |
+| Delete product | 995 | 17.4 | 1 |
+
+Individual no-op samples approach timer overhead. For the bridge, a single
+0.32 µs session edit joins two components. The 48 × 48 pairs include the
+new edge itself, leaving 2,303 new facts. The independent full split recorded
+359 µs planning, 604 µs application including lineage and undo, and 3.3 µs
+commit. Session planning falls to 164 µs. Each new fact still needs a write.
+
+Inside one open transaction, the chain workload's final return edge generates
+4,657 products after the preceding edits. The first derive fell from 6,880 to
+2,217 µs and the second from 8,025 to 1,029 µs. Explicit rollback took 1,331 µs
+after the change. Both derives observe uncommitted writes at the same revision.
+
+### Fixed change with growing unrelated state
+
+One schema, six-node chains, a different chain extended on every trial. The
+two planners alternate order on each edited view and must produce identical
+plans. All edits produce five products. The table excludes application.
+
+| Initial closed pairs | Full plan | Session plan |
+| ---: | ---: | ---: |
+| 240 | 27.6 | 2.14 |
+| 2,400 | 291 | 2.37 |
+| 24,000 | 3,563 | 2.93 |
+| 240,000 | 47,759 | 6.43 |
+
+The session avoids enumerating unrelated components. Index depth and cache
+locality still vary. The largest case ranged from 4.0 to 13.2 µs across
+processes for the session plan.
+
+### When to materialize
+
+The [Vault dependency study](../../tools/projection-prototype/docs/dependency-strategies.md)
+compares on-demand reads, hot rows, full materialization and incremental
+maintenance on mutable DAGs. Run `cargo xtask run dependency-strategies`.
+These application views can retract results after deletions. The Core
+measurements below use explicit derived relation objects with lineage.
+
+Each batch asks for the complete reachable target set from eight evenly
+spaced sources. Both algorithms allocate and deduplicate the result. The
+base query uses BFS over indexed outgoing links. The closed query does one
+indexed lookup per source. CSR v1 bytes include the same nodes, relation
+objects, duplicates and any recorded lineage. Encoding is untimed.
+
+| Graph | Reads before → closed | Batch BFS → closed (µs) | CSR bytes before → closed | Approximate batches to recover first derive |
+| --- | ---: | ---: | ---: | ---: |
+| Chain | 383 → 383 | 17.20 → 13.06 | 8,376 → 468,271 | 401 |
+| Star | 95 → 95 | 4.88 → 2.40 | 8,376 → 8,376 | Already one hop |
+| Diamonds | 487 → 366 | 20.67 → 12.59 | 9,884 → 444,132 | 198 |
+| Ring | 768 → 768 | 34.59 → 33.14 | 8,428 → 947,788 | Unstable |
+| Forest | 23 → 23 | 1.54 → 0.80 | 7,596 → 24,076 | 82 |
+| Bridge before joining | 191 → 191 | 8.86 → 5.57 | 8,324 → 231,010 | 243 |
+| Duplicates | 1,532 → 404 | 62.00 → 13.90 | 23,196 → 483,091 | 35 |
+| Closed DAG | 13,221 → 383 | 675.37 → 12.70 | 240,556 → 240,556 | Already closed |
+
+Estimates divide first derive time by the difference of unrounded batch
+medians and round up. The ring's query saving changed sign across processes.
+These are optimistic estimates for this read mix. Include maintenance, extra
+snapshot I/O and memory in a real decision. A single-target existence check
+can stop early and needs its own comparison.
+
+- Store explicit links for [evidence-index](../../tools/evidence-index/src/model.rs).
+  A link to a document that links elsewhere does not establish a direct citation.
+- Start with on-demand traversal for large cycles, frequently deleted edges and
+  cold sources. For skewed reads, compare an application cache of hot source
+  sets with full closure. Cache invalidation belongs to the projection.
+- Consider materialization for stable bounded components with repeated broad
+  reads, or when a derived fact needs identity and lineage. For duplicate-heavy
+  graphs also measure deduplicating the query adjacency. Preserve distinct
+  input identities when the application needs them.
+- A graph already guaranteed closed can use direct lookup. A known star needs
+  only its direct edges. Both avoid repeated verification if the application
+  itself guarantees the shape.
+
 ## Interpretation and caveats
 
-- **Single machine, single run, synthetic workloads**: these numbers are descriptive baselines from one local `aarch64` machine and one run; they are not statistically characterized, not a cross-machine comparison, and must not be generalized to arbitrary graph shapes, other hardware, or production workloads. Small-operation query/transaction timings are sub-microsecond to tens of microseconds and sensitive to scheduling/cache noise; the large `rels_a` values for some 100k runs reflect occasional outliers over a small round count.
-- **Bounded closure only**: derivation scenarios are deliberately bounded forests so transitive products stay linear and runtime/CSR remain practical. Dense or long-chain transitive closure at 100k is intentionally excluded; base dense graphs are non-transitive. The forest topology uses up to 400 schemas to keep per-schema transitive planning cost bounded; changing that partition would change derive timing and schema-related query overhead.
+- The original matrix records one run. The paired rerun reports medians on the same host. Scheduling, CPU frequency and cache state affect both series, especially sub-microsecond operations. These synthetic workloads cannot predict other hardware or graph shapes.
+- Bounded forests keep transitive products linear in the node count. The dense base graphs have no annotation. Larger connected components may have very different costs.
 - **Memory attribution**: `VmHWM` is process high-water memory across build/derive/query/export+recovery/transaction/cancellation and includes transient second-store copies during recovery and cloned codec state during export. Values were captured before the intentional `16 MiB + 1` budget-probe allocation. Fresh child processes prevent cross-scenario memory carryover.
 - **CSR budget limit**: CSR v1 is a deterministic snapshot format with an explicit 16 MiB stream budget (`MAX_STREAM_BYTES = 16 * 1024 * 1024`); it is not a WAL or durable store. The 100k dense base export measures 16,200,098 bytes and succeeds just under the cap; the 100k multi-level derived state exceeds the cap and is rejected as expected. Consumers needing larger derived snapshots must shrink state or change the codec/budget through a separate semantic decision, not treat CSR as unbounded persistence.
 - **Separate comparison**: the existing `meros-equivalent-control` default binary remains the plain-Rust-vs-`meros-core` equivalent-cost control at small scale; this matrix adds a `meros-core`-only scale/density/derivation operational baseline and does not alter that comparison.
 
-## Verification run (this change)
+## Verification
+
+- `cargo xtask run derive-stages performance-matrix` passed both control sizes and eight matrix scenarios.
+- `cargo xtask benchmark` passed all three performance tasks.
 
 - `cargo fmt --manifest-path benchmarks/meros-equivalent-control/Cargo.toml`
 - `cargo clippy --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml --all-targets -- -D warnings` — pass
-- `cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml` — 6 passed, 0 failed
-- `cargo run --locked --release --manifest-path benchmarks/meros-equivalent-control/Cargo.toml --example performance_matrix > /tmp/opencode/performance_matrix.out` — 8 scenarios, 7901.8 ms wall
+- `cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml` — 7 passed, 0 failed
+- Original matrix run with the command above — 8 scenarios, 7,901.8 ms wall

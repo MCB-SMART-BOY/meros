@@ -2,11 +2,15 @@
 
 **Official user-facing entry point for the Meros relational computing framework.**
 
-`meros` is a thin, stable facade over [`meros-core`](../meros-core/README.md)'s
+`meros` is a thin facade over [`meros-core`](../meros-core/README.md)'s
 default composition. It hides the modular crate wiring and builder mechanics
 for everyday use while keeping the underlying composition replaceable. Start
-here if you are building with Meros; go to `meros-core` and the contract crates
+here if you are building with Meros. Use `meros-core` and the contract crates
 when you are implementing, replacing or reviewing components.
+
+Meros tracks the latest stable Rust. During `0.x`, the public Rust API can
+change on `master`, including breaking changes. Check the [changelog](CHANGELOG.md)
+when updating.
 
 - **Standard**: Meros Facade 1.0
 - **Profiles**: `facade.default`
@@ -17,19 +21,17 @@ when you are implementing, replacing or reviewing components.
 
 ## Installation
 
-**Working-tree caveat:** the published crates.io `meros 0.2.0` archive predates
-the `prelude`, facade helper modules and documentation additions below (see the
-roadmap Next patch-release item). Until a patch is published, use this checkout
-via path:
+The examples below use the current checkout. The crates.io `meros 0.2.0`
+release predates the prelude and helpers. For an application next to a
+clone named `meros`, use this relative path.
 
 ```toml
 [dependencies]
-meros = { path = "crates/meros" }
+meros = { path = "../meros/crates/meros" }
 ```
 
-The crate version is still `0.2.0` for local workspace coherence; the
-published archive already provided `pub use meros_core::*;` under the same
-version and will be aligned by the pending patch release.
+For a complete application using these helpers with a local path dependency,
+see [evidence-index](../../tools/evidence-index/README.md).
 
 ## Quickstart
 
@@ -110,17 +112,19 @@ because the crate also re-exports `meros_core::*`.
 
 ## Facade helpers
 
-The helper modules are thin convenience layers over public Core contract traits.
-They add no Core semantics, change no `meros-core` API and introduce no new
-crates; the same operations remain expressible directly through the Store and
-transaction contracts.
+The helper modules compose public Core traits. They preserve the store's
+read view and transaction semantics.
 
 - **`meros::query::Query`** — borrowed read-only facade over any `StoreRead`
   implementation (`Store`, `BoundStore`, snapshot or custom backend).
-  `objects_of_type` filters `object_ids()` by `type_key_of()` from the public
-  traits; `get` / `get_many` read payloads (`get_many` fails fast) while
-  `get_many_each` reports per-id results; relation, scope, provenance, type-key,
-  existence and revision reads delegate directly to the borrowed store.
+  `get`, `get_many` and `get_many_each` borrow the store, so a payload can
+  outlive the wrapper. `get_many` fails fast and `get_many_each` reports per-id
+  results. `relations_of` and `involving_role` yield IDs in ascending order.
+  `bindings_of` yields `(&str, ObjectId)` in insertion order, including repeated
+  roles. Use `.count()` for a count or `.collect::<Vec<_>>()` to keep IDs across
+  a write. For exactly two distinct roles, `binding_pair(id, "owner", "task")`
+  returns the two IDs in the requested order. A different binding shape gives
+  `Ok(None)`. Store errors propagate through `Err`.
 - **`meros::registry`** — `SchemaRole`, fluent `SchemaBuilder`, a borrowed
   `Registry` setup helper, and free `register_type` / `register_schema`
   functions. They only collect role declarations and call the caller's
@@ -163,6 +167,22 @@ validates standard versions, profile ownership and required profiles. See
 [`meros-core`](../meros-core/README.md), the
 [MMAS-001 architecture specification](../../docs/architecture/mmas-001-modular-architecture.md)
 and [`specs/`](../../specs/) for the contracts.
+
+## Transactions and independent owners
+
+On the development branch, `meros::commit(&mut store, body)` returns a
+`Commit<T>` with the base revision, final revision and the value produced by
+the closure. Only successful transactions return a receipt. Use the
+[optional runtime](../../docs/engineering/runtime.md) for cross-thread
+submission. Enable the `runtime` feature on the local facade. No additional
+crate or async executor is required.
+
+`Runtime::new(name, capacity, init)` runs the initializer on one owner
+thread. Use `execute` on blocking threads or `submit` for immediate bounded
+admission. Await the ticket once or use `wait()`. For a transactional store,
+`submit_commit` returns a shareable receipt after commit. Separate owners
+may progress concurrently. A lost response can follow a successful write.
+Verify the application state before any retry.
 
 ## Resource, concurrency and recovery boundaries
 

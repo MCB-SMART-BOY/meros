@@ -699,6 +699,30 @@ fn drift_detection_compares_manifest_sources_with_vault() {
     assert_eq!(clean.checked_sources, 8);
     assert!(clean.missing.is_empty() && clean.changed.is_empty() && clean.added.is_empty());
 
+    // Only paths read by mcbtodo's Vault loader are projection sources.
+    fs::create_dir(vault.join("inbox/archive")).unwrap();
+    for name in [
+        "README.md",
+        "projects/demo/README.md",
+        "inbox/archive/note.md",
+    ] {
+        fs::write(vault.join(name), "# unrelated\n").unwrap();
+    }
+    assert_eq!(consumer.detect_drift(&vault).unwrap(), clean);
+
+    fs::create_dir(vault.join("work-items")).unwrap();
+    let v2 = vault.join("work-items/30000000-0000-4000-8000-000000000003.md");
+    fs::write(
+        &v2,
+        "---\nschema: mcbtodo.work-item/v2\n---\n# Standalone\n",
+    )
+    .unwrap();
+    assert_eq!(
+        consumer.detect_drift(&vault).unwrap_err().code,
+        "unsupported_vault_layout"
+    );
+    fs::remove_file(v2).unwrap();
+
     let project_path = vault.join("projects/demo/project.md");
     let original_project = fs::read_to_string(&project_path).unwrap();
     fs::write(
@@ -728,6 +752,108 @@ fn drift_detection_compares_manifest_sources_with_vault() {
 
     fs::remove_file(&extra).unwrap();
     assert!(consumer.detect_drift(&vault).unwrap().clean);
+
+    fs::rename(&reminder_path, vault.join("reminders/.renamed.md")).unwrap();
+    let renamed = consumer.detect_drift(&vault).unwrap();
+    assert_eq!(renamed.missing, ["reminders/review.md"]);
+    assert_eq!(renamed.added, ["reminders/.renamed.md"]);
+}
+
+#[test]
+fn drift_requires_the_same_initialized_vault_without_writing_metadata() {
+    let temp = TempDir::new("drift-identity");
+    let vault = temp.path();
+    copy_dir(&fixture_dir("projection-vault"), vault);
+    let mut consumer = ProjectionConsumer::new();
+    consumer
+        .import_snapshot_dir(&fixture_dir("complete-snapshot"))
+        .unwrap();
+    let metadata = vault.join(".mcbtodo-vault.json");
+    fs::remove_file(&metadata).unwrap();
+    assert_eq!(
+        consumer.detect_drift(vault).unwrap_err().code,
+        "missing_vault_id"
+    );
+    assert!(!metadata.exists());
+
+    let mut identity = serde_json::json!({
+        "schema": "mcbtodo.vault/v1",
+        "vault_id": "aaaaaaaa-1111-4111-8111-111111111111"
+    });
+    fs::write(&metadata, identity.to_string()).unwrap();
+    assert_eq!(
+        consumer.detect_drift(vault).unwrap_err().code,
+        consumer::VAULT_ID_MISMATCH
+    );
+    assert_eq!(fs::read_to_string(&metadata).unwrap(), identity.to_string());
+    for malformed in [
+        serde_json::json!({"schema":"mcbtodo.vault/v2", "vault_id":identity["vault_id"]}),
+        serde_json::json!({"schema":"mcbtodo.vault/v1", "vault_id":"not-a-uuid"}),
+    ] {
+        fs::write(&metadata, malformed.to_string()).unwrap();
+        assert_eq!(
+            consumer.detect_drift(vault).unwrap_err().code,
+            "invalid_vault_id"
+        );
+    }
+    identity["vault_id"] = "11111111-1111-4111-8111-111111111111".into();
+    fs::write(&metadata, format!("{identity}{}", " ".repeat(4096))).unwrap();
+    assert_eq!(
+        consumer.detect_drift(vault).unwrap_err().code,
+        "invalid_vault_id"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn drift_rejects_symlinks_even_when_target_bytes_match() {
+    let temp = TempDir::new("drift-links");
+    let vault = temp.path().join("vault");
+    copy_dir(&fixture_dir("projection-vault"), &vault);
+    let mut consumer = ProjectionConsumer::new();
+    consumer
+        .import_snapshot_dir(&fixture_dir("complete-snapshot"))
+        .unwrap();
+    for (name, expected) in [
+        (".mcbtodo-vault.json", "invalid_vault_id"),
+        ("projects", "invalid_vault_document"),
+        ("projects/demo", "invalid_vault_document"),
+        ("projects/demo/units", "invalid_vault_document"),
+        ("projects/demo/project.md", "invalid_vault_document"),
+        ("reminders/review.md", "invalid_vault_document"),
+    ] {
+        let path = vault.join(name);
+        let outside = temp.path().join("outside");
+        fs::rename(&path, &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        assert_eq!(
+            consumer.detect_drift(&vault).unwrap_err().code,
+            expected,
+            "{name}"
+        );
+        fs::remove_file(&path).unwrap();
+        fs::rename(&outside, &path).unwrap();
+    }
+    assert!(consumer.detect_drift(&vault).unwrap().clean);
+}
+
+#[test]
+fn drift_never_expands_the_source_scope_from_an_imported_manifest() {
+    let temp = TempDir::new("drift-scope");
+    let vault = temp.path().join("vault");
+    copy_dir(&fixture_dir("projection-vault"), &vault);
+    let fixture = fixture_dir("complete-snapshot");
+    let mut manifest = fixture_manifest(&fixture);
+    let first = &mut manifest.sources[0];
+    fs::rename(vault.join(&first.path), vault.join("README.md")).unwrap();
+    first.path = "README.md".into();
+    let snapshot = temp.path().join("snapshot");
+    write_snapshot(&snapshot, &manifest, &fixture_records(&fixture));
+    let mut consumer = ProjectionConsumer::new();
+    consumer.import_snapshot_dir(&snapshot).unwrap();
+    let report = consumer.detect_drift(&vault).unwrap();
+    assert_eq!(report.missing, ["README.md"]);
+    assert!(!report.clean);
 }
 
 #[test]
@@ -845,6 +971,18 @@ fn cli_apply_export_recover_and_drift_roundtrip_in_new_processes() {
         serde_json::json!(["projects/demo/project.md"])
     );
     fs::write(&project_path, original).unwrap();
+
+    fs::remove_file(vault.join(".mcbtodo-vault.json")).unwrap();
+    for command in ["recover", "drift"] {
+        let out = Command::new(bin)
+            .args([command, "--state", state_str, "--vault", vault_str])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["outcome"], "error");
+        assert_eq!(report["code"], "missing_vault_id");
+    }
 
     // Invalid snapshot leaves the persisted state untouched.
     let bad_snapshot = fixture_dir("invalid/duplicate_uuid");

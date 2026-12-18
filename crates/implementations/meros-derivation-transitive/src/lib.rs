@@ -6,168 +6,143 @@
 //! derivation algorithm itself.
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::Arc;
+mod session;
+pub use session::TransitiveSession;
+
+use std::collections::{BTreeMap, VecDeque};
 
 use meros_derivation::{
     DerivationInput, DerivationPlan, DerivationProduct, DerivationRead, Deriver,
 };
-use meros_relation::content_equivalent;
-use meros_schema::{AlgebraicAnnotation, SchemaDef};
+use meros_schema::AlgebraicAnnotation;
 use meros_store::{StoreRead, StoreWrite};
 use meros_transaction::{TransactionWrite, TransactionalStore, apply_derivation_plan};
-use meros_types::{MerosError, ObjectId};
+use meros_types::{MerosError, ObjectId, SchemaId};
 
 /// Official transitive derivation implementation.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TransitiveDeriver;
 
-#[derive(Clone, Copy)]
-enum TriggerRef {
-    Base(ObjectId),
-    Derived(usize),
+// One block represents up to 64 destinations. A set bit's rank indexes its
+// trigger, so a sparse block stores only the triggers it actually needs.
+// Ordered blocks and low-to-high bits reproduce ascending ObjectId order.
+#[derive(Default)]
+struct Block {
+    mask: u64,
+    triggers: Vec<DerivationInput>,
 }
 
-struct ProductPlan {
-    x: ObjectId,
-    z: ObjectId,
-    trig1: TriggerRef,
-    trig2: TriggerRef,
+impl Block {
+    fn rank(&self, bit: u64) -> usize {
+        (self.mask & (bit - 1)).count_ones() as usize
+    }
+
+    fn insert(&mut self, bit: u64, input: DerivationInput) -> bool {
+        if self.mask & bit != 0 {
+            return false;
+        }
+        self.triggers.insert(self.rank(bit), input);
+        self.mask |= bit;
+        true
+    }
 }
 
-fn has_equivalent<R: DerivationRead + ?Sized>(
+fn block(id: ObjectId) -> (u64, u64) {
+    (id.as_raw() / 64, 1 << (id.as_raw() % 64))
+}
+
+fn endpoints<'a>(
+    mut bindings: impl Iterator<Item = (&'a str, ObjectId)>,
+    rule: &AlgebraicAnnotation,
+) -> Option<[ObjectId; 2]> {
+    let AlgebraicAnnotation::Transitive { r_from, r_to } = rule;
+    let (first, x) = bindings.next()?;
+    let (second, y) = bindings.next()?;
+    if bindings.next().is_some() {
+        return None;
+    }
+    if first == r_from.as_ref() && second == r_to.as_ref() {
+        Some([x, y])
+    } else if first == r_to.as_ref() && second == r_from.as_ref() {
+        Some([y, x])
+    } else {
+        None
+    }
+}
+
+// For one binding per role, (from, to) is the complete content key.
+fn plan_schema<R: DerivationRead + ?Sized>(
     store: &R,
     key: &str,
-    r_from: &str,
-    x: ObjectId,
-    r_to: &str,
-    z: ObjectId,
-) -> Result<bool, MerosError> {
-    let query = vec![(r_from.to_owned(), x), (r_to.to_owned(), z)];
+    rule: &AlgebraicAnnotation,
+    products: &mut Vec<DerivationProduct>,
+) -> Result<(), MerosError> {
+    let mut out: BTreeMap<(ObjectId, u64), Block> = BTreeMap::new();
+    let mut queue = VecDeque::new();
+    let schema_key = SchemaId::new(key);
     let mut instances = store.derivation_relations_of(key)?;
-    instances.sort();
+    instances.sort_unstable();
     for id in instances {
-        let bindings = store.derivation_bindings_of(id)?;
-        if content_equivalent(&bindings, &query) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn compute_transitive_products<R: DerivationRead + ?Sized>(
-    store: &R,
-    key: &str,
-    r_from: &str,
-    r_to: &str,
-) -> Vec<ProductPlan> {
-    let mut out: BTreeMap<ObjectId, BTreeMap<ObjectId, TriggerRef>> = BTreeMap::new();
-    let mut facts: BTreeSet<(ObjectId, ObjectId)> = BTreeSet::new();
-    let mut worklist: VecDeque<(ObjectId, ObjectId, TriggerRef)> = VecDeque::new();
-
-    let mut instances = store.derivation_relations_of(key).unwrap_or_default();
-    instances.sort();
-    for inst in instances {
-        let Ok(bindings) = store.derivation_bindings_of(inst) else {
+        let Some([a, b]) = endpoints(store.derivation_bindings_of(id)?, rule) else {
             continue;
         };
-        let mut src = None;
-        let mut dst = None;
-        let mut multi_valued = false;
-        for (role, object) in &bindings {
-            let repeated = (role == r_from && src.replace(*object).is_some())
-                || (role == r_to && dst.replace(*object).is_some());
-            multi_valued |= repeated;
-        }
-        let (Some(x), Some(y)) = (src, dst) else {
-            continue;
-        };
-        if multi_valued {
-            continue;
-        }
-        if facts.insert((x, y)) {
-            out.entry(x).or_default().insert(y, TriggerRef::Base(inst));
-            worklist.push_back((x, y, TriggerRef::Base(inst)));
+        let (word, bit) = block(b);
+        let input = DerivationInput::Existing(id);
+        if out.entry((a, word)).or_default().insert(bit, input) {
+            queue.push_back((a, b, input));
         }
     }
 
-    let mut products = Vec::new();
-    while let Some((a, b, trig1)) = worklist.pop_front() {
-        let nexts: Vec<(ObjectId, TriggerRef)> = out
-            .get(&b)
-            .map(|m| m.iter().map(|(to, trig)| (*to, *trig)).collect())
-            .unwrap_or_default();
-        for (c, trig2) in nexts {
-            let pair = (a, c);
-            if facts.contains(&pair) {
-                continue;
+    // FIFO and ascending destinations fix the first two triggers recorded in
+    // each lineage. Reuse the scratch row while extending a different row.
+    let mut next = Vec::new();
+    while let Some((a, b, first)) = queue.pop_front() {
+        if a == b {
+            continue; // b → c is already a → c.
+        }
+        next.clear();
+        for (&(_, word), row) in out.range((b, 0)..=(b, u64::MAX)) {
+            let known = out.get(&(a, word)).map_or(0, |r| r.mask);
+            let mut missing = row.mask & !known;
+            while missing != 0 {
+                let offset = missing.trailing_zeros();
+                let bit = 1 << offset;
+                let c = ObjectId::from_raw(word * 64 + u64::from(offset)).expect("stored id");
+                next.push((c, row.triggers[row.rank(bit)]));
+                missing &= missing - 1;
             }
-            if has_equivalent(store, key, r_from, a, r_to, c).unwrap_or(true) {
-                continue;
-            }
-            facts.insert(pair);
-            let index = products.len();
-            out.entry(a)
-                .or_default()
-                .insert(c, TriggerRef::Derived(index));
-            products.push(ProductPlan {
-                x: a,
-                z: c,
-                trig1,
-                trig2,
+        }
+        for &(c, second) in &next {
+            let input = DerivationInput::Planned(products.len());
+            let (word, bit) = block(c);
+            out.entry((a, word)).or_default().insert(bit, input);
+            products.push(DerivationProduct {
+                schema_key: schema_key.clone(),
+                endpoints: [a, c],
+                rule: rule.clone(),
+                inputs: [first, second],
             });
-            worklist.push_back((a, c, TriggerRef::Derived(index)));
+            queue.push_back((a, c, input));
         }
     }
-    products
-}
-
-fn schema_products<R: DerivationRead + ?Sized>(
-    store: &R,
-    key: &str,
-    def: &SchemaDef,
-) -> Vec<ProductPlan> {
-    let Some(AlgebraicAnnotation::Transitive { r_from, r_to }) = def.algebra() else {
-        return Vec::new();
-    };
-    compute_transitive_products(store, key, r_from, r_to)
+    Ok(())
 }
 
 impl Deriver for TransitiveDeriver {
     fn plan<R: DerivationRead + ?Sized>(&self, store: &R) -> Result<DerivationPlan, MerosError> {
         let mut names = store.derivation_schema_names();
-        names.sort();
+        names.sort_unstable();
         names.dedup();
-        let mut products: Vec<DerivationProduct> = Vec::new();
+        let mut products = Vec::new();
         for key in names {
-            let Some(def) = store.derivation_schema(&key) else {
-                continue;
-            };
-            let Some(annotation) = def.algebra().cloned() else {
-                continue;
-            };
-            let AlgebraicAnnotation::Transitive { r_from, r_to } = &annotation;
-            let plans = schema_products(store, &key, def);
-            if plans.is_empty() {
-                continue;
-            }
-            let offset = products.len();
-            let r_from: Arc<str> = Arc::from(r_from.as_ref());
-            let r_to: Arc<str> = Arc::from(r_to.as_ref());
-            for plan in plans {
-                let resolve = |trig: TriggerRef| match trig {
-                    TriggerRef::Base(instance) => DerivationInput::Existing(instance),
-                    TriggerRef::Derived(index) => DerivationInput::Planned(offset + index),
-                };
-                products.push(DerivationProduct {
-                    schema_key: key.clone(),
-                    bindings: vec![(r_from.to_string(), plan.x), (r_to.to_string(), plan.z)],
-                    rule: annotation.clone(),
-                    inputs: vec![resolve(plan.trig1), resolve(plan.trig2)],
-                });
+            let schema = store
+                .derivation_schema(&key)
+                .ok_or_else(|| MerosError::SchemaNotFound(key.clone()))?;
+            if let Some(rule) = schema.algebra() {
+                plan_schema(store, &key, rule, &mut products)?;
             }
         }
-        Ok(DerivationPlan::new(products))
+        DerivationPlan::try_new(products)
     }
 }
 
@@ -177,7 +152,13 @@ impl TransitiveDeriver {
     where
         S: StoreWrite + TransactionalStore,
     {
-        let plan = self.plan(store)?;
+        Self::apply(store, self.plan(store)?)
+    }
+
+    fn apply<S: TransactionalStore>(
+        store: &mut S,
+        plan: DerivationPlan,
+    ) -> Result<usize, MerosError> {
         if plan.is_empty() {
             return Ok(0);
         }
@@ -189,10 +170,8 @@ impl TransitiveDeriver {
         &self,
         transaction: &mut T,
     ) -> Result<usize, MerosError> {
+        transaction.check_write()?;
         let plan = self.plan(transaction)?;
-        if plan.is_empty() {
-            return Ok(0);
-        }
         apply_derivation_plan(transaction, &plan)
     }
 }

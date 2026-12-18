@@ -67,20 +67,25 @@ impl meros_scope::ScopeRead for Store {
 }
 
 impl meros_relation::RelationRead for Store {
-    fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
-        Store::relations_of(self, schema_key).map(|iter| iter.collect())
+    fn relations_of<'a>(
+        &'a self,
+        schema_key: &'a str,
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
+        Store::relations_of(self, schema_key)
     }
-    fn involving_role(
-        &self,
-        schema_key: &str,
-        role: &str,
+    fn involving_role<'a>(
+        &'a self,
+        schema_key: &'a str,
+        role: &'a str,
         object: ObjectId,
-    ) -> Result<Vec<ObjectId>, MerosError> {
-        Store::involving_role(self, schema_key, role, object).map(|iter| iter.collect())
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
+        Store::involving_role(self, schema_key, role, object)
     }
-    fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+    fn bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
         Store::bindings_of(self, id)
-            .map(|iter| iter.map(|(role, id)| (role.to_owned(), id)).collect())
     }
 }
 
@@ -139,24 +144,25 @@ impl meros_scope::ScopeRead for Transaction<'_> {
 }
 
 impl meros_relation::RelationRead for Transaction<'_> {
-    fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
-        <Store as meros_relation::RelationRead>::relations_of(Deref::deref(self), schema_key)
+    fn relations_of<'a>(
+        &'a self,
+        schema_key: &'a str,
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
+        self.deref().relations_of(schema_key)
     }
-    fn involving_role(
-        &self,
-        schema_key: &str,
-        role: &str,
+    fn involving_role<'a>(
+        &'a self,
+        schema_key: &'a str,
+        role: &'a str,
         object: ObjectId,
-    ) -> Result<Vec<ObjectId>, MerosError> {
-        <Store as meros_relation::RelationRead>::involving_role(
-            Deref::deref(self),
-            schema_key,
-            role,
-            object,
-        )
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
+        self.deref().involving_role(schema_key, role, object)
     }
-    fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
-        <Store as meros_relation::RelationRead>::bindings_of(Deref::deref(self), id)
+    fn bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
+        self.deref().bindings_of(id)
     }
 }
 
@@ -173,6 +179,10 @@ impl StoreRead for Transaction<'_> {
 }
 
 impl TransactionWrite for Transaction<'_> {
+    fn check_write(&self) -> Result<(), MerosError> {
+        self.ensure_writable()
+    }
+
     fn insert<T: Any + Send + Sync>(
         &mut self,
         value: T,
@@ -310,6 +320,14 @@ impl TransactionalStore for Store {
     fn begin(&mut self) -> Self::Tx<'_> {
         Store::begin_transaction(self)
     }
+
+    fn transaction<R>(
+        &mut self,
+        body: impl FnOnce(&mut Self::Tx<'_>) -> Result<R, MerosError>,
+    ) -> Result<R, MerosError> {
+        // The memory backend preserves the first failed write over a later closure error.
+        Store::transaction(self, body)
+    }
 }
 
 impl CodecState for Store {
@@ -344,12 +362,8 @@ impl CodecState for Store {
                     },
                     ObjectData::Dynamic(_) => CodecObject::Dynamic,
                     ObjectData::Relation(relation) => CodecObject::Relation {
-                        schema_key: relation.schema_key.to_string(),
-                        bindings: relation
-                            .bindings
-                            .iter()
-                            .map(|(role, object)| (role.to_string(), *object))
-                            .collect(),
+                        schema_key: relation.schema_key.clone(),
+                        bindings: relation.bindings.clone(),
                         provenance: relation.provenance,
                     },
                 };
@@ -367,7 +381,6 @@ impl CodecState for Store {
         use crate::index::Indexes;
         use crate::object::{PayloadData, RelationData, ScopeData};
         use std::num::NonZeroU64;
-        use std::sync::Arc;
         let next_id = NonZeroU64::new(data.next_id).ok_or(CodecError::InvalidNextId)?;
         let mut objects = std::collections::BTreeMap::new();
         let mut indexes = Indexes::default();
@@ -400,15 +413,10 @@ impl CodecState for Store {
                     bindings,
                     provenance,
                 } => {
-                    let schema_arc: Arc<str> = Arc::from(schema_key);
-                    let stored_bindings: Vec<(Arc<str>, ObjectId)> = bindings
-                        .into_iter()
-                        .map(|(role, object)| (Arc::from(role), object))
-                        .collect();
-                    indexes.relation_inserted(id, &schema_arc, &stored_bindings);
+                    indexes.relation_inserted(id, &schema_key, &bindings);
                     ObjectData::Relation(RelationData {
-                        schema_key: schema_arc,
-                        bindings: stored_bindings,
+                        schema_key,
+                        bindings,
                         provenance,
                     })
                 }
@@ -434,24 +442,30 @@ impl DerivationRead for Store {
         <Store as meros_schema::SchemaRead>::schema(self, key)
     }
     fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
-        <Store as meros_relation::RelationRead>::relations_of(self, schema_key)
+        Ok(self.relations_of(schema_key)?.collect())
     }
-    fn derivation_bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
-        <Store as meros_relation::RelationRead>::bindings_of(self, id)
+    fn derivation_bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
+        self.bindings_of(id)
     }
 }
 
 impl DerivationRead for Transaction<'_> {
     fn derivation_schema_names(&self) -> Vec<String> {
-        <Transaction<'_> as meros_schema::SchemaRead>::schema_keys(self)
+        self.deref().derivation_schema_names()
     }
     fn derivation_schema(&self, key: &str) -> Option<&SchemaDef> {
-        <Transaction<'_> as meros_schema::SchemaRead>::schema(self, key)
+        self.deref().derivation_schema(key)
     }
     fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
-        <Transaction<'_> as meros_relation::RelationRead>::relations_of(self, schema_key)
+        self.deref().derivation_relations_of(schema_key)
     }
-    fn derivation_bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
-        <Transaction<'_> as meros_relation::RelationRead>::bindings_of(self, id)
+    fn derivation_bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
+        self.deref().derivation_bindings_of(id)
     }
 }

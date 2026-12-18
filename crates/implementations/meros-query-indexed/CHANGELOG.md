@@ -1,5 +1,9 @@
 # Changelog — meros-query-indexed
 
+## 0.3.0
+
+- Use borrowed relation reads and group role bindings for equivalence checks. Keep owned `QueryEngine` results.
+
 ## 0.2.0
 
 - Implement standard query algorithms over StoreRead indexed primitives.

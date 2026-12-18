@@ -391,6 +391,7 @@ fn round_trip_preserves_state_queries_and_history() {
     let bytes = store.export(&registry).unwrap();
     let restored = BoundStore::recover(&bytes, store.store_id(), &registry).unwrap();
 
+    assert_eq!(restored.export(&registry).unwrap(), bytes);
     assert_eq!(restored.store_id(), store.store_id());
     assert_eq!(restored.revision(), store.revision());
     assert_same_query_state(&store, &restored);

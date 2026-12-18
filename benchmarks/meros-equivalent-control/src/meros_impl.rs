@@ -75,7 +75,7 @@ fn err<T>(result: Result<T, MerosError>) -> Result<T, String> {
 }
 
 pub struct MerosBackend {
-    bound: BoundStore,
+    pub(crate) bound: BoundStore,
     registry: CodecRegistry,
 }
 

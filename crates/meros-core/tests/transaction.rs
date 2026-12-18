@@ -380,6 +380,37 @@ fn the_first_error_aborts_every_later_step_and_commit() {
     assert_restored(&mut store, &ids, before);
 }
 
+#[test]
+fn first_write_error_survives_closure_error_through_every_transaction_entry() {
+    use meros_core::{BoundStore, MerosCore, ObjectRead, StoreId, TransactionalStore};
+
+    let mut store = Store::new();
+    let mut core = MerosCore::builder().build().unwrap();
+    let mut bound = BoundStore::new(StoreId::new("tx-errors").unwrap());
+    let missing = ObjectId::from_raw(99).unwrap();
+    let fail = |tx: &mut Transaction<'_>| -> Result<(), MerosError> {
+        tx.create_scope([], Provenance::Declared)?;
+        assert_eq!(tx.remove(missing), Err(MerosError::NotFound(missing)));
+        Err(MerosError::SchemaNotFound("later".to_owned()))
+    };
+
+    let results = [
+        store.transaction(fail),
+        TransactionalStore::transaction(&mut store, fail),
+        core.transaction(fail),
+        bound.transaction(fail),
+        TransactionalStore::transaction(&mut bound, fail),
+    ];
+    for backend in [&store, core.store(), bound.store()] {
+        assert!(backend.object_ids().is_empty());
+        assert_eq!(backend.revision().as_u64(), 0);
+    }
+    assert_eq!(
+        results,
+        std::array::from_fn(|_| Err(MerosError::NotFound(missing)))
+    );
+}
+
 // -- Revision whole-batch rules ----------------------------------------------------------
 
 #[test]

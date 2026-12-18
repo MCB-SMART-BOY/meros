@@ -1,5 +1,9 @@
 # Changelog — meros-store
 
+## 0.4.0
+
+- Use the new borrowed relation and derivation read contracts in `StoreRead`.
+
 ## 0.3.0
 
 - StoreRead composes module-owned capability traits; remove derivation algorithm method from StoreWrite.

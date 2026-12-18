@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 
 use meros_query::QueryEngine;
-use meros_relation::content_equivalent;
+use meros_relation::{equivalent_groups, group_bindings};
 use meros_store::StoreRead;
 use meros_types::{MerosError, ObjectId};
 
@@ -20,7 +20,7 @@ pub struct IndexedQuery;
 
 impl<S: StoreRead + ?Sized> QueryEngine<S> for IndexedQuery {
     fn relations_of(&self, store: &S, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
-        store.relations_of(schema_key)
+        Ok(store.relations_of(schema_key)?.collect())
     }
 
     fn involving(
@@ -35,16 +35,9 @@ impl<S: StoreRead + ?Sized> QueryEngine<S> for IndexedQuery {
         if !store.exists(object) {
             return Err(MerosError::NotFound(object));
         }
-        let roles: Vec<String> = schema
-            .roles()
-            .iter()
-            .map(|spec| spec.name().to_owned())
-            .collect();
         let mut out = BTreeSet::new();
-        for role in roles {
-            for id in store.involving_role(schema_key, &role, object)? {
-                out.insert(id);
-            }
+        for role in schema.roles() {
+            out.extend(store.involving_role(schema_key, role.name(), object)?);
         }
         Ok(out.into_iter().collect())
     }
@@ -68,7 +61,7 @@ impl<S: StoreRead + ?Sized> QueryEngine<S> for IndexedQuery {
         if !store.exists(object) {
             return Err(MerosError::NotFound(object));
         }
-        store.involving_role(schema_key, role, object)
+        Ok(store.involving_role(schema_key, role, object)?.collect())
     }
 
     fn involving_any(
@@ -106,11 +99,10 @@ impl<S: StoreRead + ?Sized> QueryEngine<S> for IndexedQuery {
                 return Err(MerosError::NotFound(object));
             }
         }
-        let query_bindings: Vec<(String, ObjectId)> =
-            query.iter().map(|(r, o)| ((*r).to_owned(), *o)).collect();
+        let query_groups = group_bindings(query.iter().copied());
         for id in store.relations_of(schema_key)? {
-            let bindings = store.bindings_of(id)?;
-            if content_equivalent(&bindings, &query_bindings) {
+            let groups = group_bindings(store.bindings_of(id)?);
+            if equivalent_groups(&groups, &query_groups) {
                 return Ok(Some(id));
             }
         }
@@ -118,7 +110,10 @@ impl<S: StoreRead + ?Sized> QueryEngine<S> for IndexedQuery {
     }
 
     fn bindings_of(&self, store: &S, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
-        store.bindings_of(id)
+        Ok(store
+            .bindings_of(id)?
+            .map(|(role, object)| (role.to_owned(), object))
+            .collect())
     }
 
     fn objects_of_type(&self, store: &S, type_key: &str) -> Vec<ObjectId> {

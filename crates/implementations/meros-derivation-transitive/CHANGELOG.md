@@ -1,5 +1,11 @@
 # Changelog — meros-derivation-transitive
 
+## 0.3.0
+
+- Compare sparse 64-bit destination blocks on full passes. Add `TransitiveSession` for explicit repeated closure on a borrowed store, including single insert and deletion planning with the same FIFO triggers.
+
+- Use the ordered adjacency map for existing and planned facts. Read each input once, propagate read errors and retain the first trigger pair. Check transaction status before planning.
+
 ## 0.2.0
 
 - Own transitive closure plan computation; apply plans through transaction contract; add explicit derive extension traits.

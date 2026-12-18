@@ -238,19 +238,25 @@ impl CsrCodec {
         }
 
         let type_count = reader.count("type_keys")?;
-        let mut type_keys: BTreeSet<String> = BTreeSet::new();
+        let mut type_keys = BTreeMap::new();
         for _ in 0..type_count {
-            let key = reader.string()?;
+            let key = reader.str()?;
             if key.is_empty() {
                 return Err(CodecError::InvalidFormat("empty type key declaration"));
             }
-            if !type_keys.insert(key.clone()) {
-                return Err(CodecError::DuplicateTypeKey(key));
+            if type_keys
+                .insert(key.to_owned(), TypeKey::new(key))
+                .is_some()
+            {
+                return Err(CodecError::DuplicateTypeKey(key.to_owned()));
             }
         }
 
         let schema_count = reader.count("schemas")?;
         let mut schema_defs: BTreeMap<String, SchemaDef> = BTreeMap::new();
+        // Only declared names are shared. Unknown names still reach normal
+        // semantic validation in the same order as other invalid bindings.
+        let mut names = BTreeSet::<Arc<str>>::new();
         for _ in 0..schema_count {
             let key = reader.string()?;
             if key.is_empty() || schema_defs.contains_key(&key) {
@@ -260,6 +266,7 @@ impl CsrCodec {
                 });
             }
             let role_count = reader.count("roles")?;
+            names.insert(Arc::from(key.as_str()));
             if role_count == 0 {
                 return Err(CodecError::InvalidSchema {
                     key,
@@ -269,8 +276,8 @@ impl CsrCodec {
             let mut roles = Vec::new();
             let mut seen_roles: BTreeSet<String> = BTreeSet::new();
             for _ in 0..role_count {
-                let role_name = reader.string()?;
-                if role_name.is_empty() || !seen_roles.insert(role_name.clone()) {
+                let role_name = reader.str()?;
+                if role_name.is_empty() || !seen_roles.insert(role_name.to_owned()) {
                     return Err(CodecError::InvalidSchema {
                         key,
                         reason: "empty or duplicate role name",
@@ -278,10 +285,10 @@ impl CsrCodec {
                 }
                 let target = match reader.u8()? {
                     TARGET_ANY => RoleTarget::Any,
-                    TARGET_DATA => RoleTarget::Data(TypeKey::new(&reader.string()?)),
+                    TARGET_DATA => RoleTarget::Data(TypeKey::new(reader.str()?)),
                     TARGET_ANY_SCOPE => RoleTarget::AnyScope,
                     TARGET_ANY_RELATION => RoleTarget::AnyRelation,
-                    TARGET_RELATION_OF => RoleTarget::RelationOf(SchemaId::new(&reader.string()?)),
+                    TARGET_RELATION_OF => RoleTarget::RelationOf(SchemaId::new(reader.str()?)),
                     tag => {
                         return Err(CodecError::UnknownTag {
                             kind: "role target",
@@ -301,7 +308,9 @@ impl CsrCodec {
                         });
                     }
                 };
-                roles.push(RoleSpec::new(Arc::from(role_name), target, multiplicity));
+                let role_name: Arc<str> = Arc::from(role_name);
+                names.insert(role_name.clone());
+                roles.push(RoleSpec::new(role_name, target, multiplicity));
             }
             let algebra = match reader.u8()? {
                 ALGEBRA_NONE => None,
@@ -335,9 +344,9 @@ impl CsrCodec {
             if raw_id >= next_id_raw {
                 return Err(CodecError::ObjectIdOutOfRange(id));
             }
-            if objects.contains_key(&id) {
+            let std::collections::btree_map::Entry::Vacant(slot) = objects.entry(id) else {
                 return Err(CodecError::DuplicateObjectId(id));
-            }
+            };
             let kind = reader.u8()?;
             if kind == KIND_DYNAMIC {
                 return Err(CodecError::DynamicScopeNotPersistable(id));
@@ -345,16 +354,15 @@ impl CsrCodec {
             let provenance = parse_provenance(reader.u8()?)?;
             let object = match kind {
                 KIND_DATA => {
-                    let type_key = reader.string()?;
-                    if !type_keys.contains(&type_key) {
-                        return Err(CodecError::MissingTypeKey(type_key));
-                    }
+                    let key = reader.str()?;
+                    let type_key = type_keys
+                        .get(key)
+                        .ok_or_else(|| CodecError::MissingTypeKey(key.to_owned()))?;
                     let payload_version = reader.u32()?;
                     let payload_bytes = reader.bytes_limited("payload", MAX_PAYLOAD_BYTES)?;
-                    let payload =
-                        registry.decode_payload(&type_key, payload_version, payload_bytes)?;
+                    let payload = registry.decode_payload(key, payload_version, payload_bytes)?;
                     CodecObject::Data {
-                        type_key: TypeKey::new(&type_key),
+                        type_key: type_key.clone(),
                         payload,
                         provenance,
                     }
@@ -381,11 +389,11 @@ impl CsrCodec {
                     }
                 }
                 KIND_RELATION => {
-                    let schema_key = reader.string()?;
+                    let schema_key = reader.name(&names)?;
                     let binding_count = reader.count("relation_bindings")?;
                     let mut bindings = Vec::new();
                     for _ in 0..binding_count {
-                        let role = reader.string()?;
+                        let role = reader.name(&names)?;
                         let raw = reader.u64()?;
                         let object = ObjectId::from_raw(raw)
                             .ok_or(CodecError::InvalidFormat("zero relation binding id"))?;
@@ -405,9 +413,10 @@ impl CsrCodec {
                     });
                 }
             };
-            objects.insert(id, object);
+            slot.insert(object);
         }
 
+        let mut refs = Vec::new();
         for object_data in objects.values() {
             match object_data {
                 CodecObject::Scope { members, .. } => {
@@ -422,19 +431,18 @@ impl CsrCodec {
                     bindings,
                     ..
                 } => {
-                    let definition =
-                        schema_defs
-                            .get(schema_key)
-                            .ok_or_else(|| CodecError::InvalidSchema {
-                                key: schema_key.clone(),
-                                reason: "relation references unknown schema",
-                            })?;
-                    let refs: Vec<(&str, ObjectId)> =
-                        bindings.iter().map(|(r, o)| (r.as_str(), *o)).collect();
-                    for (_, object) in &refs {
+                    let definition = schema_defs.get(schema_key.as_ref()).ok_or_else(|| {
+                        CodecError::InvalidSchema {
+                            key: schema_key.to_string(),
+                            reason: "relation references unknown schema",
+                        }
+                    })?;
+                    refs.clear();
+                    for (role, object) in bindings {
                         if !objects.contains_key(object) {
                             return Err(CodecError::DanglingReference(*object));
                         }
+                        refs.push((role.as_ref(), *object));
                     }
                     definition
                         .validate(&refs, &ObjectMapLookup(&objects), &schema_defs)
@@ -498,7 +506,7 @@ impl CsrCodec {
         validate_lineages(&lineages, &objects, &schema_defs, revision_raw, next_id_raw)?;
 
         let mut type_registry = TypeRegistry::new();
-        for key in &type_keys {
+        for key in type_keys.keys() {
             registry.bind_type_into(key, &mut type_registry)?;
         }
         Ok(DecodedCodecState {
@@ -507,7 +515,7 @@ impl CsrCodec {
                 revision: Revision::from_raw(revision_raw),
                 next_id: next_id_raw,
                 transaction_active: false,
-                type_keys: type_keys.into_iter().collect(),
+                type_keys: type_keys.into_keys().collect(),
                 schemas: schema_defs,
                 objects,
                 lineages,
@@ -690,10 +698,18 @@ impl<'a> Reader<'a> {
         self.take(len)
     }
 
-    fn string(&mut self) -> Result<String, CodecError> {
+    fn str(&mut self) -> Result<&'a str, CodecError> {
         let bytes = self.bytes_limited("string", MAX_STRING_BYTES)?;
-        let text = std::str::from_utf8(bytes).map_err(|_| CodecError::InvalidUtf8)?;
-        Ok(text.to_owned())
+        std::str::from_utf8(bytes).map_err(|_| CodecError::InvalidUtf8)
+    }
+
+    fn string(&mut self) -> Result<String, CodecError> {
+        self.str().map(str::to_owned)
+    }
+
+    fn name(&mut self, names: &BTreeSet<Arc<str>>) -> Result<Arc<str>, CodecError> {
+        let name = self.str()?;
+        Ok(names.get(name).cloned().unwrap_or_else(|| Arc::from(name)))
     }
 
     fn count(&mut self, kind: &'static str) -> Result<usize, CodecError> {
@@ -732,7 +748,7 @@ fn parse_provenance(tag: u8) -> Result<Provenance, CodecError> {
 
 fn validate_schemas(
     schemas: &BTreeMap<String, SchemaDef>,
-    type_keys: &BTreeSet<String>,
+    type_keys: &BTreeMap<String, TypeKey>,
 ) -> Result<(), CodecError> {
     let mut dependencies: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for (key, definition) in schemas {
@@ -741,7 +757,7 @@ fn validate_schemas(
             roles.insert(role.name());
             match role.target() {
                 RoleTarget::Data(type_key) => {
-                    if !type_keys.contains(type_key.as_str()) {
+                    if !type_keys.contains_key(type_key.as_str()) {
                         return Err(CodecError::MissingTypeKey(type_key.as_str().to_owned()));
                     }
                 }
@@ -834,7 +850,7 @@ fn validate_lineages(
                 schema_key,
                 bindings,
                 provenance,
-            }) => (schema_key.as_str(), bindings.as_slice(), *provenance),
+            }) => (schema_key.as_ref(), bindings.as_slice(), *provenance),
             _ => {
                 return Err(CodecError::InvalidLineage {
                     product: product_id,
@@ -891,7 +907,7 @@ fn validate_lineages(
                 ..
             }) = objects.get(&input_id)
             {
-                if input_schema != product_schema {
+                if input_schema.as_ref() != product_schema {
                     return Err(CodecError::InvalidLineage {
                         product: product_id,
                         reason: "live lineage input schema mismatch",
@@ -952,7 +968,7 @@ fn relation_object(
     objects: &BTreeMap<ObjectId, CodecObject>,
     id: ObjectId,
     product: ObjectId,
-) -> Result<&[(String, ObjectId)], CodecError> {
+) -> Result<&[(Arc<str>, ObjectId)], CodecError> {
     match objects.get(&id) {
         Some(CodecObject::Relation { bindings, .. }) => Ok(bindings.as_slice()),
         _ => Err(CodecError::InvalidLineage {
@@ -963,7 +979,7 @@ fn relation_object(
 }
 
 fn single_role_bindings(
-    bindings: &[(String, ObjectId)],
+    bindings: &[(Arc<str>, ObjectId)],
     r_from: &str,
     r_to: &str,
     id: ObjectId,
@@ -971,9 +987,9 @@ fn single_role_bindings(
     let mut from = None;
     let mut to = None;
     for (role, object) in bindings {
-        let seen = if role.as_str() == r_from {
+        let seen = if role.as_ref() == r_from {
             from.replace(*object)
-        } else if role.as_str() == r_to {
+        } else if role.as_ref() == r_to {
             to.replace(*object)
         } else {
             continue;

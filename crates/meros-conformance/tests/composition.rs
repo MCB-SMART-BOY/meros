@@ -28,7 +28,7 @@ struct CustomQuery {
 
 impl<S: StoreRead + ?Sized> QueryEngine<S> for CustomQuery {
     fn relations_of(&self, store: &S, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
-        store.relations_of(schema_key)
+        Ok(store.relations_of(schema_key)?.collect())
     }
     fn involving(
         &self,
@@ -42,16 +42,9 @@ impl<S: StoreRead + ?Sized> QueryEngine<S> for CustomQuery {
         if !store.exists(object) {
             return Err(MerosError::NotFound(object));
         }
-        let roles: Vec<String> = schema
-            .roles()
-            .iter()
-            .map(|spec| spec.name().to_owned())
-            .collect();
         let mut out = BTreeSet::new();
-        for role in roles {
-            for id in store.involving_role(schema_key, &role, object)? {
-                out.insert(id);
-            }
+        for role in schema.roles() {
+            out.extend(store.involving_role(schema_key, role.name(), object)?);
         }
         Ok(out.into_iter().collect())
     }
@@ -74,7 +67,7 @@ impl<S: StoreRead + ?Sized> QueryEngine<S> for CustomQuery {
         if !store.exists(object) {
             return Err(MerosError::NotFound(object));
         }
-        store.involving_role(schema_key, role, object)
+        Ok(store.involving_role(schema_key, role, object)?.collect())
     }
     fn involving_any(
         &self,
@@ -113,10 +106,9 @@ impl<S: StoreRead + ?Sized> QueryEngine<S> for CustomQuery {
             query_groups.entry(role).or_default().insert(object);
         }
         for id in store.relations_of(schema_key)? {
-            let bindings = store.bindings_of(id)?;
             let mut groups: BTreeMap<&str, BTreeSet<ObjectId>> = BTreeMap::new();
-            for (role, object) in &bindings {
-                groups.entry(role.as_str()).or_default().insert(*object);
+            for (role, object) in store.bindings_of(id)? {
+                groups.entry(role).or_default().insert(object);
             }
             if groups == query_groups {
                 return Ok(Some(id));
@@ -125,7 +117,10 @@ impl<S: StoreRead + ?Sized> QueryEngine<S> for CustomQuery {
         Ok(None)
     }
     fn bindings_of(&self, store: &S, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
-        store.bindings_of(id)
+        Ok(store
+            .bindings_of(id)?
+            .map(|(role, object)| (role.to_owned(), object))
+            .collect())
     }
     fn objects_of_type(&self, store: &S, type_key: &str) -> Vec<ObjectId> {
         let mut ids: Vec<ObjectId> = store
@@ -154,7 +149,7 @@ impl CapabilityProvider for CustomQuery {
 struct SpoofedQuery;
 impl<S: StoreRead + ?Sized> QueryEngine<S> for SpoofedQuery {
     fn relations_of(&self, store: &S, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
-        store.relations_of(schema_key)
+        Ok(store.relations_of(schema_key)?.collect())
     }
     fn involving(&self, _: &S, _: &str, _: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
         Ok(Vec::new())
@@ -267,11 +262,10 @@ impl Deriver for CustomDeriver {
             };
             let mut known: BTreeMap<(ObjectId, ObjectId), KnownRef> = BTreeMap::new();
             for id in store.derivation_relations_of(&key)? {
-                let bindings = store.derivation_bindings_of(id)?;
                 let (mut x, mut y, mut multi) = (None, None, false);
-                for (role, object) in &bindings {
-                    let repeated = (role == &r_from.to_string() && x.replace(*object).is_some())
-                        || (role == &r_to.to_string() && y.replace(*object).is_some());
+                for (role, object) in store.derivation_bindings_of(id)? {
+                    let repeated = (role == r_from.as_ref() && x.replace(object).is_some())
+                        || (role == r_to.as_ref() && y.replace(object).is_some());
                     multi |= repeated;
                 }
                 if !multi && let (Some(x), Some(y)) = (x, y) {
@@ -306,19 +300,19 @@ impl Deriver for CustomDeriver {
                     };
                     let index = products.len();
                     products.push(DerivationProduct {
-                        schema_key: key.clone(),
-                        bindings: vec![(r_from.to_string(), a), (r_to.to_string(), c)],
+                        schema_key: key.as_str().into(),
+                        endpoints: [a, c],
                         rule: AlgebraicAnnotation::Transitive {
                             r_from: r_from.clone(),
                             r_to: r_to.clone(),
                         },
-                        inputs: vec![resolve(first), resolve(second)],
+                        inputs: [resolve(first), resolve(second)],
                     });
                     known.insert((a, c), KnownRef::Planned(index));
                 }
             }
         }
-        Ok(DerivationPlan::new(products))
+        DerivationPlan::try_new(products)
     }
 }
 
@@ -433,6 +427,47 @@ fn default_composition_supports_full_default_flow() {
         .unwrap();
     assert_eq!(core.revision().as_u64(), rev.as_u64() + 1);
     assert!(core.store().exists(c));
+}
+
+#[test]
+fn indexed_query_compares_role_sets_and_preserves_stored_order() -> Result<(), MerosError> {
+    let mut core = MerosCore::builder().build().unwrap();
+    let store = core.store_mut();
+    let (a, b, _) = register_and_fill(store)?;
+    store.register_schema(
+        "mod.group",
+        [("member", RoleTarget::Any, Multiplicity::OneOrMore)],
+    )?;
+    store.insert_relation("mod.group", &[("member", a)], Provenance::Declared)?;
+    let expected = [("member", b), ("member", a)];
+    let group = store
+        .insert_relation("mod.group", &expected, Provenance::Declared)?
+        .object_id();
+    let snapshot = core.snapshot();
+    assert!(snapshot.bindings_of(group)?.eq(expected));
+    assert!(
+        snapshot
+            .involving_role("mod.group", "member", b)?
+            .eq([group])
+    );
+    assert_eq!(
+        core.query()
+            .involving_role(&snapshot, "mod.group", "member", b)?,
+        [group]
+    );
+    assert_eq!(
+        core.query().find_equivalent(
+            &snapshot,
+            "mod.group",
+            &[("member", a), ("member", a), ("member", b)],
+        )?,
+        Some(group)
+    );
+    assert_eq!(
+        core.query().bindings_of(&snapshot, group)?,
+        expected.map(|(role, id)| (role.to_owned(), id))
+    );
+    Ok(())
 }
 
 #[test]
@@ -666,7 +701,7 @@ fn builder_validates_component_standards_and_profiles() {
 struct WrongVersionQuery;
 impl<S: StoreRead + ?Sized> QueryEngine<S> for WrongVersionQuery {
     fn relations_of(&self, s: &S, k: &str) -> Result<Vec<ObjectId>, MerosError> {
-        s.relations_of(k)
+        Ok(s.relations_of(k)?.collect())
     }
     fn involving(&self, _: &S, _: &str, _: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
         Ok(Vec::new())
@@ -727,7 +762,7 @@ impl CapabilityProvider for WrongStandardDeriver {
 struct WrongStandardQuery;
 impl<S: StoreRead + ?Sized> QueryEngine<S> for WrongStandardQuery {
     fn relations_of(&self, s: &S, k: &str) -> Result<Vec<ObjectId>, MerosError> {
-        s.relations_of(k)
+        Ok(s.relations_of(k)?.collect())
     }
     fn involving(&self, _: &S, _: &str, _: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
         Ok(Vec::new())
@@ -859,18 +894,24 @@ impl ScopeRead for NoDynamicStore {
     }
 }
 impl RelationRead for NoDynamicStore {
-    fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
+    fn relations_of<'a>(
+        &'a self,
+        schema_key: &'a str,
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
         self.0.relations_of(schema_key)
     }
-    fn involving_role(
-        &self,
-        schema_key: &str,
-        role: &str,
+    fn involving_role<'a>(
+        &'a self,
+        schema_key: &'a str,
+        role: &'a str,
         object: ObjectId,
-    ) -> Result<Vec<ObjectId>, MerosError> {
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
         self.0.involving_role(schema_key, role, object)
     }
-    fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+    fn bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
         self.0.bindings_of(id)
     }
 }
@@ -889,7 +930,10 @@ impl DerivationRead for NoDynamicStore {
     fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
         self.0.derivation_relations_of(schema_key)
     }
-    fn derivation_bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+    fn derivation_bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
         self.0.derivation_bindings_of(id)
     }
 }

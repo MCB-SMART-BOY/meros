@@ -1,8 +1,9 @@
 # Changelog — meros-types
 
-## Unreleased (patch pending)
+## 0.2.1
 
-- Post-release working-tree changes are present; see the [repository changelog](../../../docs/releases/changelog.md) and [Meros Roadmap](../../../docs/roadmap.md) Next for the pending patch release.
+- Add `CodecError::ResourceLimit` for oversized streams, fields and collections.
+- Clarify `InvalidDerivationPlan` to cover duplicate triggers and invalid product references.
 
 ## 0.2.0
 

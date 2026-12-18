@@ -4,7 +4,7 @@ Meros is an open, modular relational computing framework. The frozen semantic co
 
 ## Toolchain
 
-The repository uses a root Cargo virtual workspace with the default Rust toolchain and Cargo. Do not pin toolchain versions or add extra toolchain-manager arguments or version numbers: use the default toolchain directly. Prefer idiomatic Rust/xtask tools; do not add another scripting language to this pure Rust repository without explaining the necessity and getting maintainer approval.
+Use the latest stable Rust as your default toolchain and run Cargo directly. Meros has no MSRV, `rust-version` field or toolchain pin. Prefer Rust and `xtask` for repository tooling. Explain the need for another scripting language and get maintainer approval before introducing one.
 
 ## Workspace layout
 
@@ -18,8 +18,8 @@ The repository uses a root Cargo virtual workspace with the default Rust toolcha
 - `specs/<module>/standard.md`: module standards; the eight original frozen specs at `specs/*.md` are preserved and mapped in [`specs/README.md`](specs/README.md)
 - `benchmarks/meros-equivalent-control`: independent research/benchmark workspace
 - `tools/meros-uah`: independent Agent Harness validation tool workspace (see its README)
-- `tools/projection-prototype`: independent L2 mcbtodo projection consumer (crates.io `meros-core` only; includes L2-only `src/atomic.rs` atomic state-save helper and 24 tests: 15 consumer + 9 L2)
-- `tools/evidence-index`: independent Markdown knowledge/evidence index consumer (crates.io `meros-core` only; test counts and validation metrics are recorded in its README and `docs/validation.md`)
+- `tools/projection-prototype` exercises the published `meros-core` with an mcbtodo projection and adapter-owned atomic state saves.
+- `tools/evidence-index` exercises the checkout's `meros` facade with a Markdown document and link index. Its README and `docs/validation.md` record the migration and measurements.
 - external `meros-repo-index`: maintained in its own consumer repository, not part of this workspace
 - `docs/`: documentation portal (`docs/README.md`), guides, engineering, current architecture, proposals, releases, legal and archive (`docs/archive/` includes historical decisions, evidence, history, engineering and archived PoCs); concise runnable examples remain in `crates/meros-core/examples/`
 - `xtask/` + `xtask/tasks.toml`: simplified project engineering task entry (`cargo xtask`)
@@ -70,4 +70,6 @@ Every formal crate has an independent SemVer version, `README.md`, `CHANGELOG.md
 
 ## Release policy
 
-Publishing, tagging and GitHub releases are explicit maintainer actions. `cargo xtask release-check` only runs read-only/artifact checks and packaging verification; it never publishes or tags. `meros-core` remains the official default composition; `meros` is the official user-facing facade entry over it. Release history and current release notes live under [`docs/releases/`](docs/releases/changelog.md); API friction and non-goals are tracked in [`docs/engineering/api-friction.md`](docs/engineering/api-friction.md).
+During `0.x`, `master` can introduce breaking Rust API changes. Update affected callers, tests and examples together, and describe the migration in the [changelog](docs/releases/changelog.md). Exercise the current facade with `cargo test --locked --manifest-path tools/evidence-index/Cargo.toml`. The root workspace excludes both consumer tools.
+
+Each crates.io release is a snapshot. Publishing, tagging and GitHub releases are explicit maintainer actions. `cargo xtask release-check` runs local checks and package verification only. See [compatibility](docs/architecture/compatibility.md) for standard and format versions and [API friction](docs/engineering/api-friction.md) for consumer feedback.

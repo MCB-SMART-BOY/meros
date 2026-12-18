@@ -1,8 +1,8 @@
 # Changelog — meros-scope
 
-## Unreleased (patch pending)
+## 0.4.1
 
-- Post-release working-tree changes are present; see the [repository changelog](../../../docs/releases/changelog.md) and [Meros Roadmap](../../../docs/roadmap.md) Next for the pending patch release.
+- Fix broken rustdoc links in the description of scope views.
 
 ## 0.4.0
 

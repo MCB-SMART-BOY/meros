@@ -1,8 +1,9 @@
 # Changelog — meros-codec-csr
 
-## Unreleased (patch pending)
+## 0.2.0
 
-- Post-release working-tree changes are present; see the [repository changelog](../../../docs/releases/changelog.md) and [Meros Roadmap](../../../docs/roadmap.md) Next for the pending patch release.
+- Check stream, string, payload and sequence limits before allocating during recovery.
+- Reuse declared type keys and relation names during recovery. Adapt to the shared names in `CodecObject::Relation` while preserving CSR v1 bytes and validation.
 
 ## 0.1.0
 

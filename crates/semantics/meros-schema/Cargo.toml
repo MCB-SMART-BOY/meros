@@ -1,6 +1,6 @@
 [package]
 name = "meros-schema"
-version = "0.2.0"
+version = "0.2.1"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -8,7 +8,7 @@ description = "Meros schema, roles, multiplicity and algebraic annotation contra
 readme = "README.md"
 
 [dependencies]
-meros-types = { version = "0.2.0", path = "../../foundation/meros-types" }
+meros-types = { version = "0.2.1", path = "../../foundation/meros-types" }
 meros-object = { version = "0.2.0", path = "../meros-object" }
 
 [lints]

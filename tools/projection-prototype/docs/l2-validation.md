@@ -74,7 +74,7 @@ process after the captured real-export snapshots:
 | --- | --- |
 | Import snapshot 1 | 1.363 ms |
 | Incremental transactional update | 0.240 ms |
-| Relation graph query (`work_unit_graph`, 200 iters) | avg 0.0000604 ms (~60 ns), worst 0.017456 ms |
+| Graph timing | Superseded by the corrected probe below |
 | CSR v1 export (gen 1 / after update) | 0.0457 ms (4772 B metadata + 3176 B store) / 0.0403 ms (3522 B store) |
 | CSR v1 recovery (gen 1 / after update) | 0.1199 ms / 0.1253 ms |
 | JSON state export / recovery | 0.0448 ms / 0.1159 ms (5799 B) |
@@ -84,6 +84,13 @@ process after the captured real-export snapshots:
 These numbers are local single-process microbenchmarks on a tiny real fixture;
 they exclude process startup and should not be extrapolated to large Vaults or
 multi-tenant loads.
+
+The old probe divided a single cold read by 200. On 2026-12-17 the corrected
+probe measured one cold read and the sum of 200 individually timed repeat
+reads. Across seven processes the median cold time went from 10.35 to 6.19 µs
+and the median warm mean from 811 to 30 ns. Warm reads now obtain a shared
+handle. The [dependency study](dependency-strategies.md) measures the separate
+cost of returning an owned set of reachable work-unit UUIDs.
 
 ## Stage 2/3 hardening validation (2026-12-17)
 
@@ -166,6 +173,13 @@ records were exercised as explicit errors with no panics.
 
 ### Synthetic scale, repeated-update and long-running memory measurements
 
+The tables below record the earlier implementation. A separate release
+rerun after applying reference differences and reusing graph views measured
+20-cycle mean update times of 0.116, 1.985 and 35.321 ms for 1k, 10k and
+100k entities respectively. The 10k × 200 rerun averaged 2.535 ms and
+sampled 79,212 kB RSS throughout. Those cycles edit tags on roughly 1% of
+the work units. They exclude snapshot construction, graph reads and saving.
+
 `examples/scale_probe.rs` builds valid synthetic snapshots via public
 `Snapshot`/`SnapshotRecord` types (one project, one task, the rest work units
 with a sparse `depends_on` graph: ~0.43 edges per work unit). Each size import
@@ -231,8 +245,7 @@ Observations:
   snapshot directories, so its import/update timings exclude directory file
   parsing; real directory parsing is covered by `l2_probe` and the fixture
   tests. The default test suite includes the fast 2,000-entity / 10-cycle
-  synthetic smoke assertion inside `tests/l2.rs` (the 15 + 9 tests finish in
-  ~0.8 s debug).
+  synthetic smoke assertion inside `tests/l2.rs`.
 
 ## What Meros solves vs what remains in L2
 
@@ -249,25 +262,12 @@ Observations:
 
 ## Adapter code size and duplication
 
-Source LOC (`wc -l src/*.rs`): **5361** total — `atomic.rs` 165,
-`consumer.rs` 1087, `contract.rs` 1881, `error.rs` 34, `lib.rs` 24,
-`main.rs` 555, `model.rs` 427, `state.rs` 1188. Tests: 3394 LOC
-(`tests/consumer.rs` 1355 + `tests/l2.rs` 2039); examples: 606 LOC
-(`examples/l2_probe.rs` 164 + `examples/scale_probe.rs` 442); total adapter
-+ tests/examples: 9361 LOC.
-
-Duplication accounting:
-
-- **Meros domain algorithm duplication**: the work-unit DAG
-  topological/transitive query and graph result type in `consumer.rs` (~168
-  lines, mirroring mcbtodo's `TaskGraph` behavior) = **3.13%** of source LOC.
-  The rest of the consumer/state/CLI is adapter integration logic.
-- **Contract-boundary validation duplication**: `contract.rs` (1881 lines =
-  **35.09%** of source LOC) re-implements consumer-side snapshot manifest /
-  canonical record / digest / reference-shape validation. This is deliberate
-  trust-boundary validation of untrusted snapshot files (the consumer never
-  assumes the exporter is trusted); it duplicates projection contract rules,
-  not mcbtodo Vault storage or domain graph logic.
+The [consumer](../src/consumer.rs) implements topological order and reachability
+over projected direct references. The [contract reader](../src/contract.rs)
+independently validates canonical bytes, digests and references at the
+exchange boundary. The [state reader](../src/state.rs) knows the six v1
+locations and root identity for drift checks. Parsing Markdown and deciding
+whether business actions are allowed stay in mcbtodo.
 
 ## Meros Core rejected invalid states
 
@@ -307,9 +307,8 @@ errors, no panics).
 3. **`BoundStore` type enumeration (clarified 2026-12-17 — not a gap)**:
    `BoundStore` derefs to `Store`, so `bound.objects_of_type(...)` is
    directly available through the public API (the `meros` quickstart uses it).
-   This consumer's internal `object_ids()` + `type_key_of()` filter is merely
-   an implementation choice for its external directory; no facade/Core helper
-   is needed.
+   This consumer uses its validated external directory for work-unit
+   enumeration and the public role index for direct relation reads.
 4. **Relations cannot be replaced in place**: incremental updates remove old
    relation objects and insert new instances in the same transaction; schemas
    also cannot express unique business keys or source-level cardinality, so
@@ -373,9 +372,10 @@ errors, no panics).
 ## Verification commands run
 
 - `cargo test --locked --manifest-path tools/projection-prototype/Cargo.toml`:
-  **24 passed** (15 `tests/consumer.rs` + 9 `tests/l2.rs`), 0 failed, including
-  the crash-point subprocess coverage and consolidated hardening assertions
-  (no separate hardening test binary).
+  **32 passed** on Linux (15 `tests/consumer.rs`, 12 `tests/l2.rs` and
+  5 `tests/dependency_updates.rs`), including crash-point subprocess coverage.
+- `cargo xtask run dependency-strategies` checks all four strategies against
+  direct traversal and each published graph against a fresh import.
 - `cargo clippy --locked --manifest-path tools/projection-prototype/Cargo.toml --all-targets -- -D warnings`: clean.
 - `cargo fmt --manifest-path tools/projection-prototype/Cargo.toml -- --check`: clean.
 - Release scale probe (`cargo run --locked --release --manifest-path
@@ -395,8 +395,10 @@ errors, no panics).
   parallel-reader design (`Store` is `!Sync`; `Mutex`/owner-thread access is
   serialized). Concurrent read/write or multi-writer use needs a future
   `Sync`/durable backend.
-- Drift's extra-file check treats any non-hidden `.md` file under the Vault
-  root not listed in `manifest.sources` as `added` (conservative).
+- Drift checks require matching explicit Vault metadata and cover only v1
+  business paths. They reject the unsupported WorkItem namespace. Only a
+  producer with access to the source directory can guarantee complete capture.
+  A single drift scan provides no isolation from concurrent external edits.
 - State backup retains one previous valid generation; CSR two-file replacement
   relies on `.bak` fallback for a crash in the small window between the two
   renames. Crash-point fault injection (`SaveOptions`/`SaveCrashPoint`,

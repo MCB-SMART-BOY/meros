@@ -99,7 +99,7 @@ pub enum MerosError {
     EmptySchema(String),
     /// A registration key or role name is empty.
     EmptyKey(&'static str),
-    /// A derivation plan referenced an absent or out-of-order planned product.
+    /// A product repeated a trigger or referenced an invalid planned product.
     InvalidDerivationPlan,
 }
 
@@ -216,7 +216,7 @@ impl fmt::Display for MerosError {
             }
             Self::EmptyKey(what) => write!(f, "{what} must not be empty"),
             Self::InvalidDerivationPlan => {
-                f.write_str("derivation plan contains an invalid planned-input reference")
+                f.write_str("derivation plan contains invalid trigger inputs")
             }
         }
     }

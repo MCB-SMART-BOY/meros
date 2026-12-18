@@ -1,5 +1,9 @@
 # Changelog — meros-transaction
 
+## 0.3.0
+
+- **Breaking.** Implement `TransactionWrite::check_write` to replay the first mutation error before planning or applying a batch, including empty plans. Resolve checked plan inputs in order.
+
 ## 0.2.0
 
 - TransactionWrite extends StoreRead, adds atomic derived-product/Lineage insertion and plan application helper.

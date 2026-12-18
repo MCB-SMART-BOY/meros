@@ -6,10 +6,11 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use evidence_index::{
-    EvidenceDocument, INJECTED_FAILURE, UpdateMode, UpdateOptions, load_state_dir,
-    recover_state_dir, scan_repo, update_state_dir,
+    EvidenceDocument, EvidenceIndex, INJECTED_FAILURE, SCHEMA_LINKS_TO, UpdateMode, UpdateOptions,
+    UpdateReport, load_state_dir, recover_state_dir, scan_repo, update_state_dir,
+    update_state_dir_with_options,
 };
-use meros_core::{ObjectRead, Provenance, RelationRead};
+use meros::prelude::{ObjectId, ObjectRead, Provenance, Query};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
@@ -63,8 +64,46 @@ fn base_fixture(root: &Path) {
     );
 }
 
-fn index_paths(index: &evidence_index::EvidenceIndex) -> Vec<String> {
-    index.directory.keys().cloned().collect()
+fn state_files(state: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(state)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+fn index_paths(index: &EvidenceIndex) -> Vec<String> {
+    index.directory().keys().cloned().collect()
+}
+
+fn import(root: &Path) -> EvidenceIndex {
+    let state = TempDir::new("import");
+    update_state_dir(state.path(), root).unwrap();
+    recover_state_dir(state.path()).unwrap()
+}
+
+fn rescan(index: &mut EvidenceIndex, root: &Path) -> UpdateReport {
+    let report = index
+        .apply_scan(root, scan_repo(root).unwrap(), &UpdateOptions::default())
+        .unwrap();
+    index.validate().unwrap();
+    let query = index.query(None).unwrap();
+    assert_eq!(report.relations, query.relations);
+    assert_eq!(report.broken_links, query.broken_links.len());
+    assert_eq!(report.status_counts, query.status_counts);
+    report
+}
+
+fn link_id(index: &EvidenceIndex, source: &str, target: &str) -> ObjectId {
+    let query = Query::new(index.store());
+    let source = index.directory()[source].object_id;
+    let target = index.directory()[target].object_id;
+    query
+        .involving_role(SCHEMA_LINKS_TO, "source", source)
+        .unwrap()
+        .find(|&id| query.binding_pair(id, "source", "target").unwrap() == Some((source, target)))
+        .expect("expected link in the relation graph")
 }
 
 #[test]
@@ -132,7 +171,7 @@ fn initial_import_queries_and_provenance() {
     assert_eq!(report.status_counts["frozen"], 1);
 
     let index = recover_state_dir(state_temp.path()).unwrap();
-    assert_eq!(index.generation, 1);
+    assert_eq!(index.generation(), 1);
     assert_eq!(
         index_paths(&index),
         vec!["docs/a.md", "docs/b.md", "specs/spec.md"]
@@ -150,30 +189,24 @@ fn initial_import_queries_and_provenance() {
     assert!(index.detect_drift(root_temp.path()).unwrap().clean);
 
     // Every object and relation carries Observed provenance.
-    for entry in index.directory.values() {
+    for entry in index.directory().values() {
         assert_eq!(
-            index.store.provenance_of(entry.object_id),
+            index.store().provenance_of(entry.object_id),
             Some(Provenance::Observed)
         );
     }
-    let relations = index
-        .store
-        .relations_of(evidence_index::SCHEMA_LINKS_TO)
-        .unwrap();
+    let relations = Query::new(index.store())
+        .relations_of(SCHEMA_LINKS_TO)
+        .unwrap()
+        .collect::<Vec<_>>();
     assert_eq!(relations.len(), 3);
     for relation in relations {
         assert_eq!(
-            index.store.provenance_of(relation),
+            index.store().provenance_of(relation),
             Some(Provenance::Observed)
         );
     }
-    let names: Vec<String> = fs::read_dir(state_temp.path())
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    assert!(names.contains(&"metadata.txt".to_string()));
-    assert!(names.contains(&"store.csr".to_string()));
-    assert!(!names.iter().any(|name| name.contains(".tmp.")));
+    assert_eq!(state_files(state_temp.path()), ["index.bin"]);
 }
 
 #[test]
@@ -184,9 +217,9 @@ fn incremental_update_modifies_adds_and_removes_in_one_transaction() {
     base_fixture(root);
     update_state_dir(state_temp.path(), root).unwrap();
     let mut index = load_state_dir(state_temp.path()).unwrap().unwrap();
-    let old_a = index.directory["docs/a.md"].object_id;
-    let old_b = index.directory["docs/b.md"].object_id;
-    let old_spec = index.directory["specs/spec.md"].object_id;
+    let old_a = index.directory()["docs/a.md"].object_id;
+    let old_b = index.directory()["docs/b.md"].object_id;
+    let old_spec = index.directory()["specs/spec.md"].object_id;
     let old_revision = index.revision();
 
     write(
@@ -215,16 +248,16 @@ fn incremental_update_modifies_adds_and_removes_in_one_transaction() {
     assert_eq!(report.broken_links, 2);
     assert!(index.revision() > old_revision);
 
-    assert_eq!(index.directory["docs/a.md"].object_id, old_a);
-    assert_eq!(index.directory["specs/spec.md"].object_id, old_spec);
-    assert!(!index.directory.contains_key("docs/b.md"));
-    assert!(!index.store.exists(old_b));
-    assert_ne!(index.directory["docs/c.md"].object_id, old_a);
-    let doc_a = index.store.get::<EvidenceDocument>(old_a).unwrap();
+    assert_eq!(index.directory()["docs/a.md"].object_id, old_a);
+    assert_eq!(index.directory()["specs/spec.md"].object_id, old_spec);
+    assert!(!index.directory().contains_key("docs/b.md"));
+    assert!(!index.store().exists(old_b));
+    assert_ne!(index.directory()["docs/c.md"].object_id, old_a);
+    let doc_a = index.store().get::<EvidenceDocument>(old_a).unwrap();
     assert_eq!(doc_a.title, "Alpha");
     assert_eq!(doc_a.status, "active");
     assert_eq!(doc_a.links, vec!["docs/missing.md", "specs/spec.md"]);
-    let tombstone = index.tombstones.get("docs/b.md").unwrap();
+    let tombstone = index.tombstones().get("docs/b.md").unwrap();
     assert_eq!(tombstone.previous_generation, 1);
     assert_eq!(tombstone.removed_generation, 2);
     assert_eq!(tombstone.previous_object_id, old_b);
@@ -250,9 +283,11 @@ fn incremental_update_modifies_adds_and_removes_in_one_transaction() {
     // Saving and recovering in a fresh object reproduces the same graph.
     index.save_state_dir(state_temp.path()).unwrap();
     let recovered = recover_state_dir(state_temp.path()).unwrap();
-    assert_eq!(recovered.generation, 2);
+    assert_eq!(recovered.generation(), 2);
     assert_eq!(recovered.query(None).unwrap(), index.query(None).unwrap());
     assert_eq!(recovered.store_id(), index.store_id());
+    assert_eq!(recovered.directory(), index.directory());
+    assert_eq!(recovered.tombstones(), index.tombstones());
     assert!(recovered.detect_drift(root).unwrap().clean);
 
     // Drift detects changed, added and missing files without mutating state.
@@ -268,6 +303,159 @@ fn incremental_update_modifies_adds_and_removes_in_one_transaction() {
 }
 
 #[test]
+fn same_length_link_change_with_restored_mtime_is_detected() {
+    let root = TempDir::new("preserved-time");
+    let state = TempDir::new("preserved-time-state");
+    let source = root.path().join("docs/a.md");
+    write(root.path(), "docs/a.md", "[link](b.md)\n");
+    write(root.path(), "docs/b.md", "# B\n");
+    write(root.path(), "docs/c.md", "# C\n");
+    let before = fs::metadata(&source).unwrap();
+    update_state_dir(state.path(), root.path()).unwrap();
+    let index = recover_state_dir(state.path()).unwrap();
+
+    fs::write(&source, "[link](c.md)\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&source)
+        .unwrap()
+        .set_modified(before.modified().unwrap())
+        .unwrap();
+    let after = fs::metadata(&source).unwrap();
+    assert_eq!(before.len(), after.len());
+    assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+    assert_eq!(
+        index.detect_drift(root.path()).unwrap().changed,
+        ["docs/a.md"]
+    );
+
+    let report = update_state_dir(state.path(), root.path()).unwrap();
+    assert_eq!(report.updated, ["docs/a.md"]);
+    assert_eq!((report.relations_added, report.relations_removed), (1, 1));
+    let recovered = recover_state_dir(state.path()).unwrap();
+    assert!(recovered.backlinks("docs/b.md").unwrap().is_empty());
+    assert_eq!(recovered.backlinks("docs/c.md").unwrap(), ["docs/a.md"]);
+    assert!(recovered.detect_drift(root.path()).unwrap().clean);
+}
+
+#[test]
+fn title_edit_preserves_outgoing_relation_identity() {
+    let temp = TempDir::new("title-edit");
+    let root = temp.path();
+    base_fixture(root);
+    let mut index = import(root);
+    let edge = link_id(&index, "docs/a.md", "docs/b.md");
+    let revision = index.revision();
+
+    write(
+        root,
+        "docs/a.md",
+        "# Revised\nStatus: draft\n[to b](b.md)\n[missing](missing.md)\n",
+    );
+    let report = rescan(&mut index, root);
+    assert_eq!(report.updated, ["docs/a.md"]);
+    assert_eq!(report.revision, revision + 1);
+    assert_eq!((report.relations_added, report.relations_removed), (0, 0));
+    assert_eq!(index.documents().unwrap()["docs/a.md"].title, "Revised");
+    assert_eq!(link_id(&index, "docs/a.md", "docs/b.md"), edge);
+}
+
+#[test]
+fn partial_link_edit_only_replaces_the_changed_pair() {
+    let temp = TempDir::new("partial-link-edit");
+    let root = temp.path();
+    write(root, "docs/a.md", "[b](b.md)\n[c](c.md)\n");
+    for path in ["docs/b.md", "docs/c.md", "docs/d.md"] {
+        write(root, path, "# Target\n");
+    }
+    let mut index = import(root);
+    let kept = link_id(&index, "docs/a.md", "docs/b.md");
+    let removed = link_id(&index, "docs/a.md", "docs/c.md");
+
+    write(root, "docs/a.md", "[b](b.md)\n[d](d.md)\n");
+    let report = rescan(&mut index, root);
+    assert_eq!((report.relations_added, report.relations_removed), (1, 1));
+    assert_eq!(link_id(&index, "docs/a.md", "docs/b.md"), kept);
+    assert!(!index.store().exists(removed));
+    assert_eq!(index.backlinks("docs/d.md").unwrap(), ["docs/a.md"]);
+}
+
+#[test]
+fn target_appearance_removal_and_recreation_reconcile_an_unchanged_source() {
+    let temp = TempDir::new("resolve-link");
+    let root = temp.path();
+    let target = "docs/b.md";
+    write(root, "docs/a.md", "[b](b.md)\n");
+    let mut index = import(root);
+    let source = index.directory()["docs/a.md"].object_id;
+    assert_eq!(index.broken_links().unwrap().len(), 1);
+
+    write(root, target, "# Beta\n");
+    let added = rescan(&mut index, root);
+    assert!(added.updated.is_empty());
+    assert_eq!((added.relations_added, added.broken_links), (1, 0));
+    let first_target = index.directory()[target].object_id;
+    let first_edge = link_id(&index, "docs/a.md", target);
+
+    fs::remove_file(root.join(target)).unwrap();
+    let removed = rescan(&mut index, root);
+    assert!(removed.updated.is_empty());
+    assert_eq!((removed.relations_removed, removed.broken_links), (1, 1));
+    assert_eq!(index.tombstones()[target].previous_object_id, first_target);
+    assert!(!index.store().exists(first_edge));
+    assert!(index.backlinks(target).unwrap().is_empty());
+
+    write(root, target, "# Beta\n");
+    let restored = rescan(&mut index, root);
+    assert!(restored.updated.is_empty());
+    assert_eq!((restored.relations_added, restored.broken_links), (1, 0));
+    assert!(!index.tombstones().contains_key(target));
+    assert_eq!(index.directory()["docs/a.md"].object_id, source);
+    assert_ne!(index.directory()[target].object_id, first_target);
+    assert_ne!(link_id(&index, "docs/a.md", target), first_edge);
+}
+
+#[test]
+fn deleting_both_endpoints_removes_each_link_once_including_self_links() {
+    let temp = TempDir::new("remove-both");
+    let root = temp.path();
+    write(root, "docs/a.md", "[self](a.md)\n[b](b.md)\n");
+    write(root, "docs/b.md", "[a](a.md)\n");
+    let mut index = import(root);
+    assert_eq!(
+        index.backlinks("docs/a.md").unwrap(),
+        ["docs/a.md", "docs/b.md"]
+    );
+
+    fs::remove_file(root.join("docs/a.md")).unwrap();
+    fs::remove_file(root.join("docs/b.md")).unwrap();
+    let report = rescan(&mut index, root);
+    assert_eq!((report.relations_added, report.relations_removed), (0, 3));
+    assert_eq!(
+        (report.documents, report.relations, report.broken_links),
+        (0, 0, 0)
+    );
+    assert_eq!(index.tombstones().len(), 2);
+}
+
+#[test]
+fn backlinks_follow_path_order_when_an_earlier_path_is_added_later() {
+    let temp = TempDir::new("backlink-order");
+    let root = temp.path();
+    write(root, "docs/target.md", "# Target\n");
+    write(root, "docs/z.md", "[link](target.md)\n");
+    let mut index = import(root);
+    write(root, "docs/a.md", "[link](target.md)\n");
+    rescan(&mut index, root);
+    let expected = ["docs/a.md", "docs/z.md"];
+    assert_eq!(index.backlinks("docs/target.md").unwrap(), expected);
+    assert_eq!(
+        index.query(Some("docs/target.md")).unwrap().backlinks,
+        expected
+    );
+}
+
+#[test]
 fn injected_failure_rolls_back_and_preserves_old_state() {
     let root_temp = TempDir::new("root-rb");
     let state_temp = TempDir::new("state-rb");
@@ -275,13 +463,7 @@ fn injected_failure_rolls_back_and_preserves_old_state() {
     base_fixture(root);
     update_state_dir(state_temp.path(), root).unwrap();
     let mut index = load_state_dir(state_temp.path()).unwrap().unwrap();
-    let old = (
-        index.generation,
-        index.revision(),
-        index.directory.clone(),
-        index.documents().unwrap(),
-        index.links().unwrap(),
-    );
+    let old = recover_state_dir(state_temp.path()).unwrap();
 
     write(
         root,
@@ -289,28 +471,38 @@ fn injected_failure_rolls_back_and_preserves_old_state() {
         "# Alpha changed\n[to spec](../specs/spec.md)\n",
     );
     write(root, "docs/new.md", "# New\n[to a](a.md)\n");
+    fs::remove_file(root.join("docs/b.md")).unwrap();
     let scanned = scan_repo(root).unwrap();
-    for limit in [Some(0), Some(1), Some(3)] {
+    // Two removed links, three document changes and two inserted links.
+    for limit in 0..=7 {
         let error = index
             .apply_scan(
                 root,
                 scanned.clone(),
                 &UpdateOptions {
-                    inject_failure_after: limit,
+                    inject_failure_after: Some(limit),
                 },
             )
             .unwrap_err();
         assert_eq!(error.code, INJECTED_FAILURE);
-        assert_eq!(index.generation, old.0);
-        assert_eq!(index.revision(), old.1);
-        assert_eq!(index.directory, old.2);
-        assert_eq!(index.documents().unwrap(), old.3);
-        assert_eq!(index.links().unwrap(), old.4);
+        assert_eq!(index.generation(), old.generation());
+        assert_eq!(index.revision(), old.revision());
+        assert_eq!(index.directory(), old.directory());
+        assert_eq!(index.tombstones(), old.tombstones());
+        assert_eq!(index.documents().unwrap(), old.documents().unwrap());
+        assert_eq!(index.links().unwrap(), old.links().unwrap());
+        for (source, target) in old.links().unwrap() {
+            assert_eq!(
+                link_id(&index, &source, &target),
+                link_id(&old, &source, &target)
+            );
+        }
+        index.validate().unwrap();
     }
     // Disk state was never touched by the failed in-memory transaction.
     let disk = recover_state_dir(state_temp.path()).unwrap();
-    assert_eq!(disk.generation, 1);
-    assert_eq!(disk.directory, old.2);
+    assert_eq!(disk.generation(), 1);
+    assert_eq!(disk.directory(), old.directory());
 
     // Without failure injection the same update commits atomically.
     let report = index
@@ -320,107 +512,78 @@ fn injected_failure_rolls_back_and_preserves_old_state() {
     assert_eq!(report.generation, 2);
     assert_eq!(report.added, vec!["docs/new.md"]);
     assert_eq!(report.updated, vec!["docs/a.md"]);
+    assert_eq!(report.removed, ["docs/b.md"]);
+    assert_eq!((report.relations_added, report.relations_removed), (2, 2));
+    assert_eq!(report.revision, old.revision() + 1);
+    index.validate().unwrap();
 }
 
 #[test]
-fn corrupt_csr_and_metadata_are_rejected_without_panic() {
-    let root_temp = TempDir::new("root-corrupt");
-    let state_temp = TempDir::new("state-corrupt");
-    let root = root_temp.path();
-    base_fixture(root);
-    update_state_dir(state_temp.path(), root).unwrap();
-    let meta = fs::read(state_temp.path().join("metadata.txt")).unwrap();
-    let csr = fs::read(state_temp.path().join("store.csr")).unwrap();
-
-    let check = |label: &str, metadata: &[u8], store: &[u8], remove: Option<&str>| {
-        let dir = TempDir::new(label);
-        fs::create_dir_all(dir.path()).unwrap();
-        if !metadata.is_empty() {
-            fs::write(dir.path().join("metadata.txt"), metadata).unwrap();
-        }
-        if !store.is_empty() {
-            fs::write(dir.path().join("store.csr"), store).unwrap();
-        }
-        if let Some(name) = remove {
-            let _ = fs::remove_file(dir.path().join(name));
-        }
-        let error = recover_state_dir(dir.path()).unwrap_err();
+fn corrupt_snapshots_are_rejected_with_byte_offsets() {
+    let root = TempDir::new("root-corrupt");
+    let state = TempDir::new("state-corrupt");
+    base_fixture(root.path());
+    update_state_dir(state.path(), root.path()).unwrap();
+    let file = state.path().join("index.bin");
+    let valid = fs::read(&file).unwrap();
+    let check = |bytes: &[u8]| {
+        fs::write(&file, bytes).unwrap();
+        let error = recover_state_dir(state.path()).unwrap_err();
+        assert_eq!(error.code, evidence_index::CORRUPT_STATE);
         assert!(
-            error.code == evidence_index::CORRUPT_STATE
-                || error.code == evidence_index::STATE_MISSING,
-            "{label}: unexpected error {error:?}"
+            error.message.contains("index.bin") && error.message.contains("byte offset"),
+            "{error}"
         );
     };
 
-    check("truncated-csr", &meta, &csr[..csr.len() / 2], None);
-    check("garbage-csr", &meta, b"not a csr stream", None);
-    let mut flipped = csr.clone();
-    flipped[10] ^= 0xff;
-    check("flipped-csr", &meta, &flipped, None);
-    check("truncated-metadata", &meta[..10], &csr, None);
-    check("missing-csr", &meta, &[], None);
-    check("missing-metadata", &[], &csr, None);
-    check("missing-both", &[], &[], Some("nothing"));
-    check("garbage-metadata", b"hello\nworld\n", &csr, None);
-
-    let meta_text = String::from_utf8(meta.clone()).unwrap();
-    let bad_format = meta_text.replace("format=evidence-index.csr-state/v1", "format=other/v9");
-    check("bad-format", bad_format.as_bytes(), &csr, None);
-    let bad_root = meta_text.replace("root=/", "root=/different/");
-    check("bad-root-hash", bad_root.as_bytes(), &csr, None);
-    let bad_generation = meta_text.replace("generation=1", "generation=0");
-    check("bad-generation", bad_generation.as_bytes(), &csr, None);
-    let unknown_record = format!("{meta_text}extra=1\n");
-    check("unknown-record", unknown_record.as_bytes(), &csr, None);
-
-    // Tamper the directory digest while leaving the CSR unchanged.
-    let bad_digest = meta_text
-        .lines()
-        .map(|line| {
-            if line.starts_with("entry=") && line.contains("docs/a.md")
-                || (line.starts_with("entry=") && line.contains("|fnv1a64:"))
-            {
-                let mut fields: Vec<String> = line.split('|').map(str::to_owned).collect();
-                if let Some(last) = fields.last_mut() {
-                    let mut chars: Vec<char> = last.chars().collect();
-                    if let Some(ch) = chars.last_mut() {
-                        *ch = if *ch == '0' { '1' } else { '0' };
-                    }
-                    *last = chars.into_iter().collect();
-                }
-                fields.join("|")
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    check("tampered-digest", bad_digest.as_bytes(), &csr, None);
-
-    // Point one directory entry at another live object id.
-    let mut lines: Vec<String> = meta_text.lines().map(str::to_owned).collect();
-    let ids: Vec<String> = lines
-        .iter()
-        .filter_map(|line| line.strip_prefix("entry="))
-        .filter_map(|rest| rest.split('|').nth(2).map(str::to_owned))
-        .collect();
-    assert!(ids.len() >= 2);
-    let mut changed = false;
-    for line in &mut lines {
-        if !changed && line.starts_with("entry=") && line.contains("|") {
-            let mut parts: Vec<String> = line.split('|').map(str::to_owned).collect();
-            parts[2] = ids[1].clone();
-            *line = parts.join("|");
-            changed = true;
-        }
+    for length in [0, 1, valid.len() / 2, valid.len() - 1] {
+        check(&valid[..length]);
     }
-    check("swapped-object-id", lines.join("\n").as_bytes(), &csr, None);
-
-    let missing_dir = TempDir::new("no-state");
+    for offset in [0, valid.len() / 2, valid.len() - 1] {
+        let mut flipped = valid.clone();
+        flipped[offset] ^= 1;
+        check(&flipped);
+    }
+    let mut trailing = valid;
+    trailing.push(0);
+    check(&trailing);
     assert_eq!(
-        recover_state_dir(missing_dir.path()).unwrap_err().code,
+        update_state_dir(state.path(), root.path())
+            .unwrap_err()
+            .code,
+        evidence_index::CORRUPT_STATE
+    );
+    assert_eq!(fs::read(&file).unwrap(), trailing);
+
+    fs::remove_file(file).unwrap();
+    assert!(load_state_dir(state.path()).unwrap().is_none());
+    assert_eq!(
+        recover_state_dir(state.path()).unwrap_err().code,
         evidence_index::STATE_MISSING
     );
+}
+
+#[test]
+fn legacy_files_are_never_treated_as_an_empty_state_directory() {
+    let root = TempDir::new("legacy-root");
+    base_fixture(root.path());
+    for name in [
+        "metadata.txt",
+        "store.csr",
+        "metadata.txt.bak",
+        "store.csr.bak",
+    ] {
+        let state = TempDir::new("legacy-state");
+        write(state.path(), name, "legacy");
+        assert_eq!(
+            recover_state_dir(state.path()).unwrap_err().code,
+            evidence_index::CORRUPT_STATE
+        );
+        let error = update_state_dir(state.path(), root.path()).unwrap_err();
+        assert_eq!(error.code, evidence_index::CORRUPT_STATE);
+        assert_eq!(state_files(state.path()), [name]);
+        assert_eq!(fs::read(state.path().join(name)).unwrap(), b"legacy");
+    }
 }
 
 #[test]
@@ -505,14 +668,9 @@ fn cli_scan_update_recover_query_roundtrip_and_drift() {
     assert!(out.contains("\"generation\":2"));
     assert!(out.contains("\"relations\":3"));
 
-    // A corrupt CSR in a new process is rejected with a JSON error, no panic.
+    // A corrupt snapshot in a new process produces a JSON error.
     let corrupt = TempDir::new("corrupt-cli");
-    fs::copy(
-        state.join("metadata.txt"),
-        corrupt.path().join("metadata.txt"),
-    )
-    .unwrap();
-    fs::write(corrupt.path().join("store.csr"), b"broken").unwrap();
+    fs::write(corrupt.path().join("index.bin"), b"broken").unwrap();
     let (status, out, _) = run(&["recover", "--state", corrupt.path().to_str().unwrap()]);
     assert!(!status.success());
     assert!(out.contains("\"outcome\":\"error\""));
@@ -532,7 +690,7 @@ fn store_id_is_stable_for_root_and_distinct_between_roots() {
     let index_a = recover_state_dir(state_a.path()).unwrap();
     let index_b = recover_state_dir(state_b.path()).unwrap();
     assert_ne!(index_a.store_id(), index_b.store_id());
-    assert_eq!(index_a.store_id(), index_a.store.store_id());
+    assert_eq!(index_a.store_id(), index_a.store().store_id());
     assert_eq!(index_a.store_id().as_bytes(), index_a.store_id().as_bytes());
     assert!(index_a.validate().is_ok());
     let same_root_again = update_state_dir(state_a.path(), root_a.path()).unwrap();
@@ -542,51 +700,9 @@ fn store_id_is_stable_for_root_and_distinct_between_roots() {
 }
 
 #[test]
-fn diagnostics_include_path_line_and_offset_context() {
+fn source_diagnostics_include_path_and_offset() {
     let root_temp = TempDir::new("diag-root");
-    let state_temp = TempDir::new("diag-state");
     let root = root_temp.path();
-    base_fixture(root);
-    update_state_dir(state_temp.path(), root).unwrap();
-    let meta_text = fs::read_to_string(state_temp.path().join("metadata.txt")).unwrap();
-    let csr = fs::read(state_temp.path().join("store.csr")).unwrap();
-
-    // Unknown metadata record at line 5 carries `metadata.txt:5`.
-    let mut lines: Vec<&str> = meta_text.lines().collect();
-    lines.insert(4, "bogus=1");
-    let bad_record_dir = TempDir::new("diag-meta-record");
-    fs::write(bad_record_dir.path().join("metadata.txt"), lines.join("\n")).unwrap();
-    fs::write(bad_record_dir.path().join("store.csr"), &csr).unwrap();
-    let error = recover_state_dir(bad_record_dir.path()).unwrap_err();
-    assert_eq!(error.code, evidence_index::CORRUPT_STATE);
-    assert!(
-        error.message.contains("metadata.txt:5"),
-        "missing metadata line context: {}",
-        error.message
-    );
-    assert!(
-        error.message.contains("unknown metadata record"),
-        "unexpected message: {}",
-        error.message
-    );
-
-    // Header mismatch at line 2 carries `metadata.txt:2`.
-    let bad_header = meta_text.replacen("generation=", "generaton=", 1);
-    let bad_header_dir = TempDir::new("diag-meta-header");
-    fs::write(bad_header_dir.path().join("metadata.txt"), bad_header).unwrap();
-    fs::write(bad_header_dir.path().join("store.csr"), &csr).unwrap();
-    let error = recover_state_dir(bad_header_dir.path()).unwrap_err();
-    assert_eq!(error.code, evidence_index::CORRUPT_STATE);
-    assert!(
-        error.message.contains("metadata.txt:2"),
-        "missing header line context: {}",
-        error.message
-    );
-    assert!(
-        error.message.contains("expected generation header"),
-        "unexpected message: {}",
-        error.message
-    );
 
     // Unreadable/missing source root carries the source path and offset.
     let missing_root = root.join("does-not-exist");
@@ -625,73 +741,241 @@ fn diagnostics_include_path_line_and_offset_context() {
             error.message
         );
     }
-
-    // Link validation errors carry source document path and payload link index.
-    let mut index = recover_state_dir(state_temp.path()).unwrap();
-    let id = index.directory["docs/a.md"].object_id;
-    let mut doc = index.store.get::<EvidenceDocument>(id).unwrap().clone();
-    doc.links = vec!["outside/x.md".into()];
-    let mut tx = index.store.begin_transaction();
-    tx.update_payload(id, doc, Provenance::Observed).unwrap();
-    tx.commit().unwrap();
-    let error = index.validate().unwrap_err();
-    assert_eq!(error.code, evidence_index::CORRUPT_STATE);
-    assert!(
-        error.message.contains("docs/a.md")
-            && error.message.contains("link[0]")
-            && error.message.contains("outside/x.md"),
-        "missing link context: {}",
-        error.message
-    );
 }
 
 #[test]
-fn backup_pair_is_preserved_and_used_as_fallback() {
+fn recovery_and_resave_keep_the_last_valid_backup() {
     let root_temp = TempDir::new("backup-root");
     let state_temp = TempDir::new("backup-state");
     let root = root_temp.path();
     let state = state_temp.path();
+    let primary = state.join("index.bin");
+    let backup = state.join("index.bin.bak");
     base_fixture(root);
     update_state_dir(state, root).unwrap();
+    let first = fs::read(&primary).unwrap();
     write(root, "docs/a.md", "# Alpha v2\nStatus: active\n");
-    let report = update_state_dir(state, root).unwrap();
-    assert_eq!(report.generation, 2);
+    assert_eq!(update_state_dir(state, root).unwrap().generation, 2);
+    assert_eq!(state_files(state), ["index.bin", "index.bin.bak"]);
+    assert_eq!(fs::read(&backup).unwrap(), first);
 
-    let names: Vec<String> = fs::read_dir(state)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    assert!(names.contains(&"metadata.txt.bak".to_string()));
-    assert!(names.contains(&"store.csr.bak".to_string()));
-    assert!(!names.iter().any(|name| name.contains(".tmp.")));
-    let backup_meta = fs::read_to_string(state.join("metadata.txt.bak")).unwrap();
-    assert!(backup_meta.contains("generation=1\n"));
-
-    // Corrupt primary CSR: the complete previous pair is used as fallback.
-    fs::write(state.join("store.csr"), b"corrupt primary").unwrap();
+    // Neither an interrupted rotation nor a damaged primary hides the previous generation.
+    fs::remove_file(&primary).unwrap();
+    assert_eq!(recover_state_dir(state).unwrap().generation(), 1);
+    fs::write(&primary, b"corrupt primary").unwrap();
     let recovered = recover_state_dir(state).unwrap();
-    assert_eq!(recovered.generation, 1);
+    assert_eq!(recovered.generation(), 1);
     assert_eq!(recovered.query(None).unwrap().documents, 3);
 
-    // Corrupt backup too: recovery fails strictly.
-    fs::write(state.join("store.csr.bak"), b"corrupt backup").unwrap();
+    // Repair by updating the backup. The corrupt primary must not replace it.
+    let report = update_state_dir(state, root).unwrap();
+    assert_eq!(report.generation, 2);
+    assert!(
+        recover_state_dir(state)
+            .unwrap()
+            .detect_drift(root)
+            .unwrap()
+            .clean
+    );
+    assert_eq!(fs::read(&backup).unwrap(), first);
+    fs::write(&primary, b"corrupt again").unwrap();
+    assert_eq!(recover_state_dir(state).unwrap().generation(), 1);
+
+    fs::write(&backup, b"corrupt backup").unwrap();
     let error = recover_state_dir(state).unwrap_err();
     assert_eq!(error.code, evidence_index::CORRUPT_STATE);
-    assert!(
-        error.message.contains("CSR recovery failed"),
-        "unexpected message: {}",
-        error.message
-    );
+    assert!(error.message.contains("index.bin"), "{error}");
 }
 
 #[test]
-fn dependency_boundary_is_static_and_clean() {
+fn failed_backup_rotation_keeps_primary_and_removes_temporary_file() {
+    let root = TempDir::new("rotation-root");
+    let state = TempDir::new("rotation-state");
+    base_fixture(root.path());
+    update_state_dir(state.path(), root.path()).unwrap();
+    let primary = state.path().join("index.bin");
+    let backup = state.path().join("index.bin.bak");
+    let before = fs::read(&primary).unwrap();
+
+    fs::create_dir(&backup).unwrap();
+    write(root.path(), "docs/a.md", "# Changed\n");
+    let error = update_state_dir(state.path(), root.path()).unwrap_err();
+    assert_eq!(error.code, evidence_index::IO_ERROR);
+    assert_eq!(fs::read(&primary).unwrap(), before);
+    assert_eq!(state_files(state.path()), ["index.bin", "index.bin.bak"]);
+    assert_eq!(recover_state_dir(state.path()).unwrap().generation(), 1);
+
+    fs::remove_dir(&backup).unwrap();
+    assert_eq!(
+        update_state_dir(state.path(), root.path())
+            .unwrap()
+            .generation,
+        2
+    );
+    assert_eq!(fs::read(backup).unwrap(), before);
+}
+
+#[test]
+fn noop_and_failed_update_do_not_rewrite_or_rotate_snapshots() {
+    let root = TempDir::new("no-write-root");
+    let state = TempDir::new("no-write-state");
+    base_fixture(root.path());
+    update_state_dir(state.path(), root.path()).unwrap();
+    write(root.path(), "docs/new.md", "# New\n");
+    update_state_dir(state.path(), root.path()).unwrap();
+    let files = [
+        state.path().join("index.bin"),
+        state.path().join("index.bin.bak"),
+    ];
+    // Use a known old timestamp so a byte-identical rewrite cannot go unnoticed.
+    for path in &files {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+    }
+    let snapshots = || {
+        files.each_ref().map(|path| {
+            let modified = fs::metadata(path).unwrap().modified().unwrap();
+            (fs::read(path).unwrap(), modified)
+        })
+    };
+    let saved = snapshots();
+    let check_unchanged = || {
+        assert_eq!(state_files(state.path()), ["index.bin", "index.bin.bak"]);
+        assert_eq!(snapshots(), saved);
+    };
+
+    assert_eq!(
+        update_state_dir(state.path(), root.path()).unwrap().mode,
+        UpdateMode::Noop
+    );
+    check_unchanged();
+
+    write(root.path(), "docs/new.md", "# Modified\n");
+    let error = update_state_dir_with_options(
+        state.path(),
+        root.path(),
+        &UpdateOptions {
+            inject_failure_after: Some(1),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code, INJECTED_FAILURE);
+    check_unchanged();
+}
+
+#[test]
+fn stale_snapshot_and_unreadable_primary_cannot_revert_a_newer_generation() {
+    let root = TempDir::new("stale-root");
+    let state = TempDir::new("stale-state");
+    let primary = state.path().join("index.bin");
+    let backup = state.path().join("index.bin.bak");
+    let old_temp = state
+        .path()
+        .join(format!("index.bin.tmp.{}.0", std::process::id()));
+    fs::write(&old_temp, "interrupted").unwrap();
+    base_fixture(root.path());
+    update_state_dir(state.path(), root.path()).unwrap();
+    let old = recover_state_dir(state.path()).unwrap();
+    write(root.path(), "docs/new.md", "# New\n");
+    update_state_dir(state.path(), root.path()).unwrap();
+    assert!(old.save_state_dir(state.path()).is_err());
+    assert_eq!(recover_state_dir(state.path()).unwrap().generation(), 2);
+    assert_eq!(fs::read(&old_temp).unwrap(), b"interrupted");
+    let first = fs::read(&backup).unwrap();
+    fs::remove_file(&primary).unwrap();
+    fs::create_dir(&primary).unwrap();
+    assert_eq!(
+        update_state_dir(state.path(), root.path())
+            .unwrap_err()
+            .code,
+        evidence_index::IO_ERROR
+    );
+    assert_eq!(fs::read(backup).unwrap(), first);
+}
+
+#[test]
+fn profiled_and_normal_updates_produce_identical_snapshots() {
+    let root = TempDir::new("profile-root");
+    let measured = TempDir::new("profile-trace");
+    let normal = TempDir::new("profile-normal");
+    base_fixture(root.path());
+    for mode in [UpdateMode::Fresh, UpdateMode::Incremental, UpdateMode::Noop] {
+        if mode == UpdateMode::Incremental {
+            write(root.path(), "docs/b.md", "# B\n[a](a.md)\n");
+        }
+        let (report, times) = evidence_index::profile_update(measured.path(), root.path()).unwrap();
+        assert_eq!(report.mode, mode);
+        assert_eq!(
+            report,
+            update_state_dir(normal.path(), root.path()).unwrap()
+        );
+        for name in [
+            "walk",
+            "scan",
+            "read_work",
+            "digest_work",
+            "parse_work",
+            "plan",
+            "drop_index",
+        ] {
+            assert!(times.contains_key(name), "{mode:?}: {name}");
+        }
+        assert_eq!(
+            times["scan"],
+            times["read_work"] + times["digest_work"] + times["parse_work"]
+        );
+        for name in [
+            "state_read",
+            "checksum_read",
+            "metadata_decode",
+            "csr_recover",
+            "reindex",
+            "validate",
+        ] {
+            assert_eq!(
+                times.contains_key(name),
+                mode != UpdateMode::Fresh,
+                "{mode:?}: {name}"
+            );
+        }
+        for name in [
+            "transaction",
+            "directory",
+            "csr_export",
+            "metadata_encode",
+            "checksum_write",
+            "write",
+            "write_sync",
+            "backup",
+            "publish",
+            "publish_sync",
+        ] {
+            assert_eq!(
+                times.contains_key(name),
+                mode != UpdateMode::Noop,
+                "{mode:?}: {name}"
+            );
+        }
+        assert_eq!(state_files(measured.path()), state_files(normal.path()));
+        for name in state_files(normal.path()) {
+            assert_eq!(
+                fs::read(measured.path().join(&name)).unwrap(),
+                fs::read(normal.path().join(name)).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn only_direct_dependency_is_the_checkout_facade() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let cargo_toml = fs::read_to_string(manifest_dir.join("Cargo.toml")).unwrap();
-    assert!(cargo_toml.contains("meros-core = \"0.3.0\""));
     assert!(!cargo_toml.contains("mcbtodo"));
     assert!(!cargo_toml.contains("projection-prototype"));
-    assert!(!cargo_toml.contains("path ="));
     let deps_section = cargo_toml
         .split("[dependencies]")
         .nth(1)
@@ -704,12 +988,14 @@ fn dependency_boundary_is_static_and_clean() {
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .collect();
-    assert_eq!(deps, vec!["meros-core = \"0.3.0\""]);
+    assert_eq!(deps, vec!["meros = { path = \"../../crates/meros\" }"]);
 
     let lock = fs::read_to_string(manifest_dir.join("Cargo.lock")).unwrap();
-    assert!(lock.contains("name = \"meros-core\"\nversion = \"0.3.0\""));
-    assert!(lock.contains("source = \"registry+https://github.com/rust-lang/crates.io-index\""));
-    assert!(lock.contains("checksum = "));
+    let facade = lock
+        .split("[[package]]")
+        .find(|package| package.lines().any(|line| line == "name = \"meros\""))
+        .expect("the meros facade must be locked");
+    assert!(!facade.lines().any(|line| line.starts_with("source = ")));
     assert!(!lock.contains("mcbtodo"));
 
     let root_toml = fs::read_to_string(manifest_dir.join("../../Cargo.toml")).unwrap();

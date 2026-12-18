@@ -1,8 +1,10 @@
 # Changelog — meros-core
 
-## Unreleased (patch pending)
+## 0.4.0
 
-- Post-release working-tree changes are present; see the [repository changelog](../../docs/releases/changelog.md) and [Meros Roadmap](../../docs/roadmap.md) Next for the pending patch release.
+- Re-export `TransitiveSession`. `DerivationRead::derivation_bindings_of` now returns an iterator of borrowed role names and object IDs.
+
+- Re-export `apply_derivation_plan` for applying a checked plan inside a transaction over the same state. See the [custom engine migration](../../docs/releases/changelog.md#v030).
 
 ## 0.3.0
 

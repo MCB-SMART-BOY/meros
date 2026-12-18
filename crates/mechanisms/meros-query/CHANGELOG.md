@@ -1,5 +1,9 @@
 # Changelog — meros-query
 
+## 0.3.0
+
+- Forward borrowed derivation binding iterators on `StoreSnapshot`.
+
 ## 0.2.0
 
 - QueryEngine methods are required contract methods; query algorithms belong to implementation crates.

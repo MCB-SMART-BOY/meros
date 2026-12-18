@@ -12,7 +12,7 @@ effect = "read-only"
 
 [tasks.lint-workspace]
 description = "Run workspace clippy for all modular crates"
-argv = ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"]
+argv = ["cargo", "clippy", "--locked", "--workspace", "--all-features", "--all-targets", "--", "-D", "warnings"]
 effect = "read-only"
 
 [tasks.lint-harness]
@@ -22,7 +22,7 @@ effect = "read-only"
 
 [tasks.test-workspace]
 description = "Run all root workspace tests"
-argv = ["cargo", "test", "--locked", "--workspace"]
+argv = ["cargo", "test", "--locked", "--workspace", "--all-features"]
 effect = "read-only"
 
 [tasks.harness-tests]
@@ -52,7 +52,7 @@ effect = "read-only"
 
 [tasks.docs-build]
 description = "Build public API documentation for all workspace crates"
-argv = ["cargo", "doc", "--locked", "--workspace", "--no-deps"]
+argv = ["cargo", "doc", "--locked", "--workspace", "--all-features", "--no-deps"]
 effect = "read-only"
 
 [tasks.harness]
@@ -88,6 +88,21 @@ effect = "artifact"
 [tasks.equivalent-control-bench]
 description = "Run independent equivalent-control research benchmark"
 argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml"]
+effect = "artifact"
+
+[tasks.derive-stages]
+description = "Measure object construction, base relations, planning and transaction application"
+argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--", "--stages"]
+effect = "artifact"
+
+[tasks.incremental-derive]
+description = "Measure full and incremental closure, rollback and reachability by graph shape"
+argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--example", "incremental"]
+effect = "artifact"
+
+[tasks.dependency-strategies]
+description = "Replay dependency queries and updates over projection v1 and synthetic graphs"
+argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "tools/projection-prototype/Cargo.toml", "--example", "dependency_strategies"]
 effect = "artifact"
 
 [tasks.performance-matrix]

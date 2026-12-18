@@ -19,12 +19,15 @@ pub use meros_derivation::{
     DerivationInput, DerivationPlan, DerivationProduct, DerivationRead, Deriver, Lineage,
     LineageRead,
 };
-pub use meros_derivation_transitive::{DeriveExt, DeriveTransactionExt, TransitiveDeriver};
+pub use meros_derivation_transitive::{
+    DeriveExt, DeriveTransactionExt, TransitiveDeriver, TransitiveSession,
+};
 pub use meros_query::QueryEngine;
 use meros_query_indexed::IndexedQuery;
 pub use meros_store::{StoreRead, StoreTransaction, StoreWrite};
 pub use meros_transaction::{
     TransactionControl, TransactionCoordinator, TransactionWrite, TransactionalStore,
+    apply_derivation_plan,
 };
 pub use meros_types::{Capability, CapabilityProvider};
 
@@ -416,7 +419,7 @@ impl<S, Q, D, C> MerosCore<S, Q, D, C> {
             return Ok(0);
         }
         self.store
-            .transaction(|tx| meros_transaction::apply_derivation_plan(tx, &plan))
+            .transaction(|tx| apply_derivation_plan(tx, &plan))
     }
     /// Query relation instances via the selected query engine.
     pub fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError>

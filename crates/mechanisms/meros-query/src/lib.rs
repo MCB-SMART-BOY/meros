@@ -103,18 +103,24 @@ impl<S: StoreRead + ?Sized> meros_scope::ScopeRead for StoreSnapshot<'_, S> {
 }
 
 impl<S: StoreRead + ?Sized> meros_relation::RelationRead for StoreSnapshot<'_, S> {
-    fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
+    fn relations_of<'a>(
+        &'a self,
+        schema_key: &'a str,
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
         self.store.relations_of(schema_key)
     }
-    fn involving_role(
-        &self,
-        schema_key: &str,
-        role: &str,
+    fn involving_role<'a>(
+        &'a self,
+        schema_key: &'a str,
+        role: &'a str,
         object: ObjectId,
-    ) -> Result<Vec<ObjectId>, MerosError> {
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a, MerosError> {
         self.store.involving_role(schema_key, role, object)
     }
-    fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+    fn bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
         self.store.bindings_of(id)
     }
 }
@@ -186,8 +192,7 @@ impl<'a, S: StoreRead + ?Sized, L> RoleJoin<'a, S, L> {
                 if let Ok(bindings) = self.store.bindings_of(instance) {
                     self.pending.extend(
                         bindings
-                            .into_iter()
-                            .filter(|(role, _)| role == self.role_b)
+                            .filter(|&(role, _)| role == self.role_b)
                             .map(|(_, bound)| (a, bound)),
                     );
                 }
@@ -218,15 +223,18 @@ where
 
 impl<S: StoreRead + ?Sized> DerivationRead for StoreSnapshot<'_, S> {
     fn derivation_schema_names(&self) -> Vec<String> {
-        self.schema_keys()
+        self.store.derivation_schema_names()
     }
     fn derivation_schema(&self, key: &str) -> Option<&SchemaDef> {
-        self.schema(key)
+        self.store.derivation_schema(key)
     }
     fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
-        self.relations_of(schema_key)
+        self.store.derivation_relations_of(schema_key)
     }
-    fn derivation_bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
-        self.bindings_of(id)
+    fn derivation_bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
+        self.store.derivation_bindings_of(id)
     }
 }

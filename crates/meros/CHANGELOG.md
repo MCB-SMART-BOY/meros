@@ -1,6 +1,13 @@
 # Changelog — meros
 
-## Unreleased (working tree; patch publish pending)
+## 0.3.0
+
+- Add `commit` and `Commit<T>` to the facade and prelude. Expose optional `runtime` for synchronous and asynchronous submission to independent in-process owners. No executor dependency.
+
+- Expose `meros::TransitiveSession` for explicit repeated derivation. Custom `DerivationRead` implementations must return a borrowing iterator from `derivation_bindings_of`.
+
+- **Breaking Rust API**. The re-exported `RelationRead` and facade `Query` now return iterators for `relations_of`, `involving_role` and `bindings_of`. Role names borrow the read view. Use `.count()` for a count and collect IDs before mutating the store.
+- Add `Query::binding_pair(id, first, second)` for exact two-binding reads in caller-specified role order. Typed reads borrow the store and can outlive the temporary query wrapper.
 
 - Add documented `meros::prelude` with common composition, store, transaction, contract, schema, value, error and codec items.
 - Expand crate-level documentation and README to position `meros` as the official user-facing entry point, including quickstart, replaceable composition and resource/concurrency/recovery boundaries.
@@ -10,7 +17,7 @@
 - Add contextual error helpers in `meros::error`: `ContextualError<E>`, lazy/eager `ResultContext`, and `MerosContextError` / `CodecContextError` aliases without changing Core error types.
 - Add `meros::relations::replace_relations_involving`, a transactional remove+insert relation replacement helper (relation identity is not preserved).
 - Export the new facade helpers from `meros::prelude` and add `examples/facade_helpers.rs`.
-- Not yet published to crates.io: the published `0.2.0` archive contains only the `meros_core::*` re-export; see the roadmap Next patch-release item.
+- The examples and [evidence-index](../../tools/evidence-index/README.md) use this checkout. The published `0.2.0` exposes the `meros_core::*` re-export and predates these helpers.
 
 ## 0.2.0
 

@@ -93,11 +93,15 @@ fn main() -> Result<(), MerosError> {
         .unwrap_err();
     assert_eq!(lazy.context(), format!("{path}:{}", line + 1));
 
-    assert_eq!(
-        query.involving_role("facade.refers", "source", alpha)?,
-        vec![old_relation.object_id()]
+    assert!(
+        query
+            .involving_role("facade.refers", "source", alpha)?
+            .eq([old_relation.object_id()])
     );
-    assert_eq!(query.bindings_of(old_relation.object_id())?.len(), 2);
+    assert_eq!(
+        query.binding_pair(old_relation.object_id(), "target", "source")?,
+        Some((beta, alpha))
+    );
     assert_eq!(
         query.scope_members(scope.object_id())?,
         vec![alpha, beta, gamma]
@@ -105,7 +109,7 @@ fn main() -> Result<(), MerosError> {
     assert_eq!(query.provenance_of(alpha), Some(Provenance::Declared));
     assert_eq!(query.type_key_of(alpha), Some("facade.note"));
     assert!(query.exists(alpha));
-    assert_eq!(query.relations_of("facade.refers")?.len(), 1);
+    assert_eq!(query.relations_of("facade.refers")?.count(), 1);
 
     // Transactional remove+insert replacement: old relation ids are not kept.
     let replacement = vec![vec![
@@ -124,9 +128,10 @@ fn main() -> Result<(), MerosError> {
     let fresh = new_ids[0];
     assert_ne!(fresh.object_id(), old_relation.object_id());
     assert!(!Query::new(&store).exists(old_relation.object_id()));
-    assert_eq!(
-        Query::new(&store).relations_of("facade.refers")?,
-        vec![fresh.object_id()]
+    assert!(
+        Query::new(&store)
+            .relations_of("facade.refers")?
+            .eq([fresh.object_id()])
     );
 
     // A failing insertion rolls back the earlier removal in the same transaction.
@@ -145,9 +150,10 @@ fn main() -> Result<(), MerosError> {
         )
         .is_err()
     );
-    assert_eq!(
-        Query::new(&store).relations_of("facade.refers")?,
-        vec![fresh.object_id()]
+    assert!(
+        Query::new(&store)
+            .relations_of("facade.refers")?
+            .eq([fresh.object_id()])
     );
 
     // An empty replacement still removes the old relations atomically.
@@ -160,7 +166,12 @@ fn main() -> Result<(), MerosError> {
         Provenance::Declared,
     )?;
     assert!(removed.is_empty());
-    assert!(Query::new(&store).relations_of("facade.refers")?.is_empty());
+    assert!(
+        Query::new(&store)
+            .relations_of("facade.refers")?
+            .next()
+            .is_none()
+    );
 
     // The same helpers work over BoundStore via StoreWrite/StoreRead.
     let mut bound = BoundStore::new(StoreId::new("facade-helpers-store").expect("valid store id"));
@@ -183,7 +194,7 @@ fn main() -> Result<(), MerosError> {
     let bound_query = Query::new(&bound);
     assert_eq!(bound_query.objects_of_type("facade.note"), vec![one, two]);
     assert_eq!(bound_query.get::<Note>(one)?.text, "one");
-    assert_eq!(bound_query.relations_of("facade.refers")?.len(), 1);
+    assert_eq!(bound_query.relations_of("facade.refers")?.count(), 1);
 
     println!(
         "facade_helpers ok: store_objects={} bound_objects={}",

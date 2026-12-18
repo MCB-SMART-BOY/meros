@@ -5,9 +5,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use meros_core::{
-    CodecError, CodecRegistry, MerosError, Multiplicity, RoleTarget, StoreWrite, TypeKey,
-};
+use meros::CodecError;
+use meros::prelude::{CodecRegistry, MerosError, RoleTarget, SchemaBuilder, StoreWrite, TypeKey};
 
 use crate::{Error, IO_ERROR, Result};
 
@@ -38,21 +37,11 @@ pub struct EvidenceDocument {
 /// Register the adapter's type key and link relation schema.
 pub fn register_adapter<S: StoreWrite>(store: &mut S) -> std::result::Result<(), MerosError> {
     store.register_type::<EvidenceDocument>(TYPE_KEY_DOCUMENT)?;
-    store.register_schema(
-        SCHEMA_LINKS_TO,
-        [
-            (
-                "source",
-                RoleTarget::Data(TypeKey::from(TYPE_KEY_DOCUMENT)),
-                Multiplicity::ExactlyOne,
-            ),
-            (
-                "target",
-                RoleTarget::Data(TypeKey::from(TYPE_KEY_DOCUMENT)),
-                Multiplicity::ExactlyOne,
-            ),
-        ],
-    )?;
+    let document = RoleTarget::Data(TypeKey::from(TYPE_KEY_DOCUMENT));
+    SchemaBuilder::new(SCHEMA_LINKS_TO)
+        .exactly_one("source", document.clone())
+        .exactly_one("target", document)
+        .register(store)?;
     Ok(())
 }
 
@@ -69,7 +58,17 @@ pub fn codec_registry() -> std::result::Result<CodecRegistry, CodecError> {
 }
 
 fn encode_document(doc: &EvidenceDocument) -> std::result::Result<Vec<u8>, CodecError> {
-    let mut out = Vec::with_capacity(64 + doc.path.len() + doc.title.len() + doc.status.len());
+    // Include all length prefixes so the first link doesn't reallocate.
+    let strings = [&doc.path, &doc.title, &doc.status, &doc.digest];
+    let size = PAYLOAD_MAGIC.len()
+        + 2 * 8
+        + 4
+        + strings
+            .into_iter()
+            .chain(&doc.links)
+            .map(|s| 4 + s.len())
+            .sum::<usize>();
+    let mut out = Vec::with_capacity(size);
     out.extend_from_slice(PAYLOAD_MAGIC);
     put_string(&mut out, &doc.path);
     put_string(&mut out, &doc.title);
@@ -86,7 +85,7 @@ fn encode_document(doc: &EvidenceDocument) -> std::result::Result<Vec<u8>, Codec
     Ok(out)
 }
 
-fn put_string(out: &mut Vec<u8>, value: &str) {
+pub(crate) fn put_string(out: &mut Vec<u8>, value: &str) {
     out.extend_from_slice(&(value.len() as u32).to_le_bytes());
     out.extend_from_slice(value.as_bytes());
 }
@@ -143,20 +142,20 @@ fn payload(message: impl Into<String>) -> CodecError {
     CodecError::Payload(message.into())
 }
 
-struct Reader<'a> {
-    bytes: &'a [u8],
-    pos: usize,
+pub(crate) struct Reader<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) pos: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn remaining(&self) -> usize {
+    pub(crate) fn remaining(&self) -> usize {
         self.bytes.len().saturating_sub(self.pos)
     }
 
-    fn take(&mut self, len: usize) -> std::result::Result<&'a [u8], String> {
+    pub(crate) fn take(&mut self, len: usize) -> std::result::Result<&'a [u8], String> {
         if len > self.remaining() {
             return Err(format!(
-                "truncated evidence payload: need {len} bytes at byte offset {} with {} remaining",
+                "truncated input: need {len} bytes at byte offset {} with {} remaining",
                 self.pos,
                 self.remaining()
             ));
@@ -166,22 +165,22 @@ impl<'a> Reader<'a> {
         Ok(&self.bytes[start..self.pos])
     }
 
-    fn u32(&mut self) -> std::result::Result<u32, String> {
+    pub(crate) fn u32(&mut self) -> std::result::Result<u32, String> {
         let raw = self.take(4)?;
         Ok(u32::from_le_bytes(raw.try_into().unwrap_or([0; 4])))
     }
 
-    fn u64(&mut self) -> std::result::Result<u64, String> {
+    pub(crate) fn u64(&mut self) -> std::result::Result<u64, String> {
         let raw = self.take(8)?;
         Ok(u64::from_le_bytes(raw.try_into().unwrap_or([0; 8])))
     }
 
-    fn string(&mut self) -> std::result::Result<String, String> {
+    pub(crate) fn string(&mut self) -> std::result::Result<String, String> {
         let len_offset = self.pos;
         let len = self.u32()? as usize;
         let raw = self.take(len)?;
         String::from_utf8(raw.to_vec()).map_err(|error| {
-            format!("invalid UTF-8 in evidence payload string at byte offset {len_offset}: {error}")
+            format!("invalid UTF-8 in string at byte offset {len_offset}: {error}")
         })
     }
 }
@@ -218,17 +217,25 @@ fn source_io(path: &Path, operation: &str, error: &std::io::Error) -> Error {
 /// Scan `docs/` and `specs/` below `root` for Markdown files.
 pub fn scan_repo(root: &Path) -> Result<Vec<EvidenceDocument>> {
     let canonical = fs::canonicalize(root).map_err(|e| source_io(root, "canonicalize", &e))?;
+    scan_measured(&canonical, &mut |_| {})
+}
+
+pub(crate) fn scan_measured(
+    canonical: &Path,
+    mark: &mut impl FnMut(&'static str),
+) -> Result<Vec<EvidenceDocument>> {
     let mut paths = Vec::new();
     for scope in ["docs", "specs"] {
         let dir = canonical.join(scope);
         match fs::metadata(&dir) {
-            Ok(metadata) if metadata.is_dir() => collect_markdown(&canonical, &dir, &mut paths)?,
+            Ok(metadata) if metadata.is_dir() => collect_markdown(canonical, &dir, &mut paths)?,
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(source_io(&dir, "stat", &error)),
         }
     }
-    paths.sort();
+    paths.sort_unstable();
+    mark("walk");
     let mut documents = Vec::with_capacity(paths.len());
     for path in paths {
         let absolute = canonical.join(&path);
@@ -241,16 +248,20 @@ pub fn scan_repo(root: &Path) -> Result<Vec<EvidenceDocument>> {
                 ),
             )
         })?;
+        mark("read_work");
+        let fingerprint = format!("fnv1a64:{:016x}", fnv1a64(&bytes));
+        mark("digest_work");
         let content = String::from_utf8_lossy(&bytes);
         documents.push(EvidenceDocument {
-            path: path.clone(),
             title: extract_title(&content, &path),
             status: extract_status(&content),
             bytes: bytes.len(),
             lines: content.lines().count(),
-            digest: format!("fnv1a64:{:016x}", fnv1a64(&bytes)),
+            digest: fingerprint,
             links: extract_links(&path, &content),
+            path,
         });
+        mark("parse_work");
     }
     Ok(documents)
 }
@@ -300,8 +311,7 @@ fn collect_markdown(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()
                             entry_path.display()
                         ),
                     )
-                })?
-                .to_owned();
+                })?;
             out.push(relative.replace('\\', "/"));
         }
     }
@@ -403,45 +413,47 @@ pub fn extract_links(source_path: &str, content: &str) -> Vec<String> {
     let bytes = content.as_bytes();
     let mut found = BTreeSet::new();
     let mut i = 0;
-    while i + 1 < bytes.len() {
-        let is_image = bytes[i] == b']'
-            && bytes[i + 1] == b'('
-            && content[..i]
+    while let Some(offset) = content[i..].find(']') {
+        let close = i + offset;
+        i = close + 1;
+        if bytes.get(i) != Some(&b'(')
+            || content[..close]
                 .rfind('[')
-                .is_some_and(|open| open > 0 && bytes[open - 1] == b'!');
-        if bytes[i] == b']' && bytes[i + 1] == b'(' && !is_image {
-            let start = i + 2;
-            let mut depth = 1_usize;
-            let mut j = start;
-            while j < bytes.len() {
-                match bytes[j] {
-                    b'\\' => j += 2,
-                    b'(' => {
-                        depth += 1;
-                        j += 1;
-                    }
-                    b')' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                        j += 1;
-                    }
-                    _ => j += 1,
-                }
-            }
-            if depth == 0 && j <= bytes.len() {
-                let candidate = &content[start..j];
-                if let Some(resolved) = resolve_link(source_path, candidate) {
-                    found.insert(resolved);
-                }
-                i = j + 1;
-                continue;
-            }
+                .is_some_and(|open| open > 0 && bytes[open - 1] == b'!')
+        {
+            continue;
         }
-        i += 1;
+        let start = i + 1;
+        let mut depth = 1_usize;
+        let mut j = start;
+        while j < bytes.len() {
+            match bytes[j] {
+                b'\\' => j += 1,
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if let Some(resolved) = resolve_link(source_path, &content[start..j]) {
+                            found.insert(resolved);
+                        }
+                        i = j + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
     }
     found.into_iter().collect()
+}
+
+/// Canonical form shared by the Markdown resolver and the persisted index.
+pub(crate) fn valid_index_path(path: &str) -> bool {
+    (path.starts_with("docs/") || path.starts_with("specs/"))
+        && path.ends_with(".md")
+        && !path.contains('\\')
+        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
 /// Resolve one raw Markdown link target relative to `source_path`.
@@ -467,16 +479,8 @@ pub fn resolve_link(source_path: &str, raw_target: &str) -> Option<String> {
             other => stack.push(other),
         }
     }
-    if stack.is_empty() {
-        return None;
-    }
     let resolved = stack.join("/");
-    let in_scope = resolved.starts_with("docs/") || resolved.starts_with("specs/");
-    if in_scope && resolved.ends_with(".md") {
-        Some(resolved)
-    } else {
-        None
-    }
+    valid_index_path(&resolved).then_some(resolved)
 }
 
 fn clean_link_target(raw: &str) -> Option<&str> {
@@ -513,6 +517,31 @@ fn clean_link_target(raw: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scanner_returns_documents_in_path_order() {
+        let root = std::env::temp_dir().join(format!("evidence-scan-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("docs")).unwrap();
+        let paths = ["docs/a.md", "docs/b.md", "docs/c.md"];
+        for path in paths.iter().rev() {
+            fs::write(root.join(path), format!("# {path}\n状态：已验证\n")).unwrap();
+        }
+        let docs = scan_repo(&root).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        let scanned: Vec<_> = docs.iter().map(|doc| doc.path.as_str()).collect();
+        assert_eq!(scanned, paths);
+    }
+
+    #[test]
+    fn link_scan_skips_images_and_resumes_after_a_malformed_target() {
+        let text = r"正文] [括号](a(1).md)![图](image.md) [escaped](b\).md)
+        [broken]( 另一个 [有效](c.md) ]";
+        assert_eq!(
+            extract_links("docs/d.md", text),
+            ["docs/a(1).md", "docs/c.md"]
+        );
+    }
 
     #[test]
     fn payload_codec_roundtrip_and_rejection() {
@@ -575,6 +604,7 @@ mod tests {
             Some("specs/spec.md".into())
         );
         assert_eq!(resolve_link("docs/a.md", "../../escape.md"), None);
+        assert_eq!(resolve_link("docs/a.md", r"sub\b.md"), None);
         assert_eq!(resolve_link("docs/a.md", "https://example.com/a.md"), None);
         assert_eq!(resolve_link("docs/a.md", "#anchor"), None);
         assert_eq!(resolve_link("docs/a.md", "../README.md"), None);

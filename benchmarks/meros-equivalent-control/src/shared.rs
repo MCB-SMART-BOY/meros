@@ -243,7 +243,7 @@ pub fn reference_closure(graph: &Graph) -> BTreeSet<(usize, usize)> {
     closure_from_edges(graph.labels.len(), &edges)
 }
 
-fn binding_to_pair<B: Backend>(
+pub(crate) fn binding_to_pair<B: Backend>(
     store: &B,
     id: u64,
     node_index: &BTreeMap<u64, usize>,
@@ -825,18 +825,26 @@ fn summarize(mut samples: Vec<Duration>, bytes: usize) -> StageStats {
     }
 }
 
-fn register_and_populate<B: Backend>(store: &mut B, graph: &Graph) -> Vec<u64> {
+pub(crate) fn register_and_populate<B: Backend>(
+    store: &mut B,
+    graph: &Graph,
+    mut mark: impl FnMut(),
+) -> Vec<u64> {
     store.register_type(NODE_TYPE).unwrap();
+    mark();
     store
         .register_edge_schema(EDGE_SCHEMA, ROLE_FROM, ROLE_TO, NODE_TYPE)
         .unwrap();
+    mark();
     store
         .declare_transitive(EDGE_SCHEMA, ROLE_FROM, ROLE_TO)
         .unwrap();
+    mark();
     let mut node_ids = Vec::with_capacity(graph.labels.len());
     for label in &graph.labels {
         node_ids.push(store.insert_node(label, Prov::Declared).unwrap());
     }
+    mark();
     for (idx, &(u, v)) in graph.edges.iter().enumerate() {
         let prov = if idx % 5 == 0 {
             Prov::Observed
@@ -856,7 +864,7 @@ fn register_and_populate<B: Backend>(store: &mut B, graph: &Graph) -> Vec<u64> {
 
 fn build_derived_store<B: Backend>(graph: &Graph, expected_products: usize) -> (B, Vec<u64>) {
     let mut store = B::open(LABEL).unwrap();
-    let node_ids = register_and_populate(&mut store, graph);
+    let node_ids = register_and_populate(&mut store, graph, || {});
     assert_eq!(store.derive().unwrap(), expected_products);
     (store, node_ids)
 }

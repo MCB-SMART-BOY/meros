@@ -209,6 +209,11 @@ impl SchemaDef {
         self.key.as_ref()
     }
 
+    /// Share this schema's registered key with a stored instance.
+    pub fn shared_key(&self) -> Arc<str> {
+        Arc::clone(&self.key)
+    }
+
     /// The declared roles in registration order.
     pub fn roles(&self) -> &[RoleSpec] {
         &self.roles
@@ -234,8 +239,32 @@ impl SchemaDef {
         objects: &dyn ObjectLookup,
         schemas: &BTreeMap<String, SchemaDef>,
     ) -> Result<(), MerosError> {
+        self.validate_each(bindings, objects, schemas, |_, _| {})
+    }
+
+    /// Validate once and retain the registered role names in input order.
+    pub fn resolve_bindings(
+        &self,
+        bindings: &[(&str, ObjectId)],
+        objects: &dyn ObjectLookup,
+        schemas: &BTreeMap<String, SchemaDef>,
+    ) -> Result<Vec<(Arc<str>, ObjectId)>, MerosError> {
+        let mut resolved = Vec::with_capacity(bindings.len());
+        self.validate_each(bindings, objects, schemas, |name, id| {
+            resolved.push((Arc::clone(name), id));
+        })?;
+        Ok(resolved)
+    }
+
+    fn validate_each(
+        &self,
+        bindings: &[(&str, ObjectId)],
+        objects: &dyn ObjectLookup,
+        schemas: &BTreeMap<String, SchemaDef>,
+        mut accept: impl FnMut(&Arc<str>, ObjectId),
+    ) -> Result<(), MerosError> {
         let mut seen: BTreeSet<(&str, ObjectId)> = BTreeSet::new();
-        for &(role, object) in bindings {
+        for (i, &(role, object)) in bindings.iter().enumerate() {
             let spec = self
                 .roles
                 .iter()
@@ -266,12 +295,20 @@ impl SchemaDef {
             // Set semantics: a (role, object) pair occurs at most once per
             // instance; a repeat is rejected here rather than silently
             // deduplicated (specs/relation-semantics.md).
-            if !seen.insert((role, object)) {
+            // Binary relations need at most one comparison. Keep the tree
+            // for larger, potentially multi-valued instances.
+            let duplicate = if bindings.len() <= 2 {
+                i == 1 && bindings[0] == (role, object)
+            } else {
+                !seen.insert((role, object))
+            };
+            if duplicate {
                 return Err(MerosError::DuplicateBinding {
                     role: role.to_owned(),
                     object,
                 });
             }
+            accept(&spec.name, object);
         }
         for spec in &self.roles {
             let count = bindings
@@ -324,6 +361,39 @@ mod tests {
         fn relation_schema(&self, id: ObjectId) -> Option<&str> {
             self.0.get(&id).and_then(|v| v.2.as_deref())
         }
+    }
+
+    #[test]
+    fn resolved_bindings_share_names_and_preserve_validation_order() {
+        let schema = SchemaDef::new(
+            "s",
+            vec![
+                RoleSpec::new("r", RoleTarget::Any, Multiplicity::OneOrMore),
+                RoleSpec::new("q", RoleTarget::Any, Multiplicity::AtMostOne),
+            ],
+        );
+        let [x, y, absent] = [1, 2, 3].map(|id| ObjectId::from_raw(id).unwrap());
+        let lookup = Lookup(BTreeMap::from([
+            (x, (ObjectKind::Data, None, None)),
+            (y, (ObjectKind::Data, None, None)),
+        ]));
+        let schemas = BTreeMap::new();
+        let resolve =
+            |bindings: &[(&str, ObjectId)]| schema.resolve_bindings(bindings, &lookup, &schemas);
+        let bindings = resolve(&[("q", x), ("r", x), ("r", y)]).unwrap();
+        assert!(Arc::ptr_eq(&bindings[0].0, &schema.roles()[1].name));
+        assert!(Arc::ptr_eq(&bindings[1].0, &bindings[2].0));
+        assert_eq!(bindings[2].1, y);
+        let duplicate = MerosError::DuplicateBinding {
+            role: "r".into(),
+            object: x,
+        };
+        assert_eq!(resolve(&[("r", x), ("r", x)]), Err(duplicate.clone()));
+        assert_eq!(resolve(&[("r", x), ("q", x), ("r", x)]), Err(duplicate));
+        assert_eq!(
+            resolve(&[("r", absent), ("r", absent)]),
+            Err(MerosError::NotFound(absent))
+        );
     }
 
     #[test]

@@ -23,9 +23,10 @@ path diagnostics, synthetic scale/memory measurements (including 10,000
 entities × 200 cycles and 100,000 entities × 20 cycles), failure/retry
 coverage, API friction points and persistence/deployment conclusions are
 recorded in [docs/l2-validation.md](docs/l2-validation.md). The current
-default test suite has **24 passing tests** (15 consumer + 9 L2); the Stage 2/3
-hardening scenarios are consolidated inside the existing nine L2 tests rather
-than a separate test binary. The reproducible real-Vault runner is
+default test suite has **32 passing tests** (15 consumer, 12 L2 and 5 dependency
+updates on Linux). See the [dependency study](docs/dependency-strategies.md)
+for two exported test Vaults, four query strategies and storage measurements.
+The reproducible real-Vault runner is
 [`examples/l2_real_vault.rs`](examples/l2_real_vault.rs), a Rust-native example
 that invokes an external mcbtodo exporter binary only and never links mcbtodo
 crates.
@@ -49,8 +50,11 @@ crates.
   change or WAL.
 - `src/main.rs` — CLI (`check`, `import`, `apply`, `export`, `recover`,
   `drift`).
-- `examples/l2_probe.rs` — release-mode timing/memory probe over exported
-  snapshots.
+- `examples/l2_probe.rs` measures cold and repeated graph reads separately.
+- `examples/dependency_strategies.rs` replays ordered snapshots and validates
+  on-demand, hot, full and incremental views against direct traversal.
+- `tests/dependency_updates.rs` covers alternate paths, changed sources,
+  duplicate reference instances, replay, rollback and recovery.
 - `examples/scale_probe.rs` — release-mode synthetic scale/update/RSS probe
   with configurable sizes and `--cycles N`, sampling RSS after every repeated
   update cycle (default 20).
@@ -97,9 +101,9 @@ crates.
   current.
 - **Incremental transactional update**: `update_snapshot` / `update_snapshot_dir`
   (and the CLI `apply` path after the first import) compares the new snapshot
-  with the current directory, then in one Meros transaction removes changed
-  outgoing relations, updates changed payloads in place, inserts added
-  records, removes absent records and inserts replacement relations. Object
+  with the current directory. A single Meros transaction updates changed
+  payloads and adds or removes entities and reference instances. Retained
+  references keep their original relation IDs. Object
   identities stay stable for changed/unchanged entities; any validation or
   injected failure rolls the transaction back with generation, revision,
   directory and tombstones unchanged. Unchanged records are skipped by
@@ -109,10 +113,15 @@ crates.
   `import` rebuild still allocates fresh generation/object ids; incremental
   updates keep the same StoreId and stable ObjectIds. Absent keys from the same
   vault become tombstones; reappearing keys clear them.
-- **Graph query**: `work_unit_graph()` / `dependency_order()` /
-  `transitive_dependencies()` use public `objects_of_type`-equivalent public
-  reads (`object_ids`/`type_key_of`), `involving_role` and `bindings_of`, then
-  translate targets back to business UUIDs.
+- **Graph reads** return a shared immutable `Arc<WorkUnitGraph>` from
+  `work_unit_graph()`. The first read builds sorted direct and reverse rows
+  from the directory, `involving_role` and `bindings_of`, then checks the
+  global topological order. Held views survive updates. The next read after
+  a topology change rebuilds the graph. `transitive_dependencies()` traverses
+  it on demand. Neither the graph nor closure rows enter the state file.
+  `update_with_dependency_changes()` also returns the work-unit UUIDs added,
+  removed or given a different set of direct prerequisites. Replay, metadata
+  changes and payload-only edits report an empty set.
 - **JSON state export**: `export_json` / `apply --format json` writes
   self-contained `consumer.json` with manifest, generation, records (typed
   payloads + external refs + record digests) and tombstones; no Meros
@@ -145,9 +154,12 @@ crates.
   `after_backup` environment variable. Production code leaves it unset. Tests
   spawn the CLI, assert an abort, and prove `.tmp`/current/backup remain
   recoverable and consistent for both JSON and CSR before retrying.
-- **Drift detection**: `detect_drift` compares every `manifest.sources[].path`
-  file in a Vault directory with its recorded SHA-256 and reports missing,
-  changed and extra `.md` documents without modifying the Vault.
+- **Drift detection** verifies `.mcbtodo-vault.json` and SHA-256 digests of
+  v1 documents under `projects/*/{project.md,tasks/*.md,units/*.md}` and
+  `{calendar,reminders,inbox}/*.md`. Root aliases resolve to the same Vault.
+  Internal symlinks on these paths, missing or mismatched identities and a
+  separate `work-items/*.md` namespace fail the check. Files outside the
+  source set such as a root README do not count as added documents.
 - **Core rejection evidence**: `tests/l2.rs` covers 10 invalid-state classes
   (7 rejected by Meros Core contracts/codec/schema/transaction plus 3 adapter
   guards around recovered state).
@@ -197,6 +209,11 @@ cargo run --manifest-path tools/projection-prototype/Cargo.toml -- \
 # Drift only (exit 1 with outcome "drifted" on mismatch)
 cargo run --manifest-path tools/projection-prototype/Cargo.toml -- \
   drift --state /tmp/projection-state --vault <vault-dir>
+
+# Four dependency policies over bundled inputs or two or more ordered exports
+cargo xtask run dependency-strategies
+cargo run --locked --release --manifest-path tools/projection-prototype/Cargo.toml \
+  --example dependency_strategies -- <snapshot-1> <snapshot-2>
 
 # Real mcbtodo Vault end-to-end run (requires an external mcbtodo binary)
 MCBTODO_BIN=/path/to/mcbtodo VAULT_SRC=/path/to/vault \

@@ -4,13 +4,13 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/MCB-SMART-BOY/meros"
-description = "Independent Markdown evidence index consumer over crates.io meros-core"
+description = "Independent Markdown evidence index consumer over the current meros facade"
 publish = false
 
 [workspace]
 
 [dependencies]
-meros-core = "0.3.0"
+meros = { path = "../../crates/meros" }
 
 [lints.rust]
 unsafe_code = "forbid"

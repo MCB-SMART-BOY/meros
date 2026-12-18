@@ -49,8 +49,9 @@ fn main() {
     // Query latency over repeated relation/graph reads.
     let iterations = 200;
     let start = Instant::now();
-    let mut graph = consumer.work_unit_graph().expect("graph query");
-    let query_total = start.elapsed();
+    let graph = consumer.work_unit_graph().expect("graph query");
+    let cold_ms = millis(start.elapsed());
+    let mut query_total = Duration::ZERO;
     let mut worst = Duration::ZERO;
     for _ in 0..iterations {
         let start = Instant::now();
@@ -60,7 +61,7 @@ fn main() {
             worst = elapsed;
         }
         assert_eq!(next, graph);
-        graph = next;
+        query_total += elapsed;
     }
     let query_avg_ms = millis(query_total) / iterations as f64;
     let query_worst_ms = millis(worst);
@@ -123,6 +124,7 @@ fn main() {
         },
         "query": {
             "iterations": iterations,
+            "cold_ms": cold_ms,
             "average_ms": query_avg_ms,
             "worst_ms": query_worst_ms,
             "dependency_order": graph.order,

@@ -2,7 +2,7 @@
 
 > **定位**：本文确立 Meros 长期有效的根本设计纲领，回答「Meros 为什么存在、坚持什么原则」。它不总结当前代码功能，也不把当前实现约束写成永久哲学；**哲学指导未来代码，而不是由当前代码反过来限制哲学**。
 >
-> **哲学不是冻结契约，也不引入 API。** 任何可观察行为、公开类型、签名、不变量与错误语义的唯一冻结权威仍是 [`specs/`](../specs/)；但 `specs/` 的演进应以本文为设计依据，经 Stage A 裁决 → Stage B 实现与测试登记。当前阶段的工程约束（单 Store、零三方外部依赖、受限推导范围、文档治理与验收门禁等）属于可演进的实现选择，明确列在「当前工程约束（非永久哲学）」一节，不与长期原则混同。
+> 本文指导设计取舍。[`specs/`](../specs/) 定义冻结的 Core 行为、不变量和错误语义，语义变化经 Stage A 裁决与 Stage B 实现验证。Rust API 的演进遵循[路线图](roadmap.md)与[兼容矩阵](architecture/compatibility.md)。当前阶段的实现选择单列在「当前工程约束（非永久哲学）」一节。
 
 ## 一、Meros 的根本问题与定位
 
@@ -309,4 +309,5 @@ v0.1 只冻结并发布 L1；Runtime、Workflow、Agent 与分布式能力不进
 - **Usage and availability evidence before abstraction completeness（使用与可得性证据先于抽象完备性）**：每个版本发布前都必须声明真实消费者范围、已支持资源规模、并发模型、恢复边界与错误语义；不能用抽象完备性或未来设想代替已测的使用证据。v0.1 的当前陈述见 [操作边界指南](guides/operating-boundaries.md)、[性能矩阵](engineering/performance-matrix.md) 与 [Meros Roadmap](roadmap.md)。
 - **Trust and computability boundaries（信任与可计算边界）**：Core 能证明结构和不变量，但不能证明闭包谓词的纯度/确定性/终止性、外部事实的真实性、恶意输入的安全或调用者不违反对抗性契约；这些边界必须显式说明。Dynamic Scope 是可信进程内的扩展能力，`scope.dynamic` 是显式 Profile；任意 Rust 闭包不可持久化，CSR v1 导出/恢复显式拒绝包含 Dynamic Scope 的 Store（`CodecError::DynamicScopeNotPersistable`），不得静默丢弃、物化或接受远程闭包；未来若持久化只能使用显式 `PredicateKey + Version + Parameters` 描述符并需新的 Stage A 裁决（见 [Meros Roadmap](roadmap.md)）。`Provenance::Realized` 只是兼容槽位，不表示已经授权、执行成功或当前事实；未来执行与证明状态应分别独立建模为 `Attestation` / `EffectStatus`，不得扩张为通用状态机。
 - **Dynamic Scope / Derivation 严格边界**：`derive()` 仅支持显式 `Transitive` 规则的单调闭包、无撤回、无通用 TMS；删除源对象/关系不会自动撤回已写入的派生关系（stale `Derived` 实例由上层按需显式清理）；不建设通用规则引擎、真值维护系统或规则 DSL。上述边界冻结于 [`specs/provenance-and-derivation.md`](../specs/provenance-and-derivation.md) 与 [`specs/codec-and-identity.md`](../specs/codec-and-identity.md)；任何扩张都需真实需求证据与 Stage A 裁决（见 [Meros Roadmap](roadmap.md)）。
-- **Semantic stability before modular expansion（语义稳定先于模块扩张）**：语义稳定性、用户入口和跨版本兼容性优先于继续增加模块数量。
+- **保持语义清晰，让接口演进。** 对象身份、事务可见性和快照恢复等承诺必须可验证。Rust 接口可以随使用经验简化或替换。用真实消费者完成一次建模、更新和恢复所需的步骤检验 `meros` 入口的可用性。
+- **显式说明资源预算。** 对设有上限的操作，超限时返回可诊断的错误。性能记录应分别说明哪些输入能完成计算、哪些状态能导出和恢复。

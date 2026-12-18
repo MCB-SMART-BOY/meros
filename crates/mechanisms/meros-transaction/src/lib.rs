@@ -16,6 +16,9 @@ use meros_types::{MerosError, ObjectId, RelationId, ScopeId};
 /// write primitives below. Changes become visible atomically at commit; every
 /// rollback reverses all module state together.
 pub trait TransactionWrite: StoreRead {
+    /// Reject a mutation with the first error of an aborted transaction.
+    /// Call before planning a write, including one that may be a no-op.
+    fn check_write(&self) -> Result<(), MerosError>;
     /// Transactional object insert.
     fn insert<T: Any + Send + Sync>(
         &mut self,
@@ -117,6 +120,7 @@ impl<T: TransactionalStore + ?Sized> TransactionCoordinator for T {}
 
 /// Apply a computed derivation plan inside an open transaction.
 ///
+/// Apply to the same state used for planning, before any intervening writes.
 /// Inputs referring to earlier planned products are resolved to the ids issued
 /// by this application in order. Each product and its lineage are written
 /// through [`TransactionWrite::insert_derived_relation`], so a failure aborts
@@ -125,24 +129,20 @@ pub fn apply_derivation_plan<T: TransactionWrite>(
     transaction: &mut T,
     plan: &DerivationPlan,
 ) -> Result<usize, MerosError> {
+    transaction.check_write()?;
     let mut produced: Vec<ObjectId> = Vec::with_capacity(plan.len());
     for product in plan.products() {
-        let mut inputs = BTreeSet::new();
-        for input in &product.inputs {
-            let id = match input {
-                DerivationInput::Existing(id) => *id,
-                DerivationInput::Planned(index) => *produced
-                    .get(*index)
-                    .ok_or(MerosError::InvalidDerivationPlan)?,
-            };
-            inputs.insert(id);
-        }
+        let inputs = product.inputs.map(|input| match input {
+            DerivationInput::Existing(id) => id,
+            // DerivationPlan::try_new only accepts backward references.
+            DerivationInput::Planned(index) => produced[index],
+        });
         let bindings = product.binding_refs();
         let id = transaction.insert_derived_relation(
-            &product.schema_key,
+            product.schema_key.as_str(),
             &bindings,
             product.rule.clone(),
-            inputs,
+            BTreeSet::from(inputs),
         )?;
         produced.push(id.object_id());
     }

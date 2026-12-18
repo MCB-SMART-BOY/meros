@@ -423,12 +423,14 @@ impl Store {
         }
         // The registry bijection makes this cast total in practice; the
         // fallback keeps the function panic-free without inventing semantics.
-        payload.downcast_ref::<T>().ok_or(MerosError::TypeMismatch {
-            object: id,
-            role: None,
-            expected: expected.to_string(),
-            actual: Some(key.to_string()),
-        })
+        payload
+            .downcast_ref::<T>()
+            .ok_or_else(|| MerosError::TypeMismatch {
+                object: id,
+                role: None,
+                expected: expected.to_string(),
+                actual: Some(key.to_string()),
+            })
     }
 
     /// Replace a data object's payload with another value of the same type `T`.

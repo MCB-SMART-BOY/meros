@@ -420,6 +420,20 @@ fn transaction_derivation_sees_uncommitted_inputs() {
 
 /// 中止行：首错后 derive 步骤被拒并回放首错，什么都不应用。
 #[test]
+fn aborted_transaction_rejects_even_empty_derivation() {
+    let mut store = base_store();
+    let mut tx = store.begin_transaction();
+    let missing = ObjectId::from_raw(99).unwrap();
+    let error = tx.remove(missing).unwrap_err();
+    assert_eq!(tx.derive(), Err(error.clone()));
+    assert_eq!(
+        meros_core::apply_derivation_plan(&mut tx, &meros_core::DerivationPlan::default()),
+        Err(error.clone())
+    );
+    assert_eq!(tx.commit(), Err(error));
+}
+
+#[test]
 fn aborted_transaction_rejects_derivation_with_the_first_error() {
     let mut store = base_store();
     annotated_schema(&mut store);
@@ -539,4 +553,347 @@ fn empty_and_instance_less_states_derive_nothing() {
     let before = store.revision();
     assert_eq!(store.derive().unwrap(), 0); // annotated but instance-less
     assert_eq!(store.revision(), before); // zero products advance nothing
+}
+
+mod transitive_plan {
+    use std::cell::{Cell, RefCell};
+
+    use meros_core::{DerivationInput, DerivationRead, Deriver, SchemaDef, TransitiveDeriver};
+
+    use super::*;
+
+    #[test]
+    fn rejects_bad_triggers_before_any_plan_can_be_applied() {
+        use DerivationInput::{Existing, Planned};
+        use meros_core::{DerivationPlan, SchemaId};
+
+        let mut store = base_store();
+        annotated_schema(&mut store);
+        let [a, b, c, d] = [1, 2, 3, 4].map(|value| node(&mut store, value));
+        let ab = edge(&mut store, a, b);
+        edge(&mut store, b, c);
+        edge(&mut store, c, d);
+        let plan = TransitiveDeriver.plan(&store).unwrap();
+        for bad in [Existing(ab), Planned(1), Planned(2), Planned(usize::MAX)] {
+            let mut products = plan.products().to_vec();
+            products[1].inputs = [Existing(ab), bad];
+            assert_eq!(
+                DerivationPlan::try_new(products),
+                Err(MerosError::InvalidDerivationPlan)
+            );
+        }
+        let mut products = plan.products().to_vec();
+        products[1].schema_key = SchemaId::new("t.other");
+        products[1].inputs = [Existing(ab), Planned(0)];
+        assert_eq!(
+            DerivationPlan::try_new(products),
+            Err(MerosError::InvalidDerivationPlan)
+        );
+    }
+
+    #[test]
+    fn diamond_keeps_the_first_trigger_with_reversed_roles_and_equivalent_instances() {
+        let mut store = base_store();
+        annotated_schema(&mut store);
+        let [a, b, c, d] = [1, 2, 3, 4].map(|value| node(&mut store, value));
+
+        // a→c has the earliest instance ID even though b sorts before c.
+        let ac = store
+            .insert_relation(SCHEMA, &[(DST, c), (SRC, a)], Provenance::Observed)
+            .unwrap()
+            .object_id();
+        edge(&mut store, a, b);
+        edge(&mut store, b, d);
+        edge(&mut store, a, c);
+        let cd = edge(&mut store, c, d);
+        edge(&mut store, c, d);
+
+        assert_eq!(store.derive().unwrap(), 1);
+        let product = derived_ids(&store)[0];
+        assert_eq!(bound_objects(&store, product), (a, d));
+        assert_eq!(
+            store.lineage_of(product).unwrap().inputs(),
+            &BTreeSet::from([ac, cd])
+        );
+        assert_eq!(store.derive().unwrap(), 0);
+    }
+
+    #[test]
+    fn planned_inputs_use_global_indices_across_schemas() {
+        const SECOND: &str = "t.other";
+        let mut store = base_store();
+        store.register_schema(SECOND, exactly_one_roles()).unwrap();
+        store.declare_algebra(SECOND, annotation()).unwrap();
+        annotated_schema(&mut store);
+        let [a, b, c, d] = [1, 2, 3, 4].map(|value| node(&mut store, value));
+        edge(&mut store, a, b);
+        edge(&mut store, b, c);
+        let [_, _, cd] = [(a, b), (b, c), (c, d)].map(|(x, y)| {
+            store
+                .insert_relation(SECOND, &[(SRC, x), (DST, y)], Provenance::Declared)
+                .unwrap()
+                .object_id()
+        });
+
+        // Both schemas produce a→c. Only the second one's product can trigger a→d.
+        let plan = TransitiveDeriver.plan(&store).unwrap();
+        assert_eq!(plan.len(), 4);
+        assert_eq!(
+            plan.products()[3].inputs,
+            [DerivationInput::Planned(1), DerivationInput::Existing(cd)]
+        );
+        assert_eq!(store.derive().unwrap(), 4);
+        let product = |to| {
+            store
+                .find_equivalent(SECOND, &[(SRC, a), (DST, to)])
+                .unwrap()
+                .unwrap()
+        };
+        let lineage = store.lineage_of(product(d)).unwrap();
+        assert_eq!(lineage.inputs(), &BTreeSet::from([product(c), cd]));
+    }
+
+    struct ReadProbe {
+        store: Store,
+        enumerations: Cell<usize>,
+        bindings: RefCell<Vec<ObjectId>>,
+        fail_enumeration: bool,
+        fail_binding: Option<ObjectId>,
+    }
+
+    impl ReadProbe {
+        fn new() -> Self {
+            let mut store = base_store();
+            annotated_schema(&mut store);
+            chain(&mut store, 5);
+            Self {
+                store,
+                enumerations: Cell::new(0),
+                bindings: RefCell::default(),
+                fail_enumeration: false,
+                fail_binding: None,
+            }
+        }
+    }
+
+    impl DerivationRead for ReadProbe {
+        fn derivation_schema_names(&self) -> Vec<String> {
+            self.store.derivation_schema_names()
+        }
+
+        fn derivation_schema(&self, key: &str) -> Option<&SchemaDef> {
+            self.store.derivation_schema(key)
+        }
+
+        fn derivation_relations_of(&self, key: &str) -> Result<Vec<ObjectId>, MerosError> {
+            self.enumerations.set(self.enumerations.get() + 1);
+            if self.fail_enumeration {
+                return Err(MerosError::SchemaNotFound(key.to_owned()));
+            }
+            self.store.derivation_relations_of(key)
+        }
+
+        fn derivation_bindings_of(
+            &self,
+            id: ObjectId,
+        ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
+            self.bindings.borrow_mut().push(id);
+            if self.fail_binding == Some(id) {
+                return Err(MerosError::NotFound(id));
+            }
+            self.store.derivation_bindings_of(id)
+        }
+    }
+
+    #[test]
+    fn reads_each_input_once_for_the_entire_closure() {
+        let view = ReadProbe::new();
+        let ids = view.store.derivation_relations_of(SCHEMA).unwrap();
+        assert_eq!(TransitiveDeriver.plan(&view).unwrap().len(), 6);
+        let reads = view.bindings.into_inner();
+        assert_eq!((view.enumerations.get(), reads.len()), (1, ids.len()));
+        assert_eq!(reads, ids);
+    }
+
+    #[test]
+    fn propagates_relation_enumeration_error() {
+        let view = ReadProbe {
+            fail_enumeration: true,
+            ..ReadProbe::new()
+        };
+        assert_eq!(
+            TransitiveDeriver.plan(&view),
+            Err(MerosError::SchemaNotFound(SCHEMA.to_owned()))
+        );
+    }
+
+    #[test]
+    fn propagates_binding_error_instead_of_planning_a_partial_closure() {
+        let mut view = ReadProbe::new();
+        let missing = view.store.relations_of(SCHEMA).unwrap().last().unwrap();
+        view.fail_binding = Some(missing);
+        assert_eq!(
+            TransitiveDeriver.plan(&view),
+            Err(MerosError::NotFound(missing))
+        );
+    }
+}
+
+mod session_tests {
+    use super::*;
+    use meros_core::{Deriver, TransitiveDeriver, TransitiveSession};
+
+    fn insert(session: &mut TransitiveSession<'_, Store>, a: ObjectId, b: ObjectId) -> ObjectId {
+        session
+            .insert_relation(SCHEMA, &[(DST, b), (SRC, a)], Provenance::Observed)
+            .unwrap()
+            .object_id()
+    }
+
+    fn check_and_derive(session: &mut TransitiveSession<'_, Store>) -> usize {
+        let before = session.view().revision().as_u64();
+        let expected = TransitiveDeriver.plan(session.view()).unwrap();
+        assert_eq!(session.plan().unwrap(), expected);
+        assert_eq!(session.view().revision().as_u64(), before);
+        assert_eq!(session.derive().unwrap(), expected.len());
+        assert_eq!(
+            session.view().revision().as_u64(),
+            before + u64::from(!expected.is_empty())
+        );
+        assert!(TransitiveDeriver.plan(session.view()).unwrap().is_empty());
+        expected.len()
+    }
+
+    #[test]
+    fn later_queued_edges_see_new_products_and_lineage_survives_removal() {
+        let mut store = base_store();
+        annotated_schema(&mut store);
+        let [a, b, c, d] = [1, 2, 3, 4].map(|v| node(&mut store, v));
+        let bc = edge(&mut store, b, c);
+        let ab = edge(&mut store, a, b);
+        edge(&mut store, a, c);
+        let mut session = TransitiveSession::new(&mut store);
+        assert_eq!(check_and_derive(&mut session), 0);
+
+        // FIFO visits a→b after b→c creates b→d, before a→c can use c→d.
+        insert(&mut session, c, d);
+        assert_eq!(check_and_derive(&mut session), 2);
+        let ids = derived_ids(session.view());
+        let (bd, ad) = (ids[0], ids[1]);
+        assert_eq!(bound_objects(session.view(), bd), (b, d));
+        assert_eq!(bound_objects(session.view(), ad), (a, d));
+        let lineage = session.view().lineage_of(ad).unwrap();
+        assert_eq!(lineage.inputs(), &BTreeSet::from([ab, bd]));
+
+        session.remove(bd).unwrap();
+        let revision = session.view().revision();
+        assert_eq!(session.remove(bd), Err(MerosError::NotFound(bd)));
+        assert!(
+            session
+                .insert_relation(SCHEMA, &[(SRC, a)], Provenance::Declared)
+                .is_err()
+        );
+        assert_eq!(session.view().revision(), revision);
+        assert_eq!(check_and_derive(&mut session), 1);
+        assert!(!session.view().exists(bd));
+        session.remove(bc).unwrap();
+        assert_eq!(check_and_derive(&mut session), 0);
+        assert_eq!(session.view().lineage_of(ad), Some(lineage));
+        assert_eq!(products(session.view()), BTreeSet::from([(1, 4), (2, 4)]));
+    }
+
+    #[test]
+    fn duplicate_left_does_not_get_a_second_turn_after_a_new_trigger() {
+        let mut store = base_store();
+        annotated_schema(&mut store);
+        let [x, y, a, b] = [1, 2, 3, 4].map(|v| node(&mut store, v));
+        edge(&mut store, x, y);
+        edge(&mut store, y, a);
+        edge(&mut store, x, y);
+        let xa = edge(&mut store, x, a);
+        let mut session = TransitiveSession::new(&mut store);
+        check_and_derive(&mut session);
+        let ab = insert(&mut session, a, b);
+        assert_eq!(check_and_derive(&mut session), 2);
+        let xb = derived_ids(session.view())[1];
+        assert_eq!(
+            session.view().lineage_of(xb).unwrap().inputs(),
+            &BTreeSet::from([xa, ab])
+        );
+    }
+
+    #[test]
+    fn sparse_words_keep_destination_order_and_the_matching_trigger() {
+        use meros_core::DerivationInput::Existing;
+        let mut store = base_store();
+        annotated_schema(&mut store);
+        let nodes: Vec<_> = (1..=257).map(|i| node(&mut store, i)).collect();
+        let [a, b] = [nodes[0], nodes[1]];
+        let ab = edge(&mut store, a, b);
+        let mut edges = BTreeMap::new();
+        for raw in [257, 128, 65, 127, 64, 63, 3] {
+            let c = nodes[raw - 1];
+            edges.insert(c, edge(&mut store, b, c));
+        }
+        edge(&mut store, a, nodes[63]);
+        edges.remove(&nodes[63]);
+        let plan = TransitiveDeriver.plan(&store).unwrap();
+        assert_eq!(plan.len(), edges.len());
+        for (product, (c, bc)) in plan.products().iter().zip(edges) {
+            assert_eq!(product.endpoints, [a, c]);
+            assert_eq!(product.inputs, [Existing(ab), Existing(bc)]);
+        }
+    }
+
+    #[test]
+    fn pending_removal_can_lose_either_endpoint() {
+        for index in 0..2 {
+            let mut store = base_store();
+            annotated_schema(&mut store);
+            let nodes = chain(&mut store, 2);
+            let id = store.relations_of(SCHEMA).unwrap().next().unwrap();
+            let mut session = TransitiveSession::new(&mut store);
+            check_and_derive(&mut session);
+            session.remove(id).unwrap();
+            session.remove(nodes[index]).unwrap();
+            assert_eq!(check_and_derive(&mut session), 0);
+        }
+    }
+
+    #[test]
+    fn all_three_node_graphs_match_full_plans_across_single_and_batched_edits() {
+        for mask in 0_u16..512 {
+            let mut store = base_store();
+            annotated_schema(&mut store);
+            let nodes = [1, 2, 3].map(|v| node(&mut store, v));
+            let [a, b, c] = nodes;
+            for i in 0..9 {
+                if mask & (1 << i) != 0 {
+                    edge(&mut store, nodes[i / 3], nodes[i % 3]);
+                }
+            }
+            let mut session = TransitiveSession::new(&mut store);
+            check_and_derive(&mut session);
+            insert(&mut session, a, b);
+            check_and_derive(&mut session);
+            // If a→b was already present, removing its first instance changes the trigger.
+            let first_ab = session
+                .view()
+                .find_equivalent(SCHEMA, &[(SRC, a), (DST, b)])
+                .unwrap()
+                .unwrap();
+            session.remove(first_ab).unwrap();
+            check_and_derive(&mut session);
+            insert(&mut session, a, a);
+            check_and_derive(&mut session);
+
+            insert(&mut session, b, c);
+            assert_eq!(
+                session.plan().unwrap(),
+                TransitiveDeriver.plan(session.view()).unwrap()
+            );
+            insert(&mut session, c, a);
+            check_and_derive(&mut session);
+        }
+    }
 }

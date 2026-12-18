@@ -225,10 +225,10 @@ pub enum CodecObject {
     },
     /// Predicate-defined dynamic scope (not persistable in codec base v1).
     Dynamic,
-    /// Relation instance with schema key, ordered bindings and provenance.
+    /// Relation instance with shared names, ordered bindings and provenance.
     Relation {
-        schema_key: String,
-        bindings: Vec<(String, ObjectId)>,
+        schema_key: Arc<str>,
+        bindings: Vec<(Arc<str>, ObjectId)>,
         provenance: Provenance,
     },
 }

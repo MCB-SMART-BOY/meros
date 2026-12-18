@@ -4,12 +4,12 @@
 use std::collections::BTreeSet;
 
 use meros_schema::{AlgebraicAnnotation, SchemaDef};
-use meros_types::{MerosError, ObjectId, Revision};
+use meros_types::{MerosError, ObjectId, Revision, SchemaId};
 
 /// Minimal read-only state surface used by derivation engines to compute a plan.
 ///
-/// `meros-store` provides a blanket implementation for every `StoreRead`, so
-/// derivation engines never depend on a concrete Store backend.
+/// Stores, transactions and snapshots implement this view without exposing
+/// mutation or requiring the planner to depend on a concrete backend.
 pub trait DerivationRead {
     /// Registered schemas in deterministic key order.
     fn derivation_schema_names(&self) -> Vec<String>;
@@ -17,8 +17,11 @@ pub trait DerivationRead {
     fn derivation_schema(&self, key: &str) -> Option<&SchemaDef>;
     /// Relation instance ids of a schema in deterministic order.
     fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError>;
-    /// Relation bindings in storage order.
-    fn derivation_bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError>;
+    /// Relation bindings in storage order, borrowing names from this view.
+    fn derivation_bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError>;
 }
 
 /// Explicit derivation engine contract. Default Transitive implementation lives
@@ -34,7 +37,7 @@ pub trait Deriver {
 
 /// Reference to an input fact used by a derived product: either an existing
 /// relation instance or an earlier product from the same plan.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DerivationInput {
     /// An already committed or in-transaction relation instance id.
     Existing(ObjectId),
@@ -46,22 +49,21 @@ pub enum DerivationInput {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DerivationProduct {
     /// Registered schema key of the product relation instance.
-    pub schema_key: String,
-    /// Named-role bindings in deterministic order.
-    pub bindings: Vec<(String, ObjectId)>,
+    pub schema_key: SchemaId,
+    /// Ordered source and destination for the two roles named by the rule.
+    pub endpoints: [ObjectId; 2],
     /// Algebraic rule annotation that triggered this product.
     pub rule: AlgebraicAnnotation,
-    /// Trigger input references (existing instances or earlier planned products).
-    pub inputs: Vec<DerivationInput>,
+    /// First pair of facts that produced this instance, in composition order.
+    pub inputs: [DerivationInput; 2],
 }
 
 impl DerivationProduct {
-    /// Bindings as borrowed slices suitable for transaction write contracts.
-    pub fn binding_refs(&self) -> Vec<(&str, ObjectId)> {
-        self.bindings
-            .iter()
-            .map(|(role, object)| (role.as_str(), *object))
-            .collect()
+    /// Transitive is the only declared rule. Its role names and the two
+    /// endpoints fully specify the bindings in application order.
+    pub fn binding_refs(&self) -> [(&str, ObjectId); 2] {
+        let AlgebraicAnnotation::Transitive { r_from, r_to } = &self.rule;
+        [(r_from, self.endpoints[0]), (r_to, self.endpoints[1])]
     }
 }
 
@@ -72,9 +74,22 @@ pub struct DerivationPlan {
 }
 
 impl DerivationPlan {
-    /// Construct a plan from products in application order.
-    pub fn new(products: Vec<DerivationProduct>) -> Self {
-        Self { products }
+    /// Check the two distinct triggers and all plan-local references before
+    /// any product can be applied. Existing IDs belong to the planning view.
+    pub fn try_new(products: Vec<DerivationProduct>) -> Result<Self, MerosError> {
+        for (i, product) in products.iter().enumerate() {
+            if product.inputs[0] == product.inputs[1] {
+                return Err(MerosError::InvalidDerivationPlan);
+            }
+            for input in product.inputs {
+                if let DerivationInput::Planned(j) = input
+                    && (j >= i || products[j].schema_key != product.schema_key)
+                {
+                    return Err(MerosError::InvalidDerivationPlan);
+                }
+            }
+        }
+        Ok(Self { products })
     }
 
     /// Products in application order.

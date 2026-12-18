@@ -215,9 +215,7 @@ impl<'a> Transaction<'a> {
     where
         T: Any + Send + Sync,
     {
-        if let Some(error) = self.rejection() {
-            return Err(error);
-        }
+        self.ensure_writable()?;
         match self.store.insert_inner(value, provenance) {
             Ok(id) => {
                 self.undo_log.push(UndoRecord::Inserted(id));
@@ -240,9 +238,7 @@ impl<'a> Transaction<'a> {
     where
         T: Any + Send + Sync,
     {
-        if let Some(error) = self.rejection() {
-            return Err(error);
-        }
+        self.ensure_writable()?;
         match self.store.update_payload_inner(id, value, provenance) {
             Ok((previous, previous_provenance)) => {
                 self.undo_log.push(UndoRecord::PayloadRestored(
@@ -268,9 +264,7 @@ impl<'a> Transaction<'a> {
     where
         I: IntoIterator<Item = ObjectId>,
     {
-        if let Some(error) = self.rejection() {
-            return Err(error);
-        }
+        self.ensure_writable()?;
         match self.store.create_scope_inner(members, provenance) {
             Ok(id) => {
                 self.undo_log.push(UndoRecord::Inserted(id));
@@ -292,9 +286,7 @@ impl<'a> Transaction<'a> {
     where
         P: Fn(&Store, ObjectId) -> bool + Send + Sync + 'static,
     {
-        if let Some(error) = self.rejection() {
-            return Err(error);
-        }
+        self.ensure_writable()?;
         let id = self.store.create_dynamic_scope_inner(predicate);
         self.undo_log.push(UndoRecord::Inserted(id));
         Ok(ScopeId::from_object_id(id))
@@ -304,9 +296,7 @@ impl<'a> Transaction<'a> {
     /// membership change records an undo entry; the idempotent no-change case
     /// keeps the log empty and would advance nothing.
     pub fn add_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
-        if let Some(error) = self.rejection() {
-            return Err(error);
-        }
+        self.ensure_writable()?;
         match self.store.add_member_inner(scope, member) {
             Ok(true) => {
                 self.undo_log.push(UndoRecord::MemberAdded(scope, member));
@@ -320,9 +310,7 @@ impl<'a> Transaction<'a> {
     /// Transactional [`remove_member`](Store::remove_member): same idempotence
     /// rule as [`add_member`](Self::add_member).
     pub fn remove_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
-        if let Some(error) = self.rejection() {
-            return Err(error);
-        }
+        self.ensure_writable()?;
         match self.store.remove_member_inner(scope, member) {
             Ok(true) => {
                 self.undo_log.push(UndoRecord::MemberRemoved(scope, member));
@@ -343,9 +331,7 @@ impl<'a> Transaction<'a> {
         bindings: &[(&str, ObjectId)],
         provenance: Provenance,
     ) -> Result<RelationId, MerosError> {
-        if let Some(error) = self.rejection() {
-            return Err(error);
-        }
+        self.ensure_writable()?;
         match self
             .store
             .insert_relation_inner(schema_key, bindings, provenance)
@@ -369,9 +355,7 @@ impl<'a> Transaction<'a> {
         rule: meros_schema::AlgebraicAnnotation,
         inputs: BTreeSet<ObjectId>,
     ) -> Result<RelationId, MerosError> {
-        if let Some(error) = self.rejection() {
-            return Err(error);
-        }
+        self.ensure_writable()?;
         let produced_at = self.store.revision().after_one_advance();
         match self
             .store
@@ -393,9 +377,7 @@ impl<'a> Transaction<'a> {
     /// carries captured for the undo log — clones of exactly this step's
     /// delta, never a store-wide copy.
     pub fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
-        if let Some(error) = self.rejection() {
-            return Err(error);
-        }
+        self.ensure_writable()?;
         if let Err(error) = self.store.check_removable(id) {
             return Err(self.abort_with(error));
         }
@@ -431,9 +413,7 @@ impl<'a> Transaction<'a> {
         &mut self,
         ids: impl IntoIterator<Item = ObjectId>,
     ) -> Result<(), MerosError> {
-        if let Some(error) = self.rejection() {
-            return Err(error);
-        }
+        self.ensure_writable()?;
         // Deduplicate and impose the deterministic order both phases share.
         let batch: BTreeSet<ObjectId> = ids.into_iter().collect();
         // Phase 1 — existence for every target. Any missing member fails the
@@ -529,10 +509,12 @@ impl<'a> Transaction<'a> {
         }
     }
 
-    /// The abort state's first error, cloned for rejection replays; `None`
-    /// while every step may still run.
-    fn rejection(&self) -> Option<MerosError> {
-        self.aborted.clone()
+    /// Replay the first error before any further work, even for a no-op.
+    pub(crate) fn ensure_writable(&self) -> Result<(), MerosError> {
+        match &self.aborted {
+            Some(error) => Err(error.clone()),
+            None => Ok(()),
+        }
     }
 
     /// Record `error` as the transaction's first failure and hand it back for

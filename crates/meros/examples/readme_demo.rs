@@ -130,17 +130,13 @@ fn main() -> Result<(), MerosError> {
     }
 
     // 7. 读取。`Query` facade 是对任意 `StoreRead` 的只读包装，不修改 Store、不缓存结果。
-    //    `involving_role` 返回绑定指定角色对象的关系实例，再通过 `bindings_of`
-    //    找到该关系里的目标角色，`get::<Task>` 按注册类型读回原始载荷。
+    //    `involving_role` 找出相关实例，`binding_pair` 按指定角色顺序读取两个绑定。
     let query = Query::new(core.store());
     println!("Lin 负责:");
     for relation in query.involving_role("demo.assigned_to", "owner", lin)? {
-        let task_id = query
-            .bindings_of(relation)?
-            .into_iter()
-            .find(|(role, _)| role == "task")
-            .expect("assigned_to has a task binding")
-            .1;
+        let (task_id, _) = query
+            .binding_pair(relation, "task", "owner")?
+            .expect("assigned_to binds one task and one owner");
         println!("  - {}", query.get::<Task>(task_id)?.title);
     }
 
@@ -149,12 +145,9 @@ fn main() -> Result<(), MerosError> {
     let depends = query.involving_role("demo.depends_on", "task", code)?;
     println!("「实现核心」的前置任务:");
     for relation in depends {
-        let task_id = query
-            .bindings_of(relation)?
-            .into_iter()
-            .find(|(role, _)| role == "prerequisite")
-            .expect("depends_on has a prerequisite binding")
-            .1;
+        let (_, task_id) = query
+            .binding_pair(relation, "task", "prerequisite")?
+            .expect("depends_on binds one task and one prerequisite");
         println!("  - {}", query.get::<Task>(task_id)?.title);
     }
 

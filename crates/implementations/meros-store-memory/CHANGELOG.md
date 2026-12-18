@@ -1,8 +1,14 @@
 # Changelog — meros-store-memory
 
-## Unreleased (patch pending)
+## 0.4.0
 
-- Post-release working-tree changes are present; see the [repository changelog](../../../docs/releases/changelog.md) and [Meros Roadmap](../../../docs/roadmap.md) Next for the pending patch release.
+- Preserve the first failed write through `TransactionalStore::transaction` even when the closure returns a later error.
+
+- Forward borrowed binding iterators for derivation on stores and open transactions.
+
+- Order participation entries by instance ID to stream distinct IDs. Share schema and role names when inserting relations. Reuse the transaction write check before derivation.
+
+- Forward borrowed relation iterators and share schema and role names with `CodecObject::Relation`. Construct type mismatch details only on failed reads.
 
 ## 0.3.0
 

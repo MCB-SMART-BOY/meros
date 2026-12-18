@@ -96,7 +96,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "meros"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "meros-conformance",
  "meros-core",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "meros-codec"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "meros-derivation",
  "meros-object",
@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "meros-codec-csr"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "meros-codec",
  "meros-derivation",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "meros-conformance"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "meros-codec",
  "meros-core",
@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "meros-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "meros-codec",
  "meros-codec-csr",
@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "meros-derivation"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "meros-schema",
  "meros-types",
@@ -182,11 +182,10 @@ dependencies = [
 
 [[package]]
 name = "meros-derivation-transitive"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "meros-derivation",
  "meros-provenance",
- "meros-relation",
  "meros-schema",
  "meros-store",
  "meros-transaction",
@@ -210,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "meros-query"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "meros-derivation",
  "meros-object",
@@ -224,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "meros-query-indexed"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "meros-object",
  "meros-query",
@@ -237,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "meros-relation"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "meros-object",
  "meros-provenance",
@@ -247,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "meros-schema"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "meros-object",
  "meros-types",
@@ -255,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "meros-scope"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "meros-object",
  "meros-provenance",
@@ -264,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "meros-store"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "meros-derivation",
  "meros-object",
@@ -277,7 +276,7 @@ dependencies = [
 
 [[package]]
 name = "meros-store-memory"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "meros-codec",
  "meros-derivation",
@@ -294,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "meros-transaction"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "meros-derivation",
  "meros-object",
@@ -308,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "meros-types"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "miniz_oxide"

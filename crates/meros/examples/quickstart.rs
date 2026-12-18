@@ -94,7 +94,7 @@ fn main() -> Result<(), MerosError> {
         Ok(())
     })?;
     assert_eq!(bound.objects_of_type("quickstart.note").count(), 2);
-    assert_eq!(bound.relations_of("quickstart.refers")?.len(), 1);
+    assert_eq!(bound.relations_of("quickstart.refers")?.count(), 1);
     assert_eq!(bound.get::<Note>(saved)?.text, "bound-alpha");
 
     println!(

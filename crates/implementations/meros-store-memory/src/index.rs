@@ -14,15 +14,13 @@ use std::sync::Arc;
 
 use meros_types::ObjectId;
 
-/// One relation instance's binding of one object under one role: the unit a
-/// participation query filters on. Ordered by (schema, role, instance), so
-/// within a fixed schema and role the instances enumerate in ascending id
-/// order.
+/// Order by instance first. Comparing different instances only looks at IDs,
+/// and all roles of an instance are adjacent even across schema filters.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Participation {
+    pub(crate) instance: ObjectId,
     pub(crate) schema: Arc<str>,
     pub(crate) role: Arc<str>,
-    pub(crate) instance: ObjectId,
 }
 
 /// Secondary indexes over `Store::objects`, kept in lockstep with every
@@ -31,7 +29,7 @@ pub(crate) struct Participation {
 #[derive(Default)]
 pub(crate) struct Indexes {
     /// Schema key -> its instances, ascending id.
-    by_schema: BTreeMap<String, BTreeSet<ObjectId>>,
+    by_schema: BTreeMap<Arc<str>, BTreeSet<ObjectId>>,
     /// Bound object -> every participation recording it.
     bindings_by_object: BTreeMap<ObjectId, BTreeSet<Participation>>,
     /// Direct member -> the scopes listing it.
@@ -48,7 +46,7 @@ impl Indexes {
         bindings: &[(Arc<str>, ObjectId)],
     ) {
         self.by_schema
-            .entry(schema_key.to_string())
+            .entry(Arc::clone(schema_key))
             .or_default()
             .insert(id);
         for (role, object) in bindings {
@@ -181,8 +179,7 @@ impl Indexes {
     }
 
     /// Participations recording `object` under one schema and optionally one
-    /// role, ordered by (schema, role, instance): within a fixed schema and
-    /// role the instances come out ascending and distinct.
+    /// role, in ascending instance order. A fixed role yields distinct IDs.
     pub(crate) fn participations<'a>(
         &'a self,
         object: ObjectId,

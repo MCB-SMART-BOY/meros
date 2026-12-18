@@ -1,7 +1,6 @@
 //! Relation instances and their queries.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use crate::object::{ObjectData, ObjectMapLookup, RelationData};
 use crate::store::Store;
@@ -47,19 +46,19 @@ impl Store {
             .schemas
             .get(schema_key)
             .ok_or_else(|| MerosError::SchemaNotFound(schema_key.to_owned()))?;
-        definition.validate(bindings, &ObjectMapLookup(&self.objects), &self.schemas)?;
+        let stored = RelationData {
+            bindings: definition.resolve_bindings(
+                bindings,
+                &ObjectMapLookup(&self.objects),
+                &self.schemas,
+            )?,
+            schema_key: definition.shared_key(),
+            provenance,
+        };
         if !self.transaction_active {
             self.require_revision_headroom();
         }
         let id = self.allocate_id();
-        let stored = RelationData {
-            schema_key: Arc::from(schema_key),
-            bindings: bindings
-                .iter()
-                .map(|&(role, object)| (Arc::from(role), object))
-                .collect(),
-            provenance,
-        };
         self.indexes
             .relation_inserted(id, &stored.schema_key, &stored.bindings);
         self.objects.insert(id, ObjectData::Relation(stored));
@@ -104,14 +103,13 @@ impl Store {
         if !self.objects.contains_key(&object) {
             return Err(MerosError::NotFound(object));
         }
-        // One instance may bind the object under several roles; collapse to
-        // distinct instances in id order (Set semantics).
-        let ids: BTreeSet<ObjectId> = self
+        // The index keeps all roles of one instance adjacent.
+        let mut previous = None;
+        Ok(self
             .indexes
             .participations(object, schema_key, None)
             .map(|participation| participation.instance)
-            .collect();
-        Ok(ids.into_iter())
+            .filter(move |&id| previous.replace(id) != Some(id)))
     }
 
     /// The instances of a schema that bind `object` in the given role. A

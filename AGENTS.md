@@ -40,8 +40,8 @@ Meros 是可组合的关系计算框架。长期设计指导原则见 [设计哲
 | `crates/meros/` | 官方用户 Facade（prelude + 默认组合） |
 | `benchmarks/meros-equivalent-control/` | 独立研究/基准 workspace（功能等价普通 Rust 对照与性能矩阵） |
 | `tools/meros-uah/` | 独立 Agent Harness 工具 workspace |
-| `tools/projection-prototype/` | 独立 L2 mcbtodo 投影消费者（crates.io `meros-core` only） |
-| `tools/evidence-index/` | 第二独立消费者：Markdown 文档/链接知识证据索引 |
+| `tools/projection-prototype/` | mcbtodo 投影消费者，使用 crates.io 发布的 `meros-core` |
+| `tools/evidence-index/` | Markdown 文档和链接索引，使用仓库当前的 `meros` facade |
 | `xtask/` | 工程任务编排器与 `tasks.toml` 唯一任务清单 |
 | `specs/` | 八份冻结 Core 语义契约（保持原样）+ 模块标准 `specs/<module>/standard.md`；映射见 `specs/README.md` |
 | `docs/README.md` | 文档门户：权威层级、文档地图与放置规则 |
@@ -60,7 +60,7 @@ Meros 是可组合的关系计算框架。长期设计指导原则见 [设计哲
 
 ## Development and verification
 
-Rust 直接使用 rustup 默认工具链与 Cargo：不添加额外工具链参数，也不在配置文件中固定 Rust 版本或工具链。额外工具先通过 rustup 或 Cargo 获取，两者无法满足时由项目维护者决定。`cargo build -p meros-core` 构建核心库。纯 Rust 项目不引入其他编程语言脚本；如确有必要，需先说明原因并获得维护者同意，优先使用 `xtask` 等 Rust 原生方案。
+Rust 跟随最新 stable，直接使用 rustup 默认工具链与 Cargo。仓库不设置 MSRV，不添加额外工具链参数，也不在配置文件中固定 Rust 版本或工具链。`0.x` 开发线允许公开 API 快速演进，当前源码、测试与变更记录优先于已发布快照。额外工具先通过 rustup 或 Cargo 获取，两者无法满足时由项目维护者决定。`cargo build -p meros-core` 构建核心库。纯 Rust 项目不引入其他编程语言脚本。如确有必要，需先说明原因并获得维护者同意，优先使用 `xtask` 等 Rust 原生方案。
 
 执行覆盖变更、受影响调用方和任务所列边界的最小检查，报告实测结果。检查命令与选择方式见 [任务清单](xtask/tasks.toml) 和 [meros-verify-change](.agents/skills/meros-verify-change/SKILL.md)。工程任务统一由 `cargo xtask` 与 [`xtask/tasks.toml`](xtask/tasks.toml) 定义和执行；模块架构与标准见 [MMAS-001](docs/architecture/mmas-001-modular-architecture.md)，Agent Harness 校验仍由 UAH 负责。
 

@@ -7,17 +7,20 @@
 - **Crate 形态**：18 个独立版本化 product/conformance crate；官方用户入口是 [`meros` facade](../../crates/meros/README.md)（`meros::prelude::*` + 默认组合），`meros-core` 是其下的默认组合与兼容 Facade。
 - **状态形态**：默认 `Store` 在进程内存中；一次只允许一个写者（Rust `&mut` 借用约束保证），事务原子提交/回滚但内存默认无 WAL。
 - **线程模型**：`Store` 与 `DefaultMerosCore` 为 **`!Sync`**（内部使用 `RefCell` 缓存/事务标记）；不要假设可以多线程并行读写同一 Store。
-- **不包含**：Runtime、Workflow、Agent 编排、事件订阅/推送、分布式一致性、多写者数据库、崩溃耐久存储引擎、通用规则引擎/TMS。
+- 开发分支提供[可选的进程内 Runtime](../engineering/runtime.md)，没有内置工作流、Agent 编排、事件订阅、分布式一致性、多写者数据库、崩溃耐久存储或通用规则引擎。
 - **冻结语义边界**：`derive()` 仅显式 `Transitive` 单调闭包、无撤回——删除源对象/关系不会自动撤回派生关系；Dynamic Scope 的 Rust 闭包不可持久化，CSR v1 明确拒绝含 Dynamic Scope 的 Store（`CodecError::DynamicScopeNotPersistable`）。
+
+开发版新增 `meros::TransitiveSession`。需要反复闭合时，用 `let mut session = meros::TransitiveSession::new(&mut store);` 持有独占借用。首次 `session.derive()?` 从当前事实全量计算。此后通过会话的 `insert_relation` 和 `remove` 编辑，再调用 `derive()`。通过 `view()` 读取。输入操作各自提交，推导产品另行原子提交。若要求输入与产品一起回滚，请在普通事务内调用 `derive()`。结束会话不会触发推导，重新创建会话会重新计算。参见[实测与物化选择](../engineering/performance-matrix.md#repeated-derivation)。
 
 ## 2. 并发与线程模式
 
 | 需要 | 当前可行做法 | 注意 |
 | --- | --- | --- |
 | 单线程拥有并读写 Store | 直接持有 `Store` / `DefaultMerosCore` | 单写者，天然串行 |
-| 多线程调用方共享一个 Store | **所有者线程 + 消息传递**（命令通道到 owner，结果返回） | 推荐；Store 不离开所有者线程 |
+| 多线程调用方访问一个 Store | 可选 `meros::runtime::Runtime` 的 `execute` / `submit` / `submit_commit` | 一次只执行一项工作。只把拥有所有权的结果传出线程 |
+| 多个独立的 Store | 每个分区创建一个 Runtime | 可并行执行，跨分区没有原子提交或全局顺序 |
 | 必须跨线程加锁 | 外部 `Mutex<T>` / `RwLock` 包装整个 Store | 只是**串行化访问**，不会产生并行读者；锁内运行 `!Send` 需在 owner/包装层小心处理 |
-| 真正并行读者/并发写者 | 目前不支持；属于 Roadmap Conditional 的 `Sync` / 并发后端方向 | 需真实消费者证据与 Stage A；不要把外部锁宣传为并行读取 |
+| 同一个 Store 上的并行读者或并发写者 | 目前不支持；属于 Roadmap Conditional 的 `Sync` / 并发后端方向 | 需真实消费者证据与 Stage A；不要把外部锁宣传为并行读取 |
 
 详见 [API Friction](../engineering/api-friction.md) 的 `Store !Sync` 行与 [`specs/`](../../specs/README.md)。
 
@@ -46,7 +49,7 @@
 **已有实测（都带明确边界，勿过度外推）**：
 
 - 投影消费者（`projection-prototype`）：真实 mcbtodo Vault 小夹具微基准 + 合成规模探针覆盖 **1k / 10k / 100k 实体**；10k / 100k 规模下 import、增量更新、图查询、CSR/JSON 导出恢复均完成，20 次重复更新后 `VmRSS` 不单调增长。具体时间、内存与边界见 [L2 验证记录](../../tools/projection-prototype/docs/l2-validation.md#synthetic-scale-repeated-update-and-long-running-memory-measurements)。
-- 性能矩阵与等价对照：10k/100k 稀疏/稠密基图与单层/多层有界推导森林、事务/取消/CSR 预算测量见 [性能矩阵](../engineering/performance-matrix.md)（单机单次合成基线，含 `100k-multi-forest` 因超过 CSR 16 MiB 流预算被 `ResourceLimit:stream` 拒绝的真实预算后果）；等价对照见 [功能等价成本对照](../archive/evidence/meros-equivalent-cost-comparison.md)。当前明确风险是 **build+derive**（Meros 显著慢于 plain 对照），事务提交/回滚与 save/recover 同量级或略快；不要把局部结果外推到并发或多租户。
+- [构建与推导分段对照](../engineering/performance-matrix.md#build-and-derivation)记录了两个合成小图和 10k/100k 有界森林的实测。推导按 Schema 读取一次输入，最坏情况下仍会生成平方数量的关系和谱系。规划、写入和快照容量需要分别估算。使用 `cargo xtask run derive-stages` 复测小图。`100k-multi-forest` 可以完成推导，但导出超过 CSR v1 的 16 MiB 上限。
 - 第二独立消费者 `evidence-index`：真实 `docs/`/`specs/` Markdown 扫描、文档/链接关系增量更新、CSR 恢复与漂移检查均在毫秒级运行；测试数、文档/链接计数与测量记录见 [evidence-index README](../../tools/evidence-index/README.md) 与 [validation.md](../../tools/evidence-index/docs/validation.md)。
 
 **资源预算（默认实现）**：

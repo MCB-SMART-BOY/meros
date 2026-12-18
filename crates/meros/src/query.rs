@@ -2,7 +2,7 @@
 //!
 //! [`Query`] is a thin convenience wrapper around the public read contracts
 //! re-exported by `meros-core`. It does not add Core semantics, cache state or
-//! alter transaction read consistency; every call delegates directly to the
+//! alter transaction read consistency. All reads use the same
 //! borrowed store. Because the wrapper only requires [`StoreRead`], it works
 //! uniformly with the default [`Store`](meros_core::Store),
 //! [`BoundStore`](meros_core::BoundStore), snapshot views and any other
@@ -44,15 +44,16 @@ impl<'a, S: StoreRead> Query<'a, S> {
             .collect()
     }
 
-    /// Typed read of a data payload.
-    pub fn get<T: 'static>(&self, id: ObjectId) -> Result<&T, MerosError> {
+    /// Typed read of a data payload. The reference borrows the store, so
+    /// callers may return it from a temporary `Query::new(store)`.
+    pub fn get<T: 'static>(&self, id: ObjectId) -> Result<&'a T, MerosError> {
         self.store.get::<T>(id)
     }
 
     /// Typed batch read that fails fast on the first error.
     ///
-    /// Reads are issued in input order and the references borrow from `self`.
-    pub fn get_many<T: 'static>(&self, ids: &[ObjectId]) -> Result<Vec<&T>, MerosError> {
+    /// Reads are issued in input order and the references borrow the store.
+    pub fn get_many<T: 'static>(&self, ids: &[ObjectId]) -> Result<Vec<&'a T>, MerosError> {
         ids.iter().map(|&id| self.store.get::<T>(id)).collect()
     }
 
@@ -60,28 +61,69 @@ impl<'a, S: StoreRead> Query<'a, S> {
     ///
     /// Each item is either the typed reference or the error for that id;
     /// failures do not short-circuit the remaining lookups.
-    pub fn get_many_each<T: 'static>(&self, ids: &[ObjectId]) -> Vec<Result<&T, MerosError>> {
+    pub fn get_many_each<T: 'static>(&self, ids: &[ObjectId]) -> Vec<Result<&'a T, MerosError>> {
         ids.iter().map(|&id| self.store.get::<T>(id)).collect()
     }
 
     /// Relation instances of `schema_key`, in ascending id order.
-    pub fn relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
+    pub fn relations_of<'q>(
+        &self,
+        schema_key: &'q str,
+    ) -> Result<impl Iterator<Item = ObjectId> + 'q + use<'a, 'q, S>, MerosError>
+    where
+        'a: 'q,
+    {
         self.store.relations_of(schema_key)
     }
 
     /// Relation instances binding `object` under `role` in `schema_key`.
-    pub fn involving_role(
+    pub fn involving_role<'q>(
         &self,
-        schema_key: &str,
-        role: &str,
+        schema_key: &'q str,
+        role: &'q str,
         object: ObjectId,
-    ) -> Result<Vec<ObjectId>, MerosError> {
+    ) -> Result<impl Iterator<Item = ObjectId> + 'q + use<'a, 'q, S>, MerosError>
+    where
+        'a: 'q,
+    {
         self.store.involving_role(schema_key, role, object)
     }
 
-    /// Binding pairs of a relation instance in storage insertion order.
-    pub fn bindings_of(&self, id: ObjectId) -> Result<Vec<(String, ObjectId)>, MerosError> {
+    /// Iterate in storage insertion order, borrowing role names from the store.
+    pub fn bindings_of(
+        &self,
+        id: ObjectId,
+    ) -> Result<impl Iterator<Item = (&'a str, ObjectId)> + use<'a, S>, MerosError> {
         self.store.bindings_of(id)
+    }
+
+    /// Match exactly two bindings with distinct role names, in the requested
+    /// order. Both roles may bind the same object. A different shape (including
+    /// extra or repeated bindings) returns `Ok(None)`. Lookup errors propagate.
+    ///
+    /// This matches the instance, independent of the schema's multiplicities.
+    /// Use [`Self::bindings_of`] for multi-valued roles or arbitrary arity.
+    pub fn binding_pair(
+        &self,
+        id: ObjectId,
+        first: &str,
+        second: &str,
+    ) -> Result<Option<(ObjectId, ObjectId)>, MerosError> {
+        let mut bindings = self.bindings_of(id)?;
+        let (Some((a, x)), Some((b, y)), None) =
+            (bindings.next(), bindings.next(), bindings.next())
+        else {
+            return Ok(None);
+        };
+        Ok(if first == second {
+            None
+        } else if (a, b) == (first, second) {
+            Some((x, y))
+        } else if (a, b) == (second, first) {
+            Some((y, x))
+        } else {
+            None
+        })
     }
 
     /// Resolved direct members of a scope.
@@ -107,5 +149,56 @@ impl<'a, S: StoreRead> Query<'a, S> {
     /// Current committed store revision.
     pub fn revision(&self) -> Revision {
         self.store.revision()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::prelude::*;
+
+    #[test]
+    fn reads_borrow_the_store_and_pairs_match_exactly_by_name() -> Result<(), MerosError> {
+        let mut store = Store::new();
+        store.register_type::<u8>("number")?;
+        SchemaBuilder::new("pair")
+            .zero_or_more("a", RoleTarget::Any)
+            .zero_or_more("b", RoleTarget::Any)
+            .register(&mut store)?;
+        let x = store.insert(1_u8, Provenance::Declared)?;
+        let y = store.insert(2_u8, Provenance::Declared)?;
+        let mut insert = |bindings: &[(&str, ObjectId)]| {
+            store
+                .insert_relation("pair", bindings, Provenance::Declared)
+                .map(|id| id.object_id())
+        };
+        let pair = insert(&[("b", y), ("a", x)])?;
+        let same = insert(&[("a", x), ("b", x)])?;
+        let missing = insert(&[("a", x)])?;
+        let repeated = insert(&[("a", x), ("a", y)])?;
+        let extra = insert(&[("a", x), ("b", y), ("b", x)])?;
+
+        let value = Query::new(&store).get::<u8>(x)?;
+        let many = Query::new(&store).get_many::<u8>(&[x, y])?;
+        let each = Query::new(&store).get_many_each::<u8>(&[x, y]);
+        let bindings = Query::new(&store).bindings_of(pair)?;
+        assert_eq!(
+            (*value, many, each),
+            (1, vec![&1, &2], vec![Ok(&1), Ok(&2)])
+        );
+        assert!(bindings.eq([("b", y), ("a", x)]));
+
+        let query = Query::new(&store);
+        assert_eq!(query.binding_pair(pair, "a", "b")?, Some((x, y)));
+        assert_eq!(query.binding_pair(same, "a", "b")?, Some((x, x)));
+        assert_eq!(query.binding_pair(pair, "a", "c")?, None);
+        assert_eq!(query.binding_pair(repeated, "a", "a")?, None);
+        for id in [missing, repeated, extra] {
+            assert_eq!(query.binding_pair(id, "a", "b")?, None);
+        }
+        assert_eq!(
+            query.binding_pair(x, "a", "b"),
+            Err(MerosError::NotARelation(x))
+        );
+        Ok(())
     }
 }
