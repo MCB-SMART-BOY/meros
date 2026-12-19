@@ -309,12 +309,12 @@ fn compare_reports(
     checks.eq(
         &format!("{phase} relations added"),
         &plain.relations_added,
-        &adapter.relations_added,
+        &adapter.relations_added(),
     );
     checks.eq(
         &format!("{phase} relations removed"),
         &plain.relations_removed,
-        &adapter.relations_removed,
+        &adapter.relations_removed(),
     );
     checks.eq(
         &format!("{phase} broken links"),

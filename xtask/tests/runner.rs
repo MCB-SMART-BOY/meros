@@ -1,29 +1,11 @@
+mod support;
+
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
-use xtask::manifest::{Manifest, Task};
+use std::path::Path;
+
+use support::TempDir;
+use xtask::manifest::{Kind, Manifest};
 use xtask::runner;
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> Self {
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("xtask-runner-test-{}-{suffix}", std::process::id()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn write_manifest(root: &Path, text: &str) {
     fs::create_dir_all(root.join("xtask")).unwrap();
@@ -62,14 +44,15 @@ description = "conformance"
 argv = ["cargo", "test", "-p", "meros-core", "--test", "modular_composition"]
 effect = "read-only"
 
-[tasks.repo-index-check]
-description = "check"
-argv = ["cargo", "run", "-p", "meros-repo-index", "--", "check"]
-effect = "read-only"
+[tasks.timer]
+description = "release benchmark"
+argv = ["cargo", "bench"]
+effect = "artifact"
+kind = "bench"
 
-[tasks.repo-index-update]
+[tasks.write]
 description = "update"
-argv = ["cargo", "run", "-p", "meros-repo-index", "--", "update"]
+argv = ["cargo", "fmt"]
 effect = "repository-write"
 
 [tasks.release-metadata]
@@ -92,11 +75,11 @@ tasks = ["cargo-ok"]
 
 [profiles.performance]
 description = "performance"
-tasks = ["cargo-ok"]
+tasks = ["timer"]
 
 [profiles.release]
 description = "release"
-tasks = ["cargo-ok", "release-metadata", "package-check"]
+tasks = ["release-metadata", "package-check"]
 "#
     )
 }
@@ -203,7 +186,7 @@ fn repository_write_tasks_cannot_be_placed_in_profiles() {
             "",
             r#"[profiles.quick]
 description = "quick"
-tasks = ["repo-index-update"]
+tasks = ["write"]
 "#,
         ),
     );
@@ -213,15 +196,86 @@ tasks = ["repo-index-update"]
 }
 
 #[test]
+fn invalid_release_and_timing_profile_edits_fail_preflight() {
+    let original = manifest_text("", "");
+    for (before, after, reason) in [
+        (
+            "tasks = [\"timer\"]",
+            "tasks = [\"cargo-ok\"]",
+            "timing and verification",
+        ),
+        (
+            "[\"release-metadata\", \"package-check\"]",
+            "[\"cargo-ok\", \"package-check\"]",
+            "duplicate task id",
+        ),
+        (
+            "[\"release-metadata\", \"package-check\"]",
+            "[\"release-metadata\"]",
+            "must include package-check",
+        ),
+    ] {
+        let manifest: Manifest = toml::from_str(&original.replace(before, after)).unwrap();
+        let error = manifest.validate().unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
 fn repository_manifest_validates() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("xtask lives inside repository root");
     let manifest = Manifest::load(&root.join("xtask/tasks.toml")).unwrap();
-    assert_eq!(
-        manifest.profiles["quick"].tasks,
-        vec!["format", "lint-workspace", "test-workspace"]
-    );
-    let task: &Task = &manifest.tasks["format"];
-    assert!(task.description.contains("formatting"));
+    let ci = manifest.resolve_profile("ci").unwrap();
+    let release = manifest.resolve_profile("release").unwrap();
+    assert!(release.len() > ci.len());
+    assert!(ci.iter().zip(&release).all(|(a, b)| a.id == b.id));
+    assert!(release.iter().any(|t| t.id == "package-check"));
+    for id in [
+        "test-workspace",
+        "harness",
+        "evidence-index",
+        "control-tests",
+    ] {
+        assert_eq!(ci.iter().filter(|step| step.id == id).count(), 1, "{id}");
+    }
+    for profile in ["quick", "ci", "release", "performance"] {
+        let steps = manifest.resolve_profile(profile).unwrap();
+        assert!(
+            steps
+                .iter()
+                .all(|step| (step.task.kind == Kind::Bench) == (profile == "performance"))
+        );
+        assert!(!steps.iter().any(|step| {
+            step.task
+                .argv
+                .iter()
+                .any(|arg| arg.contains("projection-prototype"))
+        }));
+    }
+}
+
+#[test]
+fn case_routes_reject_wrong_kind_or_missing_id_before_launch() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    for (command, case, ok) in [
+        ("bench", "relation-updates", true),
+        ("smoke", "relation-identity", true),
+        ("bench", "relation-identity", false),
+        ("smoke", "relation-updates", false),
+        ("bench", "package-check", false),
+        ("smoke", "missing", false),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .current_dir(root)
+            .args([command, case, "--dry-run"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), ok, "{command} {case}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).contains("dry-run"),
+            ok
+        );
+    }
 }

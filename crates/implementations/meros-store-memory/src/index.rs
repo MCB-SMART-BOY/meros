@@ -164,6 +164,12 @@ impl Indexes {
             .copied()
     }
 
+    pub(crate) fn participation_count(&self, object: ObjectId) -> usize {
+        self.bindings_by_object
+            .get(&object)
+            .map_or(0, BTreeSet::len)
+    }
+
     /// Instances binding `object` under any role. One entry per participation:
     /// an instance binding the object under several roles appears once per
     /// role, so callers that report instances deduplicate.

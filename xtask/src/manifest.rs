@@ -23,12 +23,33 @@ impl Effect {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    #[default]
+    Check,
+    Bench,
+    Smoke,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Check => "check",
+            Self::Bench => "bench",
+            Self::Smoke => "smoke",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Task {
     pub description: String,
     pub argv: Vec<String>,
     pub effect: Effect,
+    #[serde(default)]
+    pub kind: Kind,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -79,9 +100,6 @@ impl Manifest {
 
         for (id, task) in &self.tasks {
             check_id("task", id, &mut errors);
-            if task.description.trim().is_empty() {
-                errors.push(format!("tasks.{id}: description must not be empty"));
-            }
             validate_task(id, task, &mut errors);
         }
 
@@ -106,6 +124,11 @@ impl Manifest {
                     ));
                     continue;
                 };
+                if (name == "performance") != (task.kind == Kind::Bench) {
+                    errors.push(format!(
+                        "profiles.{name}: timing and verification must be separate ({task_id})"
+                    ));
+                }
                 match task.effect {
                     Effect::RepositoryWrite | Effect::External => {
                         errors.push(format!(
@@ -141,20 +164,12 @@ impl Manifest {
             }
         }
 
-        if let (Some(ci), Some(release)) = (self.profiles.get("ci"), self.profiles.get("release")) {
-            if release.tasks.len() < ci.tasks.len()
-                || release.tasks[..ci.tasks.len()] != ci.tasks[..]
-            {
-                errors.push(
-                    "profiles.release: must start with all ci tasks in the same order".to_string(),
-                );
+        if let Some(release) = self.profiles.get("release") {
+            if !release.tasks.iter().any(|task| task == "package-check") {
+                errors.push("profiles.release must include package-check".to_string());
             }
-            for required in ["release-metadata", "package-check"] {
-                if !release.tasks.iter().any(|task| task == required) {
-                    errors.push(format!(
-                        "profiles.release: must include release task {required}"
-                    ));
-                }
+            if let Err(error) = self.resolve_profile("release") {
+                errors.push(error);
             }
         }
 
@@ -207,7 +222,23 @@ impl Manifest {
             .profiles
             .get(name)
             .ok_or_else(|| format!("unknown profile before side effects: {name}"))?;
-        self.resolve_tasks(&profile.tasks)
+        // The release plan always extends CI. No second copy or recursive
+        // workflow language. Resolve the entire plan before the first spawn.
+        if name == "release" {
+            let ci = self
+                .profiles
+                .get("ci")
+                .ok_or("missing required profile: ci")?;
+            let tasks = ci
+                .tasks
+                .iter()
+                .chain(&profile.tasks)
+                .cloned()
+                .collect::<Vec<_>>();
+            self.resolve_tasks(&tasks)
+        } else {
+            self.resolve_tasks(&profile.tasks)
+        }
     }
 }
 
@@ -226,6 +257,13 @@ fn check_id(kind: &str, id: &str, errors: &mut Vec<String>) {
 }
 
 pub(crate) fn validate_task(id: &str, task: &Task, errors: &mut Vec<String>) {
+    match (task.kind, task.effect) {
+        (Kind::Smoke, Effect::ReadOnly) | (Kind::Bench, Effect::Artifact) | (Kind::Check, _) => {}
+        _ => errors.push(format!(
+            "tasks.{id}: unexpected effect for {}",
+            task.kind.as_str()
+        )),
+    }
     if task.description.trim().is_empty() {
         errors.push(format!("tasks.{id}: description must not be empty"));
     }
@@ -269,14 +307,4 @@ fn path_escapes_repository(arg: &str) -> bool {
         return true;
     }
     arg.split(['/', '\\', '=']).any(|segment| segment == "..")
-}
-
-pub fn validate_task_for_test(id: &str, task: &Task) -> Result<(), String> {
-    let mut errors = Vec::new();
-    validate_task(id, task, &mut errors);
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors.join("\n"))
-    }
 }

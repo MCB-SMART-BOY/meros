@@ -1,4 +1,4 @@
-# Meros 0.3.0 操作边界指南
+# Meros 0.3.1 操作边界指南
 
 桌面程序或命令行工具可以直接持有内存 `Store`。常驻服务有多个提交方时，可以让可选的 [Runtime](../engineering/runtime.md) 持有 Store。需要从进程崩溃中恢复时，还要决定谁保存权威数据、怎样发布快照、怎样识别已执行的请求。
 
@@ -13,7 +13,7 @@
 
 ## 2. 并发与线程模式
 
-默认 `Store` 与 `DefaultMerosCore` 都是 `!Sync`。开启 `runtime` 后，一条所有者线程处理一个分区的有界队列。在已建好的 Rust 项目内运行 `cargo add meros@0.3.0 --features runtime`，替换 `src/main.rs`，再执行 `cargo run`。成功时程序静默退出。
+默认 `Store` 与 `DefaultMerosCore` 都是 `!Sync`。开启 `runtime` 后，一条所有者线程处理一个分区的有界队列。在已建好的 Rust 项目内运行 `cargo add meros@0.3.1 --features runtime`，替换 `src/main.rs`，再执行 `cargo run`。成功时程序静默退出。
 
 ```rust
 use meros::{Provenance, Store, runtime::Runtime};

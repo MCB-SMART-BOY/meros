@@ -1,6 +1,6 @@
 # 标准、crate 与实现的兼容矩阵
 
-应用集成先查[发布版本](../releases/v0.3.md)。替换模块时，在下方依次核对标准、实现的能力声明和一致性套件。标准 1.0、`meros 0.3.0`、`meros-core 0.4.0` 与 CSR 格式 1 分别描述语义、Rust 入口、默认组合和快照字节，可以同时成立。
+本表列出当前源码中可组合的契约、能力和实现。包版本由 Cargo 清单给出，[发布快照](../releases/changelog.md#v031)另列。标准号标识语义，crate 版本标识分发包，CSR 格式号标识字节布局。这三种标识都不承诺保留历代 Rust 接口或旧格式读写链。
 
 ## Standard versions
 
@@ -32,6 +32,7 @@
 | 读写和原子提交 | [store](../../crates/mechanisms/meros-store/README.md) · [transaction](../../crates/mechanisms/meros-transaction/README.md) | [store-memory](../../crates/implementations/meros-store-memory/README.md) |
 | 索引查询 | [query](../../crates/mechanisms/meros-query/README.md) | [query-indexed](../../crates/implementations/meros-query-indexed/README.md) |
 | 推导计划 | [derivation](../../crates/mechanisms/meros-derivation/README.md) | [derivation-transitive](../../crates/implementations/meros-derivation-transitive/README.md) |
+| 有向无环图 | [dag](../../crates/mechanisms/meros-dag/README.md) | 独立工具，按调用方提供的键维护拓扑 |
 | 快照编解码 | [codec](../../crates/mechanisms/meros-codec/README.md) | [codec-csr](../../crates/implementations/meros-codec-csr/README.md) |
 
 
@@ -42,19 +43,22 @@
 | `meros-object` | 0.2.0 | Object 1.0 | `object.base` |
 | `meros-schema` | 0.2.1 | Schema 1.0 | `schema.base` |
 | `meros-scope` | 0.4.1 | Scope 1.0 | `scope.base`, `scope.dynamic` |
-| `meros-relation` | 0.3.0 | Relation 1.0 | `relation.base` |
+| `meros-relation` | 0.3.1 | Relation 1.0 | `relation.base` |
 | `meros-store` | 0.4.0 | Store 1.0 | `store.base` |
 | `meros-query` | 0.3.0 | Query 1.0 | `query.base` |
 | `meros-transaction` | 0.3.0 | Transaction 1.0 | `transaction.base` |
+| `meros-dag` | 0.1.0 | DAG utility 1.0 | `dag.ordered` |
 | `meros-derivation` | 0.3.0 | Derivation 1.0 | `derivation.base` |
-| `meros-codec` | 0.3.0 | Codec 1.0 | `codec.base`, `codec.clone-import` |
-| `meros-store-memory` | 0.4.0 | Store 1.0 | `store.base`, `store.transactional`, `scope.dynamic` |
+| `meros-codec` | 0.3.1 | Codec 1.0 | `codec.base`, `codec.clone-import` |
+| `meros-store-memory` | 0.4.1 | Store 1.0 | `store.base`, `store.transactional`, `scope.dynamic` |
 | `meros-query-indexed` | 0.3.0 | Query 1.0 | `query.base`, `query.indexed` |
 | `meros-derivation-transitive` | 0.3.0 | Derivation 1.0 | `derivation.base`, `derivation.transitive` |
 | `meros-codec-csr` | 0.2.0 | Codec 1.0 | `codec.base`, `codec.clone-import`; CSR v1 |
-| `meros-core` | 0.4.0 | Composition 1.0 | `composition.default` |
+| `meros-core` | 0.4.1 | Composition 1.0 | `composition.default` |
 | `meros-conformance` | 0.3.0 | Conformance 1.0 | `conformance.store`, `conformance.module` |
-| `meros` | 0.3.0 | Facade 1.0 | `facade.default` |
+| `meros` | 0.3.1 | Facade 1.0 | `facade.default` |
+
+`meros 0.3.1` 新增的关系差分、直接支持计数变化和进程内版本窗口由入口库负责。`RelationRead::bindings_with_provenance` 让后端一次查找即可返回绑定和来源。标准版本和快照格式保持不变。
 
 Meros v0.3.0 changes the [`RelationRead` methods](../../crates/semantics/meros-relation/CHANGELOG.md). Implementations now return iterators for instance enumeration, role lookup and binding reads. The Relation 1.0 ordering and error contracts and the CSR v1 format are unchanged.
 
@@ -67,7 +71,7 @@ The independent workspaces exercise different dependency sources.
 | `benchmarks/meros-equivalent-control` | Current checkout of `meros-core` |
 | `tools/meros-uah` | None |
 
-仓库外的 `meros-repo-index` 独立维护。[mcbtodo 0.2.3](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.2.3) 使用 crates.io 的 `meros 0.3.0` 与 `runtime` 特性。
+仓库外的 `meros-repo-index` 独立维护。mcbtodo 使用 `meros 0.3.1` 和 `meros-dag 0.1.0`，具体依赖以其 Cargo 清单为准。[mcbtodo 0.2.3](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.2.3) 使用 crates.io 的 `meros 0.3.0` 与 `runtime` 特性。
 
 ## Public conformance suites
 

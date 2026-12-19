@@ -11,14 +11,15 @@ dependencies = [
 
 [[package]]
 name = "meros"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "meros-core",
+ "meros-dag",
 ]
 
 [[package]]
 name = "meros-codec"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "meros-derivation",
  "meros-object",
@@ -48,7 +49,7 @@ dependencies = [
 
 [[package]]
 name = "meros-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "meros-codec",
  "meros-codec-csr",
@@ -66,6 +67,10 @@ dependencies = [
  "meros-transaction",
  "meros-types",
 ]
+
+[[package]]
+name = "meros-dag"
+version = "0.1.0"
 
 [[package]]
 name = "meros-derivation"
@@ -131,7 +136,7 @@ dependencies = [
 
 [[package]]
 name = "meros-relation"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "meros-object",
  "meros-provenance",
@@ -171,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "meros-store-memory"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "meros-codec",
  "meros-derivation",

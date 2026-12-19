@@ -1,7 +1,6 @@
-//! cargo test --release -p meros --features runtime --test runtime_cost -- --ignored --nocapture
+//! cargo xtask bench runtime-cost
 //! Each mode overwrites the same 16 counters in the same order. The worker
 //! and fixture are created outside the timer. All paths return Arc<Commit<_>>.
-#![cfg(feature = "runtime")]
 
 use std::collections::VecDeque;
 use std::hint::black_box;
@@ -131,10 +130,12 @@ fn measure<const BATCH: usize>(mode: Mode, round: usize, writes: usize) {
     }
 }
 
-#[test]
-#[ignore = "release timing experiment"]
-fn runtime_cost() {
+fn main() {
+    if !std::env::args_os().any(|arg| arg == "--bench") {
+        return; // cargo test --all-targets builds this driver too
+    }
     let rounds = std::env::var("MEROS_RUNTIME_ROUNDS").map_or(3, |n| n.parse::<usize>().unwrap());
+    assert!(rounds > 0, "at least one measured round is required");
     let mut modes = [
         Mode::Direct,
         Mode::Execute,
@@ -142,7 +143,7 @@ fn runtime_cost() {
         Mode::Pipeline8,
     ];
     println!(
-        "\nround,mode,batch,commits,wall_ns_per_write,pre_mean_ns,body_mean_ns,post_mean_ns,arc4_mean_ns,receipt_p50_ns,receipt_p95_ns"
+        "round,mode,batch,commits,wall_ns_per_write,pre_mean_ns,body_mean_ns,post_mean_ns,arc4_mean_ns,receipt_p50_ns,receipt_p95_ns"
     );
     for round in 0..=rounds {
         let writes = if round == 0 { 1024 } else { 16_384 };

@@ -1,6 +1,6 @@
 [package]
 name = "meros"
-version = "0.3.0"
+version = "0.3.1"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -11,7 +11,8 @@ readme = "README.md"
 runtime = []
 
 [dependencies]
-meros-core = { version = "0.4.0", path = "../meros-core" }
+meros-dag = { version = "0.1.0", path = "../mechanisms/meros-dag" }
+meros-core = { version = "0.4.1", path = "../meros-core" }
 
 [lints]
 workspace = true
@@ -23,3 +24,12 @@ profiles = ["facade.default"]
 
 [dev-dependencies]
 meros-conformance = { version = "0.3.0", path = "../meros-conformance" }
+
+[[bench]]
+name = "runtime_cost"
+harness = false
+required-features = ["runtime"]
+
+[[bench]]
+name = "relation_updates"
+harness = false

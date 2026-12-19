@@ -693,3 +693,56 @@ fn transaction_rollback_restores_removed_historical_product_and_lineage() {
     assert_eq!(store.derive().unwrap(), 0);
     assert_eq!(store.revision(), committed_revision);
 }
+
+/// A live view rebuilt from declarations loses a pair only after both paths
+/// disappear. The historical Store retains its original proof in both cases.
+#[test]
+fn two_paths_distinguish_live_reachability_from_historical_products() {
+    let mut history = base_store();
+    annotated_schema(&mut history);
+    let nodes = [0, 1, 2, 3].map(|i| node(&mut history, i));
+    let mut inputs = edge_set(&[(0, 1), (1, 3), (0, 2), (2, 3)]);
+    let ids: BTreeMap<_, _> = inputs
+        .iter()
+        .map(|&(x, y)| ((x, y), edge(&mut history, nodes[x], nodes[y])))
+        .collect();
+    assert_eq!(history.derive().unwrap(), 1);
+    let product = derived_ids(&history)[0];
+    let proof = history.lineage_of(product).unwrap();
+
+    for (cut, still_reachable) in [((1, 3), true), ((2, 3), false)] {
+        assert!(inputs.remove(&cut));
+        history.remove(ids[&cut]).unwrap();
+        let actual: EdgeSet = history
+            .relations_of(SCHEMA)
+            .unwrap()
+            .filter(|&id| history.provenance_of(id) == Some(Provenance::Declared))
+            .map(|id| endpoint_indices(&history, id))
+            .collect();
+        assert_eq!(actual, inputs);
+        let fresh = run_graph("diamond after cutting a path", nodes.len(), &actual);
+        assert_eq!(fresh.contains_key(&(0, 3)), still_reachable);
+
+        let revision = history.revision();
+        assert_eq!(history.derive().unwrap(), 0);
+        assert_eq!(history.revision(), revision);
+        assert_eq!(derived_ids(&history), [product]);
+        assert_eq!(endpoint_indices(&history, product), (0, 3));
+        assert_eq!(history.lineage_of(product).unwrap(), proof);
+    }
+}
+
+#[test]
+fn a_disconnected_cycle_cannot_support_old_paths_from_outside() {
+    // 0 enters the 1 <-> 2 cycle via a single declared edge, and 2 reaches 3.
+    // A cached 0 -> 2 must never become an independent reason to keep 0 -> 3.
+    let mut inputs = edge_set(&[(0, 1), (1, 2), (2, 1), (2, 3)]);
+    let before = run_graph("external input to a cycle", 4, &inputs);
+    assert!(before.contains_key(&(0, 2)) && before.contains_key(&(0, 3)));
+    assert!(inputs.remove(&(0, 1)));
+    let after = run_graph("cycle without its external input", 4, &inputs);
+    assert!(after.keys().all(|&(from, _)| from != 0));
+    assert!(after.contains_key(&(1, 3)) && after.contains_key(&(1, 1)));
+    assert!(inputs.insert((0, 1)));
+    assert_eq!(run_graph("restored entry", 4, &inputs), before);
+}

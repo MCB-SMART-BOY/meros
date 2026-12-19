@@ -1,6 +1,6 @@
 # 参与 Meros 开发
 
-从[第一个可运行示例](docs/guides/getting-started.md)了解调用方，再沿[事务路径](docs/engineering/architecture.md)找到代码。使用最新 stable Rust 与默认 Cargo。仓库工具优先用 Rust 和 `xtask`，新增其他脚本语言文件之前先说明原因并取得维护者同意。
+从[第一个可运行示例](docs/guides/getting-started.md)了解调用方，再沿[事务路径](docs/engineering/architecture.md)找到代码。使用最新 stable Rust 与默认 Cargo。工程工具、测试与基准使用 Rust，由 `cargo xtask` 组织。
 
 ## 先决定改哪一层
 
@@ -14,17 +14,17 @@
 ## 在仓库根目录验证
 
 ```sh
-cargo xtask check
+cargo xtask quick
 cargo xtask verify
-cargo test --locked -p meros --features runtime
-cargo test --locked --manifest-path tools/evidence-index/Cargo.toml
 ```
+
+`quick` 覆盖快速回归，`verify` 与 `ci` 运行同一套完整检查。`cargo xtask smoke --list` 列出行为场景，`cargo xtask bench --list` 列出独立基准。改动任务组合或包版本后运行 `cargo xtask evidence --write`，并复查生成差异。
 
 `cargo xtask docs` 可快速检查链接。独立消费者与基准各有自己的锁文件。按[验证清单](docs/engineering/verification.md)复查受影响目标，说明未跑的项目与原因。工程任务在 [tasks.toml](xtask/tasks.toml) 声明，协作约定见 [AGENTS.md](AGENTS.md)。
 
 ## 发布前
 
-`0.x` 可以引入破坏性的 Rust 接口变动。同步迁移调用方、测试和示例，并在[变更记录](docs/releases/changelog.md)写明替换方式。每个正式 crate 独立版本化，维护各自的 README、CHANGELOG 和标准元数据。`cargo xtask release-check` 只做预检。打标签、上传 crate 和创建 GitHub Release 由维护者分别执行。
+跟随最新 stable Rust。主线允许破坏性变更，切换时同步迁移调用方、测试和示例，删除旧实现、别名和双写路径。历史复现实验标明依赖来源。需要保留用户数据时由应用提供可核验的一次性转换，运行路径只维护当前格式。请在[变更记录](docs/releases/changelog.md)写明替换方式。每个正式 crate 独立版本化，维护各自的 README、CHANGELOG 和标准元数据。`cargo xtask release-check` 只做预检。打标签、上传 crate 和创建 GitHub Release 由维护者分别执行。
 
 ## Licensing and contributions
 

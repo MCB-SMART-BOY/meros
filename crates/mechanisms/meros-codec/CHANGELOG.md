@@ -1,5 +1,9 @@
 # Changelog — meros-codec
 
+## 0.3.1
+
+- Forward combined relation binding and provenance reads through `BoundStore`. Snapshot formats are unchanged.
+
 ## 0.3.0
 
 - Forward `TransactionalStore::transaction` through `BoundStore` to preserve the backend's error handling.

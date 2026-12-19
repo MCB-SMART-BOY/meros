@@ -9,7 +9,7 @@
 //! seed: the same seed always produces an identical trace, and divergent seeds
 //! produce different ones.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use meros_core::{MerosError, Multiplicity, ObjectId, Provenance, RoleTarget, Store, Transaction};
 
@@ -568,7 +568,39 @@ fn setup() -> (Store, Vec<ModelSchema>) {
 }
 
 // -- simulation ---------------------------------------------------------------
+#[derive(Default)]
+struct Coverage {
+    kinds: BTreeSet<Op>,
+    changes: usize,
+    errors: HashMap<std::mem::Discriminant<MerosError>, MerosError>,
+}
 
+impl Coverage {
+    fn observe_error(&mut self, error: &MerosError) {
+        self.errors
+            .entry(std::mem::discriminant(error))
+            .or_insert_with(|| error.clone());
+    }
+
+    fn assert_all_operations(&self) {
+        use Op::*;
+        assert_eq!(
+            self.kinds,
+            BTreeSet::from([
+                InsertPayload,
+                CreateScope,
+                InsertRelation,
+                AddMember,
+                RemoveMember,
+                UpdatePayload,
+                Txn,
+                Remove,
+            ])
+        );
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Op {
     InsertPayload,
     CreateScope,
@@ -1286,6 +1318,7 @@ fn tick_check(store: &mut Store, model: &Model, models: &[ModelSchema], rng: &mu
 /// What one simulation run produced: the per-step trace plus transaction
 /// outcome counters used by the gate's ratio assertions.
 struct SimOutcome {
+    coverage: Coverage,
     trace: Vec<String>,
     /// Transactions started.
     txns: usize,
@@ -1299,6 +1332,7 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
     let (mut store, models) = setup();
     let mut model = Model::new();
     let mut rng = Rng::new(seed);
+    let mut coverage = Coverage::default();
     let mut trace = Vec::with_capacity(steps as usize);
     let mut txns = 0usize;
     let mut txn_failed = 0usize;
@@ -1330,6 +1364,8 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
             }
         };
 
+        coverage.kinds.insert(op);
+        let baseline = store.revision();
         let entry = match op {
             Op::InsertPayload => {
                 let value = rng.next_u64();
@@ -1384,6 +1420,7 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
                         format!("scope [{}] ok#{raw}", join_raws(&member_raws))
                     }
                     (Err(e), Err(w)) => {
+                        coverage.observe_error(e);
                         // Referential integrity: the exact same rejection, and
                         // nothing was allocated.
                         assert_eq!(e, w);
@@ -1436,6 +1473,7 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
                         format!("rel {} {:?} ok#{raw}", model_schema.key, bindings_raw)
                     }
                     (Err(e), Err(w)) => {
+                        coverage.observe_error(e);
                         assert_eq!(e, w);
                         format!("rel {} {:?} err {e:?}", model_schema.key, bindings_raw)
                     }
@@ -1453,6 +1491,7 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
                         if *changed { "ok" } else { "noop" }
                     ),
                     (Err(e), Err(w)) => {
+                        coverage.observe_error(e);
                         assert_eq!(e, w);
                         format!("mem+ #{scope_raw}<-#{member_raw} err {e:?}")
                     }
@@ -1470,6 +1509,7 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
                         if *changed { "ok" } else { "noop" }
                     ),
                     (Err(e), Err(w)) => {
+                        coverage.observe_error(e);
                         assert_eq!(e, w);
                         format!("mem- #{scope_raw}<-{member_raw} err {e:?}")
                     }
@@ -1509,6 +1549,7 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
                         format!("upd #{target_raw} as {write_key} v{value} ok")
                     }
                     (Err(e), Err(w)) => {
+                        coverage.observe_error(e);
                         assert_eq!(e, w);
                         format!("upd #{target_raw} err {e:?}")
                     }
@@ -1557,6 +1598,7 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
                         format!("rem #{target_raw} ok")
                     }
                     (Err(e), Err(w)) => {
+                        coverage.observe_error(e);
                         // Blocker lists must match exactly, order included.
                         assert_eq!(e, w);
                         format!("rem #{target_raw} err {e:?}")
@@ -1567,6 +1609,7 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
                 }
             }
         };
+        coverage.changes += usize::from(store.revision() != baseline);
         trace.push(entry);
 
         // Zero side effects on failure (and no stray writes at all): the slot
@@ -1581,6 +1624,7 @@ fn simulate(seed: u64, steps: u64, per_tick: bool) -> SimOutcome {
         }
     }
     SimOutcome {
+        coverage,
         trace,
         txns,
         txn_failed,
@@ -1731,45 +1775,30 @@ fn seeded_simulation_holds_invariants() {
     let trace = &outcome.trace;
     assert_eq!(trace.len() as u64, steps);
 
-    // Every operation kind actually ran, including the P1-1 additions.
-    for prefix in [
-        "ins ", "scope ", "rel ", "mem+ ", "mem- ", "upd ", "txn ", "rem ",
-    ] {
-        assert!(
-            trace.iter().any(|entry| entry.starts_with(prefix)),
-            "operation {prefix:?} never ran"
-        );
-    }
+    outcome.coverage.assert_all_operations();
 
     // Transactions ran, and the constructive failure injection produced both
     // aborts and clean rollbacks.
     assert!(outcome.txns > 0, "no transaction ran");
     assert!(outcome.txn_failed > 0, "no transaction aborted");
 
-    // Both outcomes occurred, and a broad set of error variants was exercised.
-    let ok = trace
-        .iter()
-        .filter(|entry| entry.contains("ok#") || entry.ends_with(" ok"))
-        .count();
-    assert!(ok > 0, "no successful operation in the whole run");
-
-    let mut variants: BTreeSet<String> = BTreeSet::new();
-    for entry in trace {
-        if let Some(pos) = entry.find("err ") {
-            let name: String = entry[pos + 4..]
-                .chars()
-                .take_while(|c| c.is_alphabetic() || *c == '_')
-                .collect();
-            variants.insert(name);
-        }
-    }
+    let coverage = &outcome.coverage;
+    assert!(coverage.changes > 0, "no change committed");
+    let variants = &coverage.errors;
     assert!(
         variants.len() >= 5,
-        "error injection too narrow, only exercised: {variants:?}"
+        "error injection too narrow: {variants:?}"
     );
-    // The two structurally guaranteed error paths must appear.
-    assert!(variants.contains("NotFound"), "no NotFound in the run");
-    assert!(variants.contains("Referenced"), "no Referenced in the run");
+    assert!(
+        variants
+            .values()
+            .any(|e| matches!(e, MerosError::NotFound(_)))
+    );
+    assert!(
+        variants
+            .values()
+            .any(|e| matches!(e, MerosError::Referenced { .. }))
+    );
 }
 
 #[test]
@@ -1804,15 +1833,7 @@ fn per_tick_identity_holds_at_small_scale() {
     let outcome = simulate(SEED, 500, true);
     assert_eq!(outcome.trace.len(), 500);
 
-    // Every operation kind ran even at this scale.
-    for prefix in [
-        "ins ", "scope ", "rel ", "mem+ ", "mem- ", "upd ", "txn ", "rem ",
-    ] {
-        assert!(
-            outcome.trace.iter().any(|e| e.starts_with(prefix)),
-            "operation {prefix:?} never ran at small scale"
-        );
-    }
+    outcome.coverage.assert_all_operations();
 
     // The ≥30% failing-transaction ratio holds by construction, and clean
     // transactions were rolled back too (the restore path is walked).
@@ -1828,17 +1849,15 @@ fn per_tick_identity_holds_at_small_scale() {
 }
 
 /// The heavy per-tick gate: ≥10,000 steps with a full index/query identity
-/// assertion on every tick and a ≥30% failing-transaction ratio. Marked
-/// `#[ignore]`; run under release with `cargo test --release -p meros-core --
-/// --ignored` and the elapsed time recorded as scaling evidence.
+/// assertion on every tick and a ≥30% failing-transaction ratio.
+/// Run in release mode with `cargo xtask smoke state-machine-long`.
 #[test]
-#[ignore]
+#[ignore = "extended differential replay in release mode"]
 fn gated_ten_thousand_steps_per_tick_identity() {
     const SEED: u64 = 0x6A74_3B4C_5D6E_7F80;
     let steps = 10_000;
-    let started = std::time::Instant::now();
+
     let outcome = simulate(SEED, steps, true);
-    let elapsed = started.elapsed();
 
     assert_eq!(outcome.trace.len() as u64, steps);
     let ratio = outcome.txn_failed as f64 / outcome.txns.max(1) as f64;
@@ -1847,12 +1866,11 @@ fn gated_ten_thousand_steps_per_tick_identity() {
         "failing transaction ratio {ratio:.2} below the 30% gate"
     );
     eprintln!(
-        "gated per-tick run: {steps} steps, {} txns ({} failed {:.1}%, {} rolled back), {:?} elapsed",
+        "gated per-tick run: {steps} steps, {} txns ({} failed {:.1}%, {} rolled back)",
         outcome.txns,
         outcome.txn_failed,
         ratio * 100.0,
         outcome.txn_rolled_back,
-        elapsed
     );
 }
 

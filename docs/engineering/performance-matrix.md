@@ -1,5 +1,21 @@
 # Meros Core 性能与复现实验
 
+<a id="relation-updates"></a>
+## 当前基准怎么选
+
+| 问题 | `cargo xtask bench` 后的用例 | 比较边界与放弃条件 |
+| --- | --- | --- |
+| 什么时候值得保留拓扑顺序 | [`topology`](#dag-topology) | 对照完整 Kahn、Meros 重建、改动行声明与精确边更新。保持同一个最小就绪顺序和同一个环诊断 |
+| 只改一条关系时是否值得求差 | `relation-updates` | [基准](../../crates/meros/benches/relation_updates.rs)限定唯一二元边，比较整组替换、读取完整目标求差和已知关系 ID 增删。逐轮核对目标、保留身份数和版本。需要保留身份时先淘汰整组替换。如果维护外部映射的代价抵消收益，不要求上游构建新索引 |
+| 多个来源共同支持一个结果时，删除要改多少行 | [`relation-propagation`](../../benchmarks/meros-equivalent-control/examples/relation_propagation.rs) | 对比按源集合与逐边计数、通用差分与净支持。每轮比较重建结果、实际身份与版本 |
+| 线程所有权与批次如何取舍 | `runtime-cost` | 同样的 16 个计数器，直接写、同步执行、异步等待、最多 8 笔在途。核对每笔回执与所有最终值。吞吐提高但交付延迟不能满足调用方时不采用该队列参数 |
+| 真实更新要先优化哪一层 | `evidence-update` | 对当前 docs 和 specs 私有副本各跑十轮，分开正文、连边与空操作。只有同样持久化保证下的总耗时改善才能支持用户路径提速 |
+| 规模是否令索引或缓存退化 | `scaling-bench`、`scaling-mechanisms` | 保留独立真值、回滚无残留、恢复对象数等检查。先复核影响范围，再判断跨轮波动与内存是否可接受 |
+| 构建与重复推导如何分解 | `equivalent-control-bench`、`derive-stages`、`incremental-derive`、`performance-matrix` | 大图前先做小规模等价对照。输出、谱系、恢复保证不同的场景分开报告。只降低规划成本却拖慢整批时，放弃默认启用 |
+
+关系更新每个进程对 8、128、2,048 条边分别替换零条、一条、一半和全部。每组预热一次，轮换三种方法顺序后各采集 21 个样本。计时从调用事务或 helper 开始，到返回结果为止，含 Store 内部索引维护，排除输入准备、外部查找与核对。重复独立进程，保存每个进程的原始行和中位数范围。最短样本可能接近时钟分辨率。
+
+`cargo xtask profile performance` 运行[常用组合](verification.generated.md)，单项实验用 `cargo xtask bench --list` 发现。旧投影的 `dependency-strategies` 仅供历史复现。以下历史运行保留当时的命令、机器与结果，新入口以[验证指南](verification.md)为准。
 | 要做的决定 | 从哪组实验读起 | 比较时保持一致 |
 | --- | --- | --- |
 | 首次构图慢在哪里 | [构建与推导](#build-and-derivation) | 相同的对象、关系、推导产品和谱系。分开计时构造、规划和写入 |
@@ -7,7 +23,50 @@
 | 该不该存下所有推导结果 | [物化取舍](#when-to-materialize)与[消费者负载](../../tools/projection-prototype/docs/dependency-strategies.md) | 初建成本、读写比、更新后的第一次查询和峰值内存 |
 | 大图能否保存和恢复 | [原始结果](#actual-measured-results) | 检查成功与预算拒绝。10 万节点多层森林触及 CSR v1 的 16 MiB 限制 |
 
-原始数据保留各轮的机器、命令和计量单位。先运行 `cargo xtask run performance-matrix`，再用 `cargo xtask run derive-stages` 和 `cargo xtask run incremental-derive` 拆分成本。跨线程等待另见 [Runtime 实测](runtime.md#实测的调度成本)。
+原始数据保留各轮的机器、命令和计量单位。先运行 `cargo xtask bench performance-matrix`，再用 `cargo xtask bench derive-stages` 和 `cargo xtask bench incremental-derive` 拆分成本。跨线程等待另见 [Runtime 实测](runtime.md#实测的调度成本)。
+
+<a id="dag-topology"></a>
+## 确定性 DAG 的局部修复
+
+`cargo xtask bench topology` 运行[纯 Rust 对照](../../crates/mechanisms/meros-dag/benches/topology.rs)。以旧 mcbtodo 排序算法为参考，逐轮核对顺序、位置、邻接、增删和拒绝后原状态。输入为 128、4,096 个 u128 节点，22 种形状与操作组合，每进程热身 4 轮，轮换方法顺序后记录 21 轮。下表为 2026-12-19 Linux AArch64，Rust 1.100.1，固定一个 CPU，5 个进程中位数的中位数，单位微秒。只列 4,096 节点。计时涵盖规划和安装，完整替换含释放旧图。输入准备、检查、反向复原、业务层、磁盘与结果传输均在计时外。
+
+| 操作 | 原全量参考 | Meros 重建 | 完整改动行 | 已知边 |
+| --- | ---: | ---: | ---: | ---: |
+| 稀疏图顺序内加边 | 765.65 | 229.76 | 0.416 | 0.336 |
+| 调整相邻 3 个位置 | 762.62 | 672.99 | 1.392 | 0.864 |
+| 跨越全部位置 | 764.49 | 672.56 | 120.75 | 118.56 |
+| 宽扇入撤销一个前置 | 1,209.61 | 460.35 | 18.064 | 0.320 |
+| 反向扇入撤销最后一个前置 | 1,109.80 | 875.95 | 18.080 | 0.528 |
+| 菱形内闭环被拒 | 1,011.92 | 760.06 | 0.672 | 0.400 |
+| 整条链闭环被拒 | 658.69 | 407.21 | 276.27 | 278.51 |
+| 乱序键长链中段剪断 | 1,399.82 | 1,243.53 | 907.21 | 872.89 |
+| 一次清空 4,095 条扇入边 | 529.37 | 157.90 | 306.67 | 448.13 |
+
+- 已有最小顺序满足新增约束时可直接保留。删除可能提前释放节点，必须验证它何时能成为更小的就绪项。反向扇入撤销末边从检查 4,095 个前置缩到探测 3 个位置。中段剪断乱序链改变了 2,583 个位置。`visited` 允许重复探测，`traversed` 只计修复时访问的邻接条目。树操作、分配与向量搬移仍反映在时间里。
+- 远距离移动中，计算计划约 11.9 微秒，安装约 106.3 微秒。全清空且已有完整结果时可选重建。需要保留关系身份、返回精确变化时，重建排序本身没有完成差分工作。
+- 独立进程按匿名 PSS 估计每张图占用。旧参考与 Meros 依次为链 1.81 和 1.50 MiB，扇入 1.19 和 0.81 MiB，扇出均约 1.25 MiB。只比较常驻拓扑结构，排除业务数据和 Store。分配器保留与页粒度影响估值。
+
+<a id="relation-propagation"></a>
+## 直接支持的变化传播
+
+`cargo xtask bench relation-propagation` 在相同的内存 Store 上比较两条路径。参照按源用 BTreeSet 求差，逐边修改计数，合并存在性翻转。通用实现核对角色和来源标记，对目标排序后合并，对直接支持按键求净变化。两边都保留边 ID，都从完整声明开始。每次正向与反向操作用全图重建核对。输入生成、核对、快照与发布另计。
+
+本机 Linux aarch64，Rust 1.100.1，release，固定单核，128 和 4,096 节点，11 种操作，各 5 个进程，每组预热 4 轮，交替先后顺序测 21 轮。表中为 4,096 节点时事务与支持更新之和，先取各进程中位数再取中位数，单位微秒。宽扇出指同一源指向大量目标。
+
+| 操作 | 参照 | 通用 | 计数表写入次数 | 存在性翻转 |
+| --- | ---: | ---: | ---: | ---: |
+| 链删除一边 | 1.376 | 1.328 | 1 → 1 | 1 |
+| 菱形撤掉一个支持 | 1.025 | 1.120 | 1 → 1 | 0 |
+| 菱形同批撤掉两个支持 | 1.648 | 1.728 | 2 → 1 | 1 |
+| 同一目标撤掉 4,095 个支持 | 1,525.246 | 1,407.998 | 4,095 → 1 | 1 |
+| 宽扇出删一边 | 328.195 | 192.306 | 1 → 1 | 1 |
+| 宽扇出全部清空 | 1,435.101 | 1,458.159 | 4,094 → 4,094 | 4,094 |
+| 宽扇出同批清空又恢复 | 329.748 | 167.458 | 0 → 0 | 0 |
+| 4,094 个目标换来源 | 3,245.488 | 2,647.338 | 8,188 → 0 | 0 |
+
+移交来源时全部关系换了 ID，支持阶段从 521.285 降至 93.809 微秒。反过来，撤掉指向同一目标的全部支持时，写一次计数仍要归并 4,095 个输入，单看支持阶段从 7.184 升至 12.512 微秒。小批次和全清空都没有稳定优势。空变更避免写入与版本推进，仍需比较最终声明。
+
+8 批回放窗口按结构体和实际向量容量计，链单删为 752 B，移交来源为 1,573,040 B，后者的图快照为 376,830 B。两者的编码和用途不同。窗口只借用回执头的查找成本不能代表遍历与传输。按输出大小控制保留量，缺口取当前快照。应用无需为全部关系默认物化支持表。
 
 ## Purpose
 
@@ -167,7 +226,7 @@ As a separate correctness check, the pre-change and final engines also exported 
 
 ### Stage measurements
 
-Run `cargo xtask run derive-stages` for phase medians in nanoseconds. This table converts to **microseconds** and uses seven process medians of 11 alternating samples. Timings include the public adapters. Each column has its own median. Wall time excludes graph generation, independent correctness checks and final store destruction.
+Run `cargo xtask bench derive-stages` for phase medians in nanoseconds. This table converts to **microseconds** and uses seven process medians of 11 alternating samples. Timings include the public adapters. Each column has its own median. Wall time excludes graph generation, independent correctness checks and final store destruction.
 
 | Nodes | Backend | Objects | Base relations | Plan | Apply | Commit | Drop plan | Wall |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -226,7 +285,7 @@ In a separate sensitivity run, changing only `SCHEMA_PARTITION` from 400 to 1 in
 
 ## Repeated derivation
 
-Run `cargo xtask run incremental-derive` from the repository root. The
+Run `cargo xtask bench incremental-derive` from the repository root. The
 [example](../../benchmarks/meros-equivalent-control/examples/incremental.rs)
 uses the public Core API. The [measurement guide](../../benchmarks/meros-equivalent-control/README.md#reading-the-incremental-timings)
 defines each field. Measured 2026-12-17 on Linux aarch64, CPU 19, rustc 1.100.1,
@@ -344,7 +403,7 @@ processes for the session plan.
 
 The [Vault dependency study](../../tools/projection-prototype/docs/dependency-strategies.md)
 compares on-demand reads, hot rows, full materialization and incremental
-maintenance on mutable DAGs. Run `cargo xtask run dependency-strategies`.
+maintenance on mutable DAGs. For the historical prototype, run `cargo xtask bench dependency-strategies`.
 These application views can retract results after deletions. The Core
 measurements below use explicit derived relation objects with lineage.
 

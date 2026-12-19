@@ -10,6 +10,16 @@ description = "Check formatting for the independent UAH tool workspace"
 argv = ["cargo", "fmt", "--manifest-path", "tools/meros-uah/Cargo.toml", "--", "--check"]
 effect = "read-only"
 
+[tasks.fmt-consumer]
+description = "Check formatting of the live consumer"
+argv = ["cargo", "fmt", "--manifest-path", "tools/evidence-index/Cargo.toml", "--", "--check"]
+effect = "read-only"
+
+[tasks.fmt-control]
+description = "Check formatting of the independent reference implementation"
+argv = ["cargo", "fmt", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--", "--check"]
+effect = "read-only"
+
 [tasks.lint-workspace]
 description = "Run workspace clippy for all modular crates"
 argv = ["cargo", "clippy", "--locked", "--workspace", "--all-features", "--all-targets", "--", "-D", "warnings"]
@@ -18,6 +28,16 @@ effect = "read-only"
 [tasks.lint-harness]
 description = "Run clippy for the independent UAH tool workspace"
 argv = ["cargo", "clippy", "--locked", "--manifest-path", "tools/meros-uah/Cargo.toml", "--all-targets", "--", "-D", "warnings"]
+effect = "read-only"
+
+[tasks.lint-consumer]
+description = "Lint the live consumer and its probes"
+argv = ["cargo", "clippy", "--locked", "--manifest-path", "tools/evidence-index/Cargo.toml", "--all-targets", "--", "-D", "warnings"]
+effect = "read-only"
+
+[tasks.lint-control]
+description = "Lint the reference implementation and experiment drivers"
+argv = ["cargo", "clippy", "--locked", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--all-targets", "--", "-D", "warnings"]
 effect = "read-only"
 
 [tasks.test-workspace]
@@ -61,51 +81,149 @@ argv = ["cargo", "run", "--locked", "-q", "--manifest-path", "tools/meros-uah/Ca
 effect = "read-only"
 
 [tasks.example-tour]
+kind = "smoke"
 description = "Run the concise tour example"
 argv = ["cargo", "run", "--locked", "-q", "-p", "meros-core", "--example", "tour"]
 effect = "read-only"
 
 [tasks.example-poc]
+kind = "smoke"
 description = "Run the concise composition-pattern example"
 argv = ["cargo", "run", "--locked", "-q", "-p", "meros-core", "--example", "poc"]
 effect = "read-only"
 
 [tasks.example-modular]
+kind = "smoke"
 description = "Run default and custom Store composition example"
 argv = ["cargo", "run", "--locked", "-q", "-p", "meros", "--example", "modular_architecture"]
 effect = "read-only"
 
+[tasks.relation-identity]
+kind = "smoke"
+description = "Verify rollback and retained IDs for a referenced edge"
+argv = ["cargo", "test", "--locked", "-p", "meros", "--test", "relation_identity"]
+effect = "read-only"
+
+[tasks.dag-edits]
+kind = "smoke"
+description = "Verify canonical ordering, rejection and incremental DAG edits"
+argv = ["cargo", "test", "--locked", "-p", "meros-dag"]
+effect = "read-only"
+
+[tasks.derivation-reference]
+kind = "smoke"
+description = "Compare with independent closure including deletion of both paths"
+argv = ["cargo", "test", "--locked", "-p", "meros-core", "--test", "derivation_reference"]
+effect = "read-only"
+
+[tasks.evidence-index]
+kind = "smoke"
+description = "Replay real documents, compare with a fresh build and recover persisted snapshots"
+argv = ["cargo", "test", "--locked", "--manifest-path", "tools/evidence-index/Cargo.toml"]
+effect = "read-only"
+
+[tasks.state-machine-long]
+kind = "smoke"
+description = "Check the independent model and rollback after each of 10,000 operations"
+argv = ["cargo", "test", "--release", "--locked", "-p", "meros-core", "--test", "state_machine", "--", "--ignored"]
+effect = "read-only"
+
+[tasks.runtime]
+kind = "smoke"
+description = "Check runtime ordering, saturation, cancellation and partition isolation"
+argv = ["cargo", "test", "--locked", "-p", "meros", "--features", "runtime", "--test", "runtime"]
+effect = "read-only"
+
+[tasks.evidence-reference]
+kind = "smoke"
+description = "Cross-check the complete docs and specs tree against an independent parser and link model"
+argv = ["cargo", "run", "--locked", "-q", "--manifest-path", "tools/evidence-index/Cargo.toml", "--example", "plain_equivalence", "--", "--root", "."]
+effect = "read-only"
+
+[tasks.control-tests]
+description = "Exercise the plain Rust reference implementation without timing"
+argv = ["cargo", "test", "--locked", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml"]
+effect = "read-only"
+
+[tasks.facade-default]
+description = "Check that the default facade can be consumed without Runtime"
+argv = ["cargo", "check", "--locked", "-p", "meros", "--no-default-features", "--examples"]
+effect = "read-only"
+
 [tasks.scaling-bench]
-description = "Run release scaling baseline"
-argv = ["cargo", "test", "--locked", "--release", "-p", "meros-core", "--test", "scaling", "--", "--ignored", "--nocapture"]
+kind = "bench"
+description = "Compare build, query and rollback with independent ground truth at two sizes"
+argv = ["cargo", "bench", "--locked", "-p", "meros-core", "--bench", "scaling"]
 effect = "artifact"
 
 [tasks.scaling-mechanisms]
-description = "Run release mechanism scaling baseline"
-argv = ["cargo", "test", "--locked", "--release", "-p", "meros-core", "--test", "scaling_mechanisms", "--", "--ignored", "--nocapture"]
+kind = "bench"
+description = "Compare cold and warm scope resolution, chain derivation and codec cost"
+argv = ["cargo", "bench", "--locked", "-p", "meros-core", "--bench", "scaling_mechanisms"]
+effect = "artifact"
+
+[tasks.relation-propagation]
+kind = "bench"
+description = "Compare direct support propagation, relation identity and bounded replay across graph shapes"
+argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--example", "relation_propagation"]
+effect = "artifact"
+
+[tasks.topology]
+kind = "bench"
+description = "Check minimum-ready order, edit and cycle costs against a full DAG rebuild"
+argv = ["cargo", "bench", "--locked", "-p", "meros-dag", "--bench", "topology"]
+effect = "artifact"
+
+[tasks.relation-updates]
+kind = "bench"
+description = "Compare complete replacement, reconciliation and known changes, checking retained IDs"
+argv = ["cargo", "bench", "--locked", "-p", "meros", "--bench", "relation_updates"]
+effect = "artifact"
+
+[tasks.runtime-cost]
+kind = "bench"
+description = "Compare direct, owner-thread, single-submit and pipelined receipts"
+argv = ["cargo", "bench", "--locked", "-p", "meros", "--features", "runtime", "--bench", "runtime_cost"]
+effect = "artifact"
+
+[tasks.evidence-update]
+kind = "bench"
+description = "Measure complete updates, link changes and no-op recovery on private copies of docs and specs"
+argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "tools/evidence-index/Cargo.toml", "--example", "scale_probe", "--", "--root", ".", "--stages", "--cycles", "10"]
 effect = "artifact"
 
 [tasks.equivalent-control-bench]
+kind = "bench"
 description = "Run independent equivalent-control research benchmark"
 argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml"]
 effect = "artifact"
 
 [tasks.derive-stages]
+kind = "bench"
 description = "Measure object construction, base relations, planning and transaction application"
 argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--", "--stages"]
 effect = "artifact"
 
 [tasks.incremental-derive]
+kind = "bench"
 description = "Measure full and incremental closure, rollback and reachability by graph shape"
 argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--example", "incremental"]
 effect = "artifact"
 
 [tasks.dependency-strategies]
-description = "Replay dependency queries and updates over projection v1 and synthetic graphs"
+kind = "bench"
+description = "Historical projection v1 experiment with published meros-core 0.3.0, explicit only"
 argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "tools/projection-prototype/Cargo.toml", "--example", "dependency_strategies"]
 effect = "artifact"
 
+[tasks.projection-history]
+kind = "smoke"
+description = "Historical published Core integration tests, explicit only"
+argv = ["cargo", "test", "--locked", "--manifest-path", "tools/projection-prototype/Cargo.toml"]
+effect = "read-only"
+
 [tasks.performance-matrix]
+kind = "bench"
 description = "Run the 10k/100k object sparse/dense and derivation performance matrix"
 argv = ["cargo", "run", "--locked", "--release", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--example", "performance_matrix"]
 effect = "artifact"
@@ -116,57 +234,43 @@ argv = ["cargo", "test", "--locked", "-q", "-p", "xtask", "--test", "release_met
 effect = "read-only"
 
 [tasks.package-check]
-description = "Verify every publishable crate can be listed/packaged without publishing"
-argv = ["cargo", "test", "--locked", "-q", "-p", "xtask", "--test", "packages"]
+description = "Build and verify release archives without publishing, including uncommitted source"
+argv = ["cargo", "package", "--workspace", "--locked", "--allow-dirty", "--exclude", "xtask"]
 effect = "artifact"
 
 [profiles.quick]
-description = "Fast development checks"
-tasks = ["format", "lint-workspace", "test-workspace"]
+description = "Fast feedback on contracts, dependency boundaries and the live consumer"
+tasks = ["format", "core-dependency-boundary", "dependency-graph", "relation-identity", "dag-edits", "derivation-reference", "evidence-index"]
 
 [profiles.ci]
-description = "Complete workspace and module correctness verification"
+description = "Complete behavior, module, consumer and engineering checks"
 tasks = [
     "format",
     "fmt-harness",
+    "fmt-consumer",
+    "fmt-control",
     "lint-workspace",
     "lint-harness",
-    "core-dependency-boundary",
-    "dependency-graph",
+    "lint-consumer",
+    "lint-control",
+    "facade-default",
     "test-workspace",
     "harness-tests",
     "harness",
-    "docs",
+    "evidence-index",
+    "evidence-reference",
+    "state-machine-long",
+    "control-tests",
     "docs-build",
-    "conformance",
     "example-tour",
     "example-poc",
     "example-modular",
-    "release-metadata",
 ]
 
 [profiles.performance]
-description = "Independent research performance baselines"
-tasks = ["scaling-bench", "scaling-mechanisms", "equivalent-control-bench"]
+description = "Repeatable current-source baselines, independent of correctness CI"
+tasks = ["scaling-bench", "scaling-mechanisms", "equivalent-control-bench", "relation-updates", "topology", "relation-propagation", "runtime-cost", "evidence-update"]
 
 [profiles.release]
-description = "Release preflight; never tags or publishes"
-tasks = [
-    "format",
-    "fmt-harness",
-    "lint-workspace",
-    "lint-harness",
-    "core-dependency-boundary",
-    "dependency-graph",
-    "test-workspace",
-    "harness-tests",
-    "harness",
-    "docs",
-    "docs-build",
-    "conformance",
-    "example-tour",
-    "example-poc",
-    "example-modular",
-    "release-metadata",
-    "package-check",
-]
+description = "Extend CI with real archive verification without publication"
+tasks = ["package-check"]

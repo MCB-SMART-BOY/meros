@@ -1,28 +1,10 @@
+mod support;
+
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
+
+use support::TempDir;
 use xtask::commands::docs::check_markdown_links;
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> Self {
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("xtask-docs-test-{}-{suffix}", std::process::id()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn repository_has_no_broken_markdown_links() {
@@ -61,4 +43,17 @@ fn markdown_links_report_missing_targets() {
             .any(|error| error.contains("missing Markdown link target")),
         "missing target must be reported: {errors:?}"
     );
+}
+
+#[test]
+fn source_walk_excludes_only_generated_and_private_state() {
+    let temp = TempDir::new();
+    for name in ["target/doc", ".agents/state", "docs/state"] {
+        let dir = temp.0.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("doc.md"), "[missing](missing.md)").unwrap();
+    }
+    let errors = check_markdown_links(&temp.0);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].replace('\\', "/").contains("docs/state/doc.md"));
 }

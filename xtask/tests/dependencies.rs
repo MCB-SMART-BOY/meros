@@ -42,6 +42,7 @@ fn workspace_members_and_dependency_dag_are_frozen_and_acyclic() {
         "crates/semantics/meros-schema",
         "crates/semantics/meros-scope",
         "crates/semantics/meros-relation",
+        "crates/mechanisms/meros-dag",
         "crates/mechanisms/meros-derivation",
         "crates/mechanisms/meros-store",
         "crates/mechanisms/meros-query",
@@ -226,7 +227,8 @@ fn workspace_members_and_dependency_dag_are_frozen_and_acyclic() {
                 "meros-codec-csr",
             ],
         ),
-        ("meros", vec!["meros-core"]),
+        ("meros-dag", vec![]),
+        ("meros", vec!["meros-core", "meros-dag"]),
         ("xtask", vec![]),
     ]);
 
@@ -282,7 +284,11 @@ fn workspace_members_and_dependency_dag_are_frozen_and_acyclic() {
     ] {
         assert!(!graph[default].iter().any(|d| d == "meros-core"));
     }
-    assert!(!graph["meros"].iter().any(|d| d != "meros-core"));
+    assert!(
+        !graph["meros"]
+            .iter()
+            .any(|d| d != "meros-core" && d != "meros-dag")
+    );
     assert!(!graph["xtask"].iter().any(|d| d.starts_with("meros")));
 
     // Cycle check (DFS).

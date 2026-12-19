@@ -7,6 +7,7 @@ members = [
     "crates/semantics/meros-schema",
     "crates/semantics/meros-scope",
     "crates/semantics/meros-relation",
+    "crates/mechanisms/meros-dag",
     "crates/mechanisms/meros-derivation",
     "crates/mechanisms/meros-store",
     "crates/mechanisms/meros-query",

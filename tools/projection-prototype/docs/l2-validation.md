@@ -374,7 +374,7 @@ errors, no panics).
 - `cargo test --locked --manifest-path tools/projection-prototype/Cargo.toml`:
   **32 passed** on Linux (15 `tests/consumer.rs`, 12 `tests/l2.rs` and
   5 `tests/dependency_updates.rs`), including crash-point subprocess coverage.
-- `cargo xtask run dependency-strategies` checks all four strategies against
+- `cargo xtask bench dependency-strategies` checks all four strategies against
   direct traversal and each published graph against a fresh import.
 - `cargo clippy --locked --manifest-path tools/projection-prototype/Cargo.toml --all-targets -- -D warnings`: clean.
 - `cargo fmt --manifest-path tools/projection-prototype/Cargo.toml -- --check`: clean.

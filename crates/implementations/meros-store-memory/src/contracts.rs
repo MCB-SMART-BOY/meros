@@ -87,6 +87,12 @@ impl meros_relation::RelationRead for Store {
     ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
         Store::bindings_of(self, id)
     }
+    fn bindings_with_provenance(
+        &self,
+        id: ObjectId,
+    ) -> Result<(Provenance, impl Iterator<Item = (&str, ObjectId)> + '_), MerosError> {
+        Store::bindings_with_provenance(self, id)
+    }
 }
 
 impl meros_derivation::LineageRead for Store {
@@ -163,6 +169,12 @@ impl meros_relation::RelationRead for Transaction<'_> {
         id: ObjectId,
     ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
         self.deref().bindings_of(id)
+    }
+    fn bindings_with_provenance(
+        &self,
+        id: ObjectId,
+    ) -> Result<(Provenance, impl Iterator<Item = (&str, ObjectId)> + '_), MerosError> {
+        self.deref().bindings_with_provenance(id)
     }
 }
 

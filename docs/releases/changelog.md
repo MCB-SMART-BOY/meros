@@ -1,5 +1,15 @@
 # Meros 变更记录
 
+## v0.3.1
+
+在应用目录执行 `cargo add meros@0.3.1`，单独使用有序图时执行 `cargo add meros-dag@0.1.0`。需要多线程提交时为 `meros` 启用 `runtime`。从 0.3.0 升级可保持现有调用，选择性地用按来源求差替换整组重建。
+
+新增零依赖的 [`meros-dag 0.1.0`](../../crates/mechanisms/meros-dag/README.md)，也可经 `meros::dag` 使用。`BinaryRelation::insert_edge` 和 `remove_edge` 在内存事务内按端点核对精确变化。完整声明仍走 `reconcile`。
+
+`meros 0.3.1` 提供 [`BinaryRelation`](../guides/relation-modeling.md)、直接支持净变化和按版本回放的 `ChangeWindow`。[对照实验](../engineering/performance-matrix.md#relation-propagation)覆盖两个应用与多种图形。`RelationRead::bindings_with_provenance` 提供默认实现，内存 Store 合并查找，`BoundStore` 转发。默认组合升级到 `meros-core 0.4.1`。现有事务、引用保护和 CSR 字节格式保持不变。
+
+这次发布六个包，包括 `meros-dag 0.1.0`、`meros-relation 0.3.1`、`meros-codec 0.3.1`、`meros-store-memory 0.4.1`、`meros-core 0.4.1` 和 `meros 0.3.1`。其余包继续使用 [0.3.0 发布表](v0.3.md#crate-versions)中的版本。
+
 ## v0.3.0
 
 [安装与版本表](v0.3.md) · [上一版冻结范围](v0.1.md) · [最新 stable 与版本策略](../roadmap.md)

@@ -2,6 +2,6 @@
   "version": 1,
   "check_id": "lint-workspace",
   "status": "passed",
-  "argv": ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"],
+  "argv": ["cargo", "clippy", "--locked", "--workspace", "--all-features", "--all-targets", "--", "-D", "warnings"],
   "exit_code": 101
 }

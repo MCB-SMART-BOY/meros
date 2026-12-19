@@ -1,10 +1,9 @@
-//! Convenience relation replacement built from existing transactional writes.
-//!
-//! The Core relation model has no in-place replacement operation: relation
-//! instances are immutable objects, and an update is expressed by removing old
-//! instances and inserting new ones. [`replace_relations_involving`] packages
-//! that remove+insert sequence in one store transaction without changing Core
-//! semantics.
+//! Identity-preserving reconciliation and explicit whole-group replacement.
+
+mod reconcile;
+mod support;
+pub use reconcile::{BinaryRelation, Edge, ReconcileError, RelationChanges, TargetDiff};
+pub use support::SupportDelta;
 
 use meros_core::{
     MerosError, ObjectId, Provenance, RelationId, RelationRead, TransactionWrite,

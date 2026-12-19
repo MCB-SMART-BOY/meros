@@ -350,6 +350,12 @@ impl<S: meros_relation::RelationRead, C> meros_relation::RelationRead for BoundS
     ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
         self.store.bindings_of(id)
     }
+    fn bindings_with_provenance(
+        &self,
+        id: ObjectId,
+    ) -> Result<(Provenance, impl Iterator<Item = (&str, ObjectId)> + '_), MerosError> {
+        self.store.bindings_with_provenance(id)
+    }
 }
 
 impl<S: meros_derivation::LineageRead, C> meros_derivation::LineageRead for BoundStore<S, C> {

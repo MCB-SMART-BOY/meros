@@ -7,6 +7,10 @@
 //! extension belong in `meros-core` and the contract crates. The `0.x` API may
 //! evolve with the development branch.
 //!
+//! Use [`relations::BinaryRelation`] to reconcile complete target sets
+//! while retaining unchanged edge IDs. Publish successful changes to a
+//! [`ChangeWindow`] for bounded, in-process replay by version.
+//!
 //! ## Composition
 //!
 //! The underlying composition has four replaceable components:
@@ -108,9 +112,12 @@
 #![forbid(unsafe_code)]
 
 pub use meros_core::*;
+pub use meros_dag as dag;
 
 mod commit;
+mod window;
 pub use commit::{Commit, commit};
+pub use window::{ChangeWindow, Transition, VersionMismatch};
 pub mod error;
 pub mod query;
 pub mod registry;

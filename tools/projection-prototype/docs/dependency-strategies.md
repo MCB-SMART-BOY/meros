@@ -83,7 +83,7 @@ Btrfs 实测 `save_state_dir` 连续保存同一代第二次的耗时，包含�
 ## 复现
 
 ```sh
-cargo xtask run dependency-strategies
+cargo xtask bench dependency-strategies
 cd tools/projection-prototype
 cargo build --locked --release --examples
 scratch=$(mktemp -d)

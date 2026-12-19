@@ -1,4 +1,4 @@
-use crate::manifest::{ResolvedTask, validate_task_for_test};
+use crate::manifest::{ResolvedTask, validate_task};
 use std::path::Path;
 use std::process::Command;
 
@@ -10,23 +10,65 @@ pub fn execute(root: &Path, steps: &[ResolvedTask], dry_run: bool) -> Result<(),
     // Re-validate every selected task before spawning anything. Manifest loading
     // already validates the whole file, but keeping this boundary local guarantees
     // that no caller can execute a task without the full preflight check.
+    let mut errors = Vec::new();
     for step in steps {
-        validate_task_for_test(&step.id, &step.task).map_err(|error| error.to_string())?;
+        validate_task(&step.id, &step.task, &mut errors);
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+
+    if !dry_run
+        && steps
+            .iter()
+            .any(|step| step.task.kind == crate::manifest::Kind::Bench)
+    {
+        // Keep the benchmark's stdout machine-readable.
+        for (tool, args) in [
+            ("rustc", &["-Vv"][..]),
+            ("git", &["rev-parse", "HEAD"][..]),
+            (
+                "git",
+                &["status", "--porcelain", "--untracked-files=normal"][..],
+            ),
+        ] {
+            let output = Command::new(tool).args(args).current_dir(root).output();
+            match output {
+                Ok(out) if out.status.success() => {
+                    let sample = String::from_utf8_lossy(&out.stdout);
+                    if args[0] == "status" {
+                        eprintln!("dirty={}", !sample.is_empty());
+                    } else {
+                        eprintln!("{tool} {}: {}", args.join(" "), sample.trim());
+                    }
+                }
+                _ => eprintln!("{tool} {} unavailable", args.join(" ")),
+            }
+        }
     }
 
     for step in steps {
-        println!(
+        let description = format!(
             "[{}] {}: {}",
             step.task.effect.as_str(),
             step.id,
             step.task.argv.join(" ")
         );
-        println!("cwd={}", root.display());
         if dry_run {
-            println!("{}: dry-run", step.id);
+            println!("{description} (dry-run)");
             continue;
         }
-        let status = Command::new(&step.task.argv[0])
+        eprintln!("{description} (cwd={})", root.display());
+        let mut command = Command::new(&step.task.argv[0]);
+        if step
+            .task
+            .argv
+            .get(1)
+            .is_some_and(|command| command == "doc")
+        {
+            command.env("RUSTDOCFLAGS", "-D warnings");
+        }
+        let status = command
             .args(&step.task.argv[1..])
             .current_dir(root)
             .status()
@@ -37,7 +79,7 @@ pub fn execute(root: &Path, steps: &[ResolvedTask], dry_run: bool) -> Result<(),
                 )
             })?;
         if status.success() {
-            println!("{}: exit=0", step.id);
+            eprintln!("{}: exit=0", step.id);
         } else {
             let detail = match status.code() {
                 Some(code) => format!("exit={code}"),

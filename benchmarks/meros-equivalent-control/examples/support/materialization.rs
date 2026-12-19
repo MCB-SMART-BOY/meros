@@ -4,33 +4,10 @@ use std::collections::{BTreeSet, VecDeque};
 use std::hint::black_box;
 use std::time::Instant;
 
-use meros_core::{CodecError, CodecRegistry, CsrCodec, ObjectId, Store, StoreId};
+use meros_core::{ObjectId, Store};
 
-fn snapshot_bytes(store: &Store) -> usize {
-    let mut registry = CodecRegistry::new();
-    registry
-        .register_payload_codec::<usize, _, _>(
-            "node",
-            1,
-            |n| Ok(n.to_le_bytes().to_vec()),
-            |buf| {
-                Ok(usize::from_le_bytes(
-                    buf.try_into()
-                        .map_err(|_| CodecError::Payload("node".into()))?,
-                ))
-            },
-        )
-        .unwrap();
-    CsrCodec
-        .encode_store(
-            &StoreId::new("graph").unwrap(),
-            store,
-            store.revision(),
-            &registry,
-        )
-        .unwrap()
-        .len()
-}
+mod snapshot;
+use snapshot::snapshot_bytes;
 
 fn reachable(store: &Store, source: ObjectId, closed: bool) -> (BTreeSet<ObjectId>, usize, usize) {
     let mut targets = BTreeSet::new();

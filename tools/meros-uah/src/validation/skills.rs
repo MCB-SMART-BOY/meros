@@ -1,3 +1,4 @@
+use super::roles::{frontmatter_field, frontmatter_keys};
 use crate::config::{owned_path, read_utf8, rel};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -9,6 +10,7 @@ pub(crate) const CANONICAL_SKILLS: &[&str] = &[
     "meros-design-core",
     "meros-review-core",
     "meros-maintain-harness",
+    "meros-benchmark",
 ];
 
 // The command directory of a reference-mode client is closed: only same-named aliases of
@@ -75,7 +77,6 @@ pub(crate) fn check_skill_commands(root: &Path, skill_dir: &str, errors: &mut Ve
 
 pub(crate) fn check_skills(agents: &Path, errors: &mut Vec<String>) {
     let skills_dir = agents.join("skills");
-    let mut seen = BTreeSet::new();
     let Ok(entries) = fs::read_dir(&skills_dir) else {
         errors.push(format!(
             "{}: missing skills directory",
@@ -86,14 +87,36 @@ pub(crate) fn check_skills(agents: &Path, errors: &mut Vec<String>) {
     for entry in entries.flatten().filter(|e| e.path().is_dir()) {
         let id = entry.file_name().to_string_lossy().to_string();
         let path = entry.path().join("SKILL.md");
-        if !seen.insert(id.clone()) {
-            errors.push(format!("{}: duplicate skill id {id}", path.display()));
-        }
         if !CANONICAL_SKILLS.contains(&id.as_str()) {
             errors.push(format!("{}: unknown standard skill {id}", path.display()));
+            continue;
         }
-        if !path.is_file() {
-            errors.push(format!("{}: missing skill document", path.display()));
+        if !owned_path(agents, &path) {
+            errors.push(format!(
+                "{}: missing or external skill document",
+                path.display()
+            ));
+            continue;
+        }
+        let Ok(text) = read_utf8(&path) else {
+            errors.push(format!("{}: unreadable skill document", path.display()));
+            continue;
+        };
+        let keys = frontmatter_keys(&text);
+        let count = |key: &str| keys.iter().filter(|field| *field == key).count();
+        if count("name") != 1 || frontmatter_field(&text, "name").as_deref() != Some(id.as_str()) {
+            errors.push(format!(
+                "{}: expected exactly one name matching {id}",
+                path.display()
+            ));
+        }
+        if count("description") != 1
+            || frontmatter_field(&text, "description").is_none_or(|s| s.trim().is_empty())
+        {
+            errors.push(format!(
+                "{}: expected one nonempty description",
+                path.display()
+            ));
         }
     }
     for id in CANONICAL_SKILLS {
@@ -109,33 +132,33 @@ pub(crate) fn check_skills(agents: &Path, errors: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::env;
-    use std::io::ErrorKind;
-    use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use crate::test_support::TempDir;
 
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            let suffix = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let path =
-                env::temp_dir().join(format!("meros-uah-test-{}-{suffix}", std::process::id()));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
+    #[test]
+    fn discovery_rejects_drift_before_a_client_loads_the_wrong_skill() {
+        let temp = TempDir::new();
+        for id in CANONICAL_SKILLS {
+            let dir = temp.0.join("skills").join(id);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: {id}\ndescription: Use in tests\n---\n"),
+            )
+            .unwrap();
         }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            match fs::remove_dir_all(&self.0) {
-                Ok(()) => {}
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => panic!("failed to remove temp dir: {error}"),
-            }
+        let mut errors = Vec::new();
+        check_skills(&temp.0, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+        let path = temp.0.join("skills/meros-benchmark/SKILL.md");
+        for broken in [
+            "name: meros-review-core\ndescription: Wrong name",
+            "name: meros-benchmark\nname: shadow\ndescription: Repeated name",
+            "name: meros-benchmark\ndescription: ",
+        ] {
+            fs::write(&path, format!("---\n{broken}\n---\n")).unwrap();
+            errors.clear();
+            check_skills(&temp.0, &mut errors);
+            assert_eq!(errors.len(), 1, "{broken}: {errors:?}");
         }
     }
 

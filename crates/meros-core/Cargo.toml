@@ -1,6 +1,6 @@
 [package]
 name = "meros-core"
-version = "0.4.0"
+version = "0.4.1"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -13,13 +13,13 @@ meros-provenance = { version = "0.1.0", path = "../semantics/meros-provenance" }
 meros-object = { version = "0.2.0", path = "../semantics/meros-object" }
 meros-schema = { version = "0.2.1", path = "../semantics/meros-schema" }
 meros-scope = { version = "0.4.1", path = "../semantics/meros-scope" }
-meros-relation = { version = "0.3.0", path = "../semantics/meros-relation" }
+meros-relation = { version = "0.3.1", path = "../semantics/meros-relation" }
 meros-derivation = { version = "0.3.0", path = "../mechanisms/meros-derivation" }
 meros-store = { version = "0.4.0", path = "../mechanisms/meros-store" }
 meros-query = { version = "0.3.0", path = "../mechanisms/meros-query" }
 meros-transaction = { version = "0.3.0", path = "../mechanisms/meros-transaction" }
-meros-codec = { version = "0.3.0", path = "../mechanisms/meros-codec" }
-meros-store-memory = { version = "0.4.0", path = "../implementations/meros-store-memory" }
+meros-codec = { version = "0.3.1", path = "../mechanisms/meros-codec" }
+meros-store-memory = { version = "0.4.1", path = "../implementations/meros-store-memory" }
 meros-query-indexed = { version = "0.3.0", path = "../implementations/meros-query-indexed" }
 meros-derivation-transitive = { version = "0.3.0", path = "../implementations/meros-derivation-transitive" }
 meros-codec-csr = { version = "0.2.0", path = "../implementations/meros-codec-csr" }
@@ -32,3 +32,11 @@ workspace = true
 standard = "Meros Composition Contract"
 standard-version = "1.0"
 profiles = ["composition.default"]
+
+[[bench]]
+name = "scaling"
+harness = false
+
+[[bench]]
+name = "scaling_mechanisms"
+harness = false

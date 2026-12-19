@@ -186,6 +186,16 @@ impl Store {
         schema_key: &str,
         bindings: &[(&str, ObjectId)],
     ) -> Result<Option<ObjectId>, MerosError> {
+        Ok(self.equivalent_instances(schema_key, bindings)?.next())
+    }
+
+    /// All matches in instance order. Callers that manage a unique pair
+    /// can check for a second match without materializing either adjacency.
+    pub fn equivalent_instances<'a>(
+        &'a self,
+        schema_key: &'a str,
+        bindings: &[(&'a str, ObjectId)],
+    ) -> Result<impl Iterator<Item = ObjectId> + 'a + use<'a>, MerosError> {
         let definition = self
             .schemas
             .get(schema_key)
@@ -204,40 +214,48 @@ impl Store {
             }
             query.entry(role).or_default().insert(object);
         }
-        // An equivalent instance binds every queried object under its role, so
-        // intersecting the per-pair participations keeps only candidates that
-        // can match; an empty query falls back to all instances of the schema.
-        let mut candidates: Option<BTreeSet<ObjectId>> = None;
-        for &(role, object) in bindings {
-            let hits: BTreeSet<ObjectId> = self
-                .indexes
-                .participations(object, schema_key, Some(role))
-                .map(|participation| participation.instance)
-                .collect();
-            candidates = Some(match candidates {
-                None => hits,
-                Some(previous) => previous.intersection(&hits).copied().collect(),
-            });
-        }
-        let candidates: BTreeSet<ObjectId> = match candidates {
-            Some(set) => set,
-            None => self.indexes.instances_of(schema_key).collect(),
-        };
-        // The first match in deterministic id order wins.
-        Ok(candidates
+        // Every equivalent instance occurs at every endpoint. Probe the
+        // smallest adjacency in identity order, checking all roles on each
+        // candidate. This avoids copying a hub's entire participation set.
+        let pivot = bindings
+            .iter()
+            .min_by_key(|(_, id)| self.indexes.participation_count(*id))
+            .copied();
+        let candidates = pivot
             .into_iter()
-            .find(|id| match self.objects.get(id) {
-                Some(ObjectData::Relation(relation)) => {
-                    let groups = group_bindings(
-                        relation
-                            .bindings
-                            .iter()
-                            .map(|(role, object)| (role.as_ref(), *object)),
-                    );
-                    equivalent_groups(&groups, &query)
+            .flat_map(move |(role, id)| {
+                self.indexes
+                    .participations(id, schema_key, Some(role))
+                    .map(|p| p.instance)
+            })
+            .chain(
+                pivot
+                    .is_none()
+                    .then(|| self.indexes.instances_of(schema_key))
+                    .into_iter()
+                    .flatten(),
+            );
+        Ok(candidates.filter(move |id| match self.objects.get(id) {
+            Some(ObjectData::Relation(relation)) => {
+                if query.len() == 2
+                    && relation.bindings.len() == 2
+                    && query.values().all(|ids| ids.len() == 1)
+                    && relation.bindings[0].0 != relation.bindings[1].0
+                {
+                    return relation.bindings.iter().all(|(role, id)| {
+                        query.get(role.as_ref()).is_some_and(|ids| ids.contains(id))
+                    });
                 }
-                _ => false,
-            }))
+                let groups = group_bindings(
+                    relation
+                        .bindings
+                        .iter()
+                        .map(|(role, object)| (role.as_ref(), *object)),
+                );
+                equivalent_groups(&groups, &query)
+            }
+            _ => false,
+        }))
     }
 
     /// Read an instance's bindings in insertion order.
@@ -245,11 +263,22 @@ impl Store {
         &self,
         id: ObjectId,
     ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError> {
+        self.bindings_with_provenance(id)
+            .map(|(_, bindings)| bindings)
+    }
+
+    pub(crate) fn bindings_with_provenance(
+        &self,
+        id: ObjectId,
+    ) -> Result<(Provenance, impl Iterator<Item = (&str, ObjectId)> + '_), MerosError> {
         match self.objects.get(&id) {
-            Some(ObjectData::Relation(relation)) => Ok(relation
-                .bindings
-                .iter()
-                .map(|(role, object)| (role.as_ref(), *object))),
+            Some(ObjectData::Relation(relation)) => Ok((
+                relation.provenance,
+                relation
+                    .bindings
+                    .iter()
+                    .map(|(role, object)| (role.as_ref(), *object)),
+            )),
             Some(_) => Err(MerosError::NotARelation(id)),
             None => Err(MerosError::NotFound(id)),
         }

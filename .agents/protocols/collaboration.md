@@ -6,16 +6,16 @@
 
 对并行任务分配互斥的写入路径，或使用独立工作树。接收方核实依赖与权限，协调者负责集成和验收。Cargo 检查由已获授权的主会话或隔离环境执行。
 
-## 版本化记录
+## 当前记录格式
 
-| 记录 | v1 Schema | 内容 |
+| 记录 | 本地 Schema | 内容 |
 | --- | --- | --- |
 | `task` | [task.schema.json](../schemas/task.schema.json) | 委派边界、依赖和验收条件 |
 | `result` | [result.schema.json](../schemas/result.schema.json) | 工作进展、改动路径、决策、检查证据和审查结论 |
 | `evidence` | [evidence.schema.json](../schemas/evidence.schema.json) | 单项检查的状态与观察结果 |
 | `handoff` | [handoff.schema.json](../schemas/handoff.schema.json) | 任务、结果、可恢复的工作区状态、下一步和阻塞事项 |
 
-记录使用 `version: 1`。JSON Schema 使用 Draft 2020-12。加载本地四份 Schema 时按其绝对 `$id` 预注册资源，再解析 `$ref`，校验无需联网。
+`version: 1` 标识当前交接记录的结构，与产品版本、业务游标和旧格式支持范围无关。JSON Schema 使用 Draft 2020-12。加载本地四份 Schema 时按其绝对 `$id` 预注册资源，再解析 `$ref`，校验无需联网。
 
 `result.status` 记录任务进展。`review.status` 单独记录 `approved`、`changes-requested` 或 `not-run`，要求改动时列出具体问题。检查证据按当前工作区记录每项检查的最新状态，并引用对应的任务 ID。见[任务清单](../../xtask/tasks.toml)。
 

@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 
 use meros::CodecState;
 use meros::prelude::{
-    BoundStore, MerosError, ObjectId, ObjectRead, Provenance, Query, ResultContext, SchemaRead,
-    StoreId, StoreRead,
+    BoundStore, MerosError, ObjectId, ObjectRead, Provenance, Query, ResultContext, RoleTarget,
+    SchemaRead, StoreId, StoreRead,
 };
+use meros::relations::{BinaryRelation, Edge, RelationChanges, SupportDelta};
 
 use crate::model::{
     EvidenceDocument, Reader, SCHEMA_LINKS_TO, TYPE_KEY_DOCUMENT, codec_registry, fnv1a64,
@@ -25,6 +26,8 @@ use crate::{
 const MAGIC: &[u8] = b"EVINDEX2";
 const SNAPSHOT: &str = "index.bin";
 const BACKUP: &str = "index.bin.bak";
+const LINKS: BinaryRelation<'static> =
+    BinaryRelation::new(SCHEMA_LINKS_TO, "source", "target", Provenance::Observed);
 
 /// External identity directory entry: filesystem path to Meros object binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +51,8 @@ pub struct Tombstone {
 pub struct EvidenceIndex {
     store: BoundStore,
     generation: u64,
+    // Reconstructed by recovery validation, maintained only after commit.
+    relations: usize,
     root: String,
     directory: BTreeMap<String, DirectoryEntry>,
     tombstones: BTreeMap<String, Tombstone>,
@@ -77,21 +82,39 @@ impl UpdateMode {
     }
 }
 
-/// Summary of one update/import, identical data for CLI and tests.
+/// Receipt for one committed document scan. Publish only within the same
+/// live index. Reset cursors and rebuild views after snapshot recovery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateReport {
     pub mode: UpdateMode,
+    pub base_generation: u64,
     pub generation: u64,
     pub documents: usize,
     pub relations: usize,
     pub added: Vec<String>,
     pub updated: Vec<String>,
     pub removed: Vec<String>,
-    pub relations_added: usize,
-    pub relations_removed: usize,
+    /// Actual changes in relation identity, including retired endpoints.
+    pub links: RelationChanges,
     pub broken_links: usize,
     pub status_counts: BTreeMap<String, usize>,
     pub revision: u64,
+}
+
+impl UpdateReport {
+    pub fn relations_added(&self) -> usize {
+        self.links.added.len()
+    }
+
+    pub fn relations_removed(&self) -> usize {
+        self.links.removed.len()
+    }
+
+    /// One net count change per affected target. To follow individual
+    /// citing documents (including a transfer), use `links` directly.
+    pub fn backlink_deltas(&self) -> impl Iterator<Item = SupportDelta<ObjectId>> {
+        self.links.support_deltas(|edge| Some(edge.target))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -314,14 +337,10 @@ impl EvidenceIndex {
     /// Full summary over the validated index, without materializing path pairs.
     pub fn query(&self, backlinks_for: Option<&str>) -> Result<QueryReport> {
         let (broken_links, status_counts) = self.summary()?;
-        let relations = Query::new(&self.store)
-            .relations_of(SCHEMA_LINKS_TO)
-            .map_err(map_meros)?
-            .count();
         Ok(QueryReport {
             generation: self.generation,
             documents: self.directory.len(),
-            relations,
+            relations: self.relations,
             broken_links,
             status_counts,
             backlinks_for: backlinks_for.map(str::to_owned),
@@ -334,6 +353,13 @@ impl EvidenceIndex {
 
     /// Cross-check directory, payloads, relations, tombstones and store graph.
     pub fn validate(&self) -> Result<()> {
+        if self.validate_and_count()? != self.relations {
+            return Err(corrupt("inconsistent links_to count"));
+        }
+        Ok(())
+    }
+
+    fn validate_and_count(&self) -> Result<usize> {
         if self.generation == 0 {
             return Err(corrupt("generation must be at least 1"));
         }
@@ -341,8 +367,17 @@ impl EvidenceIndex {
         if self.store_id() != &expected_id {
             return Err(corrupt("store_id does not match root or bound store"));
         }
-        if self.store.schema(SCHEMA_LINKS_TO).is_none() {
-            return Err(corrupt("links_to schema missing from recovered store"));
+        LINKS
+            .validate_schema(&self.store)
+            .map_err(|e| corrupt(format!("links_to schema: {e}")))?;
+        let schema = self
+            .store
+            .schema(SCHEMA_LINKS_TO)
+            .expect("validated schema");
+        if !schema.roles().iter().all(|role| {
+            matches!(role.target(), RoleTarget::Data(key) if key.as_str() == TYPE_KEY_DOCUMENT)
+        }) {
+            return Err(corrupt("links_to schema requires two document endpoints"));
         }
         let mut expected = BTreeSet::new();
         for (path, entry) in &self.directory {
@@ -365,11 +400,15 @@ impl EvidenceIndex {
         if self.store.objects_of_type(TYPE_KEY_DOCUMENT).count() != self.directory.len() {
             return Err(corrupt("store contains an unindexed document object"));
         }
+        let count = expected.len();
         for relation in Query::new(&self.store)
             .relations_of(SCHEMA_LINKS_TO)
             .map_err(map_meros)?
         {
-            let pair = self.endpoints(relation)?;
+            let edge = LINKS
+                .edge(&self.store, relation)
+                .map_err(|e| corrupt(e.to_string()))?;
+            let pair = (edge.source, edge.target);
             if !expected.remove(&pair) {
                 return Err(corrupt(format!(
                     "extra or duplicate links_to relation {relation}: {pair:?}"
@@ -405,7 +444,7 @@ impl EvidenceIndex {
                 return Err(corrupt(format!("invalid tombstone object id for {path}")));
             }
         }
-        Ok(())
+        Ok(count)
     }
 
     /// Compare current files under `root` with the indexed directory digests.
@@ -547,6 +586,7 @@ impl EvidenceIndex {
         Ok(Self {
             store,
             generation: 0,
+            relations: 0,
             root: canonical_root,
             directory: BTreeMap::new(),
             tombstones: BTreeMap::new(),
@@ -581,31 +621,68 @@ impl EvidenceIndex {
     fn apply_measured(
         &mut self,
         canonical: &str,
-        scanned: Vec<EvidenceDocument>,
+        mut scanned: Vec<EvidenceDocument>,
         options: &UpdateOptions,
         mark: &mut impl FnMut(&'static str),
     ) -> Result<UpdateReport> {
         self.check_root(canonical)?;
-        let mut docs = BTreeMap::new();
-        for doc in &scanned {
-            let path = doc.path.as_str();
-            if !valid_index_path(path) {
-                return Err(corrupt(format!(
-                    "scanned document source {path}: offset 0: path out of scope"
-                )));
-            }
-            if docs.insert(path, doc).is_some() {
-                return Err(corrupt(format!(
-                    "scanned document source {path}: offset 0: duplicate document path"
-                )));
-            }
-        }
-        let (mut report, links) = self.plan_scan(&docs)?;
+        // The scanner already emits sorted paths. Normalize caller-provided
+        // scans as well, then merge once with the sorted directory.
+        scanned.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        let plan = self.plan_scan(&scanned)?;
+        let mode = if self.generation == 0 {
+            UpdateMode::Fresh
+        } else if plan.added.is_empty() && plan.updated.is_empty() && plan.removed.is_empty() {
+            UpdateMode::Noop
+        } else {
+            UpdateMode::Incremental
+        };
+        let base_generation = self.generation;
+        let generation = base_generation
+            .checked_add(u64::from(mode != UpdateMode::Noop))
+            .ok_or_else(|| corrupt("generation overflow"))?;
         mark("plan");
-        if report.mode == UpdateMode::Noop {
-            return Ok(report);
-        }
+        let links = if mode == UpdateMode::Noop {
+            RelationChanges::default()
+        } else {
+            self.commit_scan(&plan, &scanned, options, mark)?
+        };
+        self.generation = generation;
+        let report = UpdateReport {
+            mode,
+            base_generation,
+            generation,
+            documents: scanned.len(),
+            relations: self.relations,
+            added: plan.added.iter().map(|doc| doc.path.clone()).collect(),
+            updated: plan
+                .updated
+                .iter()
+                .map(|(doc, ..)| doc.path.clone())
+                .collect(),
+            removed: plan.removed,
+            links,
+            broken_links: plan.total_links - self.relations,
+            status_counts: plan
+                .status_counts
+                .into_iter()
+                .map(|(key, count)| (key.to_owned(), count))
+                .collect(),
+            revision: self.revision(),
+        };
+        // Keep receipt materialization in the same measured stage as planning.
+        mark("plan");
+        Ok(report)
+    }
 
+    fn commit_scan(
+        &mut self,
+        plan: &ScanPlan<'_>,
+        scanned: &[EvidenceDocument],
+        options: &UpdateOptions,
+        mark: &mut impl FnMut(&'static str),
+    ) -> Result<RelationChanges> {
+        let mut links = RelationChanges::default();
         // Dropping an uncommitted transaction undoes every mutation. The path
         // directory and tombstones remain untouched until commit succeeds.
         let mut inserted = BTreeMap::new();
@@ -616,200 +693,179 @@ impl EvidenceIndex {
             ops += 1;
             fail_check(options.inject_failure_after, ops)
         };
-        for relation in links.remove {
-            tx.remove(relation).map_err(map_meros)?;
+        // Transaction reads see previous removals. No double deletion when
+        // both endpoints disappear or the source is edited in the same scan.
+        for path in &plan.removed {
+            let id = self.directory[path].object_id;
+            let touching: Vec<_> = tx
+                .involving(SCHEMA_LINKS_TO, id)
+                .map_err(map_meros)?
+                .collect();
+            for relation in touching {
+                let edge = LINKS
+                    .edge(&*tx, relation)
+                    .map_err(|e| corrupt(e.to_string()))?;
+                tx.remove(relation).map_err(map_meros)?;
+                links.removed.push(edge);
+                after_write()?;
+            }
+            tx.remove(id).map_err(map_meros)?;
             after_write()?;
         }
-        for path in &report.updated {
-            tx.update_payload(
-                self.directory[path].object_id,
-                docs[path.as_str()].clone(),
-                Provenance::Observed,
-            )
-            .map_err(map_meros)?;
+        for &(doc, id, _) in &plan.updated {
+            tx.update_payload(id, doc.clone(), Provenance::Observed)
+                .map_err(map_meros)?;
             after_write()?;
         }
-        for path in &report.added {
+        for &doc in &plan.added {
             let id = tx
-                .insert(docs[path.as_str()].clone(), Provenance::Observed)
+                .insert(doc.clone(), Provenance::Observed)
                 .map_err(map_meros)?;
-            inserted.insert(path.as_str(), id);
+            inserted.insert(doc.path.as_str(), id);
             after_write()?;
         }
-        for path in &report.removed {
-            tx.remove(self.directory[path].object_id)
-                .map_err(map_meros)?;
-            after_write()?;
-        }
-        // Both endpoints in the plan occur in the scan. Each is either a
-        // new object in this transaction or a surviving directory entry.
-        let id = |path: &str| {
-            inserted
+        // A removed target may still occur in the pre-commit directory.
+        let resolve = |path: &String| {
+            self.directory
                 .get(path)
-                .copied()
-                .unwrap_or_else(|| self.directory[path].object_id)
+                .filter(|_| plan.removed.binary_search(path).is_err())
+                .map(|e| e.object_id)
         };
-        for (source, target) in links.add {
-            tx.insert_relation(
-                SCHEMA_LINKS_TO,
-                &[("source", id(source)), ("target", id(target))],
-                Provenance::Observed,
-            )
-            .map_err(map_meros)?;
-            after_write()?;
+        let mut insert_link = |tx: &mut meros::Transaction<'_>, source, target| -> Result<()> {
+            let relation = tx
+                .insert_relation(
+                    SCHEMA_LINKS_TO,
+                    &[("source", source), ("target", target)],
+                    Provenance::Observed,
+                )
+                .map_err(map_meros)?
+                .object_id();
+            links.added.push(Edge {
+                relation,
+                source,
+                target,
+            });
+            Ok(())
+        };
+        for &(doc, source, links_changed) in &plan.updated {
+            if !links_changed {
+                continue;
+            }
+            let delta = LINKS
+                .diff(&*tx, source, doc.links.iter().filter_map(resolve))
+                .map_err(|e| Error::new(MEROS_ERROR, format!("links from {}: {e}", doc.path)))?;
+            for edge in delta.remove {
+                tx.remove(edge.relation).map_err(map_meros)?;
+                links.removed.push(edge);
+                after_write()?;
+            }
+            for target in delta.add {
+                insert_link(&mut tx, source, target)?;
+                after_write()?;
+            }
+        }
+        // Existing sources were reconciled only against surviving targets.
+        // New sources have no old edges. Every edge to a newly added target
+        // is new, even if its source still holds an unchanged broken link.
+        if !inserted.is_empty() {
+            for doc in scanned {
+                let new_source = inserted.get(doc.path.as_str()).copied();
+                for path in &doc.links {
+                    let Some(target) = inserted
+                        .get(path.as_str())
+                        .copied()
+                        .or_else(|| new_source.and_then(|_| resolve(path)))
+                    else {
+                        continue;
+                    };
+                    let source = new_source.unwrap_or_else(|| self.directory[&doc.path].object_id);
+                    insert_link(&mut tx, source, target)?;
+                    after_write()?;
+                }
+            }
         }
         tx.commit().map_err(map_meros)?;
         mark("transaction");
-
-        self.generation = report.generation;
-        for path in &report.removed {
+        self.relations = self.relations - links.removed.len() + links.added.len();
+        for path in &plan.removed {
             let old = self.directory.remove(path).expect("planned removal");
             self.tombstones.insert(
                 path.clone(),
                 Tombstone {
                     previous_object_id: old.object_id,
-                    previous_generation: self.generation - 1,
-                    removed_generation: self.generation,
+                    previous_generation: self.generation,
+                    removed_generation: self.generation + 1,
                     digest: old.digest,
                 },
             );
         }
-        for path in &report.updated {
+        for &(doc, ..) in &plan.updated {
             self.directory
-                .get_mut(path)
+                .get_mut(&doc.path)
                 .expect("planned update")
                 .digest
-                .clone_from(&docs[path.as_str()].digest);
+                .clone_from(&doc.digest);
         }
-        for (path, object_id) in inserted {
-            self.tombstones.remove(path);
+        for doc in &plan.added {
+            self.tombstones.remove(&doc.path);
             self.directory.insert(
-                path.to_owned(),
+                doc.path.clone(),
                 DirectoryEntry {
-                    object_id,
-                    digest: docs[path].digest.clone(),
+                    object_id: inserted[doc.path.as_str()],
+                    digest: doc.digest.clone(),
                 },
             );
         }
-        report.revision = self.revision();
         mark("directory");
-        Ok(report)
+        Ok(links)
     }
 
-    // The scan and the old index are both immutable while computing the delta.
-    // Only scan paths (never store references) survive into the write phase.
-    fn plan_scan<'a>(
-        &self,
-        docs: &BTreeMap<&'a str, &'a EvidenceDocument>,
-    ) -> Result<(UpdateReport, LinkDelta<'a>)> {
-        let query = Query::new(&self.store);
-        let mut links = LinkDelta::default();
-        let mut removed = Vec::new();
-        for (path, entry) in &self.directory {
-            if !docs.contains_key(path.as_str()) {
-                removed.push(path.clone());
-                // A self-link or a link whose endpoints both disappear is
-                // returned more than once. Delete its relation id only once.
-                for role in ["source", "target"] {
-                    links.remove.extend(
-                        query
-                            .involving_role(SCHEMA_LINKS_TO, role, entry.object_id)
-                            .map_err(map_meros)?,
-                    );
-                }
+    fn plan_scan<'a>(&self, docs: &'a [EvidenceDocument]) -> Result<ScanPlan<'a>> {
+        let mut plan = ScanPlan::default();
+        let mut previous = self.directory.iter().peekable();
+        let mut last = None;
+        for doc in docs {
+            let path = &doc.path;
+            if !valid_index_path(path) {
+                return Err(corrupt(format!(
+                    "scanned document source {path}: offset 0: path out of scope"
+                )));
             }
-        }
-
-        let mut added = Vec::new();
-        let mut updated = Vec::new();
-        let has_new_targets = docs.len() > self.directory.len() - removed.len();
-        let mut total_links = 0;
-        let mut status_counts = BTreeMap::new();
-        for (&path, &doc) in docs {
-            *status_counts.entry(doc.status.clone()).or_insert(0) += 1;
-            total_links += doc.links.len();
-            let mut previous = BTreeMap::new();
-            let mut links_changed = false;
-            if let Some(entry) = self.directory.get(path) {
+            if last.replace(path) == Some(path) {
+                return Err(corrupt(format!(
+                    "scanned document source {path}: offset 0: duplicate document path"
+                )));
+            }
+            plan.total_links += doc.links.len();
+            *plan.status_counts.entry(&doc.status).or_default() += 1;
+            while let Some((retired, _)) = previous.next_if(|(p, _)| *p < path) {
+                plan.removed.push(retired.clone());
+            }
+            if let Some((_, entry)) = previous.next_if(|(p, _)| *p == path) {
                 let old = self.document(path, entry.object_id)?;
                 if old != doc {
                     validate_payload(doc)?;
-                    updated.push(path.to_owned());
-                    links_changed = old.links != doc.links;
-                }
-                if links_changed {
-                    for relation in query
-                        .involving_role(SCHEMA_LINKS_TO, "source", entry.object_id)
-                        .map_err(map_meros)?
-                    {
-                        let (_, target) = self.endpoints(relation)?;
-                        previous.insert(target, relation);
-                    }
+                    plan.updated
+                        .push((doc, entry.object_id, old.links != doc.links));
                 }
             } else {
                 validate_payload(doc)?;
-                added.push(path.to_owned());
-                links_changed = true;
+                plan.added.push(doc);
             }
-            // Removed targets were handled through their incoming edges.
-            // Only a new target can repair an unchanged source's broken link.
-            if !links_changed && !has_new_targets {
-                continue;
-            }
-            for target in &doc.links {
-                if !docs.contains_key(target.as_str()) {
-                    continue;
-                }
-                let kept = self.directory.get(target).is_some_and(|entry| {
-                    !links_changed || previous.remove(&entry.object_id).is_some()
-                });
-                if !kept {
-                    links.add.push((path, target));
-                }
-            }
-            links.remove.extend(previous.into_values());
         }
-        // Every resolved link has exactly one relation in the validated view.
-        let relations = query
-            .relations_of(SCHEMA_LINKS_TO)
-            .map_err(map_meros)?
-            .count()
-            - links.remove.len()
-            + links.add.len();
-        let broken_links = total_links - relations;
-        let mode = if self.generation == 0 {
-            UpdateMode::Fresh
-        } else if added.is_empty() && updated.is_empty() && removed.is_empty() {
-            UpdateMode::Noop
-        } else {
-            UpdateMode::Incremental
-        };
-        let generation = self
-            .generation
-            .checked_add(u64::from(mode != UpdateMode::Noop))
-            .ok_or_else(|| corrupt("generation overflow"))?;
-        let report = UpdateReport {
-            mode,
-            generation,
-            documents: docs.len(),
-            relations,
-            added,
-            updated,
-            removed,
-            relations_added: links.add.len(),
-            relations_removed: links.remove.len(),
-            broken_links,
-            status_counts,
-            revision: self.revision(),
-        };
-        Ok((report, links))
+        plan.removed.extend(previous.map(|(p, _)| p.clone()));
+        Ok(plan)
     }
 }
 
+/// No references to the store survive into the write phase.
 #[derive(Default)]
-struct LinkDelta<'a> {
-    add: Vec<(&'a str, &'a str)>,
-    remove: BTreeSet<ObjectId>,
+struct ScanPlan<'a> {
+    added: Vec<&'a EvidenceDocument>,
+    updated: Vec<(&'a EvidenceDocument, ObjectId, bool)>,
+    removed: Vec<String>,
+    total_links: usize,
+    status_counts: BTreeMap<&'a str, usize>,
 }
 
 fn injected(limit: usize) -> Error {
@@ -949,14 +1005,15 @@ fn decode_snapshot(
         }
     }
     mark("reindex");
-    let index = EvidenceIndex {
+    let mut index = EvidenceIndex {
         store,
         generation,
+        relations: 0,
         root,
         directory,
         tombstones,
     };
-    index.validate().map_err(|e| e.message)?;
+    index.relations = index.validate_and_count().map_err(|e| e.message)?;
     mark("validate");
     Ok(index)
 }
@@ -1183,10 +1240,76 @@ mod tests {
     }
 
     #[test]
+    fn recovery_checks_the_link_schema_even_without_any_edges() {
+        use meros::prelude::{SchemaBuilder, TypeKey};
+        let document = RoleTarget::Data(TypeKey::from(TYPE_KEY_DOCUMENT));
+        let base = SchemaBuilder::new(SCHEMA_LINKS_TO).exactly_one("source", document.clone());
+        for schema in [
+            base.clone().at_most_one("target", document.clone()),
+            base.clone().exactly_one("wrong", document.clone()),
+            base.clone().exactly_one("target", RoleTarget::Any),
+            base.exactly_one("target", document)
+                .at_most_one("extra", RoleTarget::Any),
+        ] {
+            let mut index = EvidenceIndex::empty(canonical_root(Path::new(".")).unwrap()).unwrap();
+            index.generation = 1;
+            index.store = BoundStore::new(index.store_id().clone());
+            index
+                .store
+                .register_type::<EvidenceDocument>(TYPE_KEY_DOCUMENT)
+                .unwrap();
+            schema.register(&mut index.store).unwrap();
+            let bytes = index.snapshot(&mut |_| {}).unwrap();
+            let error = decode_snapshot(&bytes, &mut |_| {}).unwrap_err();
+            assert!(error.contains("links_to schema"), "{error}");
+        }
+    }
+
+    #[test]
+    fn recovery_rejects_a_foreign_link_even_with_the_expected_endpoints() {
+        let mut index = fixture();
+        let a = index.directory["docs/a.md"].object_id;
+        let b = index.directory["docs/b.md"].object_id;
+        let old = index
+            .store
+            .involving_role(SCHEMA_LINKS_TO, "source", a)
+            .unwrap()
+            .next()
+            .unwrap();
+        index.store.remove(old).unwrap();
+        index
+            .store
+            .insert_relation(
+                SCHEMA_LINKS_TO,
+                &[("source", a), ("target", b)],
+                Provenance::Declared,
+            )
+            .unwrap();
+        let bytes = index.snapshot(&mut |_| {}).unwrap();
+        let error = decode_snapshot(&bytes, &mut |_| {}).unwrap_err();
+        assert!(error.contains("provenance"), "{error}");
+    }
+
+    #[test]
     fn malformed_scans_fail_before_any_writes() {
         let mut index = fixture();
         let initial = index.snapshot(&mut |_| {}).unwrap();
         let docs: Vec<_> = index.documents().unwrap().into_values().collect();
+        let mut unsorted = docs.clone();
+        unsorted.reverse();
+        assert_eq!(
+            index
+                .apply_scan(Path::new("."), unsorted.clone(), &UpdateOptions::default())
+                .unwrap()
+                .mode,
+            UpdateMode::Noop
+        );
+        unsorted.push(docs[1].clone());
+        let err = index
+            .apply_scan(Path::new("."), unsorted, &UpdateOptions::default())
+            .unwrap_err();
+        assert!(err.message.contains("duplicate document path"));
+        assert_eq!(initial, index.snapshot(&mut |_| {}).unwrap());
         for links in [
             vec!["outside/x.md"],
             vec!["docs/b.md", "docs/b.md"],

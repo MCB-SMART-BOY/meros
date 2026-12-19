@@ -10,6 +10,7 @@ use evidence_index::{
     UpdateReport, load_state_dir, recover_state_dir, scan_repo, update_state_dir,
     update_state_dir_with_options,
 };
+use meros::ChangeWindow;
 use meros::prelude::{ObjectId, ObjectRead, Provenance, Query};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
@@ -163,8 +164,8 @@ fn initial_import_queries_and_provenance() {
         vec!["docs/a.md", "docs/b.md", "specs/spec.md"]
     );
     assert!(report.updated.is_empty() && report.removed.is_empty());
-    assert_eq!(report.relations_added, 3);
-    assert_eq!(report.relations_removed, 0);
+    assert_eq!(report.relations_added(), 3);
+    assert_eq!(report.relations_removed(), 0);
     assert_eq!(report.broken_links, 1);
     assert_eq!(report.status_counts["draft"], 1);
     assert_eq!(report.status_counts["active"], 1);
@@ -243,8 +244,8 @@ fn incremental_update_modifies_adds_and_removes_in_one_transaction() {
     assert_eq!(report.removed, vec!["docs/b.md"]);
     assert_eq!(report.documents, 3);
     assert_eq!(report.relations, 2);
-    assert_eq!(report.relations_added, 1);
-    assert_eq!(report.relations_removed, 2);
+    assert_eq!(report.relations_added(), 1);
+    assert_eq!(report.relations_removed(), 2);
     assert_eq!(report.broken_links, 2);
     assert!(index.revision() > old_revision);
 
@@ -331,7 +332,10 @@ fn same_length_link_change_with_restored_mtime_is_detected() {
 
     let report = update_state_dir(state.path(), root.path()).unwrap();
     assert_eq!(report.updated, ["docs/a.md"]);
-    assert_eq!((report.relations_added, report.relations_removed), (1, 1));
+    assert_eq!(
+        (report.relations_added(), report.relations_removed()),
+        (1, 1)
+    );
     let recovered = recover_state_dir(state.path()).unwrap();
     assert!(recovered.backlinks("docs/b.md").unwrap().is_empty());
     assert_eq!(recovered.backlinks("docs/c.md").unwrap(), ["docs/a.md"]);
@@ -355,7 +359,10 @@ fn title_edit_preserves_outgoing_relation_identity() {
     let report = rescan(&mut index, root);
     assert_eq!(report.updated, ["docs/a.md"]);
     assert_eq!(report.revision, revision + 1);
-    assert_eq!((report.relations_added, report.relations_removed), (0, 0));
+    assert_eq!(
+        (report.relations_added(), report.relations_removed()),
+        (0, 0)
+    );
     assert_eq!(index.documents().unwrap()["docs/a.md"].title, "Revised");
     assert_eq!(link_id(&index, "docs/a.md", "docs/b.md"), edge);
 }
@@ -374,10 +381,107 @@ fn partial_link_edit_only_replaces_the_changed_pair() {
 
     write(root, "docs/a.md", "[b](b.md)\n[d](d.md)\n");
     let report = rescan(&mut index, root);
-    assert_eq!((report.relations_added, report.relations_removed), (1, 1));
+    assert_eq!(
+        (report.relations_added(), report.relations_removed()),
+        (1, 1)
+    );
     assert_eq!(link_id(&index, "docs/a.md", "docs/b.md"), kept);
     assert!(!index.store().exists(removed));
+    assert_eq!(report.links.removed[0].relation, removed);
+    assert_eq!(
+        report.links.added[0].relation,
+        link_id(&index, "docs/a.md", "docs/d.md")
+    );
     assert_eq!(index.backlinks("docs/d.md").unwrap(), ["docs/a.md"]);
+}
+
+#[test]
+fn independent_backlinks_follow_committed_generations_until_a_gap_or_reload() {
+    let temp = TempDir::new("support");
+    let root = temp.path();
+    let target = "docs/claim.md";
+    let cite = "[claim](claim.md) [also](claim.md#part)";
+    write(root, target, "# Claim\n");
+    write(root, "docs/a.md", cite);
+    write(root, "docs/b.md", cite);
+    write(root, "docs/c.md", "# C\n");
+    let mut index = import(root);
+    let claim = index.directory()[target].object_id;
+    let mut count = index.backlinks(target).unwrap().len();
+    assert_eq!(count, 2); // repeated mentions in one page are a single support
+    let start = (1, index.generation());
+    let mut window = ChangeWindow::new(start, 2);
+
+    // A transfers its support to C. Backlink identity changes, count doesn't.
+    let a = link_id(&index, "docs/a.md", target);
+    let b = link_id(&index, "docs/b.md", target);
+    write(root, "docs/a.md", "# A\n");
+    write(root, "docs/c.md", cite);
+    let transfer = rescan(&mut index, root);
+    assert_eq!(transfer.links.removed[0].relation, a);
+    assert_eq!(
+        transfer.links.added[0].relation,
+        link_id(&index, "docs/c.md", target)
+    );
+    assert_eq!(link_id(&index, "docs/b.md", target), b);
+    assert!(transfer.backlink_deltas().next().is_none());
+    window
+        .publish(
+            (1, transfer.base_generation),
+            (1, transfer.generation),
+            transfer,
+        )
+        .unwrap();
+    let cursor = window.version();
+    let noop = rescan(&mut index, root);
+    assert!(noop.links.is_empty());
+    assert_eq!(noop.base_generation, noop.generation);
+    assert_eq!(window.since(cursor).unwrap().len(), 0);
+
+    // Both deletion paths (edit the source, then delete it outright)
+    // withdraw exactly one support. Failure at the first write emits none.
+    write(root, "docs/b.md", "# B\n");
+    let error = index
+        .apply_scan(
+            root,
+            scan_repo(root).unwrap(),
+            &UpdateOptions {
+                inject_failure_after: Some(1),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.code, INJECTED_FAILURE);
+    assert_eq!(index.generation(), cursor.1);
+    assert_eq!(index.backlinks(target).unwrap().len(), count);
+    for remaining in [1, 0] {
+        if remaining == 0 {
+            fs::remove_file(root.join("docs/c.md")).unwrap();
+        }
+        let update = rescan(&mut index, root);
+        let shifts = update.backlink_deltas().collect::<Vec<_>>();
+        assert_eq!(shifts.len(), 1);
+        assert_eq!(shifts[0].key, claim);
+        count = shifts[0].after(count).unwrap();
+        assert_eq!(count, remaining);
+        assert_eq!(count, index.backlinks(target).unwrap().len());
+        window
+            .publish((1, update.base_generation), (1, update.generation), update)
+            .unwrap();
+    }
+    assert!(window.since(start).is_none()); // transfer evicted
+    let replay = window
+        .since(cursor)
+        .unwrap()
+        .flat_map(|entry| entry.value.backlink_deltas())
+        .try_fold(2, |before, shift| shift.after(before));
+    assert_eq!(replay, Some(count));
+    let state = TempDir::new("recovered-support");
+    index.save_state_dir(state.path()).unwrap();
+    let restored = recover_state_dir(state.path()).unwrap();
+    assert_eq!(restored.backlinks(target).unwrap().len(), count);
+    let head = window.version();
+    window = ChangeWindow::new((2, restored.generation()), 2);
+    assert!(window.since(head).is_none());
 }
 
 #[test]
@@ -393,25 +497,32 @@ fn target_appearance_removal_and_recreation_reconcile_an_unchanged_source() {
     write(root, target, "# Beta\n");
     let added = rescan(&mut index, root);
     assert!(added.updated.is_empty());
-    assert_eq!((added.relations_added, added.broken_links), (1, 0));
+    assert_eq!((added.relations_added(), added.broken_links), (1, 0));
     let first_target = index.directory()[target].object_id;
     let first_edge = link_id(&index, "docs/a.md", target);
 
     fs::remove_file(root.join(target)).unwrap();
     let removed = rescan(&mut index, root);
     assert!(removed.updated.is_empty());
-    assert_eq!((removed.relations_removed, removed.broken_links), (1, 1));
+    assert_eq!((removed.relations_removed(), removed.broken_links), (1, 1));
     assert_eq!(index.tombstones()[target].previous_object_id, first_target);
+    assert_eq!(removed.links.removed[0].target, first_target);
+    assert_eq!(removed.links.removed[0].source, source);
+    assert_eq!(removed.links.removed[0].relation, first_edge);
     assert!(!index.store().exists(first_edge));
     assert!(index.backlinks(target).unwrap().is_empty());
 
     write(root, target, "# Beta\n");
     let restored = rescan(&mut index, root);
     assert!(restored.updated.is_empty());
-    assert_eq!((restored.relations_added, restored.broken_links), (1, 0));
+    assert_eq!((restored.relations_added(), restored.broken_links), (1, 0));
     assert!(!index.tombstones().contains_key(target));
     assert_eq!(index.directory()["docs/a.md"].object_id, source);
     assert_ne!(index.directory()[target].object_id, first_target);
+    assert_eq!(
+        restored.links.added[0].target,
+        index.directory()[target].object_id
+    );
     assert_ne!(link_id(&index, "docs/a.md", target), first_edge);
 }
 
@@ -430,7 +541,10 @@ fn deleting_both_endpoints_removes_each_link_once_including_self_links() {
     fs::remove_file(root.join("docs/a.md")).unwrap();
     fs::remove_file(root.join("docs/b.md")).unwrap();
     let report = rescan(&mut index, root);
-    assert_eq!((report.relations_added, report.relations_removed), (0, 3));
+    assert_eq!(
+        (report.relations_added(), report.relations_removed()),
+        (0, 3)
+    );
     assert_eq!(
         (report.documents, report.relations, report.broken_links),
         (0, 0, 0)
@@ -513,7 +627,10 @@ fn injected_failure_rolls_back_and_preserves_old_state() {
     assert_eq!(report.added, vec!["docs/new.md"]);
     assert_eq!(report.updated, vec!["docs/a.md"]);
     assert_eq!(report.removed, ["docs/b.md"]);
-    assert_eq!((report.relations_added, report.relations_removed), (2, 2));
+    assert_eq!(
+        (report.relations_added(), report.relations_removed()),
+        (2, 2)
+    );
     assert_eq!(report.revision, old.revision() + 1);
     index.validate().unwrap();
 }
@@ -1000,4 +1117,83 @@ fn only_direct_dependency_is_the_checkout_facade() {
 
     let root_toml = fs::read_to_string(manifest_dir.join("../../Cargo.toml")).unwrap();
     assert!(root_toml.contains("\"tools/evidence-index\""));
+}
+
+/// Replay edits of real contract pages in a private copy. Recovery and a
+/// fresh build must agree on content, even when their local IDs differ.
+#[test]
+fn contract_pages_replay_like_a_fresh_build_across_target_moves_and_restart() {
+    let source = "specs/object-model.md";
+    let kept = "specs/relation-semantics.md";
+    let target = "specs/query-and-invariants.md";
+    let moved = "specs/relocated.md";
+    let temp = TempDir::new("contract-pages");
+    let root = temp.path();
+    let state = TempDir::new("contract-snapshots");
+    let body = include_str!("../../../specs/object-model.md");
+    write(root, source, body);
+    write(
+        root,
+        kept,
+        include_str!("../../../specs/relation-semantics.md"),
+    );
+    write(
+        root,
+        target,
+        include_str!("../../../specs/query-and-invariants.md"),
+    );
+
+    let replay = || {
+        let report = update_state_dir(state.path(), root).unwrap();
+        let restored = recover_state_dir(state.path()).unwrap();
+        let rebuilt = import(root);
+        assert_eq!(restored.documents().unwrap(), rebuilt.documents().unwrap());
+        assert_eq!(restored.links().unwrap(), rebuilt.links().unwrap());
+        assert_eq!(
+            restored.broken_links().unwrap(),
+            rebuilt.broken_links().unwrap()
+        );
+        for page in [source, kept, target, moved] {
+            assert_eq!(
+                restored.backlinks(page).unwrap(),
+                rebuilt.backlinks(page).unwrap()
+            );
+        }
+        (report, restored)
+    };
+    let (_, first) = replay();
+    let stable_edge = link_id(&first, source, kept);
+    let old_edge = link_id(&first, source, target);
+    fs::rename(root.join(target), root.join(moved)).unwrap();
+    let (removed, second) = replay();
+    assert_eq!(removed.removed, [target]);
+    assert_eq!(removed.added, [moved]);
+    assert!(removed.updated.is_empty());
+    assert!(!second.store().exists(old_edge));
+    assert!(
+        second
+            .broken_links()
+            .unwrap()
+            .iter()
+            .any(|link| link.source == source && link.target == target)
+    );
+    assert_eq!(link_id(&second, source, kept), stable_edge);
+
+    write(
+        root,
+        source,
+        &body.replace("](query-and-invariants.md)", "](relocated.md)"),
+    );
+    let (fixed, third) = replay();
+    assert_eq!(fixed.updated, [source]);
+    assert_eq!((fixed.relations_removed(), fixed.relations_added()), (0, 1));
+    assert_eq!(link_id(&third, source, kept), stable_edge);
+    assert_eq!(third.backlinks(moved).unwrap(), [source]);
+    let repaired_edge = link_id(&third, source, moved);
+
+    let (noop, last) = replay();
+    assert_eq!(noop.mode, UpdateMode::Noop);
+    assert_eq!(noop.generation, fixed.generation);
+    assert_eq!(link_id(&last, source, kept), stable_edge);
+    assert_eq!(link_id(&last, source, moved), repaired_edge);
 }

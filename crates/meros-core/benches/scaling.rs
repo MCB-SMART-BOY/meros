@@ -9,8 +9,7 @@
 //! secondary-index design grows per-object query cost as O(log n), far below
 //! that threshold, while an index regression toward a full scan would blow up.
 //!
-//! Marked `#[ignore]`; run under release:
-//! `cargo test --release -p meros-core --test scaling -- --ignored --nocapture`.
+//! Run with `cargo xtask bench scaling-bench`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -353,9 +352,10 @@ fn run_scale(scale: u64) -> ScaleEvidence {
     }
 }
 
-#[test]
-#[ignore]
-fn scaling_gate_identity_and_timing() {
+fn main() {
+    if !std::env::args_os().any(|arg| arg == "--bench") {
+        return; // cargo test --all-targets builds this driver too
+    }
     let small = run_scale(1_000);
     let large = run_scale(10_000);
 
@@ -369,10 +369,10 @@ fn scaling_gate_identity_and_timing() {
     let (sb, sq, st) = per_object(&small);
     let (lb, lq, lt) = per_object(&large);
 
-    eprintln!("=== scaling gate evidence ===");
+    println!("=== scaling gate evidence ===");
     for e in [&small, &large] {
         let (b, q, t) = per_object(e);
-        eprintln!(
+        println!(
             "scale {:>5}: build {:>10.3?} ({:>7.1} ns/obj) | query battery {:>10.3?} ({:>7.1} ns/obj) | rollback path {:>10.3?} ({:>7.1} ns/obj)",
             e.scale,
             e.build,
@@ -383,7 +383,7 @@ fn scaling_gate_identity_and_timing() {
             t * 1e9
         );
     }
-    eprintln!(
+    println!(
         "per-object amortization ratio (10k / 1k): build {:.2}x | query {:.2}x | rollback {:.2}x",
         lb / sb.max(f64::MIN_POSITIVE),
         lq / sq.max(f64::MIN_POSITIVE),

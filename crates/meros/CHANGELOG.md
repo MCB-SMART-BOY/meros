@@ -1,5 +1,11 @@
 # Changelog — meros
 
+## 0.3.1
+
+- Expose `meros::dag` and add checked point edits on managed binary pairs in the memory transaction.
+
+- Add `relations::BinaryRelation`, identity-preserving change receipts, direct support deltas and bounded `ChangeWindow` replay.
+
 ## 0.3.0
 
 - Add `commit` and `Commit<T>` to the facade and prelude. Expose optional `runtime` for synchronous and asynchronous submission to independent in-process owners. No executor dependency.

@@ -1,6 +1,6 @@
 # 从空 Store 到本周计划
 
-本页使用 [meros 0.3.0](../../crates/meros/README.md)。先在自己的 Rust 项目里保存一项工作，再跟着仓库的 [tour.rs](../../crates/meros-core/examples/tour.rs) 逐步加入负责人、课程和批量修改。只想试一次角色查询，可以直接运行[首页的任务依赖示例](../../README.md#一个具体场景)。
+本页使用 [meros 0.3.1](../../crates/meros/README.md)。先在自己的 Rust 项目里保存一项工作，再跟着仓库的 [tour.rs](../../crates/meros-core/examples/tour.rs) 逐步加入负责人、课程和批量修改。只想试一次角色查询，可以直接运行[首页的任务依赖示例](../../README.md#一个具体场景)。
 
 ## Meros 在「规划一件事」里负责什么
 
@@ -15,7 +15,7 @@ Meros 明确不做的事：提醒、调度算法、自动执行、通用推导/T
 ```sh
 cargo new campus-plan
 cd campus-plan
-cargo add meros@0.3.0
+cargo add meros@0.3.1
 ```
 
 把以下程序保存为 `src/main.rs`，执行 `cargo run`。

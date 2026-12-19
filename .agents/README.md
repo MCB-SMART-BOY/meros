@@ -1,4 +1,4 @@
-# Meros Universal Agent Harness v1.0
+# Meros Universal Agent Harness
 
 仓库根 [AGENTS.md](../AGENTS.md) 提供通用工程指令。按当前任务选择下面的入口。
 
@@ -6,6 +6,8 @@
 | --- | --- |
 | 定位 Meros 语义和项目规则 | [上下文索引](context/index.md)、[Core 规则](rules/core.md)、[Runtime 演进规则](rules/runtime.md)、[Harness 规则](rules/harness.md) |
 | 选择功能、修复、重构、审查或研究流程 | [工作流索引](workflows/index.md) |
+| 评审多应用共用的能力 | [工作区案例](../docs/engineering/architecture.md#用工作区检验边界)、[评审反例](evals/cases/core-review.md) |
+| 核对计算替换与性能证据 | [计算变更](workflows/computation-change.md)、[基准方法](skills/meros-benchmark/SKILL.md) |
 | 调查或委派具体职责 | [角色](roles/)、[并行研究](workflows/research.md) |
 | 设计、审查和验证 Core 变更 | [项目技能](skills/)、[任务清单](../xtask/tasks.toml) |
 | 委派、保存结果或恢复任务 | [协作协议](protocols/collaboration.md)、[JSON Schema](schemas/) |
@@ -17,14 +19,12 @@
 ## 从仓库根验证
 
 ```sh
-cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- check
-cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- validate handoff .agents/protocols/examples/handoff.json
-cargo xtask check
-cargo xtask verify
-cargo xtask run format lint-workspace test-workspace
+cargo xtask run harness harness-tests docs
 ```
 
-UAH `check` 只检查 Harness 清单、相对引用、技能和原生角色权限；UAH `validate` 使用本地 Schema 检查任务、结果、交接或证据记录。工程任务由 `cargo xtask` 按 [`xtask/tasks.toml`](../xtask/tasks.toml) 的固定参数执行：`check` 是快速开发检查，`verify` 是完整验证，`run <id>...` 显式运行任务；`cargo xtask docs` 检查仓库文档。使用任务前确认当前工作树的任务清单及 Cargo 配置是可信的。
+`harness` 检查清单、引用、角色和权限声明。`harness-tests` 覆盖配置错误与交接记录的接受和拒绝。`docs` 核对文档链接。实际客户端发现和模型评审另按[评估用例](evals/README.md)记录。单独检查交接数据时可运行 `cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- validate handoff .agents/protocols/examples/handoff.json`。
+
+工程任务由 `cargo xtask` 按[任务清单](../xtask/tasks.toml)的固定参数执行。`quick` 用于快速回归，`verify` 用于完整验证，`run <id>...` 用于显式运行任务。
 
 ## 维护
 

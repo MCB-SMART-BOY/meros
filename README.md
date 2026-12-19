@@ -4,11 +4,11 @@
 
 Meros 是嵌入 Rust 应用的关系计算内核。你定义任务、笔记或证据的内容，Meros 校验它们之间的关系，支持从任一角色反查，并把一批修改放在同一个事务里。
 
-[快速开始](#快速开始) · [文档门户](docs/README.md) · [设计哲学](docs/philosophy.md) · [路线图](docs/roadmap.md) · [0.3.0 发布说明](docs/releases/v0.3.md)
+[快速开始](#快速开始) · [文档门户](docs/README.md) · [设计哲学](docs/philosophy.md) · [路线图](docs/roadmap.md) · [0.3.1 发布说明](docs/releases/changelog.md#v031)
 
 ## 一个具体场景
 
-Lin 负责「写设计文档」和「实现核心」。今天想知道实现工作依赖什么，明天又要找出设计变更会影响哪些工作。只要记录一条带角色的依赖关系，就能从两端查询。把以下代码放进依赖 `meros = "0.3.0"` 的项目，运行后会看到 `实现核心 依赖 写设计文档`。
+Lin 负责「写设计文档」和「实现核心」。今天想知道实现工作依赖什么，明天又要找出设计变更会影响哪些工作。只要记录一条带角色的依赖关系，就能从两端查询。把以下代码放进依赖 `meros = "0.3.1"` 的项目，运行后会看到 `实现核心 依赖 写设计文档`。
 
 ```rust
 use meros::prelude::*;
@@ -47,14 +47,14 @@ fn main() -> Result<(), MerosError> {
 
 ## 快速开始
 
-Meros 跟随最新 stable Rust，使用 edition 2024，不固定工具链版本或 MSRV。`0.x` 允许破坏性变更，升级前请看[变更记录](docs/releases/changelog.md)。
+Meros 跟随最新 stable Rust，使用 edition 2024，不固定工具链版本或 MSRV。主线允许破坏性变更，只维护当前接口。已发布的包可用于复现实验，升级前请看[变更记录](docs/releases/changelog.md)。
 
 **新建应用**时，运行以下命令，再将上面的程序保存到 `src/main.rs`，执行 `cargo run`。
 
 ```sh
 cargo new meros-demo
 cd meros-demo
-cargo add meros@0.3.0
+cargo add meros@0.3.1
 ```
 
 **已有仓库**时，在根目录运行[完整示例](crates/meros/examples/readme_demo.rs)。它还会查询 Lin 的任务和本周计划，并演示一笔失败的事务。
@@ -90,8 +90,8 @@ Lin 负责:
 ### 能力与工程特征
 
 - **单个应用**可以从 `meros::prelude::*` 开始。用 `Query` 读取，用 `meros::commit` 返回提交前后的修订号和自选结果。需要一致的读取视图时借用快照。
-- **常驻服务**可以启用 0.3.0 的可选 `runtime` 特性。每个分区串行处理请求，独立分区可以并行。调用方可以同步等待或异步接收并共享事务回执。详见[执行与事务回执](docs/engineering/runtime.md)。
-- **重复查询**可以用动态 Scope 按修订号计算成员，也可以显式推导声明过传递性的关系，按谱系追查输入。持久化时用 `BoundStore` 和 CSR v1 导出带身份的快照。采用前先核对[删除、恢复与资源边界](docs/guides/operating-boundaries.md)。
+- **常驻服务**可以启用 0.3.1 的可选 `runtime` 特性。每个分区串行处理请求，独立分区可以并行。调用方可以同步等待或异步接收并共享事务回执。详见[执行与事务回执](docs/engineering/runtime.md)。
+- **重复查询**可以用动态 Scope 按修订号计算成员，也可以显式推导声明过传递性的关系，按谱系追查输入。只含可编码状态的 Store 可用 `BoundStore` 和 CSR v1 导出带身份的快照。含动态 Scope 的 Store 无法直接导出闭包。采用前先核对[删除、恢复与资源边界](docs/guides/operating-boundaries.md)。
 
 ### 工程结构
 

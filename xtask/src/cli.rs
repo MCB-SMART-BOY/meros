@@ -1,9 +1,9 @@
 use crate::commands;
-use crate::manifest::Manifest;
+use crate::manifest::{Kind, Manifest};
 use crate::runner;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: cargo xtask <help|list|doctor|check|verify|ci|docs|benchmark|release-check|evidence|published-audit|run|profile> [options]";
+const USAGE: &str = "usage: cargo xtask <help|list|doctor|quick|verify|ci|smoke|bench|docs|release-check|evidence|published-audit|run|profile> [options]";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let Some(command) = args.first().map(String::as_str) else {
@@ -12,7 +12,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     };
     let rest = &args[1..];
     match command {
-        "help" => {
+        "help" | "--help" | "-h" => {
             if !rest.is_empty() {
                 return Err(format!("help accepts no arguments\n{USAGE}"));
             }
@@ -32,9 +32,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let root = repository_root()?;
             commands::doctor::run(&root)
         }
-        "check" => execute_profile_command("quick", rest),
+        "quick" => execute_profile_command("quick", rest),
         "verify" | "ci" => execute_profile_command("ci", rest),
-        "benchmark" => execute_profile_command("performance", rest),
+        "bench" => run_case(Kind::Bench, rest),
+        "smoke" => run_case(Kind::Smoke, rest),
         "release-check" => execute_profile_command("release", rest),
         "docs" => execute_task_command("docs", rest),
         "evidence" => {
@@ -59,20 +60,21 @@ fn print_help() {
     println!("{USAGE}");
     println!();
     println!("Commands:");
-    println!("  help [--]             Show this help");
+    println!("  help                  Show this help");
     println!("  list                  List tasks, profiles, effects and argv (read-only)");
     println!("  doctor                Check repository root, manifest and Rust tools (read-only)");
-    println!("  check [--dry-run]     Run quick development profile");
+    println!("  quick [--dry-run]     Run quick correctness checks");
     println!("  verify [--dry-run]    Run complete ci profile");
     println!("  ci [--dry-run]        Run complete ci profile (same as verify)");
     println!("  docs [--dry-run]      Run repository documentation check");
     println!("  evidence [--check|--write]");
-    println!("                        Check or regenerate generated verification evidence");
+    println!("                        Check or regenerate the verification plan and versions");
     println!("  published-audit [--versions-only] [--archive-dir PATH]");
     println!(
         "                        Audit crate versions/source archives against local Cargo cache"
     );
-    println!("  benchmark [--dry-run] Run performance profile");
+    println!("  bench <id> [--dry-run] Run one release benchmark (--list shows cases)");
+    println!("  smoke <id> [--dry-run] Run one behavioral scenario (--list shows cases)");
     println!("  release-check [--dry-run]");
     println!("                        Run release profile (read-only/artifacts, never publishes)");
     println!("  run <task-id>... [--dry-run]");
@@ -84,13 +86,26 @@ fn list() -> Result<(), String> {
     let manifest = load_manifest(&root)?;
     println!("tasks:");
     for (id, task) in &manifest.tasks {
-        println!("  {id} [{}] {}", task.effect.as_str(), task.description);
+        println!(
+            "  {} {id} [{}] {}",
+            task.kind.as_str(),
+            task.effect.as_str(),
+            task.description
+        );
         println!("    {}", task.argv.join(" "));
     }
     println!("profiles:");
     for (name, profile) in &manifest.profiles {
         println!("  {name} {}", profile.description);
-        println!("    tasks: {}", profile.tasks.join(" "));
+        let tasks = manifest.resolve_profile(name)?;
+        println!(
+            "    tasks: {}",
+            tasks
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
     }
     Ok(())
 }
@@ -123,7 +138,36 @@ fn execute_profile_command(profile: &str, args: &[String]) -> Result<(), String>
     }
     let root = repository_root()?;
     let manifest = load_manifest(&root)?;
-    commands::check::run_profile(&root, &manifest, profile, dry_run)
+    runner::execute(&root, &manifest.resolve_profile(profile)?, dry_run)
+}
+
+fn run_case(kind: Kind, args: &[String]) -> Result<(), String> {
+    let root = repository_root()?;
+    let manifest = load_manifest(&root)?;
+    if matches!(args, [flag] if matches!(flag.as_str(), "--list" | "--help" | "-h")) {
+        println!("usage: cargo xtask {} <case> [--dry-run]", kind.as_str());
+        for (id, task) in &manifest.tasks {
+            if task.kind == kind {
+                println!("  {id:<28} {}", task.description);
+            }
+        }
+        return Ok(());
+    }
+    let (positional, dry_run) = parse_dry_run(args)?;
+    let [id] = positional.as_slice() else {
+        return Err(format!(
+            "usage: cargo xtask {0} <case> [--dry-run]\nsee cargo xtask {0} --list",
+            kind.as_str()
+        ));
+    };
+    let steps = manifest.resolve_task(id)?;
+    if steps[0].task.kind != kind {
+        return Err(format!(
+            "{id} is not a {} case; see cargo xtask list",
+            kind.as_str()
+        ));
+    }
+    runner::execute(&root, &steps, dry_run)
 }
 
 fn execute_task_command(task_id: &str, args: &[String]) -> Result<(), String> {
@@ -162,7 +206,7 @@ fn run_profile(args: &[String]) -> Result<(), String> {
     }
     let root = repository_root()?;
     let manifest = load_manifest(&root)?;
-    commands::check::run_profile(&root, &manifest, &positional[0], dry_run)
+    runner::execute(&root, &manifest.resolve_profile(&positional[0])?, dry_run)
 }
 
 fn repository_root() -> Result<PathBuf, String> {

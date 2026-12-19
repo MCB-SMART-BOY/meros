@@ -1,39 +1,38 @@
 # 怎样验证一次修改
 
-从仓库根目录运行。默认工作区记录为 **241 passed / 0 failed / 3 ignored**。这个计数只对应 `cargo test --locked --workspace`。启用 Runtime、显式运行忽略测试和独立工程会得到不同的数字。
+使用最新 stable Rust，从仓库根目录运行。工程驱动只需 Cargo、rustfmt、Clippy 和项目自身的 Rust 代码。`cargo xtask list` 显示[任务清单](../../xtask/tasks.toml)里的完整参数、影响范围和执行顺序。给下列入口加 `--dry-run` 可查看展开后的计划，不启动子任务。
 
-## 选择检查范围
-
-| 改动 | 命令 | 关注点 |
+| 目的 | 命令 | 验收范围 |
 | --- | --- | --- |
-| 入门说明与链接 | `cargo xtask docs`、`cargo test --locked -p xtask --test docs` | 路径存在性。另检查标题锚点和复制出来的示例 |
-| 默认实现 | `cargo xtask check`，交付前 `cargo xtask verify` | 格式、严格 lint、工作区测试、依赖方向、模块一致性、示例与发布元数据 |
-| 异步提交和回执 | `cargo test --locked -p meros --features runtime` | 队满、重入、唤醒、分区隔离、所有者异常退出 |
-| 替换模块 | `cargo xtask run dependency-graph`、[一致性套件](../../crates/meros-conformance/README.md) | 组件类型与能力归属、独立 Store、事务回滚、错误顺序 |
-| 公开 API | `cargo test --locked --workspace --all-features` 和下方 rustdoc 检查 | 公开示例、跨模块引用及可选功能 |
-| 性能 | `cargo xtask benchmark`、`cargo xtask run performance-matrix` | 先验证等价性，再比较[分段成本](performance-matrix.md) |
-| 发行材料 | `cargo xtask release-check`、`cargo xtask run package-check` | 预检 18 个包和归档内容。实际发布另行执行 |
+| 快速回归 | `cargo xtask quick` | 格式、Core 依赖边界、模块 DAG、关系身份、传递推导参考模型和文档消费者 |
+| 提交前检查 | `cargo xtask verify` 或 `cargo xtask ci` | 两者等价。全特性工作区测试含默认模块、一致性、文档链接和发布元数据。另验不启用 Runtime 的 facade、严格 rustdoc、独立 Harness、示例、消费者、等价对照和 10,000 步逐项检查 |
+| 验证特定行为 | `cargo xtask smoke --list` | 从下表按风险选取。必须看到实际运行的用例与断言 |
+| 比较成本 | `cargo xtask bench --list` | 每次选一项 release 实验，`cargo xtask profile performance` 跑常用组合。时间不影响常规 CI |
+| 复核打包 | `cargo xtask release-check` | 完整 CI 只跑一次，然后 `cargo package` 构建并编译验证 19 个公开归档。允许未提交改动以便预演，结果只代表本次源码。不会打标签或发布 |
 
-```sh
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
-cargo build --locked -p xtask
-"${CARGO_TARGET_DIR:-target}/debug/xtask" evidence --check
-```
+如在同一未发布版本上反复验证归档，Cargo 的临时注册表可能复用之前解开的同名依赖。若工作区编译通过而解包后缺少新接口，给这一轮 `cargo xtask release-check` 设置空的 `CARGO_TARGET_DIR`，同时核对归档中的锁文件和依赖版本。
 
-`evidence --check` 重新运行默认测试，比较[自动汇总](verification.generated.md)、[工程架构](architecture.md)与本页的计数，并核对[兼容矩阵](../architecture/compatibility.md)和[发布表](../releases/v0.3.md)。确认计数或版本确实变化后，用同一个可执行文件的 `evidence --write` 更新记录，检查差异再复跑。
+## 先固定可观察行为
 
-## 独立工程也要单独验证
+| 风险 | 行为回归 | 能抓住的错误 |
+| --- | --- | --- |
+| 修改后顺序漂移或出现环 | `cargo xtask smoke dag-edits` | [独立最小就绪算法](../../crates/mechanisms/meros-dag/tests/order.rs)核对每步顺序、环、位置和旧计划拒绝 |
+| 换一条边伤及另一条 | `cargo xtask smoke relation-identity` | [被引用的边](../../crates/meros/tests/relation_identity.rs)必须保持身份。整组替换遭拒后完全回滚，精确修改成功，空提交不增版本 |
+| 删除一条支持导致错误撤回 | `cargo xtask smoke derivation-reference` | [独立 Warshall 对照](../../crates/meros-core/tests/derivation_reference.rs)逐次删除菱形图两条支持。重建图只在最后一条消失后失去可达性，历史 Store 仍保有原产品与谱系 |
+| 长序列状态漂移 | `cargo xtask smoke state-machine-long` | [状态机](../../crates/meros-core/tests/state_machine.rs)使用固定种子，将每一步与独立参考模型比对，按操作和错误类型确认覆盖。普通测试跳过的长回放在完整检查中以 release 模式执行 |
+| 排队与交付 | `cargo xtask smoke runtime` | [Runtime](../../crates/meros/tests/runtime.rs)检查队满、重入、放弃接收结果、分区互不阻塞和所有者异常退出 |
+| 增量工作区与重建结果分叉 | `cargo xtask smoke evidence-index` | [真实规范文档的私有副本](../../tools/evidence-index/tests/evidence.rs)移动目标、修复断链、无变化重放。每次保存后重新加载并与完整导入比较，未变关系保留身份 |
+| 批内抵消、最后一个支持和过期订阅 | `cargo xtask smoke relation-identity` | 两个后端逐步比较重建结果、保留 ID、直接支持和版本。还检查引用保护、联合删除与订阅缺口 |
+| 拓扑改变成本结论 | `cargo xtask bench relation-propagation` | 每次编辑和逆向恢复都核对身份、目标与直接支持数。分开记录计数写入、存在性翻转、回执容量和版本查找 |
+| 两条实现共享同一错误 | `cargo xtask smoke evidence-reference` | [独立解析器与关系模型](../../tools/evidence-index/examples/plain_equivalence.rs)扫描当前 docs、specs，检查文档、连边、反链、增删改和恢复 |
 
-```sh
-cargo test --locked --manifest-path tools/evidence-index/Cargo.toml
-cargo test --locked --manifest-path tools/projection-prototype/Cargo.toml
-cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
-cargo run --locked --manifest-path tools/meros-uah/Cargo.toml -- check
-```
+`cargo xtask run dependency-graph conformance` 可单独核对替换边界。[验证清单](verification.generated.md)记录各任务组合和 crate 版本，不记录通过数。`cargo xtask evidence --check` 只检查清单与[兼容矩阵](../architecture/compatibility.md)，不重跑测试。改动组合或版本后用 `cargo xtask evidence --write` 更新清单，检查差异。发布时点的包版本始终由发布记录保存。
 
-- [evidence-index](../../tools/evidence-index/docs/validation.md)使用当前 facade。回归关注未变化的关系 ID、断链恢复、事务回滚和快照写入。
-- [projection-prototype](../../tools/projection-prototype/docs/l2-validation.md)使用独立发布的 Core。覆盖外部身份、数据漂移、JSON 与 CSR 恢复，以及[查询策略](../../tools/projection-prototype/docs/dependency-strategies.md)。
-- [等价对照](../../benchmarks/meros-equivalent-control/README.md)先核对输出，再测量。单看一次耗时无法判断语义是否一致。
+## 基准、历史复现和日志
+
+纯算法采用明确的 Rust bench 目标，跨工具测量由 Rust 独立工程承担。`cargo xtask bench relation-updates` 检查身份与修订，`cargo xtask bench runtime-cost` 比较交付成本，`cargo xtask bench evidence-update` 在私有副本上比较正文、链接和无变化更新。更多决策依据与测量边界见[性能矩阵](performance-matrix.md)。记录实际命令、编译器、来源提交、未提交状态、机器和样本。计时用例输出到标准输出，xtask 运行信息写入标准错误。构建目录由 Cargo 解析。
+
+[旧投影原型](../../tools/projection-prototype/docs/l2-validation.md)依赖已发布的 `meros-core 0.3.0`。需要复现时单独执行 `cargo xtask smoke projection-history` 或 `cargo xtask bench dependency-strategies`。两者不参与当前源码的默认验证与计时。
 
 ## 如何解读发布证据
 

@@ -95,6 +95,16 @@ pub trait RelationRead: ObjectRead {
         &self,
         id: ObjectId,
     ) -> Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError>;
+    /// Borrow the same bindings and origin together from one read view.
+    /// Backends may share a single lookup for both fields.
+    fn bindings_with_provenance(
+        &self,
+        id: ObjectId,
+    ) -> Result<(Provenance, impl Iterator<Item = (&str, ObjectId)> + '_), MerosError> {
+        let bindings = self.bindings_of(id)?;
+        let origin = self.provenance_of(id).ok_or(MerosError::NotFound(id))?;
+        Ok((origin, bindings))
+    }
     /// Full relation record reconstructed from contract reads.
     fn relation_record(&self, id: ObjectId) -> Result<RelationRecord, MerosError> {
         if !self.exists(id) {
@@ -104,11 +114,10 @@ pub trait RelationRead: ObjectRead {
             .relation_schema_of(id)
             .ok_or(MerosError::NotARelation(id))?
             .to_owned();
-        let bindings = self
-            .bindings_of(id)?
+        let (provenance, bindings) = self.bindings_with_provenance(id)?;
+        let bindings = bindings
             .map(|(role, object)| (role.to_owned(), object))
             .collect();
-        let provenance = self.provenance_of(id).ok_or(MerosError::NotFound(id))?;
         Ok(RelationRecord {
             schema_key,
             bindings,

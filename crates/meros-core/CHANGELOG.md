@@ -1,5 +1,9 @@
 # Changelog — meros-core
 
+## 0.4.1
+
+- Select the updated relation, memory store and codec crates for the default composition.
+
 ## 0.4.0
 
 - Re-export `TransitiveSession`. `DerivationRead::derivation_bindings_of` now returns an iterator of borrowed role names and object IDs.

@@ -5,49 +5,39 @@ fn parse(path: &Path) -> toml::Value {
     toml::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
-const CRATES: &[(&str, &str, &str)] = &[
+const CRATES: &[(&str, &str)] = &[
     (
         "meros-types",
         "Meros Foundation / Identity & Types Standard",
-        "0.2.1",
     ),
-    ("meros-provenance", "Meros Provenance Standard", "0.1.0"),
-    ("meros-object", "Meros Object Standard", "0.2.0"),
-    ("meros-schema", "Meros Schema Standard", "0.2.1"),
-    ("meros-scope", "Meros Scope Standard", "0.4.1"),
-    ("meros-relation", "Meros Relation Standard", "0.3.0"),
-    ("meros-derivation", "Meros Derivation Standard", "0.3.0"),
-    ("meros-store", "Meros Store Standard", "0.4.0"),
-    ("meros-query", "Meros Query Standard", "0.3.0"),
-    ("meros-transaction", "Meros Transaction Standard", "0.3.0"),
-    ("meros-codec", "Meros Codec Standard", "0.3.0"),
-    ("meros-store-memory", "Meros Store Standard", "0.4.0"),
-    ("meros-query-indexed", "Meros Query Standard", "0.3.0"),
-    (
-        "meros-derivation-transitive",
-        "Meros Derivation Standard",
-        "0.3.0",
-    ),
-    ("meros-codec-csr", "Meros Codec Standard", "0.2.0"),
-    ("meros-core", "Meros Composition Contract", "0.4.0"),
-    ("meros-conformance", "Meros Conformance Standard", "0.3.0"),
-    ("meros", "Meros Facade", "0.3.0"),
+    ("meros-provenance", "Meros Provenance Standard"),
+    ("meros-object", "Meros Object Standard"),
+    ("meros-schema", "Meros Schema Standard"),
+    ("meros-scope", "Meros Scope Standard"),
+    ("meros-relation", "Meros Relation Standard"),
+    ("meros-dag", "Meros DAG utility"),
+    ("meros-derivation", "Meros Derivation Standard"),
+    ("meros-store", "Meros Store Standard"),
+    ("meros-query", "Meros Query Standard"),
+    ("meros-transaction", "Meros Transaction Standard"),
+    ("meros-codec", "Meros Codec Standard"),
+    ("meros-store-memory", "Meros Store Standard"),
+    ("meros-query-indexed", "Meros Query Standard"),
+    ("meros-derivation-transitive", "Meros Derivation Standard"),
+    ("meros-codec-csr", "Meros Codec Standard"),
+    ("meros-core", "Meros Composition Contract"),
+    ("meros-conformance", "Meros Conformance Standard"),
+    ("meros", "Meros Facade"),
 ];
 
 fn assert_no_foreign_scripts(dir: &Path) {
-    for entry in fs::read_dir(dir).unwrap() {
-        let entry = entry.unwrap();
-        let name = entry.file_name();
-        if name == ".git" || name == "target" {
-            continue;
-        }
-        let path = entry.path();
-        let file_type = entry.file_type().unwrap();
-        if file_type.is_dir() {
-            assert_no_foreign_scripts(&path);
-        } else if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
+    for path in xtask::commands::docs::source_files(dir).unwrap() {
+        if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
             assert!(
-                !matches!(ext, "py" | "sh" | "bash" | "js" | "ts"),
+                !matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "py" | "sh" | "bash" | "js" | "ts" | "mjs" | "cjs" | "ps1" | "nu"
+                ),
                 "pure Rust repository must not contain foreign-language scripts: {}",
                 path.display()
             );
@@ -200,7 +190,7 @@ fn release_metadata_and_documentation_are_consistent() {
     let cargo_config = parse(&root.join(".cargo/config.toml"));
     assert_eq!(
         cargo_config["alias"]["xtask"].as_str(),
-        Some("run --package xtask --")
+        Some("run --locked --package xtask --")
     );
     assert!(root.join("CONTRIBUTING.md").is_file());
     assert!(root.join("docs/architecture/compatibility.md").is_file());
@@ -208,15 +198,20 @@ fn release_metadata_and_documentation_are_consistent() {
         root.join("docs/architecture/mmas-001-modular-architecture.md")
             .is_file()
     );
-    let compat = fs::read_to_string(root.join("docs/architecture/compatibility.md")).unwrap();
-    let member_manifests: Vec<toml::Value> = workspace["members"]
+    xtask::commands::evidence::run(root, &[])
+        .expect("check current versions and verification plan");
+    let members: Vec<_> = workspace["members"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|m| parse(&root.join(m.as_str().unwrap()).join("Cargo.toml")))
+        .map(|m| root.join(m.as_str().unwrap()))
+        .map(|dir| {
+            let manifest = parse(&dir.join("Cargo.toml"));
+            (dir, manifest)
+        })
         .collect();
-    assert_eq!(member_manifests.len(), CRATES.len() + 1); // + xtask
-    for manifest in &member_manifests {
+    assert_eq!(members.len(), CRATES.len() + 1); // + xtask
+    for (_, manifest) in &members {
         let name = manifest["package"]["name"].as_str().unwrap_or("member");
         assert!(
             manifest["package"].get("rust-version").is_none(),
@@ -236,15 +231,14 @@ fn release_metadata_and_documentation_are_consistent() {
         );
     }
 
-    for (name, standard, version) in CRATES {
-        let manifest = member_manifests
+    for (name, standard) in CRATES {
+        let (dir, manifest) = members
             .iter()
-            .find(|m| m["package"]["name"].as_str() == Some(*name))
+            .find(|(_, m)| m["package"]["name"].as_str() == Some(*name))
             .unwrap_or_else(|| panic!("workspace member manifest missing for {name}"));
         let pkg = &manifest["package"];
-        assert_eq!(
-            pkg["version"].as_str(),
-            Some(*version),
+        assert!(
+            pkg["version"].is_str(),
             "{name} version must be independent literal"
         );
         assert!(
@@ -255,17 +249,6 @@ fn release_metadata_and_documentation_are_consistent() {
         );
         assert!(pkg.get("license").is_some(), "{name} license");
         assert!(pkg.get("readme").is_some(), "{name} readme field");
-        let member = workspace["members"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap())
-            .find(|m| {
-                let m = parse(&root.join(m).join("Cargo.toml"));
-                m["package"]["name"].as_str() == Some(*name)
-            })
-            .unwrap();
-        let dir = root.join(member);
         assert!(dir.join("README.md").is_file(), "{name} README missing");
         assert!(
             dir.join("CHANGELOG.md").is_file(),
@@ -291,10 +274,6 @@ fn release_metadata_and_documentation_are_consistent() {
         assert!(
             manifest.get("lints").is_some(),
             "{name} must inherit workspace lints"
-        );
-        assert!(
-            compat.contains(name),
-            "compatibility matrix must list {name}"
         );
     }
 

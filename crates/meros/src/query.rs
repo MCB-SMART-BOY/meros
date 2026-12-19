@@ -109,21 +109,7 @@ impl<'a, S: StoreRead> Query<'a, S> {
         first: &str,
         second: &str,
     ) -> Result<Option<(ObjectId, ObjectId)>, MerosError> {
-        let mut bindings = self.bindings_of(id)?;
-        let (Some((a, x)), Some((b, y)), None) =
-            (bindings.next(), bindings.next(), bindings.next())
-        else {
-            return Ok(None);
-        };
-        Ok(if first == second {
-            None
-        } else if (a, b) == (first, second) {
-            Some((x, y))
-        } else if (a, b) == (second, first) {
-            Some((y, x))
-        } else {
-            None
-        })
+        Ok(binding_pair(self.bindings_of(id)?, first, second))
     }
 
     /// Resolved direct members of a scope.
@@ -149,6 +135,26 @@ impl<'a, S: StoreRead> Query<'a, S> {
     /// Current committed store revision.
     pub fn revision(&self) -> Revision {
         self.store.revision()
+    }
+}
+
+pub(crate) fn binding_pair<'a>(
+    mut bindings: impl Iterator<Item = (&'a str, ObjectId)>,
+    first: &str,
+    second: &str,
+) -> Option<(ObjectId, ObjectId)> {
+    let (Some((a, x)), Some((b, y)), None) = (bindings.next(), bindings.next(), bindings.next())
+    else {
+        return None;
+    };
+    if first == second {
+        None
+    } else if (a, b) == (first, second) {
+        Some((x, y))
+    } else if (a, b) == (second, first) {
+        Some((y, x))
+    } else {
+        None
     }
 }
 

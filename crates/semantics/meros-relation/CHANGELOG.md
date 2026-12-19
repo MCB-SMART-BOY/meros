@@ -1,5 +1,9 @@
 # Changelog — meros-relation
 
+## 0.3.1
+
+- Add `RelationRead::bindings_with_provenance` with a default implementation for existing backends.
+
 ## 0.3.0
 
 - **Breaking Rust API**. `RelationRead::relations_of` and `involving_role` now return iterators of `ObjectId` borrowing the view and filter strings. `bindings_of` yields `(&str, ObjectId)` in insertion order, borrowing names from the view. Backend implementations can forward their iterators directly. Callers can use `.count()`, `.next()` or explicitly collect before mutation. `relation_record` still returns an owned record.

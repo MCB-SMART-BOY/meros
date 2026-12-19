@@ -4,14 +4,20 @@
 
 Store typed Rust values, group them in overlapping scopes and link them through named roles. Meros validates references and role constraints before publishing a write. Your application controls what the facts mean and what to do with them.
 
+## Updating links
+
+In 0.3.1, `relations::BinaryRelation::reconcile` keeps unchanged link IDs and returns the removed and inserted edges. Use `reconcile_batch` for repeated declarations of the same source. Group the result by a direct support key with `support_deltas`. Publish committed receipts to `ChangeWindow` when several readers need the same recent changes. Readers outside its history must reload from a current snapshot.
+
+For an exact net edit of a uniquely owned pair, use `BinaryRelation::insert_edge` or `remove_edge` inside `commit` on the memory store. Propagate errors to roll back the batch. For direct constraints use [`meros::dag`](../mechanisms/meros-dag/README.md) to validate the final state before publishing changes. Cycles remain legal for other relation schemas.
+
 ## Installation
 
-Use the latest stable Rust. The following examples target the published `meros 0.3.0`. During `0.x` the Rust API can change between releases, including breaking changes. Check the [changelog](CHANGELOG.md) before upgrading.
+Use the latest stable Rust. The following examples target `meros 0.3.1`. During `0.x` the Rust API can change between releases, including breaking changes. Check the [changelog](CHANGELOG.md) before upgrading.
 
 ```sh
 cargo new notes
 cd notes
-cargo add meros@0.3.0
+cargo add meros@0.3.1
 ```
 
 ## Quickstart
@@ -70,7 +76,7 @@ The [facade helpers example](examples/facade_helpers.rs) tests failed replacemen
 
 `meros::commit` runs a synchronous transaction. Success returns `Commit<T>` with `base_revision`, `revision` and the caller's `value`. The result can contain exactly what your readers need. `changed()` tells you whether the local revision advanced. The receipt contains no history.
 
-For several submitting threads, run `cargo add meros@0.3.0 --features runtime`. Replace `src/main.rs` with this program and run `cargo run` again.
+For several submitting threads, run `cargo add meros@0.3.1 --features runtime`. Replace `src/main.rs` with this program and run `cargo run` again.
 
 ```rust
 use meros::{Provenance, Store, runtime::Runtime};

@@ -1,5 +1,11 @@
 # Changelog — meros-store-memory
 
+## 0.4.1
+
+- Probe the smallest participation list for equivalent bindings. Expose `equivalent_instances` to check ambiguity without collecting the adjacency.
+
+- Read bindings and provenance together with one record lookup in Store and transaction views.
+
 ## 0.4.0
 
 - Preserve the first failed write through `TransactionalStore::transaction` even when the closure returns a later error.

@@ -1,6 +1,6 @@
 # 怎样选择依赖
 
-Meros 跟随最新 stable Rust。仓库使用 rustup 默认工具链，直接运行 Cargo，不固定 MSRV、`rust-version` 或工具链文件。`0.x` 的 Rust 接口允许快速演进。遇到破坏性改动，同步改调用方、测试、示例和[迁移说明](../releases/changelog.md)。冻结语义由[规范](../../specs/README.md)单独管理。
+Meros 跟随最新 stable Rust。仓库使用 rustup 默认工具链，直接运行 Cargo，不固定 MSRV、`rust-version` 或工具链文件。主线允许快速演进，只维护当前接口。遇到破坏性改动，同步改调用方、测试、示例和[迁移说明](../releases/changelog.md)。冻结语义由[规范](../../specs/README.md)单独管理。
 
 ## 先找到依赖的使用者
 
@@ -11,7 +11,7 @@ Meros 跟随最新 stable Rust。仓库使用 rustup 默认工具链，直接运
 | JSON、TOML、语法解析 | 独立工具、基准或应用 | 复用成熟解析器。`xtask` 可用 `serde` 和 `toml` |
 | 文件、数据库、远程传输 | 独立后端或消费应用 | 应用选择持久化、故障恢复和外部权限策略。CSR 的格式单独版本化 |
 
-仓库工具优先用 Rust 和 `xtask`。引入其他脚本语言的文件之前，说明必要性并取得维护者同意。早期 [PoC](../archive/pocs/) 中的手写解析器只供追溯。外部 `meros-repo-index`、基准和 UAH 分别维护自己的依赖。
+仓库自动化统一使用 Rust 和 `xtask`，任务见[清单](../../xtask/tasks.toml)。早期 [PoC](../archive/pocs/) 中的手写解析器只供追溯。外部 `meros-repo-index`、基准和 UAH 分别维护自己的依赖。
 
 ## 检查一次变更
 

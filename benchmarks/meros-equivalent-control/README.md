@@ -1,6 +1,6 @@
 # meros-equivalent-control
 
-同样的图和操作交给普通 Rust 实现与仓库内的 `meros-core 0.4.0`，先核对结果，再测量成本。这里可以分别回答三个问题。构建成本花在哪里？只改变一条关系要重算多少？保留推导结果会增加多少存储？
+同样的图和操作交给普通 Rust 实现与仓库内的 `meros-core`，先核对结果，再测量成本。这里可以分别回答三个问题。构建成本花在哪里？只改变一条关系要重算多少？保留推导结果会增加多少存储？
 
 这是[独立的研究工作区](Cargo.toml)，使用本地 Core 的公开接口。对照组也实现身份分配、引用校验、事务回滚、持久化、推导和谱系。测量结果取决于图形状、操作序列和实现方式。
 
@@ -11,9 +11,10 @@
 
 ```sh
 cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
-cargo xtask run equivalent-control-bench
-cargo xtask run derive-stages
-cargo xtask run incremental-derive
+cargo xtask bench equivalent-control-bench
+cargo xtask bench derive-stages
+cargo xtask bench incremental-derive
+cargo xtask bench relation-propagation
 ```
 
 | 命令 | 回答的问题 | 首先核对 |
@@ -21,11 +22,12 @@ cargo xtask run incremental-derive
 | `equivalent-control-bench` | 两侧完成同一工作负载的成本各是多少？ | 两个规模的 `PASS`、相同断言数和最后的 `equivalent_control: all checks passed` |
 | `derive-stages` | 构建、规划、写入和提交分别耗时多少？ | 图规模、输入边数和 `products` |
 | `incremental-derive` | 一条编辑能否只影响局部？ | 图形状 `shape`、编辑步骤 `step`、新增结果数 `products` |
-| `cargo xtask run performance-matrix` | 10k 和 100k 规模下，密度和推导如何影响内存与导出？ | 图规模、是否推导、是否超出编码预算 |
+| `relation-propagation` | 按源更新时哪些身份能保留，哪些支持数必须改？ | `removed`、`added`、`count_writes`、`flips` 和窗口大小 `window_bytes` |
+| `cargo xtask bench performance-matrix` | 10k 和 100k 规模下，密度和推导如何影响内存与导出？ | 图规模、是否推导、是否超出编码预算 |
 
 第一组对照在 60 节点 / 120 条边和 120 节点 / 240 条边上运行。`build+derive` 进行五次完整构建，另测提交、回滚和保存恢复。`us` 一列给出每轮耗时的中位数，`ns/op` 用总耗时除以轮数计算均值。两者的统计量不同。两边导出数据的字节数也可以不同。
 
-若从仓库外层脚本复用普通对照命令，底层入口为 `cargo run --locked --release --manifest-path benchmarks/meros-equivalent-control/Cargo.toml`。项目性能组合任务为 `cargo xtask benchmark`，实验清单见 [tasks.toml](../../xtask/tasks.toml)。
+若从仓库外层脚本复用普通对照命令，底层入口为 `cargo run --locked --release --manifest-path benchmarks/meros-equivalent-control/Cargo.toml`。项目性能组合任务为 `cargo xtask profile performance`，实验清单见 [tasks.toml](../../xtask/tasks.toml)。
 
 <a id="reading-the-build-and-derivation-timings"></a>
 ## 拆开构建与推导
@@ -51,6 +53,14 @@ cargo xtask run incremental-derive
 - **重复推导。** `derive` 行中的 `edit_ns` 是输入修改时间。`wall_ns` 只计普通 `derive()`。与 `session_edit_ns`、`session_plan_ns`、`session_ns` 比较时，注意会话规划与整体运行使用各自的 Store。各步骤沿用前面已物化的结果。最后两步共用一个普通事务，`tx_repeat` 的 `settle_ns` 包含两步的回滚。没有初始产物时跳过删除产物。
 - **局部变化。** `locality` 逐步增加互不相连的六节点链。每次为另一条链增加一条边，比较同一视图上普通和会话规划的耗时。若 `products` 不变而 `plan_ns` 持续增长，检查是否读了无关分量。
 - **是否物化。** `reachability` 比较原图上的广度优先搜索与闭包图上的直接查询，两者都返回完整目标集。CSR 字节数包含谱系与全部 97 个对象，其中一个是预留端点。编码在计时之外。读得很少时，省下的遍历时间可能不足以覆盖维护和保存成本。
+
+## 直接支持的增删
+
+[关系传播实验](examples/relation_propagation.rs)从受影响源的完整目标列表开始，使用当前 `meros` facade。对照组模拟原工作依赖适配器的 `BTreeSet` 差分，逐边改计数并合并存在性翻转。双方返回同样的关系身份信息。每轮正向编辑后再通过一次事务恢复原端点，两个方向都独立全量重算，检查端点、保留的关系 ID、支持计数和最终翻转。链与菱形只计算直接入边提供的支持。换源保持目标支持数，仍会产生关系更换。重复声明只采用最后一个完整目标集合。
+
+每种图各跑 128 和 4,096 个节点，预热 4 轮，轮换顺序后各记录 21 轮正向编辑。`edit_ns` 计入对账与事务，`support_ns` 计入传播。两者均排除造图、输入发现、全图核对和持久化。双方使用同一个 8 版窗口策略。`publish_ns` 包含淘汰，空批次跳过发布。`latest_ns`、`replay_ns` 分别从本次编辑的基线和最早留存基线查找，遍历批次头并累加边数，取 64 次均值，未遍历每条边。
+
+`csr_bytes` 为实际编码长度，`count_rows` 为非零支持键数。`receipt_bytes` 与 `window_bytes` 按结构大小、预留槽数和所持向量容量计算，排除分配器开销。已发布的回执已计入窗口，两列不能相加。
 
 <a id="layout"></a>
 ## 源码与核对方法

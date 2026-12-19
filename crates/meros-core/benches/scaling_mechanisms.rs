@@ -1,9 +1,9 @@
-//! Release-mode baseline for cross-cutting mechanisms (ignored by default):
+//! Release-mode baseline for cross-cutting mechanisms:
 //! Dynamic Scope cold/warm resolution + commit invalidation, transitive
 //! `derive()` dense-chain growth, and Codec export/recover cost.
 //!
 //! These are baseline measurements, not pass/fail thresholds. Run with:
-//! `cargo test --release -p meros-core --test scaling_mechanisms -- --ignored --nocapture`
+//! `cargo xtask bench scaling-mechanisms`
 
 use std::time::Instant;
 
@@ -136,9 +136,10 @@ fn codec_measure(objects: usize) -> (usize, f64, f64) {
     )
 }
 
-#[test]
-#[ignore = "release-mode baseline; run explicitly with --ignored"]
-fn mechanisms_scaling_baseline() {
+fn main() {
+    if !std::env::args_os().any(|arg| arg == "--bench") {
+        return; // cargo test --all-targets builds this driver too
+    }
     println!("=== mechanism scaling baseline ===");
     for objects in DYNAMIC_SCALES {
         let (warm_ns, cold_ns, warm_ms) = dynamic_scope_measure(objects);

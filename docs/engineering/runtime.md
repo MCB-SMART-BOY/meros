@@ -1,9 +1,9 @@
 # 进程内执行与事务回执
 
-在 `meros 0.3.0` 中，同线程提交可以直接使用 `commit`。当多个调用线程要访问同一份可变状态时，启用 [facade](../../crates/meros/README.md) 的 `runtime` 特性。每个分区用一条所有者线程串行处理消息。业务持久化、进程间通信和跨机协调由应用负责。
+在 `meros 0.3.1` 中，同线程提交可以直接使用 `commit`。当多个调用线程要访问同一份可变状态时，启用 [facade](../../crates/meros/README.md) 的 `runtime` 特性。每个分区用一条所有者线程串行处理消息。业务持久化、进程间通信和跨机协调由应用负责。
 
 ```sh
-cargo add meros@0.3.0 --features runtime
+cargo add meros@0.3.1 --features runtime
 ```
 
 先区分三个时刻。提交成功表示作业获准入队，拿到事务回执表示 Store 已提交，文件或数据库何时耐久则取决于应用。
@@ -63,7 +63,7 @@ Linux AArch64，Rust stable 1.100.1，release，CPU 18–19。8 组交错，每�
 
 ```bash
 cargo test --locked -p meros --features runtime
-MEROS_RUNTIME_ROUNDS=2 taskset -c 18-19 cargo test --release --locked -p meros --features runtime --test runtime_cost -- --ignored --nocapture
+MEROS_RUNTIME_ROUNDS=2 taskset -c 18-19 cargo xtask bench runtime-cost
 ```
 
 ## 真实消费者的边界

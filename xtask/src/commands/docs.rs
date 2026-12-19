@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 
 pub fn check_markdown_links(root: &Path) -> Vec<String> {
     let mut errors = Vec::new();
-    let mut files = Vec::new();
-    walk_files(root, &mut files);
+    let files = match source_files(root) {
+        Ok(files) => files,
+        Err(error) => return vec![error.to_string()],
+    };
     let scope = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     for path in files
         .into_iter()
@@ -21,8 +23,12 @@ pub fn check_markdown_links(root: &Path) -> Vec<String> {
             ));
             continue;
         }
-        let Ok(text) = fs::read_to_string(&path) else {
-            continue;
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                errors.push(format!("{}: {error}", relative(root, &path)));
+                continue;
+            }
         };
         let mut fenced = false;
         for (line_number, line) in text.lines().enumerate() {
@@ -79,29 +85,33 @@ pub fn check_markdown_links(root: &Path) -> Vec<String> {
     errors
 }
 
-fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = path.file_name().and_then(OsStr::to_str).unwrap_or("");
-        if name == "state" || name == "target" || name == ".git" {
-            continue;
-        }
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if file_type.is_symlink() {
-            out.push(path);
-            continue;
-        }
-        if file_type.is_dir() {
-            walk_files(&path, out);
-        } else {
-            out.push(path);
+/// Include untracked source edits but exclude Cargo output (including
+/// generated rustdoc JavaScript) and local agent session records.
+pub fn source_files(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let target =
+        std::env::var_os("CARGO_TARGET_DIR").and_then(|dir| root.join(dir).canonicalize().ok());
+    let mut pending = vec![root.canonicalize()?];
+    let state = pending[0].join(".agents/state");
+    let mut files = Vec::new();
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_name() == ".git"
+                || entry.file_name() == "target"
+                || Some(&path) == target.as_ref()
+                || path == state
+            {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                pending.push(path);
+            } else {
+                files.push(path);
+            }
         }
     }
+    Ok(files)
 }
 
 fn relative(root: &Path, path: &Path) -> String {

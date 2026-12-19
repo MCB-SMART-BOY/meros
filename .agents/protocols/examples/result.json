@@ -17,7 +17,7 @@
       "version": 1,
       "check_id": "lint-workspace",
       "status": "failed",
-      "argv": ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"],
+      "argv": ["cargo", "clippy", "--locked", "--workspace", "--all-features", "--all-targets", "--", "-D", "warnings"],
       "exit_code": 101,
       "reason": "成员迭代器的元素类型与签名不一致。"
     },

@@ -195,16 +195,16 @@ fn execute(options: &Options, work_dir: &Path) -> Result<String, String> {
         if !report.updated.iter().any(|path| path == target) {
             return Err(format!("cycle {cycle}: {target} not reported updated"));
         }
-        if report.relations_added != 0
-            || report.relations_removed != 0
+        if report.relations_added() != 0
+            || report.relations_removed() != 0
             || report.relations != last_report.relations
         {
             return Err(format!(
                 "cycle {cycle}: editing only the body of {target} changed relations ({} -> {}, added {}, removed {})",
                 last_report.relations,
                 report.relations,
-                report.relations_added,
-                report.relations_removed
+                report.relations_added(),
+                report.relations_removed()
             ));
         }
         generation = report.generation;
@@ -330,7 +330,7 @@ fn stages(
                 || !next.removed.is_empty()
                 || next.updated.len() != usize::from(changed)
                 || (changed && next.updated[0] != *path)
-                || (next.relations_added, next.relations_removed) != delta
+                || (next.relations_added(), next.relations_removed()) != delta
                 || next.relations + delta.1 != report.relations + delta.0
                 || next.broken_links != report.broken_links
                 || next.documents != report.documents
@@ -396,7 +396,9 @@ fn measure_apply_scan(index: &mut EvidenceIndex, root: &Path) -> Result<f64, Str
             .apply_scan(root, scanned, &UpdateOptions::default())
             .map_err(|e| e.to_string())?;
         total_ms += elapsed_ms(start);
-        if report.updated.len() != 1 || report.relations_added != 0 || report.relations_removed != 0
+        if report.updated.len() != 1
+            || report.relations_added() != 0
+            || report.relations_removed() != 0
         {
             return Err(format!("unexpected changes in memory sample {i}"));
         }

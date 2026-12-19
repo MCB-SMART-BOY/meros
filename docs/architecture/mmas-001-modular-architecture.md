@@ -1,6 +1,6 @@
 # Meros Modular Architecture Specification — MMAS-001
 
-> **适用说明**：本规范描述 Meros 已落地的模块化架构（Stage M0–M6，2026-12-15，M0 基线 `8b96a77`）。下文 M0–M6 决策表中关于 `meros` Facade “可选/按需创建”的表述是迁移期时点记录；v0.1 起 [`meros`](../../crates/meros/README.md) 是官方用户入口（`meros::prelude` + 默认组合），`meros-core` 保持其下官方默认组合与兼容 Facade。标准版本 1.0 与 Crate 兼容矩阵见 [`compatibility.md`](compatibility.md)，贡献与发布流程见 [`CONTRIBUTING.md`](../../CONTRIBUTING.md)。
+> 本文记录 Meros 已落地的模块化架构（Stage M0–M6，2026-12-15，M0 基线 `8b96a77`）。下文的可选 facade、旧 API 转发和包数量均对应当时的迁移阶段。当前应用入口是 [meros](../../crates/meros/README.md)，默认组合由 [meros-core](../../crates/meros-core/README.md) 提供。主线允许破坏性变更，按[贡献流程](../../CONTRIBUTING.md)同步迁移调用方。当前能力和包版本见[模块矩阵](compatibility.md)。
 
 > **阶段记录**：M0 为本文件架构裁决；M1–M5 完成物理模块化与初步契约落地（Stage M5 记录见 §16）；Stage M6（Modular Contract Completion，§17）完成模块边界完整性修复与真实可替换性验收：推导算法迁出 Store、BoundStore 泛型化、按组件能力校验、语义读契约补齐、模块符合性套件扩展、源码清理、独立标准补全与发布验证。
 >
@@ -574,13 +574,13 @@ crates/meros-conformance/
 
 ### 11.2 兼容性声明与矩阵
 
-- 每个标准模块发布时声明版本、变更类型与受影响模块；每次标准 MAJOR 变更须更新符合性套件并保留旧版套件（或明确声明停止支持）。
+- 每个标准模块发布时声明版本、变更类型与受影响模块。标准发生破坏性变更时，同步更新符合性套件并说明旧标准的支持终点。主线只维护当前套件，旧套件随对应源码快照留档。
 - 每个 Crate 的 README/Cargo 元数据/实现描述声明：
   - 实现的标准模块与版本范围（例如 `meros-scope` 实现 Scope Standard `^1.0`）；
   - 实现的 Profile 列表（`scope.base`、`scope.dynamic` 等）；
   - 依赖的契约 Crate 兼容范围；
   - 对应 Codec 格式版本（如适用）。
-- 维护兼容矩阵文档（M5 置于 `docs/architecture/versioning.md` 或 `docs/architecture/compatibility.md`）：标准版本 × 参考 Crate 版本 × 官方默认实现版本 × 已验证第三方实现；`MerosCore` 发布时记录已验证组合。
+- 在[模块矩阵](compatibility.md)维护标准、参考 crate、默认实现和已验证的替代实现。`MerosCore` 发布时记录已验证组合。
 - **不锁定版本号**：不要求所有 Crate 同为 `0.x.y` 或跟随 workspace 版本；例如标准 `1.0` 允许参考绑定仍处于 `0.3.x`，只要兼容声明与符合性通过。独立版本发布不修改其他 Crate 版本，除非其依赖范围需要调整。
 - **标准变更流程**：语义标准变更须独立裁决（MMAS 后续阶段或新的 Stage 裁决）并同步符合性套件；Crate 实现修复/接口绑定调整按 Crate SemVer 发布，不自动改变标准。发布到 crates.io、打 tag、创建 release 由维护者显式决定，M5 的 xtask 只提供检查与打包验证，不自动发布。
 
@@ -783,17 +783,17 @@ crates/meros-conformance/
 - **`meros-core` 组合与示例**：`MerosCore::builder()` 组合默认 `MemoryStore`/`IndexedQuery`/`TransitiveDeriver`/`CsrCodec`，支持替换单模块、空能力 Profile 显式失败（`BuildError::MissingCapability`），并保留旧 `Store`/`BoundStore`/`CodecRegistry`/`Transaction` 路由到新契约/默认实现。示例 `crates/meros/examples/modular_architecture.rs` 同时运行默认组合与自定义 `SnapshotStore` 组合并验证事务回滚/提交语义。
 - **Codec/Default implementations（M6 后状态）**：CSR v1 编码/恢复实现位于 `meros-codec-csr`，通过 `CodecState`/`StateCodec`/`CodecRegistry` 公共契约工作；`meros-codec` 提供 `CodecRegistry`/状态契约/`StateCodec`/泛型 `BoundStore<S,C>`；`meros-store-memory` 实现 `CodecState` 与类型/状态重建。`meros-transaction` 提供 `TransactionalStore`/`TransactionWrite`/`TransactionControl` 与 `apply_derivation_plan`，后端提供会话/undo-log 或快照实现；`meros-derivation` 提供 `Lineage`/`DerivationPlan`/`Deriver` 契约，`meros-derivation-transitive` 独立拥有 Transitive 闭包算法并通过事务原语应用产品与 Lineage。
 - **旧组件处置**：`apps/meros-repo-index` 已移至外部 `meros-repo-index` 目录（不再属于主 workspace）；`benchmarks/meros-equivalent-control` 保留为独立 Cargo workspace（自有 lock）；`tools/meros-uah` 保持独立 workspace；三个跨领域 PoC 与 `plain_baseline` 归档至 `docs/archive/pocs/`，保留 `tour`/`poc` 精简示例；`docs/engineering/` 精简为当前架构说明，历史工程文档归档至 `docs/archive/engineering/`；`.agents/` 保留为可选声明式 Harness。
-- **CI 与发布前检查**：`.github/workflows/ci.yml` 包含模块级 matrix（逐 Crate `cargo test --locked -p`）与 workspace 级 job（`cargo xtask ci`、`cargo xtask run package-check`、独立 benchmark/UAH 检查）；`.github/workflows/performance.yml` 保留独立性能触发。`xtask/tasks.toml` 简化并移除 repo-index 任务；`xtask/tests/packages.rs` 对每个可发布 Crate 运行 `cargo package --locked --offline --allow-dirty --no-verify --list` 验证发布打包清单。发布/打 tag 仍由维护者显式执行。
+- **CI 与发布前检查**。运行 `cargo xtask release-check`，先走完整 CI，再构建并编译验证各包。模块依赖和能力仍通过依赖图、一致性测试和全特性工作区检查。性能另行触发。命令与范围见[验证指南](../engineering/verification.md)。发布和打标签仍由维护者显式执行。
 
 ### 16.2 M5 验证命令
 
 ```sh
-cargo xtask check
+cargo xtask quick
 cargo xtask verify
 cargo xtask ci
 cargo xtask docs
 cargo xtask run docs-build
-cargo xtask benchmark
+cargo xtask profile performance
 cargo xtask release-check
 cargo test --locked --workspace
 cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
@@ -829,12 +829,12 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo doc --locked --workspace --no-deps
-cargo xtask check
+cargo xtask quick
 cargo xtask verify
 cargo xtask ci
 cargo xtask docs
 cargo xtask release-check
-cargo xtask benchmark
+cargo xtask profile performance
 cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
 cargo run --locked -q --manifest-path tools/meros-uah/Cargo.toml -- check
 ```
@@ -852,6 +852,6 @@ cargo run --locked -q --manifest-path tools/meros-uah/Cargo.toml -- check
 4. **Provenance 语义边界**：`Realized` 保留为兼容槽位，Core 不解释其现实执行/授权含义，也不从 `Derived` 推导当前有效性；未来若引入执行状态模型，应拆分为独立维度（Origin 与 EffectStatus）而非复用 Core Provenance。
 5. **状态格式边界**：CSR v1 是官方默认的内部状态快照交换格式（snapshot/codec format v1），不是公共 WAL、崩溃耐久存储或跨语言开放互操作协议；耐久后端与开放交换格式待真实需求出现后另立标准。
 6. **发布边界**：v0.1 是 L1 关系语义核候选/冻结版本，不包含 Runtime、Workflow、Agent 编排、事件/调度、授权或分布式一致性能力。正式 tag 为 `v0.1.0`，发布记录见 [`docs/releases/v0.1.md`](../releases/v0.1.md)；独立 Crate 版本以 [`compatibility.md`](compatibility.md) 为准。
-7. **文档/证据治理**：冻结规范保持原样；旧路径（如 `crates/meros-core/src/*.rs`）在 [`specs/README.md`](../../specs/README.md) 给出到当前模块 Crate 的映射。历史 Stage A/M-009/Release Gate 文档标注为历史时点记录；当前验证摘要由 `docs/engineering/architecture.md` 维护并在 CI 中实际运行。
+7. **文档/证据治理**：冻结规范保持原样；旧路径（如 `crates/meros-core/src/*.rs`）在 [`specs/README.md`](../../specs/README.md) 给出到当前模块 Crate 的映射。历史 Stage A/M-009/Release Gate 文档标注为历史时点记录；当前验证范围由 `xtask/tasks.toml` 维护并在 CI 中实际运行。
 8. **发布后优先级**：以真实消费者（mcbtodo 投影消费者）验证 L1；P2 能力（ChangeSet、开放格式、Durable Backend、Dynamic Scope 持久化）与 L3 Runtime 均在真实需求出现后再建设。
-9. **可靠性与证据自动化**：CSR v1 对 stream/string/payload/sequence 强制执行资源预算（超限返回 `ResourceLimit`），新增截断前缀、随机变异/恶意头部与属性测试；随机事务状态机与回滚属性测试保留；CSR codec 的截断/随机变异/恶意头部与资源预算测试在本地与 CI 运行；`cargo build -p xtask && ./target/debug/xtask evidence --check` 在 CI 中核对测试数、版本矩阵与生成证据 `docs/engineering/verification.generated.md`。
+9. **可靠性与证据自动化**：CSR v1 对 stream/string/payload/sequence 强制执行资源预算（超限返回 `ResourceLimit`），新增截断前缀、随机变异/恶意头部与属性测试；随机事务状态机与回滚属性测试保留；CSR codec 的截断/随机变异/恶意头部与资源预算测试在本地与 CI 运行；CI 中的发布元数据测试核对任务组合、版本矩阵与生成清单 `docs/engineering/verification.generated.md`。
