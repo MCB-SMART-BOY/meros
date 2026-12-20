@@ -215,10 +215,22 @@ description = "Compare independent rerun caches and costs across sixteen impleme
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--evolution"]
 effect = "read-only"
 
+[tasks.audit-runtime]
+kind = "smoke"
+description = "Compare manifest, configuration and input changes with fresh and shared evidence for three readers"
+argv = ["cargo", "run", "--release", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--runtime"]
+effect = "read-only"
+
 [tasks.graph-impact]
 kind = "smoke"
 description = "Verify the installed cargo-impact-map consumer against the audit workspace dependency graph"
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-proto/Cargo.toml", "--example", "impact"]
+effect = "read-only"
+
+[tasks.graph-diff]
+kind = "smoke"
+description = "Verify external Cargo snapshot comparisons from CARGO_IMPACT_MAP_DIR"
+argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-proto/Cargo.toml", "--example", "impact", "--", "--diff"]
 effect = "read-only"
 
 [tasks.audit-routes]
@@ -343,6 +355,12 @@ description = "Exercise planned reservations, fallible writes and repeated fault
 argv = ["cargo", "run", "--locked", "--manifest-path", "tools/meros-virt/Cargo.toml", "--example", "allocation", "--", "joint"]
 effect = "read-only"
 
+[tasks.firmware-endurance]
+kind = "smoke"
+description = "Predict unseen edit histories and exercise allocation failures across transactions"
+argv = ["cargo", "run", "--locked", "--manifest-path", "tools/meros-virt/Cargo.toml", "--example", "allocation", "--", "endurance"]
+effect = "read-only"
+
 [tasks.firmware-planned]
 kind = "smoke"
 description = "Exercise allocation sizes and lifetimes on single-hart QEMU"
@@ -362,6 +380,11 @@ effect = "read-only"
 [tasks.lint-firmware-joint]
 description = "Lint the joint reservation and rollback experiment for RISC-V"
 argv = ["cargo", "clippy", "--locked", "--release", "--target", "riscv64gc-unknown-none-elf", "--manifest-path", "tools/meros-virt/Cargo.toml", "--bin", "meros-virt", "--features", "joint", "--", "-D", "warnings"]
+effect = "read-only"
+
+[tasks.lint-firmware-endurance]
+description = "Lint the blind reservation and persistent failure experiment for RISC-V"
+argv = ["cargo", "clippy", "--locked", "--release", "--target", "riscv64gc-unknown-none-elf", "--manifest-path", "tools/meros-virt/Cargo.toml", "--bin", "meros-virt", "--features", "endurance", "--", "-D", "warnings"]
 effect = "read-only"
 
 [tasks.lint-firmware-planned]
@@ -527,7 +550,7 @@ effect = "artifact"
 
 [profiles.portable]
 description = "Cross-compile and lint eighteen no_std libraries and link a RISC-V firmware image"
-tasks = ["build-no-std", "lint-no-std", "fmt-firmware", "lint-firmware", "lint-firmware-stress", "lint-firmware-admission", "lint-firmware-allocation", "lint-firmware-planned", "lint-firmware-recovery", "lint-firmware-joint", "check-fallible-store", "check-proto-graph", "check-proto-serde", "firmware-link"]
+tasks = ["build-no-std", "lint-no-std", "fmt-firmware", "lint-firmware", "lint-firmware-stress", "lint-firmware-admission", "lint-firmware-allocation", "lint-firmware-planned", "lint-firmware-recovery", "lint-firmware-joint", "lint-firmware-endurance", "check-fallible-store", "check-proto-graph", "check-proto-serde", "firmware-link"]
 
 [profiles.quick]
 description = "Fast feedback on contracts, dependency boundaries and the live consumer"
