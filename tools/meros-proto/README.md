@@ -12,6 +12,17 @@ Meros 的首个 `std` 只读交付参考库。它是仓库内的独立 Cargo 工
 
 [第七批](../../docs/engineering/admission-coverage.md#discovery)由应用定义 `urn:example:meros:case-coverage:1`。图通过 `case` 与 `component` 两个角色，明确记录 `hit` 或 `miss`。缺少某一对角色的观察就拒收，避免把缺证据解释成没有调用。运行绑定、测试身份复核和扩大补跑仍由[应用读者](../meros-audit/src/guard.rs)负责。
 
+## 选择依赖
+
+第八批把[记录图](graph/README.md)拆成独立包 `meros-proto-graph`。它和本库共享这一工作区的锁文件，目前都以源码预览，均设置了 `publish = false`。两者与计算库分别版本化。`meros-trial/1` 仍是实验格式。
+
+| 程序要做什么 | 直接依赖 | 输入与失败 |
+| --- | --- | --- |
+| 在内存中构造、检查和筛选局部图 | `meros-proto-graph` | 默认只需要 `core` 和 `alloc`。`Delivery::check` 返回借用视图或 `GraphError` |
+| 从文件、管道等读取或交付 JSON | `meros-proto` | 本库启用图包的 `serde` 和 `std` 功能，重新导出同一组图类型。`Delivery::validate` 继续返回 `io::Result<View>`，图错误映射为 `InvalidData` |
+
+文档索引与测试采集器都需先查完整张图，再按各自的约定解释记录，即使读者只关心其中一部分。两者继续通过本库读写，沿用同一份局部编号和角色检查实现。覆盖记录能否跨输入、批次或版本合并，仍由应用根据执行材料判断。
+
 ## 试一次筛选
 
 在仓库根目录使用 Bash。每一步成功后再交给下一步。最后的查询列出两条评审，它们都指向 `r2`。
@@ -52,7 +63,7 @@ fn filter(input: impl Read, out: impl Write, profile: &Profile) -> io::Result<()
 ```
 
 - [读写](src/json.rs) 接受标准 `Read` 和 `Write`。`read_json` 按调用方的字节预算读到 EOF，超限至多多读一个字节。只接受一个 UTF-8 JSON 值，逐层拒绝解码后的重名键、尾随值和非法字符串。数字只接受 `i64` 或 `u64` 范围的整数字面量，拒绝 `-0`、小数与指数。`read_object` 还要求顶层为对象，避免 Rust 结构体从位置数组解码。二者返回调用方选择的类型，领域校验另行执行。
-- [记录图](src/graph.rs) 使用实验封装 `meros-trial/1` 和应用指定的 `contract`。`Delivery::validate` 先建局部编号表，再核对种类、非空名字、角色数及指向的种类。所有角色恰好一个目标。编号限 1 至 32 个 ASCII 字母、数字、下划线或连字符。允许前向引用、相同端点的不同实例以及约定允许的环。
+- [记录图](graph/src/lib.rs) 使用实验封装 `meros-trial/1` 和应用指定的 `contract`。`Delivery::validate` 先建局部编号表，再核对种类、非空名字、角色数及指向的种类。所有角色恰好一个目标。编号限 1 至 32 个 ASCII 字母、数字、下划线或连字符。允许前向引用、相同端点的不同实例以及约定允许的环。
 - `View` 在不可变借用期间有效。`records` 按局部编号排序，`get` 查找一条记录，`select` 以应用指定的记录为起点沿全部角色取闭包。筛选结果保留局部名字，不自动保留原始集合的完整覆盖。若应用另有计数、范围或版本声明，重新核对后再交付。
 - `write_json` 先在预算内编码并复核整份字节，再写入和刷新。预算包括空白，不限制程序的全部堆内存。使用整数类型。`serde_json` 会将非有限浮点值编码为 `null`，编码后的检查无法还原原始 Rust 值。写入中途失败可能已写出前缀，调用者须检查所有上游退出状态并负责最终发布。
 

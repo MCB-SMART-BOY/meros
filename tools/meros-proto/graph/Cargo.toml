@@ -1,0 +1,20 @@
+[package]
+name = "meros-proto-graph"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/MCB-SMART-BOY/meros"
+description = "Checked local record graphs for Meros deliveries with core and alloc"
+publish = false
+
+[features]
+std = []
+
+[dependencies]
+serde = { version = "1", optional = true, default-features = false, features = ["alloc", "derive"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"

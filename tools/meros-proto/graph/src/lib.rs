@@ -1,8 +1,43 @@
-//! The small single-valued record vocabulary shared by both experiments.
-use crate::json::invalid;
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
-use std::io;
+//! Local record graphs. Build a [Delivery], [check](Delivery::check) the whole
+//! graph, then borrow its [View]. The default build needs only core and alloc.
+//! The host library supplies bounded JSON input and output.
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt;
+
+/// A rejected graph. Diagnostic identifiers borrow from the input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphError<'a> {
+    UnknownWireOrContract,
+    RecordLimit,
+    InvalidId,
+    DuplicateId(&'a str),
+    InvalidRecord(&'a str),
+    InvalidRole { id: &'a str, role: &'a str },
+}
+
+impl fmt::Display for GraphError<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownWireOrContract => f.write_str("unknown wire or contract"),
+            Self::RecordLimit => f.write_str("record limit exceeded"),
+            Self::InvalidId => f.write_str("invalid local id"),
+            Self::DuplicateId(id) => write!(f, "duplicate local id {id}"),
+            Self::InvalidRecord(id) => write!(f, "{id}: invalid kind, name or roles"),
+            Self::InvalidRole { id, role } => write!(f, "{id}: invalid or missing role {role}"),
+        }
+    }
+}
+
+impl core::error::Error for GraphError<'_> {}
 
 /// A trusted, application-supplied vocabulary. Every listed role is required
 /// exactly once. Its second component is the required target kind.
@@ -17,8 +52,12 @@ pub struct Profile {
     pub max_records: usize,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(untagged, deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(untagged, deny_unknown_fields)
+)]
 pub enum Record {
     Named {
         id: String,
@@ -52,7 +91,8 @@ impl Record {
 }
 
 /// Raw wire data. Validate against the caller's profile before using any row.
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Delivery {
     pub wire: String,
     pub contract: String,
@@ -61,27 +101,41 @@ pub struct Delivery {
 
 // Serde also accepts positional arrays for ordinary Rust structs. On this
 // wire the field names are mandatory, including for a nested delivery.
-impl<'de> Deserialize<'de> for Delivery {
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Delivery {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Fields {
-            wire: String,
-            contract: String,
-            records: Vec<Record>,
+        struct Object;
+
+        impl<'de> serde::de::Visitor<'de> for Object {
+            type Value = Delivery;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a delivery object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Delivery, A::Error> {
+                use serde::de::value::MapAccessDeserializer;
+
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Fields {
+                    wire: String,
+                    contract: String,
+                    records: Vec<Record>,
+                }
+                let Fields {
+                    wire,
+                    contract,
+                    records,
+                } = serde::Deserialize::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(Delivery {
+                    wire,
+                    contract,
+                    records,
+                })
+            }
         }
-        let fields = serde_json::Map::deserialize(d)?;
-        let Fields {
-            wire,
-            contract,
-            records,
-        } = Fields::deserialize(serde_json::Value::Object(fields))
-            .map_err(serde::de::Error::custom)?;
-        Ok(Self {
-            wire,
-            contract,
-            records,
-        })
+        d.deserialize_map(Object)
     }
 }
 
@@ -94,14 +148,23 @@ impl Delivery {
         }
     }
 
+    /// The host facade maps graph errors to `InvalidData`.
+    #[cfg(feature = "std")]
+    pub fn validate(&self, profile: &Profile) -> std::io::Result<View<'_>> {
+        use alloc::string::ToString;
+        use std::io::{Error, ErrorKind};
+        self.check(profile)
+            .map_err(|error| Error::new(ErrorKind::InvalidData, error.to_string()))
+    }
+
     /// Index all local IDs first, then check all role targets, even if the
     /// consumer only wants a projection of the input.
-    pub fn validate(&self, profile: &Profile) -> io::Result<View<'_>> {
+    pub fn check(&self, profile: &Profile) -> Result<View<'_>, GraphError<'_>> {
         if self.wire != "meros-trial/1" || self.contract != profile.contract {
-            return Err(invalid("unknown wire or contract"));
+            return Err(GraphError::UnknownWireOrContract);
         }
         if self.records.len() > profile.max_records {
-            return Err(invalid("record limit exceeded"));
+            return Err(GraphError::RecordLimit);
         }
         let mut index = BTreeMap::new();
         for row in &self.records {
@@ -111,10 +174,10 @@ impl Delivery {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
             {
-                return Err(invalid("invalid local id"));
+                return Err(GraphError::InvalidId);
             }
             if index.insert(id, row).is_some() {
-                return Err(invalid(format!("duplicate local id {id}")));
+                return Err(GraphError::DuplicateId(id));
             }
         }
         for row in &self.records {
@@ -133,18 +196,15 @@ impl Delivery {
                         if !matches!((expected,index.get(id.as_str())),
                             (Some((_,target)),Some(row)) if row.kind() == *target)
                         {
-                            return Err(invalid(format!(
-                                "{}: invalid or missing role {key}",
-                                row.id()
-                            )));
+                            return Err(GraphError::InvalidRole {
+                                id: row.id(),
+                                role: key,
+                            });
                         }
                     }
                 }
                 _ => {
-                    return Err(invalid(format!(
-                        "{}: invalid kind, name or roles",
-                        row.id()
-                    )));
+                    return Err(GraphError::InvalidRecord(row.id()));
                 }
             }
         }

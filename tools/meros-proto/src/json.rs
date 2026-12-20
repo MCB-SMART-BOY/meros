@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 use std::fmt;
 use std::io::{self, Read, Write};
 
-pub(crate) fn invalid(message: impl Into<String>) -> io::Error {
+fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 

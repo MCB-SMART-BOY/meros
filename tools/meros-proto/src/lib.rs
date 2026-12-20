@@ -7,5 +7,4 @@
 mod json;
 pub use json::{read_json, read_object, write_json};
 
-mod graph;
-pub use graph::{Delivery, Kind, Profile, Record, View};
+pub use meros_proto_graph::{Delivery, GraphError, Kind, Profile, Record, View};

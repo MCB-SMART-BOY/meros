@@ -118,8 +118,16 @@ dependencies = [
 name = "meros-proto"
 version = "0.1.0"
 dependencies = [
+ "meros-proto-graph",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "meros-proto-graph"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

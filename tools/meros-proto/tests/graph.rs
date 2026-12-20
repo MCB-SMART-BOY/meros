@@ -29,6 +29,33 @@ fn step(id: &str, next: &str) -> Record {
 }
 
 #[test]
+fn facade_keeps_the_graph_type_wire_bytes_and_io_errors() {
+    let data = meros_proto_graph::Delivery::new(&PROFILE, vec![step("s", "s"), item("i")]);
+    let mut out = Vec::new();
+    write_json(&mut out, &data, 1024).unwrap();
+    assert_eq!(
+        out,
+        br#"{"wire":"meros-trial/1","contract":"local/steps/1","records":[{"id":"s","kind":"step","roles":{"item":"i","next":"s"}},{"id":"i","kind":"item","name":"same name"}]}"#
+    );
+    let mut decoded: Delivery = read_json(&out[..], 1024).unwrap();
+    let view: meros_proto_graph::View<'_> = decoded.validate(&PROFILE).unwrap();
+    assert_eq!(view.select(|row| row.id() == "i").records, [item("i")]);
+
+    decoded.records.pop();
+    let checked: std::io::Result<meros_proto::View<'_>> = decoded.validate(&PROFILE);
+    let error = checked.err().unwrap();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(error.to_string(), "s: invalid or missing role item");
+    assert_eq!(
+        decoded.check(&PROFILE).err(),
+        Some(meros_proto::GraphError::InvalidRole {
+            id: "s",
+            role: "item"
+        })
+    );
+}
+
+#[test]
 fn wire_requires_exact_objects_and_a_known_contract() {
     for json in [
         r#"["meros-trial/1","local/steps/1",[]]"#,
