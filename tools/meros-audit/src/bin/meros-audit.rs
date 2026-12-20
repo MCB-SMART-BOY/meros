@@ -4,7 +4,8 @@ use std::{ffi::OsStr, fs::File, io, process::ExitCode};
 
 const USAGE: &str = "usage: meros-audit RUN CAPTURE CURRENT | combine CURRENT RUN BASE [RUN REPAIR] | \
     source-only CURRENT | history CURRENT PLAN LABEL CAPTURE ... | holdout CURRENT PLAN UNSEEN LABEL CAPTURE ... | \
-    evolution PREVIOUS CURRENT [PLAIN SESSION INDEXED AUTO] | file-delta PREVIOUS CURRENT";
+    evolution PREVIOUS CURRENT [PLAIN SESSION INDEXED AUTO] | file-delta PREVIOUS CURRENT | \
+    runtime-select [PREVIOUS] CURRENT | runtime-read failures|paths|sizes PLAN BUNDLE";
 
 fn label(name: &OsStr) -> Result<&str> {
     name.to_str().ok_or_else(|| "expected UTF-8 label".into())
@@ -13,6 +14,25 @@ fn label(name: &OsStr) -> Result<&str> {
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let report = match args.as_slice() {
+        [cmd, files @ ..] if cmd == "runtime-select" && matches!(files.len(), 1 | 2) => {
+            let plans = files
+                .iter()
+                .map(|file| Ok(meros_proto::read_object(File::open(file)?, LIMIT)?))
+                .collect::<Result<Vec<_>>>()?;
+            meros_audit::runtime::select(
+                if plans.len() == 2 {
+                    plans.first()
+                } else {
+                    None
+                },
+                plans.last().unwrap(),
+            )?
+        }
+        [cmd, reader, plan, bundle] if cmd == "runtime-read" => meros_audit::runtime::report(
+            label(reader)?,
+            &meros_proto::read_object(File::open(plan)?, LIMIT)?,
+            &meros_proto::read_object(File::open(bundle)?, LIMIT)?,
+        )?,
         [cmd, previous, current] if cmd == "file-delta" => meros_audit::file_delta(
             &meros_proto::read_object(File::open(previous)?, LIMIT)?,
             &meros_proto::read_object(File::open(current)?, LIMIT)?,

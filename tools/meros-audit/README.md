@@ -243,3 +243,43 @@ cmp "$out/replay-source.json" "$out/v08-source.json"
 - `costs.json` 按版本记录测试预构建、材料、采集与选例。每版先确定选择，执行各策略，最后才在指定的健康版本重新采集。因为 `file-delta` 在全部输入上与 `domain` 的具体选择相同，单独测量清单获取与判定费用，复用同一组重跑时间。详见[累计计费](../../docs/engineering/rollback-evolution.md#cost)。
 
 [离线选择](src/evolution.rs) · [版本序列与计时](examples/refresh/evolution.rs) · [实验结果](../../docs/engineering/rollback-evolution.md#versions)
+
+<a id="runtime"></a>
+
+## 只改变运行时配置和输入，哪些结果还能沿用？
+
+在仓库根目录执行 `cargo xtask smoke audit-runtime`。要保留每份材料，用以下命令运行同一驱动。`--out` 需要一个不存在的新目录。无需 LLVM 插桩或 QEMU。
+
+```bash
+out="$(mktemp -d)/runtime"
+cargo run --release -q --locked --manifest-path tools/meros-audit/Cargo.toml \
+  --example refresh -- --runtime --out "$out"
+```
+
+[实验驱动](examples/refresh/runtime.rs)在隔离的工作区预建程序，记录源码树和十一份程序的指纹。先验收旧计划 73 项。每轮独立全跑的 76 项只接收固定的测试选择。[外部请求](../../benchmarks/meros-equivalent-control/examples/runtime_evidence.rs)单独走标准输入，测试本身不读取它。输入、回执、报告都在源码树外。每轮结束重新核对源码和程序，任何漂移都会中止对照。
+
+### 在没有源码树的读者进程中复算
+
+`runtime-select [PREVIOUS] CURRENT` 只读计划。第一次不传上版。应用决定活跃的调用方，声明的运行环境必须可信。文件清单、程序或已知调用方范围不符时需要重新建立基线。比较 r05 和 r06 时，工作区依赖输入的顺序倒转，引擎和分页设置未变。以下四次调用可以在仓库根目录用 Bash 重放，编译后的读者本身不需要 Cargo。
+
+```bash
+set -eo pipefail
+manifest=tools/meros-audit/Cargo.toml
+audit=(cargo run -q --locked --manifest-path "$manifest" --bin meros-audit --)
+"${audit[@]}" runtime-select "$out/r05-plan.json" "$out/r06-plan.json" | cmp - "$out/r06-select.json"
+for reader in failures paths sizes; do
+  "${audit[@]}" runtime-read "$reader" "$out/r06-plan.json" "$out/r06-exact.json" \
+    | cmp - "$out/r06-exact-$reader.json"
+done
+```
+
+| 选择项 | 观察什么 | 哪些材料要更新 |
+| --- | --- | --- |
+| `file` | 本次实验中源码和程序保持不变 | 保留第一次执行，用于暴露遗漏 |
+| `config` | 调用方、引擎、实际请求的路径和页长 | 新增或配置改变的调用方。只变输入时可能沿用错误记录 |
+| `exact` | 再加节点数和有序边列表 | 新增、配置或输入变化的调用方。退出的调用方从结果移除，重新启用时重跑 |
+| `full` | 当版清单 | 重新执行 76 项和全部活跃调用方 |
+
+`runtime-read failures|paths|sizes PLAN BUNDLE` 读取同一份组合交付。它检查 76 项、活跃名单、每份请求的身份、入口计数、图内引用和按有序输入重建的期望值。三种读法依次列出没有返回完整入边的目标、实际读取入口计数、每个目标收到的关系数。局部编号仅在各自的交付内解释。运行标识的后缀绑定来源和程序，调用方另绑定自己的名字与请求。可沿用其他轮次的等价请求，不能拿其他调用方的结果替代。
+
+三份独立全跑和三份按需生产各自保留缓存。每组的第一份交付交给三个独立进程，另外两份各给一个进程作重复生产对照。`costs.json` 记录轮换顺序、选择、生产、读取和复核时间。`rNN-stats.json` 的 `invalid` 表示请求不符或名单不同，`wrong` 比较名单、实际关系编号序列与入口计数，`missed` 表示相邻全跑可观察结果改变且本轮仍活跃却未选。旧记录仅用于诊断。见[第十一批结果与成本](../../docs/engineering/unknown-runtime.md#cost)。

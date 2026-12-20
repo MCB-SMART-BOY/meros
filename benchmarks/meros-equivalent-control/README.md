@@ -52,6 +52,8 @@ cargo run -q --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.
 
 ## 同一组入边，究竟由谁查到？
 
+[`runtime_evidence`](examples/runtime_evidence.rs) 单独接收有序边列表、节点数、路径、引擎和页长。工作区调用方从直接依赖它的包最多的成员开始查询。`cargo xtask smoke audit-runtime` 在不修改源码的前提下启用这个调用方，并比较独立和共享生产，详见[运行时实验](../../docs/engineering/unknown-runtime.md#runtime)。
+
 [`route_evidence`](examples/route_evidence.rs) 把运行名、调用方、选用的引擎、请求的路径与实际读取入口计数分别交付。图继续用[同一套编码](examples/store_workload/incoming.rs)。在仓库根目录运行下面的命令，分别看 `calls` 和 `graph`。每次执行使用独立的运行名。
 
 ```sh

@@ -111,10 +111,10 @@ impl Capture {
     }
 }
 
-/// One-based nodes, then relations from each non-root child to its
-/// parent in child order. A branching factor of one describes a chain.
-pub(crate) fn incoming(graph: &Delivery, fixtures: &[(usize, usize)]) -> Result<Value> {
-    let count: usize = fixtures.iter().map(|(size, _)| size).sum();
+pub(crate) fn incoming_rows(
+    graph: &Delivery,
+    count: usize,
+) -> Result<BTreeMap<&str, (&str, &str)>> {
     graph.validate(&INCOMING)?;
     let mut names = BTreeMap::new();
     let mut distinct = BTreeSet::new();
@@ -141,6 +141,14 @@ pub(crate) fn incoming(graph: &Delivery, fixtures: &[(usize, usize)]) -> Result<
     if used.len() != names.len() || rows.len() != count {
         return Err("incomplete Store tree or unused record".into());
     }
+    Ok(rows)
+}
+
+/// One-based nodes, then relations from each non-root child to its
+/// parent in child order. A branching factor of one describes a chain.
+pub(crate) fn incoming(graph: &Delivery, fixtures: &[(usize, usize)]) -> Result<Value> {
+    let count = fixtures.iter().map(|(size, _)| size).sum();
+    let rows = incoming_rows(graph, count)?;
     let mut mismatches = BTreeMap::new();
     for &(size, degree) in fixtures {
         for node in 1..=size {

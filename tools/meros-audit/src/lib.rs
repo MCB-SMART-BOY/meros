@@ -5,6 +5,7 @@ mod guard;
 mod history;
 mod plan;
 mod routes;
+pub mod runtime;
 mod store;
 mod wire;
 

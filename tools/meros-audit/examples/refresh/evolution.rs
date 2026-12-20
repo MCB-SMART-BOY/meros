@@ -168,7 +168,7 @@ type Choices = BTreeMap<(String, String), Vec<String>>;
 
 // Keep this control separate from current-guard. No runtime inventory,
 // document graph, LLVM capture or test result enters the process.
-fn delta(lab: &Lab, step: usize) -> Result<Vec<String>> {
+pub(super) fn snapshot(lab: &Lab) -> Result<BTreeMap<String, String>> {
     let mut files = BTreeMap::new();
     for entry in walkdir::WalkDir::new(&lab.source)
         .into_iter()
@@ -191,6 +191,11 @@ fn delta(lab: &Lab, step: usize) -> Result<Vec<String>> {
             return Err("duplicate input path".into());
         }
     }
+    Ok(files)
+}
+
+fn delta(lab: &Lab, step: usize) -> Result<Vec<String>> {
+    let files = snapshot(lab)?;
     let name = format!("v{step:02}-files");
     save(lab, &name, &files)?;
     if step == 0 {

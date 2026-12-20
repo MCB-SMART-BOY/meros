@@ -23,6 +23,8 @@ mod probes;
 mod reuse;
 #[path = "refresh/routes.rs"]
 mod routes;
+#[path = "refresh/runtime.rs"]
+mod runtime;
 
 const SNAPSHOT: &str = "specs/snapshot-semantics.md";
 const CSR: &str = "crates/implementations/meros-codec-csr/src/lib.rs";
@@ -367,7 +369,12 @@ fn main() -> Result<()> {
     let mut history = false;
     let mut reuse = false;
     let mut evolution = false;
+    let mut runtime = false;
     while let Some(flag) = args.next() {
+        if flag == "--runtime" && !runtime {
+            runtime = true;
+            continue;
+        }
         if flag == "--evolution" && !evolution {
             evolution = true;
             continue;
@@ -395,7 +402,7 @@ fn main() -> Result<()> {
             }
             _ => {
                 return Err(
-                    "usage: refresh [--out NEW] [--evolution | --reuse | --history | --guard | --routes | --historical FILE]".into(),
+                    "usage: refresh [--out NEW] [--runtime | --evolution | --reuse | --history | --guard | --routes | --historical FILE]".into(),
                 );
             }
         }
@@ -407,6 +414,7 @@ fn main() -> Result<()> {
         history,
         reuse,
         evolution,
+        runtime,
         historical.is_some(),
     ]
     .into_iter()
@@ -448,7 +456,9 @@ fn main() -> Result<()> {
             ])
             .arg(&lab.target),
     )?;
-    if evolution {
+    if runtime {
+        runtime::run(&lab)
+    } else if evolution {
         evolution::run(&lab)
     } else if reuse {
         reuse::run(&lab)
