@@ -87,7 +87,7 @@ cargo xtask candidates --projects .. --before v0.4.2 --after v0.4.3
 ```sh
 trial=$(mktemp -d)
 for repo in meros libmeros meros-repo-index meros-collections mcbtodo; do
-    git clone --local --no-checkout "../$repo" "$trial/$repo"
+    git clone --no-hardlinks --no-checkout "../$repo" "$trial/$repo"
 done
 git -C "$trial/meros" checkout --detach v0.4.4
 git -C "$trial/libmeros" checkout --detach v0.1.1
