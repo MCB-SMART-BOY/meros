@@ -2,6 +2,12 @@
 
 ## 开发中
 
+## v0.4.3
+
+- [同一份模型](../../crates/meros/examples/recover.rs)可以创建新库、检查关系声明和导出或恢复 CSR v1。注册次序保持稳定。已有单项注册和查询接口仍可使用。
+- `Objects::index_by` 从现有对象重建双向键目录。重复键不会静默覆盖。见[业务合并与集合运算](../engineering/api-friction.md#rebuild)。
+- 依赖仍为 `libmeros 0.1.0` 和 `meros-dag 0.1.1`，无需转换存档。
+
 ## v0.4.2
 
 - `Objects<T>` 复用类型声明。已有本地编号时可用 `put` 合并写入路径。需要按业务键查找时用 [ObjectMap](../engineering/api-friction.md#objects) 与事务一起提交。

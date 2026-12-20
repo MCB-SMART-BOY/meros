@@ -1,5 +1,11 @@
 # Changelog — meros
 
+## 0.4.3
+
+- Declare types, snapshot codecs, required binary roles and transitivity in a reusable `Model`. Validate before export and after recovery, including empty schemas.
+- Rebuild a checked local directory with `Objects::index_by`. Equal business keys report both conflicting IDs.
+- Keep the existing CSR v1 format, default dependencies and `no_std + alloc` support.
+
 ## 0.4.2
 
 - Reuse `Objects<T>` for registration, role constraints, codecs and typed iteration. Use `put` for insert or update by optional local ID.

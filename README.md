@@ -4,7 +4,7 @@
 
 笔记 A 两次引用 B。要找反向链接，可以沿两条引用找到 A。要给第二次引用写评语，可以直接引用那条记录的编号。集合能把笔记、引用和评语放在一起。
 
-[crates.io](https://crates.io/crates/meros) · [API](https://docs.rs/meros/0.4.2/meros/) · [使用指南](docs/README.md) · [从 0.3 升级](docs/releases/v0.4.md) · [设计哲学](docs/philosophy.md) · [路线图](docs/roadmap.md)
+[crates.io](https://crates.io/crates/meros) · [API](https://docs.rs/meros/0.4.3/meros/) · [使用指南](docs/README.md) · [从 0.3 升级](docs/releases/v0.4.md) · [设计哲学](docs/philosophy.md) · [路线图](docs/roadmap.md)
 
 ## 快速开始
 
@@ -13,7 +13,7 @@
 ```sh
 cargo new meros-demo
 cd meros-demo
-cargo add meros@0.4.2
+cargo add meros@0.4.3
 ```
 
 将下面的[示例](crates/meros/examples/links.rs)保存为 `src/main.rs`，运行 `cargo run`。两次查询从不同方向找到同一条引用，断言通过时没有输出。
@@ -53,6 +53,14 @@ fn main() -> Result<(), MerosError> {
 | 查看文件直接属于哪些集合 | `Query::new(&db).scopes_containing(file)?`。要递归展开一个集合，用 `db.reachable(scope)?` |
 
 [任务管理](https://github.com/MCB-SMART-BOY/mcbtodo)、[仓库索引](https://github.com/MCB-SMART-BOY/meros-repo-index)和[文件集合](https://github.com/MCB-SMART-BOY/meros-collections)分别演示了提交回执、历史记录冲突和多重归属。见[如何选择接口](docs/engineering/api-friction.md#objects)。
+
+## 同一份数据，明天怎样再打开？
+
+给文件定义一次类型、编解码器和引用规则，就可以复用同一份 `Model` 创建新库、导出快照和恢复旧库。恢复时会核对库标识、载荷类型和关系声明。即使还没有数据，一条遗漏的传递规则也能被发现。
+
+[完整的保存与恢复示例](crates/meros/examples/recover.rs)只需运行 `cargo run -p meros --example recover`。它先写入 README 对指南的引用，释放原库，再从字节恢复。最后用 `files.index_by(&restored, String::clone)?` 按文件名重建双向目录。两个文件给出相同业务键时，错误会指出冲突的两个编号。
+
+恢复同一份快照可以继续使用原来的对象编号。重新扫描或合并独立副本时，要先对齐业务键，再重建引用。见[任务、仓库和集合的三种做法](docs/engineering/api-friction.md#rebuild)。
 
 ## 进一步了解
 

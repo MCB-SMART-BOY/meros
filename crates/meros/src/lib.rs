@@ -16,6 +16,8 @@
 //!
 //! The facade composes public Core contracts and preserves their semantics.
 //!
+//! - [`Model`] installs or checks application declarations, including during CSR recovery.
+//!   [`Objects::index_by`] rebuilds a unique business key directory from live data.
 //! - [`Objects`] describes one payload type. [`put`] inserts or updates by ID.
 //!   [`ObjectMap`] stages local identity changes with the store transaction.
 //! - [`Links::strict_edges`] audits all instances before returning any.
@@ -73,6 +75,8 @@ pub use meros_dag as dag;
 
 mod commit;
 mod links;
+mod model;
+pub use model::{Model, ModelError};
 mod object_map;
 mod objects;
 pub use links::Links;
@@ -105,5 +109,5 @@ pub mod prelude {
         SchemaId, SchemaRead, ScopeRead, Store, StoreId, StoreRead, StoreTransaction, StoreWrite,
         TransactionControl, TransactionWrite, TransactionalStore, TypeKey,
     };
-    pub use crate::{Commit, Links, ObjectMap, Objects, commit, put};
+    pub use crate::{Commit, Links, Model, ModelError, ObjectMap, Objects, commit, put};
 }
