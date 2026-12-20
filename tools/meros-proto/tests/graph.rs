@@ -30,7 +30,7 @@ fn step(id: &str, next: &str) -> Record {
 
 #[test]
 fn facade_keeps_the_graph_type_wire_bytes_and_io_errors() {
-    let data = meros_proto_graph::Delivery::new(&PROFILE, vec![step("s", "s"), item("i")]);
+    let data = meros_graph::Delivery::new(&PROFILE, vec![step("s", "s"), item("i")]);
     let mut out = Vec::new();
     write_json(&mut out, &data, 1024).unwrap();
     assert_eq!(
@@ -38,7 +38,7 @@ fn facade_keeps_the_graph_type_wire_bytes_and_io_errors() {
         br#"{"wire":"meros-trial/1","contract":"local/steps/1","records":[{"id":"s","kind":"step","roles":{"item":"i","next":"s"}},{"id":"i","kind":"item","name":"same name"}]}"#
     );
     let mut decoded: Delivery = read_json(&out[..], 1024).unwrap();
-    let view: meros_proto_graph::View<'_> = decoded.validate(&PROFILE).unwrap();
+    let view: meros_graph::View<'_> = decoded.validate(&PROFILE).unwrap();
     assert_eq!(view.select(|row| row.id() == "i").records, [item("i")]);
 
     decoded.records.pop();

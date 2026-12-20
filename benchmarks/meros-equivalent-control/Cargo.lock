@@ -126,6 +126,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "meros-graph"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "meros-object"
 version = "0.2.0"
 dependencies = [
@@ -137,16 +144,9 @@ dependencies = [
 name = "meros-proto"
 version = "0.1.0"
 dependencies = [
- "meros-proto-graph",
+ "meros-graph",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "meros-proto-graph"
-version = "0.1.0"
-dependencies = [
- "serde",
 ]
 
 [[package]]

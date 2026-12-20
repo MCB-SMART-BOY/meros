@@ -1,8 +1,7 @@
-//! Local record graphs. Build a [Delivery], [check](Delivery::check) the whole
-//! graph, then borrow its [View]. The default build needs only core and alloc.
-//! The host library supplies bounded JSON input and output.
+#![doc = include_str!("../README.md")]
 #![no_std]
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 
 extern crate alloc;
 #[cfg(feature = "std")]
@@ -16,12 +15,23 @@ use core::fmt;
 /// A rejected graph. Diagnostic identifiers borrow from the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphError<'a> {
+    /// The format identifier or the application contract does not match.
     UnknownWireOrContract,
+    /// The supplied delivery exceeds the application's record limit.
     RecordLimit,
+    /// An ID is empty, too long, or contains a disallowed character.
     InvalidId,
+    /// Another record in this delivery already uses this local ID.
     DuplicateId(&'a str),
+    /// The kind, record shape, name, or number of roles is invalid.
     InvalidRecord(&'a str),
-    InvalidRole { id: &'a str, role: &'a str },
+    /// A role is unknown or its target is missing or of the wrong kind.
+    InvalidRole {
+        /// Local ID of the referring relation.
+        id: &'a str,
+        /// Role on the referring relation.
+        role: &'a str,
+    },
 }
 
 impl fmt::Display for GraphError<'_> {
@@ -42,16 +52,24 @@ impl core::error::Error for GraphError<'_> {}
 /// A trusted, application-supplied vocabulary. Every listed role is required
 /// exactly once. Its second component is the required target kind.
 pub enum Kind {
+    /// A record with a nonempty display name.
     Named,
+    /// A list of required (role name, target kind) pairs.
     Relation(&'static [(&'static str, &'static str)]),
 }
 
+/// Trusted application vocabulary. Kind names must be unique, as must
+/// role names within each relation kind.
 pub struct Profile {
+    /// Application-defined identifier checked against [Delivery::contract].
     pub contract: &'static str,
+    /// Mapping from kind names to their record shapes.
     pub kinds: &'static [(&'static str, Kind)],
+    /// Maximum records per delivery, checked after decoding.
     pub max_records: usize,
 }
 
+/// An unvalidated record. Separate IDs preserve repeated occurrences.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(
     feature = "serde",
@@ -59,29 +77,40 @@ pub struct Profile {
     serde(untagged, deny_unknown_fields)
 )]
 pub enum Record {
+    /// A record identified locally and carrying a name.
     Named {
+        /// Local ID, unique across all record kinds.
         id: String,
+        /// Application kind from the profile.
         kind: String,
+        /// Nonempty name. Names need not be unique.
         name: String,
     },
+    /// A relation instance whose roles reference records in this delivery.
     Relation {
+        /// Local ID of this instance.
         id: String,
+        /// Application kind from the profile.
         kind: String,
+        /// Required role names mapped to target IDs.
         roles: BTreeMap<String, String>,
     },
 }
 
 impl Record {
+    /// Return the local identifier.
     pub fn id(&self) -> &str {
         match self {
             Self::Named { id, .. } | Self::Relation { id, .. } => id,
         }
     }
+    /// Return the application kind.
     pub fn kind(&self) -> &str {
         match self {
             Self::Named { kind, .. } | Self::Relation { kind, .. } => kind,
         }
     }
+    /// Return the target ID for a role, if present.
     pub fn role(&self, key: &str) -> Option<&str> {
         match self {
             Self::Named { .. } => None,
@@ -94,8 +123,11 @@ impl Record {
 #[derive(Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Delivery {
+    /// Experimental format identifier.
     pub wire: String,
+    /// Application-defined contract identifier.
     pub contract: String,
+    /// Input records, including relation instances.
     pub records: Vec<Record>,
 }
 
@@ -140,6 +172,7 @@ impl<'de> serde::Deserialize<'de> for Delivery {
 }
 
 impl Delivery {
+    /// Set the format and contract headers. Call [Self::check] before use.
     pub fn new(profile: &Profile, records: Vec<Record>) -> Self {
         Self {
             wire: "meros-trial/1".into(),
@@ -222,6 +255,7 @@ pub struct View<'a> {
 }
 
 impl View<'_> {
+    /// Look up a validated record by its local ID.
     pub fn get(&self, id: &str) -> Option<&Record> {
         self.index.get(id).copied()
     }
@@ -237,9 +271,10 @@ impl View<'_> {
         let mut pending: Vec<_> = self.records().filter(|r| root(r)).map(Record::id).collect();
         let mut keep = BTreeSet::new();
         while let Some(id) = pending.pop() {
-            if keep.insert(id)
-                && let Record::Relation { roles, .. } = self.index[id]
-            {
+            if !keep.insert(id) {
+                continue;
+            }
+            if let Record::Relation { roles, .. } = self.index[id] {
                 pending.extend(roles.values().map(String::as_str));
             }
         }

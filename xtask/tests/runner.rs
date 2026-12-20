@@ -377,7 +377,7 @@ fn case_routes_reject_wrong_kind_or_missing_id_before_launch() {
 }
 
 #[test]
-fn portable_tools_are_source_previews_outside_the_release_inventory() {
+fn only_the_standalone_graph_is_published_from_the_portable_tools() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     for path in [
         "tools/meros-proto",
@@ -389,7 +389,14 @@ fn portable_tools_are_source_previews_outside_the_release_inventory() {
             .parse()
             .unwrap();
         let package = &manifest["package"];
-        assert_eq!(package["publish"].as_bool(), Some(false), "{path}");
+        if path == "tools/meros-proto/graph" {
+            assert_eq!(package["name"].as_str(), Some("meros-graph"));
+            let registries = package["publish"].as_array().unwrap();
+            assert_eq!(registries.len(), 1);
+            assert_eq!(registries[0].as_str(), Some("crates-io"));
+        } else {
+            assert_eq!(package["publish"].as_bool(), Some(false), "{path}");
+        }
         assert!(package.get("rust-version").is_none(), "{path}");
     }
 }

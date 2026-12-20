@@ -14,11 +14,13 @@ Meros 的首个 `std` 只读交付参考库。它是仓库内的独立 Cargo 工
 
 ## 选择依赖
 
-第八批把[记录图](graph/README.md)拆成独立包 `meros-proto-graph`。它和本库共享这一工作区的锁文件，目前都以源码预览，均设置了 `publish = false`。两者与计算库分别版本化。`meros-trial/1` 仍是实验格式。
+第八批预览的 `meros-proto-graph` 在第九批改名为 [`meros-graph`](graph/README.md)，独立版本从 `0.1.0` 开始。主机包保留 `publish = false`，以路径与版本同时声明图包依赖。源码工作区使用本地版本，独立图包可直接通过 Cargo 使用。`meros-trial/1` 仍是实验格式。
+
+只使用图包的程序将 crate 名改为 `meros_graph`。只通过本库读写的程序仍使用 `meros_proto::Delivery` 等导出。若同一程序还要直接使用图包，请确保两条依赖来自相同来源和版本。混用 Git 或路径依赖与 crates.io 上同名同版本的包，会形成两份不同的 Rust 类型。可运行 `cargo tree -d` 检查。
 
 | 程序要做什么 | 直接依赖 | 输入与失败 |
 | --- | --- | --- |
-| 在内存中构造、检查和筛选局部图 | `meros-proto-graph` | 默认只需要 `core` 和 `alloc`。`Delivery::check` 返回借用视图或 `GraphError` |
+| 在内存中构造、检查和筛选局部图 | `meros-graph` | 默认只用 `core` 和 `alloc`。`Delivery::check` 返回借用视图或 `GraphError` |
 | 从文件、管道等读取或交付 JSON | `meros-proto` | 本库启用图包的 `serde` 和 `std` 功能，重新导出同一组图类型。`Delivery::validate` 继续返回 `io::Result<View>`，图错误映射为 `InvalidData` |
 
 文档索引与测试采集器都需先查完整张图，再按各自的约定解释记录，即使读者只关心其中一部分。两者继续通过本库读写，沿用同一份局部编号和角色检查实现。覆盖记录能否跨输入、批次或版本合并，仍由应用根据执行材料判断。

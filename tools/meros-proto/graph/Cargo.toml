@@ -1,11 +1,18 @@
 [package]
-name = "meros-proto-graph"
+name = "meros-graph"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/MCB-SMART-BOY/meros"
-description = "Checked local record graphs for Meros deliveries with core and alloc"
-publish = false
+description = "Validate typed records and named relation instances, then select reference-closed subgraphs with no_std and alloc"
+publish = ["crates-io"]
+readme = "README.md"
+documentation = "https://docs.rs/meros-graph"
+keywords = ["no-std", "graph", "relations", "records", "validation"]
+categories = ["no-std", "data-structures"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 std = []
