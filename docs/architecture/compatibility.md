@@ -6,6 +6,8 @@
 
 如果只想在自己的程序里查任务，用 [meros](../../crates/meros/README.md) 就够了，按[入门练习](../guides/getting-started.md)跑一遍。本页给要替换组件、核对版本或判断测试覆盖范围的人用。看懂上面的例子就可以开始查表；实现新组件需要熟悉 Rust 的接口（trait）和泛型。
 
+本表只列本工作区模块。独立包 `libmeros` 的版本、类型和使用入口见[选库指南](../guides/library-choice.md)。[模块取舍](../engineering/architecture.md#modules)解释了为什么相同职责可以放在单个 crate 中。
+
 **这里的兼容性指库内组件。** 模块可以替换、库能在某个平台运行、两个程序能互读，分别需要不同证据。
 
 | 要核对的承诺 | 去哪里查 |

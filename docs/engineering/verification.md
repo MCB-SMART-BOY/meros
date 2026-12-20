@@ -2,6 +2,8 @@
 
 如果改的是链接，就检查读者能不能打开它；如果改的是事务，就要检查写到一半出错后还能查到什么。先挑一项能暴露这次错误的检查，确认它实际跑到了，再决定还要覆盖哪些调用方。
 
+这里的命令检查本仓库。独立发行的 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 可以单独运行 `cargo test --locked`，无需本工作区或 `xtask`。比较两个包时，见[相同调用方的验证范围](../guides/library-choice.md#migration)。
+
 ## 第一次运行
 
 按[贡献指南](../../CONTRIBUTING.md)准备最新稳定版 Rust。打开同时包含 `Cargo.toml` 和 `xtask/tasks.toml` 的仓库根目录。Cargo 是 Rust 的构建和测试工具；`cargo xtask` 是仓库[预设的简写](../../.cargo/config.toml)，用来运行项目自己的检查。

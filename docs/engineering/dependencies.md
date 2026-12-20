@@ -31,7 +31,9 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 [持续失败固件](../../tools/meros-virt/README.md#endurance)的 `endurance` 依赖 `joint`。`cargo xtask smoke firmware-endurance` 另用 RISC-V 指令计数器和 QEMU `-icount`，常规计算库不读取这些计数。
 
-在 [libmeros 的候选设计](../proposals/libmeros.md#host)中，借用式操作先检查能否只用 Rust `core`，需要动态内存的实现再使用 `alloc`。带 `std` 的宿主按需接入工作线程、文件、管道和其他系统能力。先分别编译和测试这些组合，避免宿主或测试依赖掩盖计算库对 `std` 的需求。
+独立发行的 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 默认采用 `no_std + alloc`，无其他 Cargo 依赖。它的 [CI](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/.github/workflows/ci.yml) 和发行版本由独立仓库维护。本工作区的 `xtask` 覆盖本地包。两边的入口和类型边界见[选库指南](../guides/library-choice.md)。
+
+在[更小的只读接口提案](../proposals/libmeros.md#host)中，借用式操作先检查能否只用 Rust `core`，需要动态内存的实现再使用 `alloc`。带 `std` 的宿主按需接入工作线程、文件、管道和其他系统能力。先分别编译和测试这些组合，避免宿主或测试依赖掩盖计算库对 `std` 的需求。
 
 [记录图与主机读写](reservations-reuse.md#graph)共用[独立工作区](../../tools/meros-proto/Cargo.toml)与锁文件。依赖方向为 `meros-proto` → `meros-graph`。两个包和计算库之间没有相互依赖。应用可以同时调用两端。
 

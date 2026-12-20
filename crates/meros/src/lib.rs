@@ -1,6 +1,6 @@
 //! # meros — official user-facing facade
 //!
-//! `meros` is the official user entry point for the Meros framework. It is a
+//! `meros` is the application entry point for the modular Meros library. It is a
 //! thin facade over [`meros_core`]'s default composition and hides modular crate
 //! wiring and builder types for everyday use while re-exporting the public
 //! Meros API. New users should start here. Implementations and architecture-level
@@ -29,47 +29,33 @@
 //!
 //! ## Quick start
 //!
-//! ```text
-//! use meros::prelude::*;
+//! ```rust
+//! use meros::{MerosError, Provenance::Declared, RoleTarget, Store, registry::SchemaBuilder};
 //!
-//! struct Note { text: String }
-//! let mut core = MerosCore::builder().build().expect("default composition");
-//! core.store_mut().register_type::<Note>("guide.note")?;
-//! core.store_mut().register_schema(
-//!     "guide.refers",
-//!     [(
-//!         "note",
-//!         RoleTarget::Data(TypeKey::from("guide.note")),
-//!         Multiplicity::ExactlyOne,
-//!     )],
-//! )?;
+//! fn main() -> Result<(), MerosError> {
+//!     let mut store = Store::new();
+//!     store.register_type::<&str>("note")?;
+//!     let note = RoleTarget::Data("note".into());
+//!     SchemaBuilder::new("cites")
+//!         .exactly_one("source", note.clone())
+//!         .exactly_one("target", note)
+//!         .register(&mut store)?;
 //!
-//! let first = core.store_mut().insert(Note { text: "a".into() }, Provenance::Declared)?;
-//! let second = core.store_mut().insert(Note { text: "b".into() }, Provenance::Observed)?;
-//! core.store_mut().insert_relation(
-//!     "guide.refers",
-//!     &[("note", first)],
-//!     Provenance::Declared,
-//! )?;
+//!     let a = store.insert("缓存设计", Declared)?;
+//!     let b = store.insert("压测记录", Declared)?;
+//!     let citation = store.insert_relation("cites", &[("source", a), ("target", b)], Declared)?;
 //!
-//! let revision = core.revision();
-//! let rolled_back = core.transaction(|tx| {
-//!     tx.insert(Note { text: "rollback".into() }, Provenance::Declared)?;
-//!     Err::<(), MerosError>(MerosError::NotFound(second))
-//! });
-//! assert!(rolled_back.is_err());
-//! assert_eq!(core.revision(), revision);
-//! assert_eq!(core.objects_of_type("guide.note").len(), 2);
-//! assert_eq!(core.relations_of("guide.refers")?.len(), 1);
-//!
-//! let mut bound = BoundStore::new(StoreId::new("guide-store").expect("valid store id"));
-//! bound.register_type::<Note>("guide.note")?;
-//! bound.insert(Note { text: "bound".into() }, Provenance::Declared)?;
-//! assert_eq!(bound.objects_of_type("guide.note").count(), 1);
+//!     let id = citation.object_id();
+//!     assert!(store.involving_role("cites", "source", a)?.eq([id]));
+//!     assert!(store.involving_role("cites", "target", b)?.eq([id]));
+//!     assert!(store.bindings_of(id)?.eq([("source", a), ("target", b)]));
+//!     assert_eq!(*store.get::<&str>(a)?, "缓存设计");
+//!     Ok(())
+//! }
 //! ```
 //!
-//! A runnable version lives in `examples/quickstart.rs`. Import
-//! [`prelude`] for the common user-facing traits and types.
+//! Use [`Store::new`] directly for ordinary reads and writes. The example
+//! in `examples/quickstart.rs` also covers transactions and [`BoundStore`].
 //!
 //! ## Facade helpers
 //!

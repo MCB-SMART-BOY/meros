@@ -1,5 +1,7 @@
 # Meros Modular Architecture Specification — MMAS-001
 
+> **适用范围**　本文描述本仓库的模块化实现。独立发行的 [libmeros](../guides/library-choice.md) 将计算职责放在同一 Rust 包的不同模块中。两种交付方式和各自的代价见[架构评估](../engineering/architecture.md#modules)。
+
 > 本文记录 Meros 已落地的模块化架构（Stage M0–M6，2026-12-15，M0 基线 `8b96a77`）。下文的可选 facade、旧 API 转发和包数量均对应当时的迁移阶段。当前应用入口是 [meros](../../crates/meros/README.md)，默认组合由 [meros-core](../../crates/meros-core/README.md) 提供。主线允许破坏性变更，按[贡献流程](../../CONTRIBUTING.md)同步迁移调用方。当前能力和包版本见[模块矩阵](compatibility.md)。
 
 > **阶段记录**：M0 为本文件架构裁决；M1–M5 完成物理模块化与初步契约落地（Stage M5 记录见 §16）；Stage M6（Modular Contract Completion，§17）完成模块边界完整性修复与真实可替换性验收：推导算法迁出 Store、BoundStore 泛型化、按组件能力校验、语义读契约补齐、模块符合性套件扩展、源码清理、独立标准补全与发布验证。

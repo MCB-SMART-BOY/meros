@@ -114,4 +114,4 @@ jq -c '
 - **跟踪真实执行**　[从一条规范追到一次断言](../engineering/read-only-composition.md)，比较文档索引、测试发现与实际执行。
 - **验证互操作**　第一次实现请只看[题面](../proposals/proto-trial.md#task)，封存源码后再读验收材料。若已经看过上面的示例，可换一份未见过的业务题验收。
 - **换一个问题**　把同一段遍历用在[分工与交接](../engineering/portable-computation.md#views)上，检查换了起点后需要哪些材料。
-- **参与设计**　[libmeros](../proposals/libmeros.md) 讨论如何复用计算，[Meros Proto](../proposals/meros-proto.md) 讨论如何交付结果。[路线图](../roadmap.md#joint-trial)记录实际验证过的范围与后续问题。
+- **参与设计**　[libmeros](library-choice.md) 提供进程内计算，[数据视图提案](../proposals/libmeros.md)讨论如何复用已有数据，[Meros Proto](../proposals/meros-proto.md) 讨论如何交付结果。[路线图](../roadmap.md#joint-trial)记录实际验证过的范围与后续问题。

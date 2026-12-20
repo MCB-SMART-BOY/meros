@@ -4,6 +4,8 @@ Meros is an embedded Rust library for relational computing. Store your own Rust 
 
 Record a citation once and look it up as an outgoing link or a backlink. Each citation has its own ID, so a review can refer to that specific citation, the reviewer and the supporting report.
 
+This crate is the modular entry point. For a single dependency-free `no_std + alloc` crate, see [libmeros](https://github.com/MCB-SMART-BOY/libmeros). Pick one per store. They define distinct Rust types. The DAG, change window and optional host runtime belong to `meros`.
+
 ## Installation
 
 Use the latest [stable Rust](https://rustup.rs/). For an existing project, run just the last command in its directory.

@@ -2,90 +2,48 @@
 
 <a id="overview"></a>
 
-## 先看计算发生在哪里，谁持有状态
+## 在自己的程序中直接使用 Store
 
-一个笔记程序可以把关系放在自己的 Meros Store 里，直接查询某次引用的评审。它也可以交给别人一份材料，让对方关掉原程序后再查。前一种用法关心库内的查询和提交，后一种还要说明哪些记录交出去了、编号在哪里有效、读者能作出什么判断。
-
-**现有 Rust 实现。** 下图的箭头表示主要调用路径。完整依赖以 [Cargo 清单](../../Cargo.toml)和[模块矩阵](../architecture/compatibility.md)为准。
+一篇笔记两次引用同一篇报告。只需要知道「引用过吗」，取第一条就可以停止。要写评语，必须得到被评的那一次引用的编号。两种操作读同一个 Store，选择由调用者作出。**程序拥有数据、控制流和错误处理，库只在调用时计算。**
 
 ```text
-应用 → meros
-        ├── meros-core
-        │     ├── Store（含事务能力）
-        │     ├── Query
-        │     ├── Derivation
-        │     └── Codec
-        ├── meros-dag
-        └── runtime（可选，使用 std 主机线程）
+你的 Rust 程序
+  ├─ 选择一个计算库
+  │   ├─ libmeros    单包，Store 和可替换组件
+  │   └─ meros       模块化入口，另含 DAG、变更窗口和可选主机线程
+  └─ 按需保存或交换结果
+      ├─ 保存本库状态       BoundStore 与 CSR 快照，应用负责落盘
+      └─ 交给其他程序       应用自选格式，或试用独立的 Proto 参考库
 ```
 
-[`meros`](../../crates/meros/README.md) 给应用提供常用写法，[`meros-core`](../../crates/meros-core/README.md) 负责组合默认实现。模块各自遵守[冻结的语义契约](../../specs/README.md)，契约模块不依赖默认组合。在一个 Store 内，只有该 Store 管理状态与事务。查询索引可以重建，推导计划要通过受控写入才能生效。DAG 可以独立使用，进程内排队也由调用者按需开启。
+图中两种计算库是可选入口。当前 `meros` 仍通过 `meros-core` 装配自己的实现，与 [`libmeros`](https://github.com/MCB-SMART-BOY/libmeros) 没有 Cargo 依赖关系。两个包的类型不互通。读写都只需要一个库，参见[选择和迁移](../guides/library-choice.md)。
 
-**目标架构。** 让计算可以靠近已有数据，让独立程序可以接手一份结果。两端可分别采用。下图表示数据如何流动，虚线处按双方约定交付，不要求两端共享依赖。
+<a id="modules"></a>
 
-```mermaid
-flowchart TD
-    A["Store"] --> V["获准读取的固定视图"]
-    B["应用自有数据"] --> V
-    C["校验过的交付"] --> V
-    V --> F["libmeros · 只读计算"]
-    F --> L["本地直接使用结果"]
-    F --> P["应用选择允许交付的记录"]
-    P --> W["编码与写出"]
-    W -. Meros Proto .-> R["另一程序读取并校验"]
-    R --> Q["按接收方的需要继续计算"]
-```
+## 18 个模块需要 18 个发布包吗？
 
-| 名称 | 负责什么 | 可以独立使用到哪一步 |
-| --- | --- | --- |
-| [libmeros](../proposals/libmeros.md) | 可嵌入关系计算库体系的架构名称。以现有模块为基础，验证 `no_std + alloc` 和更小的只读输入 | 可在进程内直接返回值。只读操作可尝试直接读取原有数据，写入仍走数据拥有方的事务 |
-| [Meros Proto](../proposals/meros-proto.md) | 独立于语言的候选交付约定。说明交付范围、实例与引用、操作保证和失败边界 | 其他语言可以自行实现一端，无须链接 Rust 库或采用 Meros Store |
-| [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) | 在内存中检查局部编号、记录种类与角色引用，按引用取闭包 | [独立发布](reservations-reuse.md#graph)，默认使用 `no_std + alloc`。使用者提供记录和约定，无须启动 Store |
-| [`meros-proto`](../../tools/meros-proto/README.md) | 依赖 `meros-graph` 并重新导出图类型，用 `std` 提供有界 JSON 读写 | 主机源码预览保留原有接口。是否导入、如何映射业务身份、何时发布由调用者决定 |
+对只要一个内存 Store 的用户，**保留职责划分就够了**。原工作区用独立 crate 限制依赖方向，可以测试替代实现，也允许其他项目单独采用组件。代价是版本、公开类型和依赖来源必须彼此兼容。每个模块都可命名，不能单凭这一点判断它需要独立发行。
 
-[默认入口和它的普通依赖](facade-store.md#portable)共十八个库，都使用 `no_std + alloc`。在基础类型、DAG、五个语义包和五个机制包之上，`meros-core` 组合内存 Store、索引查询、传递推导和 CSR 编解码。四个默认实现之间没有普通依赖。`meros` 只在启用 `runtime` 时引入 `std` 和工作线程。计算库和交付库互不依赖。
+在此仓库执行 `cargo tree --locked -p meros -e normal`，含入口共 18 包。下表按可独立使用的价值评估所有 18 个包。计数不包含开发用的 `meros-conformance` 和 `xtask`。
 
-[最小固件](facade-store.md#firmware)从默认 `meros` 入口建库并查入边，在 QEMU 的 RISC-V 虚拟机中运行。最终程序提供启动代码、内存布局和堆分配器。要在具体设备上使用，还须核对指针宽度的原子操作、内存预算和失败处理。
+| 原模块（省略 `meros-` 前缀） | 数量 | 对调用者的意义与取舍 |
+| --- | ---: | --- |
+| `types`、`provenance` | 2 | 对象编号、版本、错误与来源应有统一定义。同一程序不应为每种值选择包版本。单包从根导出常用类型 |
+| `object`、`schema`、`relation`、`scope` | 4 | 注册、关系实例和集合有各自的校验规则，保留独立模块与测试。应用可在同一 Store 中组合它们 |
+| `store`、`transaction` | 2 | 保留可读、可写、可事务化的能力区别。一次提交或撤销由同一个后端负责，普通用户只调用 `Store::transaction` |
+| `query`、`derivation`、`codec` | 3 | 查询、推导和状态恢复的约束不同，保留可替换接口。只查询时不必学习编解码 |
+| `store-memory`、`query-indexed`、`derivation-transitive`、`codec-csr` | 4 | 保留四种默认实现和替换边界。替换实现需要的 trait 一起提供，减少配对版本的工作 |
+| `core` | 1 | 负责装配和能力检查。单包把这部分放进 `composition`，直接建库跳过 Builder |
+| `dag` | 1 | 无环约束只适用于部分问题。这个算法可以单独使用，在原工作区保留，单包不带入 |
+| `meros` 应用入口 | 1 | 既有调用方保留原有辅助函数、变更窗口和可选 `runtime`。单包以 Store 为入口，省去这层依赖 |
 
-[持续读写试验](budgets-routes.md#heap)让固件提供可回收的堆，反复读写同一个 Store。事务中应用申请临时空间失败，仍可放弃未提交的写入，再检查修订号、关系索引和后续提交。若 Store 内部的分配失败导致固件终止，只能确认[终止前的状态](budgets-routes.md#failures)。
+[独立包 0.1.0 的源码](https://github.com/MCB-SMART-BOY/libmeros/tree/v0.1.0/src)取自前六行的 16 个包，合并为普通 Rust 模块，保留计算路径和行为测试。它还提供[按角色读写的简写](api-friction.md#first-use)。在空项目添加它，`cargo tree -e normal` 只多一个包。包数能说明要解析多少依赖，无法单独证明编译更快、产物更小或内存更省。
 
-[写入前的预算检查](admission-coverage.md#heap)由固件执行。它先按这一批的对象数和载荷大小估计用量，再让分配器查找一段足够大的连续空间。预留失败就不开事务。[拒绝后的验证](admission-coverage.md#refusal)先核对原状态，再保持同样的内存压力，提交一笔较小的更新。
+### 维护两个入口的代价
 
-[第八批](allocation-history.md#heap)以同一组事务比较直接分配、连续预留和分段预留。分段允许从多处凑足预算，每次申请仍需连续空间。判断一次失败能否恢复，要看错误能否返回给应用，以及[能否在同一次启动中读回旧状态并再次提交](allocation-history.md#recovery)。
+两份源码有分歧风险。独立库由自己的仓库发布，模块化工作区继续服务已有依赖和替换验证。[实际迁移对照](../guides/library-choice.md#migration)同时保留成功与失败的调用方。修改共同的可观察行为时检查[冻结规范](../../specs/README.md)、两边的对应测试和[同一份调用程序](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/tests/common_store.rs)。涉及错误顺序、事务或快照时，补上触发该问题的反例。一个仓库的修复不会自动进入另一份发行包。
 
-[写入前的规划](reservations-reuse.md#heap)和[事务内的预留](reservations-reuse.md#recovery)分别由固件与存储实现负责。固件先按同类写入中每次分配的大小、对齐和存活期模拟放置。事务开始后，内存 Store 可选用 [`fallible-writes`](../architecture/fallible-reservations.md)，将撤销日志和关系绑定的预留失败作为错误返回。两项检查都不能保证任意分配失败后仍可继续执行。
-
-[第十批联合运行](rollback-evolution.md#heap)表明两层会相互影响。事务内部更早预留撤销日志，既可能增加同时存活的对象，也可能使旧日志先于下一个树节点的申请释放。规划依据应包含实际写入路径和历史。回滚若需要重建索引，必须另行验证留给逆操作的空间。
-
-[未标注的插删历史](unknown-runtime.md#history)要求在写前保留几种可能的分配顺序。若能确定被移除的关系独占哪些块，下一轮就能模拟释放再复用。这个判断需要存储布局和寿命信息，由具体实现或应用提供。
-
-[文档索引](../../tools/evidence-index/src/handoff.rs)交付路径和链接，[测试证据工具](../../tools/meros-evidence/src/receipt.rs)用四个角色标识测试，[Store 消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)给出每个节点的预期入边和实际入边。[可切换查询引擎的示例](../../benchmarks/meros-equivalent-control/examples/route_evidence.rs)另记调用方、所选引擎、请求路径和实际读取入口的调用次数。
-
-[`meros-materials` 与 `meros-audit`](../../tools/meros-audit/README.md)分别负责本地采集和离线核对。读者在每份图内解析局部编号，按[已审查的映射](../../tools/meros-audit/obligations.json)关联规范与测试，再核对输入版本。文档引用只用来定位要复查的页面。
-
-[73 项和 76 项计划](store-refresh.md#plans)都保留。[第五批联合复核](facade-store.md#consumer)另查 `IndexedQuery` 的入边结果。即使 76 项全部通过，实际读取漏掉一条边仍会导致联合检查失败。应用在[依赖清单](../../tools/meros-audit/store.json)中列出 `dynamic.rs` 变动时需要复查的七项用例。
-
-[第六批联合复核](budgets-routes.md#routes)按调用方分别检查。树的查询引擎换成 `ScanQuery` 时，只需重查这棵树。新增链的调用方，或让链改为直接读 Store 时，只需补交链的结果。这些变化都不影响原计划的 76 项测试。只改传递推导的 `session.rs`，按[会话依赖清单](../../tools/meros-audit/route-policy.json)补跑四项测试。改动共享推导代码则要复查 35 项，还要重查链，因为装配扫描引擎时会核验推导器的能力。用 `cargo xtask smoke audit-routes` 把这些[局部补跑与完整重跑对照](budgets-routes.md#refresh)。
-
-[第七批复核](admission-coverage.md#discovery)增加了两份独立观察。查询程序从实际分派表列出调用方，测试工具按用例记录是否执行了推导会话和索引查询的源码。只把链的路径声明改为直读，仍可单独重查链。若改动链的调用代码，程序就重查全部三组读取，以免遗漏按条件绕行的分支。
-
-如果依赖清单漏登 `c038`，而先前已经观察到它使用会话，改动会话实现时，补跑范围就会从清单上的三项[扩大到 `derivation` 目标的 27 项](admission-coverage.md#refresh)。其中四项会暴露注入的故障。补跑成功可以提供新观察，漏登的依赖仍需复核。
-
-[多次执行的覆盖记录](allocation-history.md#history)还要区分输入、批次和版本。试验副本的同一个 `c039` 有时创建会话，有时调用索引查询，有时两者都不用。只留最后一次结果会丢失早先走过的路径。如何选择测试由[复核工具](../../tools/meros-audit/src/history.rs)决定，[`meros-graph`](../../tools/meros-proto/graph/README.md) 负责检查图内的结构与引用。
-
-[第九批](reservations-reuse.md#holdout)先确定补跑范围，再换五种输入。此前未观察到 `c053` 调用索引引擎，而它又位于另一个测试目标，扩大到已知调用者所在的整个目标仍会漏掉它。把与已审版本不符的两个测试文件所含用例也选入，重跑结果才与本轮完整执行相符。是否采信修改过的断言仍需审查。
-
-[连续版本对照](rollback-evolution.md#versions)保持八份测试源文件不变，在生产者的实验副本中切换调用。策略各自沿用前一版结果。某项从失败恢复通过时，缓存里过时的通过也会碰巧答对，因此分别记录状态变化是否被观察、合并结果是否相符。只有完整重跑的独立结果参与事后核对。
-
-[同一份二进制程序](unknown-runtime.md#runtime)也能产生不同关系。把同一批依赖倒序写入，三位读者看到的统计量相同，读取到的关系编号不同。需要回答关系身份问题时，应保留完整的实例、作用域和请求，不能仅保存数量。
-
-[外部 Cargo 调用方](rollback-evolution.md#consumer)把依赖实例、依赖种类和平台条件交给另一个程序。应用决定从哪个包出发、往哪个方向找。图包检查每一条角色引用。子图带自己的范围标记和起点，禁止用它替代完整依赖清单。
-
-[同源交付试验](joint-trial.md#replay)用现有接口走通了其中一条路径。Store 提供已提交的读视图，应用把库内编号换成本批局部名，进程退出后独立程序从文件重算。三处检查分别有自己的依据。发送者看得见一个角色是否绑定了多人，读者看得见引用是否悬空，调用方知道管道里的进程是否全部成功。[实测反例](joint-trial.md#failures)说明为什么三者不能互相代替。
-
-[分批回放](batch-replay.md#rules)又用到了计划方的记录。计划方知道发出了哪些尝试，执行方知道各次尝试实际产生的结果，读者根据两份输入重建某一时点的判断。决定何时重试、哪些旧结论随之失效，仍由应用负责。库内修订号不能替代执行序号，消息到达的先后也不能决定采纳哪次执行。
-
-[读者离线](plan-replay.md#window)时，应用可用已有 `ChangeWindow` 保留最近发布的变化。窗口外的完整快照由应用另行提供。独立读者能重建到哪个版本，取决于它收到的材料。计划方确认了哪个版本，取决于本次查询得到的答复。缺少后者时仍可以交付有明确时点的判断。
+若将来由 `meros` 直接复用单包，须让应用、可替换组件和公开签名同时切换到同一套类型，并验证现有使用者与存档。现在保留[模块矩阵](../architecture/compatibility.md)和原包名，避免依赖者被迫迁移。下文沿本仓库的实现追踪一次真实操作。
 
 <a id="从一个事务看-meros-的分层"></a>
 
@@ -136,7 +94,7 @@ Rust 把独立编译的库称为 crate。仓库把「实现必须满足什么」
 
 例如，需要由已知依赖算出间接依赖时，可以显式声明传递规则并触发[推导](../../specs/provenance-and-derivation.md)。`core.derive()` 先在只读数据上算出待写的关系（`DerivationPlan`），有结果时再在一个事务里写入关系和推导依据。上面的示例只查直接记录。
 
-要换快照格式，`BoundStore<S, C>` 的 `C` 可以是实现 `StateCodec` 接口的另一种编解码器。默认格式叫 CSR。先核对[契约和能力表](../architecture/compatibility.md)，模块间通过公开接口协作，避免引用其他实现的内部类型。具体分工的理由见 [MMAS-001](../architecture/mmas-001-modular-architecture.md)，必须保持一致的行为以[规范](../../specs/README.md)为准。
+要换快照格式，`meros::ModularBoundStore<S, C>` 的 `C` 可以是实现 `StateCodec` 接口的另一种编解码器。默认格式叫 CSR。先核对[契约和能力表](../architecture/compatibility.md)，模块间通过公开接口协作，避免引用其他实现的内部类型。具体分工的理由见 [MMAS-001](../architecture/mmas-001-modular-architecture.md)，必须保持一致的行为以[规范](../../specs/README.md)为准。
 
 ## 另一个程序拿到什么？
 

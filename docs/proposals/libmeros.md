@@ -2,7 +2,7 @@
 
 > **Status**: Proposal
 >
-> [路线图](../roadmap.md#libmeros)已把可嵌入计算列为研究主线。libmeros 是对这套库能力的架构称呼。当前入口仍是 [`meros`](../../crates/meros/README.md)，默认组合仍是 [`meros-core`](../../crates/meros-core/README.md)。本文没有新增 Cargo 包、C ABI、平台支持或 Core 契约。
+> 提案中有关独立打包的部分已落实为 [`libmeros 0.1.0`](https://crates.io/crates/libmeros/0.1.0)。先读[使用指南](../guides/library-choice.md)与[拆分决定](../engineering/architecture.md#modules)。下文保留研究时的名称与模块化工作区实验。通用外部数据视图、无堆运行、C ABI 和额外平台保证仍未承诺。
 
 笔记程序已经把文档和引用存在自己的数据库里。为了选出评审所需的材料，它需要把所有笔记重新插入一份 Meros Store 吗？换成只拿到导出文件的读者，它又需要启动原来的程序吗？
 
