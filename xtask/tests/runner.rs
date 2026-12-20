@@ -232,11 +232,14 @@ fn repository_manifest_validates() {
     assert!(release.len() > ci.len());
     assert!(ci.iter().zip(&release).all(|(a, b)| a.id == b.id));
     assert!(release.iter().any(|t| t.id == "package-check"));
+    assert!(release.iter().any(|t| t.id == "package-graph"));
     for id in [
         "test-workspace",
         "fmt-proto",
         "lint-proto",
         "proto-tests",
+        "graph-tests",
+        "fallible-store-tests",
         "fmt-evidence",
         "lint-evidence",
         "evidence-tests",
@@ -267,6 +270,9 @@ fn repository_manifest_validates() {
         "lint-firmware-stress",
         "lint-firmware-admission",
         "lint-firmware-allocation",
+        "lint-firmware-planned",
+        "lint-firmware-recovery",
+        "check-fallible-store",
         "check-proto-graph",
         "check-proto-serde",
         "firmware-link",
@@ -319,6 +325,12 @@ fn repository_manifest_validates() {
                 | "verify-guard"
                 | "audit-guard"
                 | "audit-history"
+                | "audit-reuse"
+                | "firmware-planned"
+                | "firmware-recovery"
+                | "lint-firmware-planned"
+                | "lint-firmware-recovery"
+                | "check-fallible-store"
                 | "firmware-allocation"
                 | "lint-firmware-allocation"
                 | "check-proto-graph"
@@ -350,6 +362,9 @@ fn case_routes_reject_wrong_kind_or_missing_id_before_launch() {
         ("smoke", "audit-routes", true),
         ("smoke", "audit-guard", true),
         ("smoke", "audit-history", true),
+        ("smoke", "audit-reuse", true),
+        ("smoke", "firmware-planned", true),
+        ("smoke", "firmware-recovery", true),
         ("smoke", "firmware-allocation", true),
         ("smoke", "verify-guard", true),
         ("smoke", "firmware-admission", true),

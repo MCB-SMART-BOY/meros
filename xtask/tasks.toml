@@ -203,6 +203,12 @@ description = "Measure three coverage policies across inputs, batches and revisi
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--history"]
 effect = "read-only"
 
+[tasks.audit-reuse]
+kind = "smoke"
+description = "Replay unseen inputs and measure accumulated rerun costs against complete runs"
+argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--reuse"]
+effect = "read-only"
+
 [tasks.audit-routes]
 kind = "smoke"
 description = "Compare partial and full runs after changing engines, callers, dispatch and derivation sessions"
@@ -313,9 +319,31 @@ description = "Compare direct, contiguous and segmented writes and inject alloca
 argv = ["cargo", "run", "--locked", "--manifest-path", "tools/meros-virt/Cargo.toml", "--example", "allocation"]
 effect = "read-only"
 
+[tasks.firmware-recovery]
+kind = "smoke"
+description = "Exercise recoverable Store reservations on single-hart QEMU"
+argv = ["cargo", "run", "--locked", "--manifest-path", "tools/meros-virt/Cargo.toml", "--example", "allocation", "--", "recovery"]
+effect = "read-only"
+
+[tasks.firmware-planned]
+kind = "smoke"
+description = "Exercise allocation sizes and lifetimes on single-hart QEMU"
+argv = ["cargo", "run", "--locked", "--manifest-path", "tools/meros-virt/Cargo.toml", "--example", "allocation", "--", "planned"]
+effect = "read-only"
+
 [tasks.lint-firmware-allocation]
 description = "Lint the single-hart allocation and recovery experiment"
 argv = ["cargo", "clippy", "--locked", "--release", "--target", "riscv64gc-unknown-none-elf", "--manifest-path", "tools/meros-virt/Cargo.toml", "--bin", "meros-virt", "--features", "allocation", "--", "-D", "warnings"]
+effect = "read-only"
+
+[tasks.lint-firmware-recovery]
+description = "Lint the RISC-V firmware for recoverable Store reservations"
+argv = ["cargo", "clippy", "--locked", "--release", "--target", "riscv64gc-unknown-none-elf", "--manifest-path", "tools/meros-virt/Cargo.toml", "--bin", "meros-virt", "--features", "recovery", "--", "-D", "warnings"]
+effect = "read-only"
+
+[tasks.lint-firmware-planned]
+description = "Lint the RISC-V firmware for allocation sizes and lifetimes"
+argv = ["cargo", "clippy", "--locked", "--release", "--target", "riscv64gc-unknown-none-elf", "--manifest-path", "tools/meros-virt/Cargo.toml", "--bin", "meros-virt", "--features", "planned", "--", "-D", "warnings"]
 effect = "read-only"
 
 [tasks.check-proto-graph]
@@ -454,9 +482,29 @@ description = "Build and verify release archives without publishing, including u
 argv = ["cargo", "package", "--workspace", "--locked", "--allow-dirty", "--exclude", "xtask"]
 effect = "artifact"
 
+[tasks.check-fallible-store]
+description = "Check fallible Store writes without std on RISC-V"
+argv = ["cargo", "check", "--locked", "--target", "riscv64gc-unknown-none-elf", "-p", "meros-store-memory", "--features", "fallible-writes"]
+effect = "read-only"
+
+[tasks.fallible-store-tests]
+description = "Exercise the opt-in Store reservations through the default core and conformance tests"
+argv = ["cargo", "test", "--locked", "-p", "meros-store-memory", "-p", "meros-core", "-p", "meros-conformance", "--features", "meros-store-memory/fallible-writes"]
+effect = "read-only"
+
+[tasks.graph-tests]
+description = "Test meros-graph without the host facade, including its published example"
+argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-proto/graph/Cargo.toml"]
+effect = "read-only"
+
+[tasks.package-graph]
+description = "Verify the independent meros-graph archive without uploading it"
+argv = ["cargo", "package", "--locked", "--allow-dirty", "--manifest-path", "tools/meros-proto/graph/Cargo.toml"]
+effect = "artifact"
+
 [profiles.portable]
 description = "Cross-compile and lint eighteen no_std libraries and link a RISC-V firmware image"
-tasks = ["build-no-std", "lint-no-std", "fmt-firmware", "lint-firmware", "lint-firmware-stress", "lint-firmware-admission", "lint-firmware-allocation", "check-proto-graph", "check-proto-serde", "firmware-link"]
+tasks = ["build-no-std", "lint-no-std", "fmt-firmware", "lint-firmware", "lint-firmware-stress", "lint-firmware-admission", "lint-firmware-allocation", "lint-firmware-planned", "lint-firmware-recovery", "check-fallible-store", "check-proto-graph", "check-proto-serde", "firmware-link"]
 
 [profiles.quick]
 description = "Fast feedback on contracts, dependency boundaries and the live consumer"
@@ -494,6 +542,8 @@ tasks = [
     "harness-tests",
     "harness",
     "proto-tests",
+    "graph-tests",
+    "fallible-store-tests",
     "evidence-tests",
     "audit-tests",
     "evidence-index",
@@ -513,4 +563,4 @@ tasks = ["scaling-bench", "scaling-mechanisms", "equivalent-control-bench", "rel
 
 [profiles.release]
 description = "Extend CI with real archive verification without publication"
-tasks = ["package-check"]
+tasks = ["package-check", "package-graph"]
