@@ -3,6 +3,8 @@
 //! successful probe's actual sequence of allocator calls.
 #[path = "runner/build.rs"]
 mod build;
+#[path = "allocation/joint.rs"]
+mod joint;
 #[path = "allocation/planned.rs"]
 mod planned;
 
@@ -406,12 +408,13 @@ fn main() {
     match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => (),
         [mode] if mode == "planned" => return planned::main(),
+        [mode] if mode == "joint" => return joint::main(),
         [mode] if mode == "recovery" => {
             let (mut command, elf) = build::cargo(16384, "recovery", "build", "recovery");
             assert!(command.status().expect("build recovery firmware").success());
             return faults(16384, &elf, true);
         }
-        _ => panic!("expected no argument, planned or recovery"),
+        _ => panic!("expected no argument, planned, recovery or joint"),
     }
     for bytes in [16384, 24576, 32768] {
         let (mut command, elf) =

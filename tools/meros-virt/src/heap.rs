@@ -31,7 +31,13 @@ pub struct Usage {
 #[path = "heap/planner.rs"]
 pub mod planner;
 
+#[cfg(any(test, feature = "joint"))]
+#[path = "heap/spare.rs"]
+mod spare;
+
 struct Map {
+    #[cfg(any(test, feature = "joint"))]
+    spare: spare::Band,
     #[cfg(any(test, feature = "planned"))]
     trace: planner::Trace,
     bits: [usize; BLOCKS / WORD],
@@ -44,6 +50,10 @@ struct Map {
 
 impl Map {
     fn free(&self, i: usize) -> bool {
+        #[cfg(any(test, feature = "joint"))]
+        if self.spare.blocks.iter().any(|run| run.contains(&i)) {
+            return false;
+        }
         let bits = self.bits[i / WORD];
         #[cfg(any(test, feature = "allocation"))]
         let bits = bits | self.window.as_ref().map_or(0, |w| w.excluded[i / WORD]);
@@ -108,6 +118,8 @@ impl Heap {
         Self {
             busy: AtomicBool::new(false),
             map: UnsafeCell::new(Map {
+                #[cfg(any(test, feature = "joint"))]
+                spare: spare::Band::EMPTY,
                 bits: [0; BLOCKS / WORD],
                 #[cfg(any(test, feature = "planned"))]
                 trace: planner::Trace::new(),
@@ -173,10 +185,14 @@ unsafe impl GlobalAlloc for Heap {
             };
             #[cfg(not(any(test, feature = "allocation")))]
             let inject = false;
-            let Some(start) = map
+            let primary = map
                 .find(self.base(), blocks, layout.align())
-                .filter(|_| !inject)
-            else {
+                .filter(|_| !inject);
+            #[cfg(not(any(test, feature = "joint")))]
+            let start = primary;
+            #[cfg(any(test, feature = "joint"))]
+            let start = primary.or_else(|| map.rescue(self.base(), layout, blocks, inject));
+            let Some(start) = start else {
                 map.usage.denied = map.usage.denied.saturating_add(1);
                 map.usage.last_denied = layout.size();
                 return ptr::null_mut();
@@ -185,7 +201,9 @@ unsafe impl GlobalAlloc for Heap {
             map.trace.record(start, layout);
             map.mark(start, blocks, true);
             #[cfg(any(test, feature = "admission"))]
-            if let Some(w) = &mut map.window {
+            if let Some(w) = &mut map.window
+                && primary.is_some()
+            {
                 w.span = w.span.max((start + blocks - w.start) * UNIT);
             }
             let usage = &mut map.usage;
@@ -213,8 +231,8 @@ unsafe impl GlobalAlloc for Heap {
 }
 
 // Only the admission experiment and the host tests use a bounded write window.
-// Single hart, no interrupts. While the guard lives, *all* new allocations
-// by this hart are restricted to one or more previously free intervals.
+// Single hart, no interrupts. While the guard lives, primary allocations
+// stay in the selected intervals. Only joint can arm a disjoint spare.
 // Deallocation still works across the whole arena (e.g. on commit).
 #[cfg(any(test, feature = "admission"))]
 mod reservation {
@@ -296,6 +314,10 @@ mod reservation {
 
         fn open_window(&self, bytes: usize, segmented: bool) -> Result<Reservation<'_>, Refusal> {
             self.with_map(|map| {
+                #[cfg(any(test, feature = "joint"))]
+                if map.spare.active {
+                    return Err(Refusal::Busy);
+                }
                 if map.window.is_some() {
                     return Err(Refusal::Busy);
                 }

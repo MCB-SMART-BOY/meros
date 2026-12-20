@@ -13,12 +13,19 @@ fn load(index: usize) -> u64 {
     unsafe { core::ptr::without_provenance::<u64>(0x8010_0008 + 8 * index).read_volatile() }
 }
 
-fn profile(case: &Case, buffer: &mut [Request; MAX]) -> Result<usize, Refusal> {
+pub(super) fn profile(
+    case: &Case,
+    history: usize,
+    buffer: &mut [Request; MAX],
+) -> Result<usize, Refusal> {
     let header = load(0);
     if header == 0 {
         return Err(Refusal::Unknown);
     }
-    let key = (case.nodes << 48) | ((case.width as u64) << 32) | (case.batch << 16);
+    let key = ((history as u64) << 56)
+        | (case.nodes << 48)
+        | ((case.width as u64) << 32)
+        | (case.batch << 16);
     if header & !0xffff != key {
         return Err(Refusal::Mismatch);
     }
@@ -37,7 +44,7 @@ fn profile(case: &Case, buffer: &mut [Request; MAX]) -> Result<usize, Refusal> {
     Ok(count)
 }
 
-pub fn measure(index: usize, calibrate: bool) -> Result<(), MerosError> {
+pub fn measure(index: usize, calibrate: bool, history: usize) -> Result<(), MerosError> {
     // Include one unseen shape for checking missing and mismatched profiles.
     let (nodes, width, batch, layout) = if index == 72 {
         (11, 64, 4, Layout::Open)
@@ -45,6 +52,8 @@ pub fn measure(index: usize, calibrate: bool) -> Result<(), MerosError> {
         super::allocation::workload(index)
     };
     let (case, mut core) = Case::setup(nodes, width, batch)?;
+    #[cfg(feature = "joint")]
+    let case = super::joint::churn(case, &mut core, history)?;
     let pages = pressure(layout);
     case.plan(&core, layout)?;
     let before = HEAP.usage();
@@ -55,7 +64,7 @@ pub fn measure(index: usize, calibrate: bool) -> Result<(), MerosError> {
         assert!(matches!(layout, Layout::Open));
         None
     } else {
-        let result = profile(&case, &mut requests).and_then(|count| {
+        let result = profile(&case, history, &mut requests).and_then(|count| {
             length = count;
             HEAP.planned(&requests[..count])
         });

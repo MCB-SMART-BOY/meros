@@ -147,6 +147,10 @@ impl Heap {
             return Err(Refusal::Invalid);
         }
         self.with_map(|map| {
+            #[cfg(any(test, feature = "joint"))]
+            if map.spare.active {
+                return Err(Refusal::Busy);
+            }
             if map.window.is_some() {
                 return Err(Refusal::Busy);
             }

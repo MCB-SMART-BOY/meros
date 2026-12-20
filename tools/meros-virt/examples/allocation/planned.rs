@@ -3,18 +3,20 @@
 use super::{Path, Trial, build, field};
 use std::path::PathBuf;
 
-#[derive(Debug)]
-struct Profile {
+#[derive(Debug, PartialEq)]
+pub(super) struct Profile {
+    history: usize,
     nodes: usize,
     width: usize,
     batch: usize,
     // bytes, alignment, last allocation count before release (zero = live)
-    requests: Vec<(usize, usize, usize)>,
+    pub(super) requests: Vec<(usize, usize, usize)>,
 }
 
 impl Profile {
-    fn words(&self) -> Vec<u64> {
-        let header = ((self.nodes as u64) << 48)
+    pub(super) fn words(&self) -> Vec<u64> {
+        let header = ((self.history as u64) << 56)
+            | ((self.nodes as u64) << 48)
             | ((self.width as u64) << 32)
             | ((self.batch as u64) << 16)
             | self.requests.len() as u64;
@@ -35,6 +37,10 @@ impl Profile {
             }
             slots.push(0);
         }
+        self.place_slots(slots)
+    }
+
+    fn place_slots(&self, mut slots: Vec<usize>) -> Result<(usize, usize, usize), &'static str> {
         for (i, &(bytes, align, release)) in self.requests.iter().enumerate() {
             assert!(bytes > 0 && bytes <= u16::MAX as usize);
             assert!(align.is_power_of_two() && align <= 16);
@@ -72,8 +78,23 @@ fn firmware(bytes: usize) -> PathBuf {
 }
 
 fn run(elf: &Path, bytes: usize, index: usize, supplied: Option<&Profile>) -> (Profile, bool) {
+    run_history(elf, bytes, index, 0, supplied)
+}
+
+pub(super) fn run_history(
+    elf: &Path,
+    bytes: usize,
+    index: usize,
+    history: usize,
+    supplied: Option<&Profile>,
+) -> (Profile, bool) {
     let calibrate = bytes == 65536;
-    let policy = if calibrate { 3 } else { 4 };
+    let policy = match (history, calibrate) {
+        (0, true) => 3,
+        (0, false) => 4,
+        (_, true) => 80 + history,
+        (_, false) => 90 + history,
+    };
     let trial = Trial {
         bytes,
         index,
@@ -104,12 +125,36 @@ fn run(elf: &Path, bytes: usize, index: usize, supplied: Option<&Profile>) -> (P
         )
     };
     let layout = ["Open", "Compact", "Striped"][index % 3];
+    let churn = if history == 0 { 0 } else { 12 };
+    let mut gaps = Vec::new();
+    if history != 0 {
+        let restored = if history == 4 { nodes - 2 } else { 0 };
+        assert_eq!(
+            lines.next().unwrap(),
+            format!(
+                "HISTORY kind={history} deleted=12 restored={restored} next={}",
+                nodes + 2 + churn
+            )
+        );
+        while let Some(line) = lines.next_if(|s| s.starts_with("GAP ")) {
+            let size = field(line, "bytes");
+            assert!(size > 0 && size.is_multiple_of(16) && size <= bytes);
+            gaps.push(size);
+        }
+    }
     let plan = lines.next().unwrap();
     let free = field(plan, "free");
-    let largest = if layout == "Striped" { 1024 } else { free };
+    let largest = if history != 0 {
+        assert_eq!(gaps.iter().sum::<usize>(), free);
+        *gaps.iter().max().unwrap()
+    } else if layout == "Striped" {
+        1024
+    } else {
+        free
+    };
     assert!(largest <= free && free < bytes);
     let budget = 2048 + batch * (width + 512);
-    let revision = nodes + 4;
+    let revision = nodes + 4 + 2 * churn;
     assert_eq!(
         plan,
         format!(
@@ -117,6 +162,7 @@ fn run(elf: &Path, bytes: usize, index: usize, supplied: Option<&Profile>) -> (P
         )
     );
     let mut profile = Profile {
+        history,
         nodes,
         width,
         batch,
@@ -137,7 +183,17 @@ fn run(elf: &Path, bytes: usize, index: usize, supplied: Option<&Profile>) -> (P
     } else {
         match supplied {
             None => Err("Unknown"),
-            Some(p) if (p.nodes, p.width, p.batch) != (nodes, width, batch) => Err("Mismatch"),
+            Some(p) if (p.nodes, p.width, p.batch, p.history) != (nodes, width, batch, history) => {
+                Err("Mismatch")
+            }
+            Some(p) if history != 0 => {
+                let mut slots = Vec::new();
+                for gap in gaps {
+                    slots.extend(std::iter::repeat_n(0, gap / 16));
+                    slots.push(usize::MAX);
+                }
+                p.place_slots(slots)
+            }
             Some(p) => p.place(free, layout == "Striped"),
         }
     };
@@ -171,7 +227,7 @@ fn run(elf: &Path, bytes: usize, index: usize, supplied: Option<&Profile>) -> (P
                 format!(
                     "REJECT reason={reason} revision={revision} retry={} next={}",
                     revision + 1,
-                    nodes + 2
+                    nodes + 2 + churn
                 )
             );
         }
@@ -191,7 +247,7 @@ fn run(elf: &Path, bytes: usize, index: usize, supplied: Option<&Profile>) -> (P
 // Wave 8 direct allocation, grouped by the largest heap that still
 // aborted. All other cases must keep committing, including the segmented
 // counterexamples 26, 29 and 38 at each budget. Allow further improvements.
-fn baseline_committed(bytes: usize, index: usize) -> bool {
+pub(super) fn baseline_committed(bytes: usize, index: usize) -> bool {
     let last_abort = match index {
         8 | 11 | 20 | 22 | 23 | 32 | 35 | 44 | 46 | 47 | 56 | 59 | 68 | 70 | 71 => 32768,
         10 | 34 | 58 => 24576,
@@ -249,6 +305,7 @@ mod tests {
     #[test]
     fn matching_size_totals_can_differ_by_lifetime_and_shape() {
         let mut p = Profile {
+            history: 0,
             nodes: 2,
             width: 64,
             batch: 1,

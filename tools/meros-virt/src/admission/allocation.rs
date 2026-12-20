@@ -14,7 +14,7 @@ impl Case {
     // Probe the original write with fallible application buffers, including
     // one final buffer after the relation is present but before commit.
     // On a handled refusal, return the number of IDs issued before rollback.
-    fn probe(&self, core: &mut DefaultMerosCore) -> Result<Option<u64>, MerosError> {
+    pub(super) fn probe(&self, core: &mut DefaultMerosCore) -> Result<Option<u64>, MerosError> {
         stage("begin");
         let mut tx = core.store_mut().begin_transaction();
         // On Store failure even an explicit commit must return the same
@@ -48,6 +48,10 @@ impl Case {
             tx.update_payload(self.source, 33_u64, Provenance::Observed),
             0
         );
+        #[cfg(feature = "joint")]
+        if HEAP.spilled() {
+            return Ok(Some(0));
+        }
         let mut first = None;
         for i in 0..self.batch {
             stage("payload");
@@ -56,8 +60,16 @@ impl Case {
                 return Ok(Some(i));
             }
             bytes.resize(self.width, i as u8);
+            #[cfg(feature = "joint")]
+            if HEAP.spilled() {
+                return Ok(Some(i));
+            }
             stage("insert");
             first.get_or_insert(checked!(tx.insert(bytes, Provenance::Declared), i));
+            #[cfg(feature = "joint")]
+            if HEAP.spilled() {
+                return Ok(Some(i + 1));
+            }
         }
         stage("relation");
         checked!(
@@ -68,12 +80,20 @@ impl Case {
             ),
             self.batch
         );
+        #[cfg(feature = "joint")]
+        if HEAP.spilled() {
+            return Ok(Some(self.batch + 1));
+        }
         stage("scratch");
         let mut scratch = Vec::<u8>::new();
         if scratch.try_reserve_exact(self.width).is_err() {
             return Ok(Some(self.batch + 1));
         }
         scratch.push(0x7b);
+        #[cfg(feature = "joint")]
+        if HEAP.spilled() {
+            return Ok(Some(self.batch + 1));
+        }
         stage("commit");
         tx.commit()?;
         assert_eq!(scratch[0], 0x7b);
@@ -97,10 +117,14 @@ pub fn run() -> Result<(), MerosError> {
     let policy = (word >> 8) & 255;
     let fault = (word >> 16) as usize;
     let _ = writeln!(Serial, "CASE index={index} policy={policy} fault={fault}");
+    #[cfg(feature = "joint")]
+    if policy >= 5 {
+        return super::joint::run(index, policy as usize, fault);
+    }
     #[cfg(feature = "planned")]
     if matches!(policy, 3 | 4) {
         assert_eq!(fault, 0);
-        return super::planned::measure(index, policy == 3);
+        return super::planned::measure(index, policy == 3, 0);
     }
     let (nodes, width, batch, layout) = workload(index);
     let (case, mut core) = Case::setup(nodes, width, batch)?;

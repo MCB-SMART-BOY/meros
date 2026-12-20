@@ -49,6 +49,8 @@ enum State {
 }
 
 struct Case {
+    #[cfg(feature = "joint")]
+    churn: u64,
     nodes: u64,
     width: usize,
     batch: u64,
@@ -67,6 +69,8 @@ impl Case {
         }
         Ok((
             Self {
+                #[cfg(feature = "joint")]
+                churn: 0,
                 nodes,
                 width,
                 batch,
@@ -95,17 +99,27 @@ impl Case {
         Ok(budget)
     }
 
+    fn churn(&self) -> u64 {
+        #[cfg(feature = "joint")]
+        return self.churn;
+        #[cfg(not(feature = "joint"))]
+        0
+    }
+
     fn check(&self, core: &DefaultMerosCore, state: State) -> Result<(), MerosError> {
         let store = core.store();
-        let first = self.nodes + 2;
+        let first = self.nodes + 2 + self.churn();
         let count = if state == State::Written {
             self.batch
         } else {
             0
         };
-        let revision = self.nodes + 4 + u64::from(state != State::Initial);
+        let revision = self.nodes + 4 + 2 * self.churn() + u64::from(state != State::Initial);
         assert_eq!(store.revision().as_u64(), revision);
-        let nodes = [1, 2].into_iter().chain(4..first);
+        let nodes = [1, 2].into_iter().chain(4..self.nodes + 2);
+        for raw in self.nodes + 2..first {
+            assert!(!store.exists(ObjectId::from_raw(raw).unwrap()));
+        }
         assert!(
             store
                 .objects_of_type("node")
@@ -195,7 +209,7 @@ impl Case {
         issued: u64,
     ) -> Result<ObjectId, MerosError> {
         self.check(core, State::Initial)?;
-        let first = self.nodes + 2;
+        let first = self.nodes + 2 + self.churn();
         for raw in first..first + issued {
             assert!(!core.store().exists(ObjectId::from_raw(raw).unwrap()));
         }
@@ -255,6 +269,8 @@ fn measure(nodes: u64, width: usize, batch: u64, layout: Layout) -> Result<(), M
 
 #[cfg(feature = "allocation")]
 mod allocation;
+#[cfg(feature = "joint")]
+mod joint;
 #[cfg(feature = "planned")]
 mod planned;
 #[cfg(feature = "allocation")]
