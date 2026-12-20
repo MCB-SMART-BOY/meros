@@ -30,7 +30,7 @@ impl Store {
         bindings: &[(&str, ObjectId)],
         provenance: Provenance,
     ) -> Result<RelationId, MerosError> {
-        let id = self.insert_relation_inner(schema_key, bindings, provenance)?;
+        let id = self.insert_relation_inner(schema_key, bindings, provenance, || Ok(()))?;
         self.advance_revision();
         Ok(RelationId::from_object_id(id))
     }
@@ -44,23 +44,35 @@ impl Store {
         schema_key: &str,
         bindings: &[(&str, ObjectId)],
         provenance: Provenance,
+        reserve_undo: impl FnOnce() -> Result<(), MerosError>,
     ) -> Result<ObjectId, MerosError> {
         let definition = self
             .schemas
             .get(schema_key)
             .ok_or_else(|| MerosError::SchemaNotFound(schema_key.to_owned()))?;
+        let objects = ObjectMapLookup(&self.objects);
+        #[cfg(feature = "fallible-writes")]
+        let resolved = {
+            let mut output = alloc::vec::Vec::new();
+            if output.try_reserve_exact(bindings.len()).is_err() {
+                // Keep the original schema error for invalid requests.
+                definition.validate(bindings, &objects, &self.schemas)?;
+                return Err(MerosError::AllocationFailed("relation bindings"));
+            }
+            definition.resolve_bindings_into(bindings, &objects, &self.schemas, &mut output)?;
+            output
+        };
+        #[cfg(not(feature = "fallible-writes"))]
+        let resolved = definition.resolve_bindings(bindings, &objects, &self.schemas)?;
         let stored = RelationData {
-            bindings: definition.resolve_bindings(
-                bindings,
-                &ObjectMapLookup(&self.objects),
-                &self.schemas,
-            )?,
+            bindings: resolved,
             schema_key: definition.shared_key(),
             provenance,
         };
         if !self.transaction_active {
             self.require_revision_headroom();
         }
+        reserve_undo()?;
         let id = self.allocate_id();
         self.indexes
             .relation_inserted(id, &stored.schema_key, &stored.bindings);

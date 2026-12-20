@@ -16,6 +16,12 @@ The store keeps records and indexes (shortcuts such as a list of assignments for
 
 The workspace version builds with `no_std` and `alloc`. Use `Store` directly on a target with a global allocator and pointer-width atomics. It keeps the same ordered indexes and revision-based dynamic scope cache. Scheduling and any necessary synchronization belong to the application.
 
+### Checked reservations in the source preview
+
+Enable `meros-store-memory/fallible-writes` in a source build to check two internal reservations. For a payload insert, payload update or relation insert, a transaction reserves room for one undo entry after validation and before applying the write. The store also checks capacity for a relation's binding vector. A failed check returns `MerosError::AllocationFailed("undo log")` or `MerosError::AllocationFailed("relation bindings")`. The failed step consumes no ID. Transactional errors abort the batch and commit replays the first error.
+
+This feature is off by default. Use matching sources for `meros-types`, `meros-schema` and this package. Published predecessors lack the new error and binding buffer interface. Ordinary allocations for payload handles, tree nodes, validation details, other writes and rollback may still terminate the process. See the [reservation boundary](../../../docs/architecture/fallible-reservations.md) and the [firmware experiment](../../../tools/meros-virt/README.md).
+
 ## Standard and conformance
 
 [Meros Store Standard 1.0](../../../specs/store/standard.md) · `store.base` · `store.transactional` · `scope.dynamic`

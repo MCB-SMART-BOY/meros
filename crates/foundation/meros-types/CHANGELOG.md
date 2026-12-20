@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add `MerosError::AllocationFailed` for failed checked reservations. Its static context can be replayed without allocating.
 - Build with `no_std` and `alloc`, preserving the existing IDs, error categories and display text.
 
 ## 0.2.1

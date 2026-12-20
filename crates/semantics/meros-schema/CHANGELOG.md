@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Accept a caller-provided buffer in `SchemaDef::resolve_bindings_into`. Reuse the existing validation order and remove partially appended bindings on error.
 - Use `no_std` and `alloc`, retaining shared names and the order of binding checks.
 
 ## 0.2.1

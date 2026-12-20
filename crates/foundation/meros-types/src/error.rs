@@ -106,6 +106,9 @@ pub enum MerosError {
     EmptyKey(&'static str),
     /// A product repeated a trigger or referenced an invalid planned product.
     InvalidDerivationPlan,
+    /// A checked reservation failed before the write was applied. The purpose
+    /// of the allocation can be recorded and replayed without allocating.
+    AllocationFailed(&'static str),
 }
 
 impl fmt::Display for MerosError {
@@ -223,6 +226,7 @@ impl fmt::Display for MerosError {
             Self::InvalidDerivationPlan => {
                 f.write_str("derivation plan contains invalid trigger inputs")
             }
+            Self::AllocationFailed(purpose) => write!(f, "allocation failed for {purpose}"),
         }
     }
 }
@@ -291,6 +295,10 @@ mod tests {
 
     #[test]
     fn display_carries_schema_and_type_context() {
+        assert_eq!(
+            MerosError::AllocationFailed("undo log").to_string(),
+            "allocation failed for undo log"
+        );
         assert_eq!(
             MerosError::UnregisteredType("Foo".into()).to_string(),
             "rust type 'Foo' has no registered type key"

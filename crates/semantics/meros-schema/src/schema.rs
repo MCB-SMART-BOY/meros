@@ -252,10 +252,25 @@ impl SchemaDef {
         schemas: &BTreeMap<String, SchemaDef>,
     ) -> Result<Vec<(Arc<str>, ObjectId)>, MerosError> {
         let mut resolved = Vec::with_capacity(bindings.len());
+        self.resolve_bindings_into(bindings, objects, schemas, &mut resolved)?;
+        Ok(resolved)
+    }
+
+    /// Append validated bindings in order, restoring the original contents on
+    /// error. A caller may reserve space for `bindings.len()` additional pairs
+    /// first. Validation of large instances and error details may also allocate.
+    pub fn resolve_bindings_into(
+        &self,
+        bindings: &[(&str, ObjectId)],
+        objects: &dyn ObjectLookup,
+        schemas: &BTreeMap<String, SchemaDef>,
+        resolved: &mut Vec<(Arc<str>, ObjectId)>,
+    ) -> Result<(), MerosError> {
+        let start = resolved.len();
         self.validate_each(bindings, objects, schemas, |name, id| {
             resolved.push((Arc::clone(name), id));
-        })?;
-        Ok(resolved)
+        })
+        .inspect_err(|_| resolved.truncate(start))
     }
 
     fn validate_each(
@@ -386,6 +401,29 @@ mod tests {
         assert!(Arc::ptr_eq(&bindings[0].0, &schema.roles()[1].name));
         assert!(Arc::ptr_eq(&bindings[1].0, &bindings[2].0));
         assert_eq!(bindings[2].1, y);
+        let mut buffer = Vec::with_capacity(4);
+        let allocation = buffer.as_ptr();
+        schema
+            .resolve_bindings_into(&[("q", x), ("r", y)], &lookup, &schemas, &mut buffer)
+            .unwrap();
+        let original = buffer.clone();
+        assert!(Arc::ptr_eq(&buffer[0].0, &schema.roles()[1].name));
+        assert_eq!(
+            schema.resolve_bindings_into(
+                &[("r", x), ("q", absent)],
+                &lookup,
+                &schemas,
+                &mut buffer
+            ),
+            Err(MerosError::NotFound(absent))
+        );
+        assert_eq!(buffer, original);
+        assert!(matches!(
+            schema.resolve_bindings_into(&[("q", x)], &lookup, &schemas, &mut buffer),
+            Err(MerosError::MissingRole { .. })
+        ));
+        assert_eq!(buffer, original);
+        assert_eq!(buffer.as_ptr(), allocation);
         let duplicate = MerosError::DuplicateBinding {
             role: "r".into(),
             object: x,

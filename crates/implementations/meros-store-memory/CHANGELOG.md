@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add the optional `fallible-writes` path. Check the relation binding vector and reserve journal capacity for payload and relation writes before issuing an ID or applying a change.
 - Build the memory store with `core` and `alloc`. Preserve single-writer ownership, index order, cache isolation and transaction rollback.
 
 ## 0.4.1

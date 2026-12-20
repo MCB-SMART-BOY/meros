@@ -363,7 +363,7 @@ impl Store {
     where
         T: Any + Send + Sync,
     {
-        let id = self.insert_inner(value, provenance)?;
+        let id = self.insert_inner(value, provenance, || Ok(()))?;
         self.advance_revision();
         Ok(id)
     }
@@ -377,6 +377,7 @@ impl Store {
         &mut self,
         value: T,
         provenance: Provenance,
+        reserve_undo: impl FnOnce() -> Result<(), MerosError>,
     ) -> Result<ObjectId, MerosError>
     where
         T: Any + Send + Sync,
@@ -389,15 +390,14 @@ impl Store {
         if !self.transaction_active {
             self.require_revision_headroom();
         }
+        let data = PayloadData {
+            type_key: key,
+            payload: Arc::new(value),
+            provenance,
+        };
+        reserve_undo()?;
         let id = self.allocate_id();
-        self.objects.insert(
-            id,
-            ObjectData::Payload(PayloadData {
-                type_key: key,
-                payload: Arc::new(value),
-                provenance,
-            }),
-        );
+        self.objects.insert(id, ObjectData::Payload(data));
         Ok(id)
     }
 
@@ -469,7 +469,7 @@ impl Store {
     where
         T: Any + Send + Sync,
     {
-        self.update_payload_inner(id, value, provenance)?;
+        self.update_payload_inner(id, value, provenance, || Ok(()))?;
         self.advance_revision();
         Ok(())
     }
@@ -485,6 +485,7 @@ impl Store {
         id: ObjectId,
         value: T,
         provenance: Provenance,
+        reserve_undo: impl FnOnce() -> Result<(), MerosError>,
     ) -> Result<(Arc<dyn Any + Send + Sync>, Provenance), MerosError>
     where
         T: Any + Send + Sync,
@@ -515,9 +516,11 @@ impl Store {
         if !self.transaction_active {
             self.require_revision_headroom();
         }
+        let payload = Arc::new(value);
+        reserve_undo()?;
         match self.objects.get_mut(&id) {
             Some(ObjectData::Payload(data)) => {
-                let previous = core::mem::replace(&mut data.payload, Arc::new(value));
+                let previous = core::mem::replace(&mut data.payload, payload);
                 let previous_provenance = core::mem::replace(&mut data.provenance, provenance);
                 Ok((previous, previous_provenance))
             }

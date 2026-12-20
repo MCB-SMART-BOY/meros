@@ -48,6 +48,16 @@ enum UndoRecord {
     MemberRemoved(ObjectId, ObjectId),
 }
 
+/// The store calls this after validation and payload preparation but before
+/// issuing an ID or publishing the mutation. The following push cannot grow
+/// the log when checked reservations are enabled.
+fn reserve_undo(_log: &mut Vec<UndoRecord>) -> Result<(), MerosError> {
+    #[cfg(feature = "fallible-writes")]
+    _log.try_reserve(1)
+        .map_err(|_| MerosError::AllocationFailed("undo log"))?;
+    Ok(())
+}
+
 impl UndoRecord {
     /// Replay this inverse operation against the store. Every arm is total:
     /// guards keep it panic-free even though reverse-order replay makes the
@@ -214,7 +224,10 @@ impl<'a> Transaction<'a> {
         T: Any + Send + Sync,
     {
         self.ensure_writable()?;
-        match self.store.insert_inner(value, provenance) {
+        match self
+            .store
+            .insert_inner(value, provenance, || reserve_undo(&mut self.undo_log))
+        {
             Ok(id) => {
                 self.undo_log.push(UndoRecord::Inserted(id));
                 Ok(id)
@@ -237,7 +250,10 @@ impl<'a> Transaction<'a> {
         T: Any + Send + Sync,
     {
         self.ensure_writable()?;
-        match self.store.update_payload_inner(id, value, provenance) {
+        match self
+            .store
+            .update_payload_inner(id, value, provenance, || reserve_undo(&mut self.undo_log))
+        {
             Ok((previous, previous_provenance)) => {
                 self.undo_log.push(UndoRecord::PayloadRestored(
                     id,
@@ -332,8 +348,9 @@ impl<'a> Transaction<'a> {
         self.ensure_writable()?;
         match self
             .store
-            .insert_relation_inner(schema_key, bindings, provenance)
-        {
+            .insert_relation_inner(schema_key, bindings, provenance, || {
+                reserve_undo(&mut self.undo_log)
+            }) {
             Ok(id) => {
                 self.undo_log.push(UndoRecord::Inserted(id));
                 Ok(RelationId::from_object_id(id))
@@ -357,8 +374,9 @@ impl<'a> Transaction<'a> {
         let produced_at = self.store.revision().after_one_advance();
         match self
             .store
-            .insert_relation_inner(schema_key, bindings, Provenance::Derived)
-        {
+            .insert_relation_inner(schema_key, bindings, Provenance::Derived, || {
+                reserve_undo(&mut self.undo_log)
+            }) {
             Ok(id) => {
                 self.store
                     .lineages
@@ -664,6 +682,84 @@ mod tests {
         let mut store = Store::new();
         store.register_type::<Item>("t.item").unwrap();
         store
+    }
+
+    #[cfg(feature = "fallible-writes")]
+    #[test]
+    fn checked_undo_failure_precedes_id_issuance_and_index_changes() {
+        use crate::{Multiplicity, RoleTarget};
+        let mut store = store_with_items();
+        store
+            .register_schema("s", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+        let a = store.insert(Item(1), Provenance::Declared).unwrap();
+        let before = store.revision();
+        let denied = || Err(MerosError::AllocationFailed("undo log"));
+        let first = denied().unwrap_err();
+        {
+            let mut tx = store.begin_transaction();
+            let b = tx.insert(Item(2), Provenance::Declared).unwrap();
+            let next = tx.next_id;
+            assert_eq!(
+                tx.store
+                    .update_payload_inner(a, Item(9), Provenance::Observed, denied)
+                    .err(),
+                Some(first.clone())
+            );
+            assert_eq!(tx.get::<Item>(a).unwrap().0, 1);
+            assert_eq!(tx.provenance_of(a), Some(Provenance::Declared));
+            assert_eq!(
+                tx.store.insert_inner(Item(3), Provenance::Declared, denied),
+                Err(first.clone())
+            );
+            let error = tx
+                .store
+                .insert_relation_inner("s", &[("r", b)], Provenance::Observed, denied)
+                .unwrap_err();
+            assert_eq!(tx.next_id, next);
+            assert_eq!(tx.relations_of("s").unwrap().count(), 0);
+            assert_eq!(tx.involving("s", b).unwrap().count(), 0);
+            assert_eq!(tx.abort_with(error), first);
+            assert_eq!(
+                tx.update_payload(a, Item(7), Provenance::Declared),
+                Err(first.clone())
+            );
+            assert_eq!(tx.commit(), Err(first));
+        }
+        assert_eq!(store.revision(), before);
+        assert_eq!(store.objects_of_type("t.item").count(), 1);
+        let next = store
+            .transaction(|tx| tx.insert(Item(4), Provenance::Observed))
+            .unwrap();
+        assert_eq!(next.as_raw(), 3);
+        assert_eq!(store.revision().as_u64(), before.as_u64() + 1);
+    }
+
+    #[cfg(feature = "fallible-writes")]
+    #[test]
+    fn validation_errors_take_priority_over_undo_reservations() {
+        use crate::{Multiplicity, RoleTarget};
+        let mut store = store_with_items();
+        store
+            .register_schema("s", [("r", RoleTarget::Any, Multiplicity::ExactlyOne)])
+            .unwrap();
+        let missing = ObjectId::from_raw(99).unwrap();
+        let unexpected = || panic!("no undo reservation on a failed validation");
+        assert!(matches!(
+            store.insert_inner(1u32, Provenance::Declared, unexpected),
+            Err(MerosError::UnregisteredType(_))
+        ));
+        assert_eq!(
+            store
+                .update_payload_inner(missing, 1u32, Provenance::Declared, unexpected)
+                .err(),
+            Some(MerosError::NotFound(missing))
+        );
+        assert_eq!(
+            store.insert_relation_inner("s", &[("r", missing)], Provenance::Declared, unexpected),
+            Err(MerosError::NotFound(missing))
+        );
+        assert_eq!(store.next_id.get(), 1);
     }
 
     #[test]
