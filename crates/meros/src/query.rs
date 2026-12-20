@@ -118,6 +118,24 @@ impl<'a, S: StoreRead> Query<'a, S> {
         self.store.scope_members(scope)
     }
 
+    /// Direct parent scopes in ID order, including predicate-defined scopes.
+    /// Scans all live objects and resolves each scope against this same view.
+    /// Errors from dynamic membership propagate. Cycles are never followed.
+    pub fn scopes_containing(&self, member: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
+        if !self.store.exists(member) {
+            return Err(MerosError::NotFound(member));
+        }
+        let mut parents = Vec::new();
+        for id in self.store.object_ids() {
+            if self.store.kind_of(id) == Some(crate::ObjectKind::Scope)
+                && self.store.contains_member(id, member)?
+            {
+                parents.push(id);
+            }
+        }
+        Ok(parents)
+    }
+
     /// Explicit origin marker of a live object.
     pub fn provenance_of(&self, id: ObjectId) -> Option<Provenance> {
         self.store.provenance_of(id)

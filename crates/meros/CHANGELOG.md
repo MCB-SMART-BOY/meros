@@ -1,5 +1,11 @@
 # Changelog — meros
 
+## 0.4.2
+
+- Reuse `Objects<T>` for registration, role constraints, codecs and typed iteration. Use `put` for insert or update by optional local ID.
+- Stage one-to-one business keys with `ObjectMap::commit` and translate removals before publishing the receipt.
+- Check complete binary imports with `Links::strict_edges`, including records with no source. Inspect role names with `source_role` and `target_role`. Find direct parent scopes with `Query::scopes_containing`.
+
 ## 0.4.1
 
 - Use `Links::register_roles` for explicit endpoint constraints and `Links::endpoints` to inspect an existing instance without losing missing or repeated bindings.

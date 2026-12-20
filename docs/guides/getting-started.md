@@ -19,11 +19,11 @@ Lin 负责「写设计文档」和「实现核心」。实现依赖设计，第�
 还没有源码？安装 [Git](https://git-scm.com/downloads)，确认 `git --version` 能显示版本号，然后在准备存放项目的文件夹里逐行运行：
 
 ```sh
-git clone --depth 1 --branch v0.4.1 https://github.com/MCB-SMART-BOY/meros.git
+git clone --depth 1 --branch v0.4.2 https://github.com/MCB-SMART-BOY/meros.git
 cd meros
 ```
 
-这会下载 v0.4.1 发布时的源码并进入 `meros` 文件夹。Git 提示 `detached HEAD` 是因为选了固定版本，可以继续按当前网页练习。
+这会下载 v0.4.2 发布时的源码并进入 `meros` 文件夹。Git 提示 `detached HEAD` 是因为选了固定版本，可以继续按当前网页练习。
 
 在仓库根目录（同时有 `Cargo.toml`、`Cargo.lock` 和 `crates/` 的那一层）运行：
 
@@ -158,7 +158,7 @@ cargo run --locked -p meros --example reverse_demo
 ```sh
 cargo new meros-demo
 cd meros-demo
-cargo add meros@0.4.1
+cargo add meros@0.4.2
 ```
 
 第一行让 Rust 的项目工具 Cargo 创建 `meros-demo` 项目，第二行进入它的目录，第三行把 [meros](../../crates/meros/README.md) 加入项目依赖。首次下载需要联网。

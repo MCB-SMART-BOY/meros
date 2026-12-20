@@ -2,6 +2,12 @@
 
 ## 开发中
 
+## v0.4.2
+
+- `Objects<T>` 复用类型声明。已有本地编号时可用 `put` 合并写入路径。需要按业务键查找时用 [ObjectMap](../engineering/api-friction.md#objects) 与事务一起提交。
+- `Links::strict_edges` 整批检查关系，保留平行实例，拒绝缺失、重复或额外的实际绑定。`source_role` 和 `target_role` 支持按声明读取角色名。
+- `Query::scopes_containing` 查询直接成员归属。存档仍使用 CSR v1，现有方向查询、事务和底层类型不变。
+
 ## v0.4.1
 
 - `Links::endpoints` 从一个实例读回顺序确定的两端。相同角色名但不同关系、缺失或多出的绑定会返回 `None`。无效编号和非关系对象仍然报错。

@@ -10,10 +10,51 @@
 | --- | --- | --- |
 | 声明两个必填数据角色 | `Links::register` | 混合类型和指向另一条关系时用 `register_roles`。可选或多值时用 `SchemaBuilder` 或 `register_schema` |
 | 插入一条独立的记录 | `insert` 或事务中的 `insert_in` | 应用独占一组唯一端点对时才用 `managed` 做集合差分 |
-| 反查谁引用了 B | `sources(&db, b)`，返回每个关系编号及来源编号 | 需要查看未绑定某个角色的实例时用 `involving_role` 和 `bindings_of` |
+| 反查谁引用了 B | `sources(&db, b)`，返回每个关系编号及来源编号 | 需要审查整个双角色关系时用 `strict_edges`，读取任意角色用 `bindings_of` |
 | 正查 A 引用了谁 | `targets(&db, a)` | 需要一次连接多个起点且只关心端点对时用 `role_join` |
 
 `Links` 借用名字，拼写和类型在注册或查询时校验。两种方向的读取都调用默认 Store 的 `related`。查询错误与没有匹配记录可以区分。要走替换的查询引擎，请显式从 `core.query()` 进入。真实程序的[迁移对照](../releases/v0.4.md#verification)检验了行为，第一次用库的人是否更容易写对仍需观察。
+
+<a id="objects"></a>
+
+## 已有业务键时怎样写入
+
+[完整示例](../../crates/meros/examples/keyed.rs)在一次事务中写入两个文件和一条引用。业务键 A、B 在导入前就已存在，文件名可以更新。程序可以按键查编号，也可以从关系两端查回业务键。
+
+```rust
+use meros::{Links, MerosError, ObjectMap, Objects, Provenance::Declared, Store};
+
+fn main() -> Result<(), MerosError> {
+    let mut db = Store::new();
+    let files = Objects::<String>::new("file");
+    files.register(&mut db)?;
+    let cites = Links::new("cites", "from", "to");
+    cites.register_roles(&mut db, files.role(), files.role())?;
+
+    let mut ids = ObjectMap::new();
+    let saved = ids.commit(&mut db, |tx, keys| {
+        let a = keys.put(tx, "A", String::from("README.md"), Declared)?;
+        let b = keys.put(tx, "B", String::from("guide.md"), Declared)?;
+        cites.insert_in(tx, a, b, Declared)
+    })?;
+
+    let edges = cites.strict_edges(&db)?;
+    assert_eq!(edges[0].relation, saved.value.object_id());
+    assert_eq!(ids.key(edges[0].target), Some(&"B"));
+    Ok(())
+}
+```
+
+- **类型。** `Objects<T>` 将载荷类型与稳定名称写在一起。用 `register` 注册，`role` 声明角色，`register_codec` 复用名称注册版本化编码器，`iter` 借用现有载荷。声明在数据事务之前完成。
+- **已有编号。** `meros::put(tx, id, value, origin)` 在 `None` 时插入，在 `Some(id)` 时原位更新。给出不存在的编号会失败。需要无变化时保持修订号，就先比较载荷。仓库索引按业务键分组保留历史重复项，确定保留谁、撤销哪些引用后再写入。
+- **双向目录。** 一个 `ObjectMap` 对应一份 Store 的一代对象。重复登记同一对值是幂等的。键或编号被其他记录占用会报错。用 `bind` 重建目录时，调用方负责验证来源与存活性。跨库、恢复或重建时即使原始数字相同也可能是另一对象。快照不包含这个目录。
+- **事务。** 在 `ObjectMap::commit` 中使用传入的同一个事务。受目录管理的对象一律通过 `keys.put` 和 `keys.remove` 写入。关系和集合可以直接使用 `tx`。新键在闭包内立即可查。删除后正查失效，反查保留到闭包返回，方便把删除回执翻译回 UUID。只缓存发生变化的绑定。需要取消整批修改时返回错误。若要在闭包里撤销尚未提交的修改再继续，用 `keys.rollback(tx)` 同时清空两边的暂存状态。单独调用 `tx.rollback()` 不会重置闭包中的键视图。应用错误、写入失败和提交失败都不发布绑定。外部文件、任意直接修改、进程终止与堆耗尽超出这一保证。
+
+## 撤回一次收录后，文件还在吗
+
+[meros-collections](https://github.com/MCB-SMART-BOY/meros-collections) 把交付清单和文档各建成一个 Scope，分别存放文件和子集合。两个集合可以互相引用。清单中两条记录将同一份 README 收入交付集合。第一次撤回只删除一个有身份的关系实例，第二次撤回才删除直接成员。文档集合仍直接包含 README，交付集合也仍能递归找到它。两项管理责任均保留。
+
+`Query::scopes_containing` 扫描本次读视图的全部对象并解析各集合的直接成员，包括动态集合。只查已知集合时优先使用 `contains_member`。递归展开时用 `reachable`。管理责任由应用另外声明，沿引用到达文件不会自动取得管理权。
 
 <a id="links"></a>
 
@@ -23,7 +64,9 @@
 
 公开的任务图读取入口允许传入调用方建的 Store。对照时构造一条只有来源、没有目标的依赖。旧版拒绝它。直接改用 `targets` 却得到了空列表，因为这个查询只返回实际绑定的目标。把结果当作前置任务列表会掩盖无效记录。
 
-因此检查外部数据时，先用 `involving_role` 枚举关系实例，再逐个调用 `links.endpoints(store, id)?`。即使存入时先写目标，也按来源、目标的顺序返回。另一种关系、缺失或额外的绑定给出 `None`，由适配器报告 `MissingRole`。不存在的编号和非关系对象仍返回原始错误。已经通过校验的视图可以直接用 `targets`。见[回归用例](../../crates/meros/tests/shared_store.rs)和[文档索引读回](../../tools/evidence-index/src/state.rs)。
+在 0.7.1 中，适配器先按来源找记录，再用 `endpoints` 读两端。这解决了缺目标的问题，却漏掉了缺来源的记录。构造只有目标的依赖时，旧程序把它读成了空图。现在导入时对整个关系调用 `links.strict_edges(store)?`，缺少任一端、同一角色有多个值、实际绑定了第三个角色都会失败。它检查声明中是否存在这两个角色，然后检查每条记录。即使声明允许省略角色，实际记录也须完整。平行记录和自引用各自保留编号，应用自行判定能否接受。
+
+检查一个已知编号仍用 `endpoints`，它接受颠倒的绑定顺序，形状不匹配或属于其他关系时返回 `None`。不存在的编号和非关系对象仍返回原始错误。已验证的数据可用 `targets` 做定向查询。见[单条记录测试](../../crates/meros/tests/shared_store.rs)和[整批读取测试](../../crates/meros/tests/keyed_objects.rs)。
 
 **先有业务键，再有本库编号。** [meros-repo-index](https://github.com/MCB-SMART-BOY/meros-repo-index) 先扫描仓库，比较新旧事实，再写入差异。四种关系、八处建立绑定的操作可以复用同一组名字。比如下面的描述既能给业务键分配角色，也能在事务中写入对应对象。
 

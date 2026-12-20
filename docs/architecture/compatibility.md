@@ -164,11 +164,11 @@ cargo test --locked -p meros-conformance --test composition
 | `meros-dag` | 0.1.1 | DAG utility 1.0 | `dag.ordered` |
 | `meros-core` | 0.5.0 | Composition 1.0 | `composition.default` |
 | `meros-conformance` | 0.4.0 | Conformance 1.0 | `conformance.store`, `conformance.module` |
-| `meros` | 0.4.1 | Facade 1.0 | `facade.default` |
+| `meros` | 0.4.2 | Facade 1.0 | `facade.default` |
 
 ### 从旧接口升级时查什么？
 
-- `meros 0.4.1`、`meros-core 0.5.0` 和 `meros-conformance 0.4.0` 均依赖 crates.io 的 `libmeros = "0.1.0"`。旧的分包导入可改用 `meros::composition` 或 `libmeros::composition`。例如，把 `use meros_store::StoreRead` 改为 `use meros::composition::StoreRead`。可恢复写入改由 `meros/fallible-writes` 启用。
+- `meros 0.4.2`、`meros-core 0.5.0` 和 `meros-conformance 0.4.0` 均依赖 crates.io 的 `libmeros = "0.1.0"`。旧的分包导入可改用 `meros::composition` 或 `libmeros::composition`。例如，把 `use meros_store::StoreRead` 改为 `use meros::composition::StoreRead`。可恢复写入改由 `meros/fallible-writes` 启用。
 - [同一份 Store 的测试](../../crates/meros/tests/shared_store.rs)让两个入口在同一笔事务里读写并验证回滚。前提是 Cargo 只解析出一份相同来源和版本的 `libmeros`。旧版分包或不同来源的同名类型仍须迁移。两个存储实例中的编号即使类型、数值都相同，也不能据此认定对象相同。
 - 单独使用第八批图包预览的程序改用 Cargo 包名 `meros-graph` 和 Rust 名 `meros_graph`。通过 `meros-proto` 使用图类型的程序仍可用 `meros_proto::Delivery`。若两种方式并用，须[核对版本和依赖来源](../../tools/meros-proto/README.md#选择依赖)。
 - `meros 0.3.1` 提供了只增删有变化的关系、按目标统计直接支持数的净变化，以及在进程内按版本回放近期变化的工具。`RelationRead::bindings_with_provenance` 允许存储用一次查找同时取得角色指向的对象和来源标记。标准版本和快照格式没有随之改变。

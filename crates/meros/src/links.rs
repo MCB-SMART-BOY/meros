@@ -2,8 +2,9 @@
 
 use crate::{
     MerosError, Multiplicity, ObjectId, Provenance, RelationId, RelationRead, RoleTarget, SchemaId,
-    Store, StoreWrite, TransactionWrite, relations::BinaryRelation,
+    Store, StoreRead, StoreWrite, TransactionWrite, relations::BinaryRelation, relations::Edge,
 };
+use alloc::vec::Vec;
 
 /// A borrowed description of two roles, independent of any particular store.
 ///
@@ -49,6 +50,16 @@ impl<'a> Links<'a> {
     /// The schema key supplied to [`Self::new`].
     pub const fn schema(self) -> &'a str {
         self.schema
+    }
+
+    /// The name used to bind the source.
+    pub const fn source_role(self) -> &'a str {
+        self.source
+    }
+
+    /// The name used to bind the target.
+    pub const fn target_role(self) -> &'a str {
+        self.target
     }
 
     /// Register two required roles, each accepting one object of its declared type.
@@ -141,6 +152,71 @@ impl<'a> Links<'a> {
             self.source,
             self.target,
         ))
+    }
+
+    /// Check every instance of this schema, even records missing the source.
+    /// Returns all instances in ID order, retaining parallel edges and loops.
+    /// Rejects missing, repeated or unexpected bindings without returning a
+    /// partial list. The schema may permit optional roles. The check applies
+    /// to the actual bindings, irrespective of their order and provenance.
+    ///
+    /// Use this for a complete import or audit. For a point read see
+    /// [`Self::endpoints`]. For indexed one-sided lookups on trusted data see
+    /// [`Self::sources`] and [`Self::targets`].
+    pub fn strict_edges(self, store: &impl StoreRead) -> Result<Vec<Edge>, MerosError> {
+        let schema = store
+            .schema(self.schema)
+            .ok_or_else(|| MerosError::SchemaNotFound(self.schema.into()))?;
+        if self.source == self.target {
+            return Err(MerosError::DuplicateRole {
+                schema: self.schema.into(),
+                role: self.source.into(),
+            });
+        }
+        let unknown = |name: &str| MerosError::UnknownRole {
+            schema: self.schema.into(),
+            role: name.into(),
+        };
+        for name in [self.source, self.target] {
+            if !schema.roles().iter().any(|r| r.name() == name) {
+                return Err(unknown(name));
+            }
+        }
+        let required = |role: &str, value: Option<ObjectId>, count| match value {
+            None => Err(MerosError::MissingRole {
+                schema: self.schema.into(),
+                role: role.into(),
+            }),
+            Some(id) if count == 1 => Ok(id),
+            Some(_) => Err(MerosError::MultiplicityViolation {
+                schema: self.schema.into(),
+                role: role.into(),
+                expected: "exactly one",
+                actual: count,
+            }),
+        };
+        store
+            .relations_of(self.schema)?
+            .map(|relation| {
+                let mut ends = [(None, 0); 2];
+                for (role, id) in store.bindings_of(relation)? {
+                    let (value, count) = if role == self.source {
+                        &mut ends[0]
+                    } else if role == self.target {
+                        &mut ends[1]
+                    } else {
+                        return Err(unknown(role));
+                    };
+                    *value = Some(id);
+                    *count += 1;
+                }
+                Ok(Edge {
+                    relation,
+                    source: required(self.source, ends[0].0, ends[0].1)?,
+                    target: required(self.target, ends[1].0, ends[1].1)?,
+                })
+            })
+            .collect()
     }
 
     /// Incoming links as (relation ID, source ID) in [`Store::related`] order.

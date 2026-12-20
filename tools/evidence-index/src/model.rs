@@ -6,12 +6,13 @@ use std::fs;
 use std::path::Path;
 
 use meros::CodecError;
-use meros::prelude::{CodecRegistry, Links, MerosError, StoreWrite};
+use meros::prelude::{CodecRegistry, Links, MerosError, Objects, StoreWrite};
 
 use crate::{Error, IO_ERROR, Result};
 
 /// Stable adapter-owned Meros type key for indexed Markdown documents.
 pub const TYPE_KEY_DOCUMENT: &str = "evidence.document/v1";
+const DOCUMENTS: Objects<EvidenceDocument> = Objects::new(TYPE_KEY_DOCUMENT);
 /// Relation schema key: source document links to target document.
 pub const SCHEMA_LINKS_TO: &str = "evidence.links_to";
 pub(crate) const DOC_LINKS: Links<'static> = Links::new(SCHEMA_LINKS_TO, "source", "target");
@@ -37,20 +38,15 @@ pub struct EvidenceDocument {
 
 /// Register the adapter's type key and link relation schema.
 pub fn register_adapter<S: StoreWrite>(store: &mut S) -> std::result::Result<(), MerosError> {
-    store.register_type::<EvidenceDocument>(TYPE_KEY_DOCUMENT)?;
-    DOC_LINKS.register(store, TYPE_KEY_DOCUMENT, TYPE_KEY_DOCUMENT)?;
+    DOCUMENTS.register(store)?;
+    DOC_LINKS.register_roles(store, DOCUMENTS.role(), DOCUMENTS.role())?;
     Ok(())
 }
 
 /// Host registry with the version-1 manual payload codec.
 pub fn codec_registry() -> std::result::Result<CodecRegistry, CodecError> {
     let mut registry = CodecRegistry::new();
-    registry.register_payload_codec::<EvidenceDocument, _, _>(
-        TYPE_KEY_DOCUMENT,
-        1,
-        encode_document,
-        decode_document,
-    )?;
+    DOCUMENTS.register_codec(&mut registry, 1, encode_document, decode_document)?;
     Ok(registry)
 }
 

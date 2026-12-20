@@ -9,7 +9,7 @@ Add `meros` for the application API. It uses [libmeros](https://crates.io/crates
 ## Installation
 
 ```sh
-cargo add meros@0.4.1
+cargo add meros@0.4.2
 ```
 
 ## Quickstart
@@ -35,11 +35,19 @@ fn main() -> Result<(), MerosError> {
 }
 ```
 
-[`Links`](https://docs.rs/meros/0.4.1/meros/struct.Links.html) holds the schema name and two role names. Use `insert_in` inside a transaction. Use `register_roles` for explicit constraints such as `RoleTarget::AnyRelation`. Optional or repeated roles and three or more roles use `Store::register_schema`.
+[`Links`](https://docs.rs/meros/0.4.2/meros/struct.Links.html) holds the schema name and two role names. Use `insert_in` inside a transaction. Use `register_roles` for explicit constraints such as `RoleTarget::AnyRelation`. Optional or repeated roles and three or more roles use `Store::register_schema`.
 
-If you already have the relation ID, `cites.endpoints(&db, id)?` reads exactly one pair in source-to-target order. It returns `None` for a different schema or a missing, repeated or unexpected binding. An unknown ID or a non-relation is an error. To check incomplete links, enumerate the instances with `involving_role` first. A normal `targets` query yields no pair for an unbound target.
+If you already have the relation ID, `cites.endpoints(&db, id)?` reads exactly one pair in source-to-target order. It returns `None` for a different schema or a missing, repeated or unexpected binding. An unknown ID or a non-relation is an error. Use `cites.strict_edges(&db)?` to catch missing sources as well as missing targets. A normal `targets` query yields no pair for an unbound target.
 
 For an import, use `cites.schema()` and `cites.bindings(from_key, to_key)` to associate application keys with roles before object IDs exist. The store checks them when you write the resolved IDs.
+
+## Using application keys
+
+Use `Objects<T>` to share a type declaration across registration, relation roles, typed iteration and snapshot codecs. Use `put(tx, optional_id, value, origin)` when you already know which ID to update.
+
+For a one-to-one mapping, [the keyed example](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.2/crates/meros/examples/keyed.rs) stages objects and a link in one `ObjectMap::commit`. Keep each directory with a single store generation. Use the supplied keys for mapped insertions and deletions. Rebuild the map on recovery.
+
+For an import, `links.strict_edges(&db)?` checks every instance, including those missing a source. Parallel instances keep their identities. Use `Query::scopes_containing` for direct membership and `reachable` for recursive membership.
 
 ## Using the library without the standard library
 

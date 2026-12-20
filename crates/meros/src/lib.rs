@@ -16,6 +16,9 @@
 //!
 //! The facade composes public Core contracts and preserves their semantics.
 //!
+//! - [`Objects`] describes one payload type. [`put`] inserts or updates by ID.
+//!   [`ObjectMap`] stages local identity changes with the store transaction.
+//! - [`Links::strict_edges`] audits all instances before returning any.
 //! - [`query::Query`]: unified read-only queries over any [`StoreRead`],
 //!   including `Store`, `BoundStore` and transaction read views. Relation
 //!   reads yield iterators. [`query::Query::binding_pair`] matches exactly
@@ -70,7 +73,11 @@ pub use meros_dag as dag;
 
 mod commit;
 mod links;
+mod object_map;
+mod objects;
 pub use links::Links;
+pub use object_map::{BindError, ObjectMap, PendingKeys};
+pub use objects::{Objects, put};
 mod window;
 pub use commit::{Commit, commit};
 pub use window::{ChangeWindow, Transition, VersionMismatch};
@@ -98,5 +105,5 @@ pub mod prelude {
         SchemaId, SchemaRead, ScopeRead, Store, StoreId, StoreRead, StoreTransaction, StoreWrite,
         TransactionControl, TransactionWrite, TransactionalStore, TypeKey,
     };
-    pub use crate::{Commit, Links, commit};
+    pub use crate::{Commit, Links, ObjectMap, Objects, commit, put};
 }
