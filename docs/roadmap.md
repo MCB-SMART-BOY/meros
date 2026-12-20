@@ -8,8 +8,8 @@
 
 | 研究主线 | 目前有的证据 | 下一份要交付的证据 |
 | --- | --- | --- |
-| [libmeros · 可嵌入计算](#libmeros) | [按申请轨迹预留](engineering/reservations-reuse.md#heap)保住了 157 组直接提交，Store 内三处申请可以返回错误 | 换插入历史，检验同尺寸事务的申请顺序能否预测。继续缩小写中终止的范围 |
-| [Meros Proto · 独立交付](#proto) | [meros-graph 已发布](engineering/reservations-reuse.md#graph)。新输入使历史命中漏选，只按源码扩大在这轮更省时 | 换一组源码未改但输入变化的调用方，检验能否发现依赖。按真实版本更迭重新计费 |
+| [libmeros · 可嵌入计算](#libmeros) | [联合固件](engineering/rollback-evolution.md#recovery)恢复了原 30 个终止样本。历史不同会改变申请顺序，撤销索引还需要额外空间 | 在未标注历史上验证写前判断，测多次回滚后仍然存活的备用分配 |
+| [Meros Proto · 独立交付](#proto) | [连续 16 次变更](engineering/rollback-evolution.md#cost)中，限定入口下按两个目标补跑有净收益。独立应用可读取真实 Cargo 快照 | 保持仓库字节相同，改变外部配置和目标范围。检查判定何时必须扩大到全跑 |
 | [两条主线的联合试验](#joint-trial) | [同源计算](engineering/joint-trial.md#results)、[查缺结果](engineering/test-result-gaps.md#results)、[分批重试](engineering/batch-replay.md#validity)、[离线和换代](engineering/plan-replay.md#replay) | 用已有消费者比较复用代码、恢复成本与出错行为，见[重构顺序](#refactor) |
 
 ## Current
@@ -97,7 +97,7 @@ Meros 把负责记录、查询和修改关系的基础部分称为**核心**（C
 
 <a id="refactor"></a>
 
-### 第九批之后，哪些部分可以继续？
+### 第十批之后，哪些部分可以继续？
 
 [首批](engineering/reference-handoff.md)移植两个基础库并导出文档索引。[第二批](engineering/evidence-verification.md)完成五个语义包，增加独立的工程验证工具。[第三批](engineering/obligation-audit.md)完成五个机制包并组合两份交付。[第四批](engineering/store-refresh.md)移植四个默认实现，检验从旧计划继承证据的条件。
 [第五批](engineering/facade-store.md)将默认组合与应用入口接入裸机目标，把独立程序记录的查询差异纳入联合复核。
@@ -106,12 +106,14 @@ Meros 把负责记录、查询和修改关系的基础部分称为**核心**（C
 [第八批](engineering/allocation-history.md)实测同一组事务的三种分配策略，分段预留多完成 24 笔，也有 21 笔中途耗尽。保留声明并合并同版本命中后，六组对照中没有漏选。图校验已能脱离主机 I/O 单独构建。
 [第九批](engineering/reservations-reuse.md)按尺寸和释放位置重排预留，九个反例全部提交。70 次单点故障中 40 次可恢复。五种新输入使历史并集遗漏三处失败。固定两份改动文件后，读取源码与读取覆盖再扩大选出相同的 35 项。
 
+[第十批](engineering/rollback-evolution.md)把两种固件能力放在一起，保住原 157 笔成功并增加一笔。入口改变后，固定覆盖漏掉 74 次变化。更新覆盖能找回这批变化，但专门生成完整材料和采集记录的用时已经超过全跑。
+
 | 工作 | 何时动手 | 何时继续或停下 |
 | --- | --- | --- |
 | 默认入口的十八包 | `cargo xtask profile portable` 交叉编译并链接，`cargo xtask smoke runtime` 核对主机线程 | 继续保留[真实文档图](engineering/store-refresh.md#cost)上的分段对照。验证同一应用切换实现后的错误、事务可见性与快照字节 |
-| [固件验证](engineering/reservations-reuse.md#recovery) | 固定批量和载荷，改变插入、删除及索引分裂历史。联合验证规划器与可恢复 Store，再试回滚时的第二次失败 | 分开报告预留高估、轨迹错配、首次失败和回滚失败。先在原 Store 核对后续提交，再评估怎样处理剩余对象及树节点申请 |
-| [覆盖采集和选择](engineering/reservations-reuse.md#cost) | 加入已审查且源码未变的测试、配置驱动的跨目标新路径和连续实现版本。每次版本失效重计采集成本，保留不读覆盖的对照 | 逐项对照全跑，检查漏选和净耗时。没有额外收益时只用覆盖辅助诊断。常规验证继续跑 73 项和 76 项 |
-| [图包与主机读写](engineering/reservations-reuse.md#graph) | 用已发布图包接入仓库外读者，验证不同语言、缺少字段、未知角色和资源上限 | 主机包独立发布前用注册表依赖核对真实调用方与迁移成本。交付格式是否冻结另作判断 |
+| [固件验证](engineering/rollback-evolution.md#history) | 去掉预先给定的历史标签，留出未知插删次序。让拒绝持续跨越多笔事务，追踪回滚后仍活跃的索引槽位 | 区分错误放行和过度拒绝，核对每次修订、编号和再提交。未能在写前保证撤销空间时，保留实验边界 |
+| [覆盖采集和选择](engineering/rollback-evolution.md#cost) | 在测试和实现字节都没变时切换运行配置，再增加两个推导目标以外的调用方。与文件清单、按配置失效和全跑对照 | 同时检查漏掉的失败与修复、累计错误和计入采集后的净耗时。常规验证继续跑 73 项和 76 项 |
+| [图包与主机读写](engineering/rollback-evolution.md#consumer) | 让仓库外工具比较锁文件升级前后的依赖实例，保留条件、别名和版本。用独立读者核对新增与删除的调用方 | 先验证跨快照身份、范围缺口、未知角色和资源上限，再决定主机包的发布边界 |
 | 整体调整包边界或冻结协议 | 两个独立真实消费者分别证明同一缺口，并且现有组合无法更便宜地解决后，再按每个公共能力决定 | 给出需要迁移的调用方、可删除的路径、兼容与拒绝用例。涉及冻结行为先做 Stage A 裁决。缺少收益时保留原包结构 |
 
 这几项可以独立验收。底层包的移植无需等待协议定稿，独立交付也无需先改造整个 Store。
@@ -142,6 +144,8 @@ Meros 把负责记录、查询和修改关系的基础部分称为**核心**（C
 [第八批](engineering/allocation-history.md#history)把普通测试结果与同一批的覆盖图绑定。材料版本相同才合并，旧版迟到和重复交付都不能填补当前空缺。保留每次命中能找回最后一次观察遗漏的会话故障，但也会多跑结果不变的测试。
 
 [第九批](engineering/reservations-reuse.md#holdout)给出新的反例。留出输入让另一个测试目标里的 `c053` 首次走到索引查询，只跑过去命中过的目标会漏掉它。扩大到改过的文件能找到它，前提是这次新路径刚好在改动文件里。
+
+[第十批](engineering/rollback-evolution.md#versions)保持测试源码不变，切换推导入口。原有声明和改动过的测试文件漏了 258 次变化。扩大到已审查的两个推导目标能覆盖本轮新路径。这个范围依赖调用入口，尚不足以推及任意应用。
 
 | 顺序 | 要交付什么 | 什么时候算通过 | 什么情况下停在这一层 |
 | --- | --- | --- | --- |

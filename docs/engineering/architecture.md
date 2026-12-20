@@ -55,6 +55,8 @@ flowchart TD
 
 [写入前的规划](reservations-reuse.md#heap)和[事务内的预留](reservations-reuse.md#recovery)分别由固件与存储实现负责。固件先按同类写入中每次分配的大小、对齐和存活期模拟放置。事务开始后，内存 Store 可选用 [`fallible-writes`](../architecture/fallible-reservations.md)，将撤销日志和关系绑定的预留失败作为错误返回。两项检查都不能保证任意分配失败后仍可继续执行。
 
+[第十批联合运行](rollback-evolution.md#heap)表明两层会相互影响。事务内部更早预留撤销日志，既可能增加同时存活的对象，也可能使旧日志先于下一个树节点的申请释放。规划依据应包含实际写入路径和历史。回滚若需要重建索引，必须另行验证留给逆操作的空间。
+
 [文档索引](../../tools/evidence-index/src/handoff.rs)交付路径和链接，[测试证据工具](../../tools/meros-evidence/src/receipt.rs)用四个角色标识测试，[Store 消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)给出每个节点的预期入边和实际入边。[可切换查询引擎的示例](../../benchmarks/meros-equivalent-control/examples/route_evidence.rs)另记调用方、所选引擎、请求路径和实际读取入口的调用次数。
 
 [`meros-materials` 与 `meros-audit`](../../tools/meros-audit/README.md)分别负责本地采集和离线核对。读者在每份图内解析局部编号，按[已审查的映射](../../tools/meros-audit/obligations.json)关联规范与测试，再核对输入版本。文档引用只用来定位要复查的页面。
@@ -70,6 +72,10 @@ flowchart TD
 [多次执行的覆盖记录](allocation-history.md#history)还要区分输入、批次和版本。试验副本的同一个 `c039` 有时创建会话，有时调用索引查询，有时两者都不用。只留最后一次结果会丢失早先走过的路径。如何选择测试由[复核工具](../../tools/meros-audit/src/history.rs)决定，[`meros-graph`](../../tools/meros-proto/graph/README.md) 负责检查图内的结构与引用。
 
 [第九批](reservations-reuse.md#holdout)先确定补跑范围，再换五种输入。此前未观察到 `c053` 调用索引引擎，而它又位于另一个测试目标，扩大到已知调用者所在的整个目标仍会漏掉它。把与已审版本不符的两个测试文件所含用例也选入，重跑结果才与本轮完整执行相符。是否采信修改过的断言仍需审查。
+
+[连续版本对照](rollback-evolution.md#versions)保持八份测试源文件不变，在生产者的实验副本中切换调用。策略各自沿用前一版结果。某项从失败恢复通过时，缓存里过时的通过也会碰巧答对，因此分别记录状态变化是否被观察、合并结果是否相符。只有完整重跑的独立结果参与事后核对。
+
+[外部 Cargo 调用方](rollback-evolution.md#consumer)把依赖实例、依赖种类和平台条件交给另一个程序。应用决定从哪个包出发、往哪个方向找。图包检查每一条角色引用。子图带自己的范围标记和起点，禁止用它替代完整依赖清单。
 
 [同源交付试验](joint-trial.md#replay)用现有接口走通了其中一条路径。Store 提供已提交的读视图，应用把库内编号换成本批局部名，进程退出后独立程序从文件重算。三处检查分别有自己的依据。发送者看得见一个角色是否绑定了多人，读者看得见引用是否悬空，调用方知道管道里的进程是否全部成功。[实测反例](joint-trial.md#failures)说明为什么三者不能互相代替。
 

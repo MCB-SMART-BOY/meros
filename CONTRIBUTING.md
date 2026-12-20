@@ -59,6 +59,7 @@ cargo run --locked -q -p meros --example readme_demo
 - **定点失败**　运行 `cargo xtask run firmware-allocation-tests lint-allocation-runner` 和 `cargo xtask smoke firmware-allocation`。逐例核对[恢复条件](docs/engineering/allocation-history.md#recovery)，保留退出码，切勿用重启后的空库判断上次已经回滚。
 - **写前预留与 Store 内部错误**　运行 `cargo xtask run fallible-store-tests check-fallible-store`。在模拟器分别运行 `cargo xtask smoke firmware-planned` 和 `cargo xtask smoke firmware-recovery`，逐例核对[拒绝、错误和终止](docs/engineering/reservations-reuse.md#heap)。
 - **跨输入覆盖**　使用 `cargo xtask smoke audit-history` 验证历史组合，`cargo xtask smoke audit-reuse` 将采集和留出输入分开。保留[不读取覆盖的对照](docs/engineering/reservations-reuse.md#cost)以及完整重跑的回执。
+- **联合固件和跨版补跑**　运行 `cargo xtask smoke firmware-joint`、`cargo xtask smoke audit-evolution`。对照同一次启动恢复后的索引、编号和后续提交。补跑须保留每个策略自己的历史，记录漏掉的修复和失败。计时前确认[测试产物目录相同](docs/engineering/rollback-evolution.md#cost)。
 - **准备交付**：`cargo xtask verify` 与 `cargo xtask ci` 运行同一套完整检查，包括独立工具。如果改动了任务组合或包版本，先运行 `cargo xtask evidence --write`，复查生成差异。
 
 命令没跑起来或测试失败时，按[验证指南](docs/engineering/verification.md)找出失败的具体任务并单独重跑。提交修改时说明原问题、改后的可见结果、实际命令与结果、未跑的检查和原因。每个 Git 提交都要用 `git commit -s` 签署贡献者证明，含义见[许可条款](#licensing-and-contributions)。与代码助手协作时另见 [AGENTS.md](AGENTS.md)。
@@ -70,6 +71,8 @@ cargo run --locked -q -p meros --example readme_demo
 Rust 把独立编译的库或程序叫作 crate。本仓库每个正式发布的库包各有版本，分别维护 README、CHANGELOG 和标准元数据。`cargo xtask release-check` 运行完整检查并验证打包结果。打标签、上传 crate 和创建 GitHub Release 由维护者分别执行。
 
 [图包与主机库](docs/engineering/reservations-reuse.md#graph)在独立工具工作区。`meros-graph` 独立发布，主机包仍为 `publish = false`。变更时执行 `cargo xtask run graph-tests proto-tests check-proto-graph check-proto-serde package-graph`。发布前另用外部项目验证裸机图包和主机读写，确保传递 Rust 类型的两端使用同一依赖来源。
+
+使用仓库外的 [Cargo 应用](tools/meros-proto/README.md#impact)时，先在独立目录构建并将受信任的 `cargo-impact-map` 加入 PATH，再运行 `cargo xtask smoke graph-impact`。这个可选检查不改变普通构建的依赖。
 
 ## Licensing and contributions
 

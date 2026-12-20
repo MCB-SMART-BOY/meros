@@ -2,6 +2,14 @@
 
 ## 开发中
 
+### 第十批源码预览
+
+- [联合固件](../engineering/rollback-evolution.md#heap)新增 `cargo xtask smoke firmware-joint`。原 216 组提交 158 笔，另测四种插删历史。原 30 个终止点可经备用区接管后恢复，保留回滚再失败的容量不足对照。
+- [跨版本补跑](../engineering/rollback-evolution.md#versions)新增 `cargo xtask smoke audit-evolution`、离线 `evolution` 和 `file-delta`。固定八份测试文件，在 16 次变更中分别核对缓存、选例和累计开销。原有两份计划保持不变。
+- [独立 Cargo 依赖工具](../engineering/rollback-evolution.md#consumer)使用注册表中的图包，`cargo xtask smoke graph-impact` 检查交付范围。这批改动不改变默认计算库、图包版本或冻结规范。
+
+### 第九批源码预览
+
 - [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已独立发布。第八批预览的 `meros-proto-graph` 改用这个包名，Rust 导入路径改为 `meros_graph`。主机包 `meros-proto` 保留原接口与实验格式，继续以源码交付。详见[迁移方法](../engineering/reservations-reuse.md#graph)。
 - [按申请轨迹预留](../engineering/reservations-reuse.md#heap)新增 `firmware-planned`，216 组均在写前拒绝或成功提交。内存 Store 的可选 `fallible-writes` 在部分预留失败时返回 `MerosError::AllocationFailed`。`firmware-recovery` 对照 70 次定点失败，40 次回滚后可继续提交。
 - [未见输入与复用成本](../engineering/reservations-reuse.md#holdout)新增 `cargo xtask smoke audit-reuse`。历史并集仍漏选，按源码扩大到 35 项的两种方式均通过此次对照。常规验证仍跑两份完整计划。

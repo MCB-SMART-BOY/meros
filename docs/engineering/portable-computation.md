@@ -20,6 +20,8 @@
 
 [事务中的失败](reservations-reuse.md#recovery)另用 `cargo xtask smoke firmware-recovery` 复现。这次显式启用内存 Store 的 [`fallible-writes`](../architecture/fallible-reservations.md)。在相同的 70 次单点注入中，应用能处理原来的 25 次失败，另有 10 次撤销日志和 5 次关系绑定的预留失败返回给调用者。这 40 次都能在同一个 Store 上回读并继续提交，其余 30 次仍使固件终止。
 
+[第十批联合验收](rollback-evolution.md#recovery)把两种能力放在同一个固件中，再从原堆划出备用区。主区拒绝和分配器最终返回空指针是两件事。若备用区给出了地址，应用检查接管标记后撤销。若逆操作也要申请空间，须保证这部分容量一直可用到回滚完成。实验只覆盖指定的单 hart 负载。
+
 [记录图的交叉编译](reservations-reuse.md#graph)另查已发布的 [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0)。这个包独立于应用入口的十八个库，默认和启用 `serde` 两种配置都可用 `no_std + alloc`。上述固件没有链接或运行记录图包。
 
 两种注册表分别测量。[类型注册表](evidence-verification.md#cost)有两种普通查询变慢，部分规模的内存占用增加。[编解码注册表](obligation-audit.md#registry)在 512 种类型、无捕获闭包时，建表峰值从 166,792 降到 110,752 字节。同一负载下，整份快照的恢复时间在首次测量中略增，在复测中略降。
