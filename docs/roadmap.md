@@ -8,15 +8,15 @@
 
 | 研究主线 | 目前有的证据 | 下一份要交付的证据 |
 | --- | --- | --- |
-| [libmeros · 可嵌入计算](#libmeros) | [三种分配策略与 70 次注入](engineering/allocation-history.md#recovery)区分了应用可恢复错误和内部耗尽 | 以 21 次分段预留终止为反例，尝试按分配尺寸和顺序决定能否开写 |
-| [Meros Proto · 独立交付](#proto) | [两版覆盖图](engineering/allocation-history.md#history)可以分批组合。图库和主机读写库已拆开 | 换一批未参与采集的输入，验证扩大补跑的条件，计入收集记录本身的成本 |
+| [libmeros · 可嵌入计算](#libmeros) | [按申请轨迹预留](engineering/reservations-reuse.md#heap)保住了 157 组直接提交，Store 内三处申请可以返回错误 | 换插入历史，检验同尺寸事务的申请顺序能否预测。继续缩小写中终止的范围 |
+| [Meros Proto · 独立交付](#proto) | [meros-graph 已发布](engineering/reservations-reuse.md#graph)。新输入使历史命中漏选，只按源码扩大在这轮更省时 | 换一组源码未改但输入变化的调用方，检验能否发现依赖。按真实版本更迭重新计费 |
 | [两条主线的联合试验](#joint-trial) | [同源计算](engineering/joint-trial.md#results)、[查缺结果](engineering/test-result-gaps.md#results)、[分批重试](engineering/batch-replay.md#validity)、[离线和换代](engineering/plan-replay.md#replay) | 用已有消费者比较复用代码、恢复成本与出错行为，见[重构顺序](#refactor) |
 
 ## Current
 
 今天交付的是可嵌入的 Rust 库。可在程序内直接组合查询和事务，把结果按应用自有的方式交给别人。现有 [Markdown 索引](../tools/evidence-index/README.md)已经可以把查询结果交给独立程序。[动手试一次](guides/compose.md)，看为什么一份可解析的反向链接名单可能已经过时。
 
-**源码中的默认入口 `meros` 及其普通依赖已经使用 `no_std + alloc`。** 最小固件在 QEMU virt 上运行，主机线程需启用 `runtime`。libmeros 是[计算库体系的名称](engineering/architecture.md#overview)。独立工具工作区已拆出[`meros-proto-graph` 和 `meros-proto`](engineering/allocation-history.md#split)，提供同仓源码预览。两个包尚未上传 crates.io，通用协议也未冻结。CSR v1 继续用于保存和恢复受控状态。
+**源码中的默认入口 `meros` 及其普通依赖已经使用 `no_std + alloc`。** 最小固件在 QEMU virt 上运行，主机线程需启用 `runtime`。libmeros 是[计算库体系的名称](engineering/architecture.md#overview)。独立工具工作区的 [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已发布，`meros-proto` 保留[主机源码预览](engineering/reservations-reuse.md#graph)。通用协议尚未冻结。CSR v1 继续用于保存和恢复受控状态。
 
 [首页示例](../README.md#快速开始)查笔记引用，展示从两端查到同一个关系编号。另一个[可运行的任务示例](../crates/meros/examples/readme_demo.rs)演示负责人、计划、依赖和失败回滚。在仓库根目录运行以下命令，或直接看[逐行解释](guides/getting-started.md#read-output)。
 
@@ -97,20 +97,21 @@ Meros 把负责记录、查询和修改关系的基础部分称为**核心**（C
 
 <a id="refactor"></a>
 
-### 第八批之后，哪些部分可以继续？
+### 第九批之后，哪些部分可以继续？
 
 [首批](engineering/reference-handoff.md)移植两个基础库并导出文档索引。[第二批](engineering/evidence-verification.md)完成五个语义包，增加独立的工程验证工具。[第三批](engineering/obligation-audit.md)完成五个机制包并组合两份交付。[第四批](engineering/store-refresh.md)移植四个默认实现，检验从旧计划继承证据的条件。
 [第五批](engineering/facade-store.md)将默认组合与应用入口接入裸机目标，把独立程序记录的查询差异纳入联合复核。
 [第六批](engineering/budgets-routes.md)在固件上反复提交和回滚，区分可处理的申请失败和进程终止。在主机上按调用方核对实际读取路径，13 组局部补跑与完整重跑结论一致。
 [第七批](engineering/admission-coverage.md)限定一笔写入能使用的连续堆空间，106 次写前拒绝之后都能完成小提交。实际可执行调用方和逐项覆盖记录使离线读者能够发现两类漏登记，14 组补跑与完整重跑逐组一致。
 [第八批](engineering/allocation-history.md)实测同一组事务的三种分配策略，分段预留多完成 24 笔，也有 21 笔中途耗尽。保留声明并合并同版本命中后，六组对照中没有漏选。图校验已能脱离主机 I/O 单独构建。
+[第九批](engineering/reservations-reuse.md)按尺寸和释放位置重排预留，九个反例全部提交。70 次单点故障中 40 次可恢复。五种新输入使历史并集遗漏三处失败。固定两份改动文件后，读取源码与读取覆盖再扩大选出相同的 35 项。
 
 | 工作 | 何时动手 | 何时继续或停下 |
 | --- | --- | --- |
 | 默认入口的十八包 | `cargo xtask profile portable` 交叉编译并链接，`cargo xtask smoke runtime` 核对主机线程 | 继续保留[真实文档图](engineering/store-refresh.md#cost)上的分段对照。验证同一应用切换实现后的错误、事务可见性与快照字节 |
-| [固件验证](engineering/allocation-history.md#heap) | 复用 216 组负载与 70 个注入样本。先记录最大单次申请、顺序和占用区间，考察优先保留长段和写前预分配 | 保留原本能提交的负载，逐例解释新增拒绝。能在原 Store 上核对状态并继续提交才算恢复。若普通分配仍会终止，明确列出位置 |
-| [覆盖采集和选择](engineering/allocation-history.md#cost) | 分离采集输入与验收输入，加入未见分支，比较按输入保留命中、扩大到整个目标和完整重跑 | 同时算漏选、额外执行和采集成本。若仍会漏选或采集比直接重跑更贵，保留独立诊断入口，常规验证继续跑完整计划 |
-| [图库和主机读写库](engineering/allocation-history.md#split) | 先试同仓源码预览，用外部 Cargo 调用方验证单独依赖图库和经主机库读写的组合 | 进入注册表前核对依赖版本、拒绝样本与迁移说明。先验证图库的独立包，再让主机包依赖已可解析的图库版本 |
+| [固件验证](engineering/reservations-reuse.md#recovery) | 固定批量和载荷，改变插入、删除及索引分裂历史。联合验证规划器与可恢复 Store，再试回滚时的第二次失败 | 分开报告预留高估、轨迹错配、首次失败和回滚失败。先在原 Store 核对后续提交，再评估怎样处理剩余对象及树节点申请 |
+| [覆盖采集和选择](engineering/reservations-reuse.md#cost) | 加入已审查且源码未变的测试、配置驱动的跨目标新路径和连续实现版本。每次版本失效重计采集成本，保留不读覆盖的对照 | 逐项对照全跑，检查漏选和净耗时。没有额外收益时只用覆盖辅助诊断。常规验证继续跑 73 项和 76 项 |
+| [图包与主机读写](engineering/reservations-reuse.md#graph) | 用已发布图包接入仓库外读者，验证不同语言、缺少字段、未知角色和资源上限 | 主机包独立发布前用注册表依赖核对真实调用方与迁移成本。交付格式是否冻结另作判断 |
 | 整体调整包边界或冻结协议 | 两个独立真实消费者分别证明同一缺口，并且现有组合无法更便宜地解决后，再按每个公共能力决定 | 给出需要迁移的调用方、可删除的路径、兼容与拒绝用例。涉及冻结行为先做 Stage A 裁决。缺少收益时保留原包结构 |
 
 这几项可以独立验收。底层包的移植无需等待协议定稿，独立交付也无需先改造整个 Store。
@@ -139,6 +140,8 @@ Meros 把负责记录、查询和修改关系的基础部分称为**核心**（C
 [第七批](engineering/admission-coverage.md#discovery)从可执行程序枚举入口，通过独立的测试进程取得 LLVM 覆盖记录。证据保留实际使用和未命中的区别。一次清单修正可以改变需要复查的范围，测试断言的版本审查则是另一项判断。
 
 [第八批](engineering/allocation-history.md#history)把普通测试结果与同一批的覆盖图绑定。材料版本相同才合并，旧版迟到和重复交付都不能填补当前空缺。保留每次命中能找回最后一次观察遗漏的会话故障，但也会多跑结果不变的测试。
+
+[第九批](engineering/reservations-reuse.md#holdout)给出新的反例。留出输入让另一个测试目标里的 `c053` 首次走到索引查询，只跑过去命中过的目标会漏掉它。扩大到改过的文件能找到它，前提是这次新路径刚好在改动文件里。
 
 | 顺序 | 要交付什么 | 什么时候算通过 | 什么情况下停在这一层 |
 | --- | --- | --- | --- |

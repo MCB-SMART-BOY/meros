@@ -2,7 +2,11 @@
 
 ## 开发中
 
-- [`meros-proto-graph`](../../tools/meros-proto/graph/README.md) 从 `meros-proto` 拆出，默认只用 `core + alloc`。主机入口保留原 JSON 和图校验接口。两包以源码预览交付，现有发布版本不变。
+- [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已独立发布。第八批预览的 `meros-proto-graph` 改用这个包名，Rust 导入路径改为 `meros_graph`。主机包 `meros-proto` 保留原接口与实验格式，继续以源码交付。详见[迁移方法](../engineering/reservations-reuse.md#graph)。
+- [按申请轨迹预留](../engineering/reservations-reuse.md#heap)新增 `firmware-planned`，216 组均在写前拒绝或成功提交。内存 Store 的可选 `fallible-writes` 在部分预留失败时返回 `MerosError::AllocationFailed`。`firmware-recovery` 对照 70 次定点失败，40 次回滚后可继续提交。
+- [未见输入与复用成本](../engineering/reservations-reuse.md#holdout)新增 `cargo xtask smoke audit-reuse`。历史并集仍漏选，按源码扩大到 35 项的两种方式均通过此次对照。常规验证仍跑两份完整计划。
+
+### 之前的源码预览
 - [分配策略对照](../engineering/allocation-history.md#heap)新增 `cargo xtask smoke firmware-allocation`，保留 216 组基线并检查 70 个故障样本。25 次应用层分配错误在回滚后能继续提交，45 次内部普通分配失败终止。
 - [覆盖记录组合](../engineering/allocation-history.md#history)新增 `cargo xtask smoke audit-history`。离线读者按输入和版本核对分批记录，保留同版本命中和声明后六组结果均与完整重跑一致。
 

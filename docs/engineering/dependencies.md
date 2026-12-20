@@ -19,18 +19,22 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 执行 `cargo xtask profile portable`，可在 `riscv64gc-unknown-none-elf` 上构建并检查[十八个库](facade-store.md#portable)。默认入口 [`meros`](../../crates/meros/src/lib.rs) 与 [`meros-core`](../../crates/meros-core/src/lib.rs) 都启用 `#![no_std]`。开启 [`runtime`](../../crates/meros/Cargo.toml) 才显式引入 `std`，需在支持线程的主机上另行验证。[最小固件](facade-store.md#firmware)由最终程序提供分配器，在 QEMU 上完成了链接后的执行检查。
 
-[固件检查](../../tools/meros-virt/README.md)在独立工作区中仅依赖 `meros`。该最终程序提供可回收的分配器、设备访问、启动代码与链接脚本。`portable` 包含最终链接。用 `cargo xtask run firmware-heap-tests` 在主机上测试分配器，用 `cargo xtask smoke firmware-budgets` 在 QEMU 中复测[持续读写和分配失败](budgets-routes.md#verify)。
+[固件检查](../../tools/meros-virt/README.md)使用独立工作区，默认仅依赖本地 `meros`。该最终程序提供可回收的分配器、设备访问、启动代码与链接脚本。`portable` 包含最终链接。用 `cargo xtask run firmware-heap-tests` 在主机上测试分配器，用 `cargo xtask smoke firmware-budgets` 在 QEMU 中复测[持续读写和分配失败](budgets-routes.md#verify)。
 
 [写入预留试验](admission-coverage.md#verify)沿用同一个固件工作区。`cargo xtask smoke firmware-admission` 需要裸机目标、`qemu-system-riscv64` 和 `timeout`。预算估计和空间预留都在固件中，计算库无需依赖具体分配器。
 
 `cargo xtask run firmware-allocation-tests` 在主机检查实验驱动。`cargo xtask smoke firmware-allocation` 沿用上述环境，在模拟器中逐项比较[三种分配策略](allocation-history.md#heap)，再[逐个拒绝申请](allocation-history.md#recovery)核对能否继续提交。
 
+`cargo xtask smoke firmware-planned` 在固件中按[每次申请与释放](reservations-reuse.md#heap)安排写入。`cargo xtask smoke firmware-recovery` 另启用[固件清单](../../tools/meros-virt/Cargo.toml)中的 `recovery` 功能，通过可选的 `meros-store-memory` 直接依赖启用 [`fallible-writes`](../architecture/fallible-reservations.md)。这项功能默认关闭，验证时要使用同一份源码中的 `meros-types`、`meros-schema` 与 `meros-store-memory`。`cargo xtask run fallible-store-tests` 在主机上检查这条路径，`cargo xtask profile portable` 另查裸机编译。
+
 在 [libmeros 的候选设计](../proposals/libmeros.md#host)中，借用式操作先检查能否只用 Rust `core`，需要动态内存的实现再使用 `alloc`。带 `std` 的宿主按需接入工作线程、文件、管道和其他系统能力。先分别编译和测试这些组合，避免宿主或测试依赖掩盖计算库对 `std` 的需求。
 
-[交付参考实现](allocation-history.md#split)的两个包共用[独立工作区](../../tools/meros-proto/Cargo.toml)与锁文件，都设置了 `publish = false`。两包都不依赖计算库，计算库也不引入这两个包。应用可以同时调用两端。
+[记录图与主机读写](reservations-reuse.md#graph)共用[独立工作区](../../tools/meros-proto/Cargo.toml)与锁文件。依赖方向为 `meros-proto` → `meros-graph`。两个包和计算库之间没有相互依赖。应用可以同时调用两端。
 
-- [`meros-proto-graph`](../../tools/meros-proto/graph/Cargo.toml) 默认使用 `no_std + alloc`，没有第三方依赖。可选的 `serde` 功能支持序列化和反序列化，仍可脱离 `std` 编译。`cargo xtask profile portable` 单独检查这两种目标构建。
-- [`meros-proto`](../../tools/meros-proto/README.md) 启用图包的 `std` 和 `serde` 功能，使用 `serde` 与 `serde_json` 处理主机输入输出。`cargo xtask run proto-tests` 检查工作区的主机组合。[早期联合试验](joint-trial.md)只加载可信样本，参考库另验[重复键、预算和跨程序失败](reference-handoff.md)。
+- [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已独立发布到 crates.io。[默认配置](../../tools/meros-proto/graph/Cargo.toml)使用 `no_std + alloc`，没有第三方依赖。启用可选的 `serde` 仍可脱离 `std` 编译。`cargo xtask profile portable` 检查这两种目标构建。`cargo xtask run graph-tests package-graph` 分别测试独立图包和验证本地打包结果，不上传。
+- [`meros-proto`](../../tools/meros-proto/README.md) 保持 `publish = false`。它按版本和本地路径引用 `meros-graph`，启用图包的 `std` 和 `serde`，并重新导出原有图类型。主机输入输出使用 `serde` 与 `serde_json`。`cargo xtask run proto-tests` 检查主机组合。[早期联合试验](joint-trial.md)只加载可信样本，参考库另验[重复键、预算和跨程序失败](reference-handoff.md)。
+
+若程序同时使用两个包，可直接沿用 `meros_proto::Delivery`。另行引入 `meros_graph::Delivery` 时要[核对图包来源和版本](../../tools/meros-proto/README.md#选择依赖)。本地路径和 crates.io 上的同名同版本包会产生不同的 Rust 类型。
 
 [对照基准](../../benchmarks/meros-equivalent-control/Cargo.toml)的主程序直接依赖 `meros-core`。示例另用开发依赖。关系传播示例使用本地 `meros`，[Store 消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)和[查询路径示例](../../benchmarks/meros-equivalent-control/examples/route_evidence.rs)用 `serde` 定义回执，通过本地 `meros-proto` 输出查询结果。示例测试用本地 `meros-conformance` 检查 `ScanQuery` 与两种存储的组合。
 
@@ -41,6 +45,8 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 [第七批采集](admission-coverage.md#discovery)另用 [`meros-trace`](../../tools/meros-audit/src/bin/meros-trace.rs) 以 `-C instrument-coverage` 构建测试，逐项执行，从当前 Rust 工具链调用 `llvm-profdata` 和 `llvm-cov`。先用 `rustup component add llvm-tools` 安装工具，再单独运行 `cargo xtask smoke verify-guard` 和 `cargo xtask smoke audit-guard`。前者检查当前材料，后者[对照局部与完整重跑](admission-coverage.md#refresh)。常规 CI 与离线读者均不要求安装 LLVM 工具。
 
 `cargo xtask smoke audit-history` 使用同一套工具采集[跨输入、批次和版本的覆盖记录](allocation-history.md#history)。[比较采集成本](allocation-history.md#cost)时分别记录普通执行和额外的插桩执行。事后的局部补跑与完整重跑另计。离线读者只使用保存的材料。
+
+`cargo xtask smoke audit-reuse` 先按三种输入采集覆盖记录，再用[五种新输入](reservations-reuse.md#holdout)复核。完整对照需要 LLVM。独立的 `source-only` 读者只用声明和源码版本选取用例，无需插桩结果。比较[采集与补跑成本](reservations-reuse.md#cost)时，要保留这个对照。
 
 ## 检查一次变更
 

@@ -40,8 +40,8 @@ flowchart TD
 | --- | --- | --- |
 | [libmeros](../proposals/libmeros.md) | 可嵌入关系计算库体系的架构名称。以现有模块为基础，验证 `no_std + alloc` 和更小的只读输入 | 可在进程内直接返回值。只读操作可尝试直接读取原有数据，写入仍走数据拥有方的事务 |
 | [Meros Proto](../proposals/meros-proto.md) | 独立于语言的候选交付约定。说明交付范围、实例与引用、操作保证和失败边界 | 其他语言可以自行实现一端，无须链接 Rust 库或采用 Meros Store |
-| [`meros-proto-graph`](../../tools/meros-proto/graph/README.md) | 在内存中检查局部编号、记录种类与角色引用，按引用取闭包 | 默认只需 `no_std + alloc`。使用者提供记录和约定，无须启动 Store |
-| [`meros-proto`](../../tools/meros-proto/README.md) | 用 `std` 提供有界 JSON 读写，重新导出图类型 | 当前可读取文件、筛选并再交付。是否导入、如何映射业务身份、何时发布由调用者决定 |
+| [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) | 在内存中检查局部编号、记录种类与角色引用，按引用取闭包 | [独立发布](reservations-reuse.md#graph)，默认使用 `no_std + alloc`。使用者提供记录和约定，无须启动 Store |
+| [`meros-proto`](../../tools/meros-proto/README.md) | 依赖 `meros-graph` 并重新导出图类型，用 `std` 提供有界 JSON 读写 | 主机源码预览保留原有接口。是否导入、如何映射业务身份、何时发布由调用者决定 |
 
 [默认入口和它的普通依赖](facade-store.md#portable)共十八个库，都使用 `no_std + alloc`。在基础类型、DAG、五个语义包和五个机制包之上，`meros-core` 组合内存 Store、索引查询、传递推导和 CSR 编解码。四个默认实现之间没有普通依赖。`meros` 只在启用 `runtime` 时引入 `std` 和工作线程。计算库和交付库互不依赖。
 
@@ -52,6 +52,8 @@ flowchart TD
 [写入前的预算检查](admission-coverage.md#heap)由固件执行。它先按这一批的对象数和载荷大小估计用量，再让分配器查找一段足够大的连续空间。预留失败就不开事务。[拒绝后的验证](admission-coverage.md#refusal)先核对原状态，再保持同样的内存压力，提交一笔较小的更新。
 
 [第八批](allocation-history.md#heap)以同一组事务比较直接分配、连续预留和分段预留。分段允许从多处凑足预算，每次申请仍需连续空间。判断一次失败能否恢复，要看错误能否返回给应用，以及[能否在同一次启动中读回旧状态并再次提交](allocation-history.md#recovery)。
+
+[写入前的规划](reservations-reuse.md#heap)和[事务内的预留](reservations-reuse.md#recovery)分别由固件与存储实现负责。固件先按同类写入中每次分配的大小、对齐和存活期模拟放置。事务开始后，内存 Store 可选用 [`fallible-writes`](../architecture/fallible-reservations.md)，将撤销日志和关系绑定的预留失败作为错误返回。两项检查都不能保证任意分配失败后仍可继续执行。
 
 [文档索引](../../tools/evidence-index/src/handoff.rs)交付路径和链接，[测试证据工具](../../tools/meros-evidence/src/receipt.rs)用四个角色标识测试，[Store 消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)给出每个节点的预期入边和实际入边。[可切换查询引擎的示例](../../benchmarks/meros-equivalent-control/examples/route_evidence.rs)另记调用方、所选引擎、请求路径和实际读取入口的调用次数。
 
@@ -65,7 +67,9 @@ flowchart TD
 
 如果依赖清单漏登 `c038`，而先前已经观察到它使用会话，改动会话实现时，补跑范围就会从清单上的三项[扩大到 `derivation` 目标的 27 项](admission-coverage.md#refresh)。其中四项会暴露注入的故障。补跑成功可以提供新观察，漏登的依赖仍需复核。
 
-[多次执行的覆盖记录](allocation-history.md#history)还要区分输入、批次和版本。试验副本的同一个 `c039` 有时创建会话，有时调用索引查询，有时两者都不用。只留最后一次结果会丢失早先走过的路径。读者据当前版本的声明和各次命中选择补跑范围，另列迟到的旧版本。如何选择测试由[复核工具](../../tools/meros-audit/src/history.rs)决定，[`meros-proto-graph`](allocation-history.md#split) 负责检查图内的结构与引用。
+[多次执行的覆盖记录](allocation-history.md#history)还要区分输入、批次和版本。试验副本的同一个 `c039` 有时创建会话，有时调用索引查询，有时两者都不用。只留最后一次结果会丢失早先走过的路径。如何选择测试由[复核工具](../../tools/meros-audit/src/history.rs)决定，[`meros-graph`](../../tools/meros-proto/graph/README.md) 负责检查图内的结构与引用。
+
+[第九批](reservations-reuse.md#holdout)先确定补跑范围，再换五种输入。此前未观察到 `c053` 调用索引引擎，而它又位于另一个测试目标，扩大到已知调用者所在的整个目标仍会漏掉它。把与已审版本不符的两个测试文件所含用例也选入，重跑结果才与本轮完整执行相符。是否采信修改过的断言仍需审查。
 
 [同源交付试验](joint-trial.md#replay)用现有接口走通了其中一条路径。Store 提供已提交的读视图，应用把库内编号换成本批局部名，进程退出后独立程序从文件重算。三处检查分别有自己的依据。发送者看得见一个角色是否绑定了多人，读者看得见引用是否悬空，调用方知道管道里的进程是否全部成功。[实测反例](joint-trial.md#failures)说明为什么三者不能互相代替。
 

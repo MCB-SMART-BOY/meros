@@ -65,6 +65,8 @@ Rust 编译器先检查实现有没有提供所需接口。表中 `S` 代表所�
 
 **存储和事务。** 存储通过 `StoreTransaction` 提供一次事务期间的读写环境。`meros-transaction` 用 `TransactionalStore` 和 `TransactionCoordinator` 协调提交和撤销。事务中能读到自己刚写入的记录。组合时只有表中的四个位置，事务随存储一起换。`ComponentKind::Transaction` 和 `transaction.base` 用于单独校验事务标准声明。
 
+**写入预留。** 内存 Store 的 [`fallible-writes`](fallible-reservations.md) 是默认关闭的 Cargo 功能，Store 1.0 的能力声明保持不变。当前源码能把撤销日志和关系绑定的预留失败报告为 `MerosError::AllocationFailed`。事务中后续写入和提交应返回首个错误，失败的步骤不消耗新编号。先前成功发出的临时编号在回滚后也不能复用。用[定点注入](../engineering/reservations-reuse.md#recovery)检查这个实现的可恢复范围。
+
 **查询入口和引擎。** [任务示例](../../crates/meros/examples/readme_demo.rs)里的 `Query::new(core.store())` 直接读存储。替换引擎后，只运行这个示例看不出新引擎是否被调用。用 `core.relations_of(...)` 或 `core.objects_of_type(...)` 检查实际调用路径，再对照结果、排列顺序和错误。存储负责维护索引，查询引擎决定怎样利用索引找记录。
 
 **集合。** `ScopeRead` 读取成员，`ScopeRecord` 表示一次读取的记录，`ScopeMaterializer` 把计算结果存成有独立编号的新集合。若成员由只读函数 `ScopePredicate` 判定，就需要可选的 `DynamicScopeWrite`。提交使版本号前进时，按旧版本缓存的结果失效。事务内既不读也不写共享缓存。默认存储和测试用的 `SnapshotStore` 都支持这种动态集合。其他存储可以不提供它，仍能组合使用。
@@ -123,6 +125,8 @@ cargo test --locked -p meros-conformance --test composition
 
 **换输入时复核依赖。** [第八批对照](../engineering/allocation-history.md#history)让同一测试随输入选择不同组件。合并观察前先核对版本与计划中的批次。最后一次没有用到推导会话，不能取消此前在另一种输入下观察到的依赖。
 
+**检查新输入。** 用[未参与采集的输入](../engineering/reservations-reuse.md#holdout)对照完整重跑。只扩大到已知调用方所在的 Cargo 测试目标，仍可能漏掉另一个目标里的条件调用。按测试文件的已审版本扩大范围能发现本轮的遗漏，补跑通过后仍须审查改过的断言。
+
 <a id="standard-versions"></a>
 ## 怎样从标准查到具体规则？
 
@@ -177,6 +181,8 @@ cargo test --locked -p meros-conformance --test composition
 
 ### 从旧接口升级时查什么？
 
+- 单独使用第八批图包预览的程序改用 Cargo 包名 `meros-graph` 和 Rust 名 `meros_graph`。通过 `meros-proto` 使用图类型的程序仍可用 `meros_proto::Delivery`。若两种方式并用，须[核对版本和依赖来源](../../tools/meros-proto/README.md#选择依赖)。
+
 - `meros 0.3.1` 提供了只增删有变化的关系、按目标统计直接支持数的净变化，以及在进程内按版本回放近期变化的工具。`RelationRead::bindings_with_provenance` 允许存储用一次查找同时取得角色指向的对象和来源标记。标准版本和快照格式没有随之改变。
 - `meros 0.3.0` 调整了 [`RelationRead` 的接口](../../crates/semantics/meros-relation/CHANGELOG.md)。列举关系、按角色查找和读取绑定现在返回迭代器，可以逐条读取。Relation 1.0 规定的顺序和错误行为、CSR v1 格式都没有变。
 
@@ -186,12 +192,12 @@ cargo test --locked -p meros-conformance --test composition
 
 | 独立工程 | 使用的 Meros 代码 |
 | --- | --- |
-| [tools/meros-proto](../../tools/meros-proto/Cargo.toml) | 主机包 `meros-proto` 启用同一工作区内 [`meros-proto-graph`](../../tools/meros-proto/graph/Cargo.toml) 的 `serde` 和 `std`。图包可单独使用 `no_std + alloc`。两包均为[未发布的源码预览](../engineering/allocation-history.md#split) |
+| [tools/meros-proto](../../tools/meros-proto/Cargo.toml) | [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已[独立发布](../engineering/reservations-reuse.md#graph)，默认使用 `no_std + alloc`。`meros-proto` 仍为源码预览，启用本地 `meros-graph` 的 `serde` 和 `std`，保留原有读写和图类型入口 |
 | [tools/evidence-index](../../tools/evidence-index/Cargo.toml) | 使用本地 `meros` 构建文档索引，用本地 `meros-proto` 交付引用关系 |
 | [tools/meros-evidence](../../tools/meros-evidence/Cargo.toml) 和 [tools/meros-audit](../../tools/meros-audit/Cargo.toml) | 使用本地 `meros-proto`。采集时按需调用仓库中的测试或独立程序，离线复核无需链接 Store |
 | [tools/projection-prototype](../../tools/projection-prototype/Cargo.toml) | 历史原型，锁文件选用 crates.io 的 `meros-core 0.3.0` |
 | [benchmarks/meros-equivalent-control](../../benchmarks/meros-equivalent-control/Cargo.toml) | 通过相对路径使用本仓库的 `meros-core`。开发依赖含本地 `meros`、`meros-conformance`、`meros-proto` 及 `serde`，供示例与测试使用 |
-| [tools/meros-virt](../../tools/meros-virt/Cargo.toml) | 仅依赖本地 `meros` 的默认功能。固件自己提供堆分配器 |
+| [tools/meros-virt](../../tools/meros-virt/Cargo.toml) | 固件提供堆分配器，默认仅依赖本地 `meros`。`recovery` 另用本地 `meros-store-memory` 启用 `fallible-writes` |
 | [tools/meros-uah](../../tools/meros-uah/Cargo.toml) | 不依赖 Meros 库 |
 
 仓库外的 `meros-repo-index` 独立维护。核对 mcbtodo 的接入时要区分版本：本仓库记录的组合是 `meros 0.3.1` 和 `meros-dag 0.1.0`，而 [mcbtodo 0.2.3](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.2.3) 使用 crates.io 的 `meros 0.3.0` 并启用 `runtime`。以要验证的版本自己的 Cargo 清单和锁文件为准。

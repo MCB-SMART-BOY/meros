@@ -34,6 +34,12 @@
 
 [分段预留](../engineering/allocation-history.md#heap)能让一部分原先被拒的事务提交，也暴露了只按总量估算的风险。16 KiB 堆上已有 10 个常驻节点，新增一个带 64 B 载荷的对象和一条关系。固件从三段中预留了 2,624 B。申请 728 B 时，预留区还剩 1,360 B，最长一段却只有 576 B，固件随即终止。要判断哪一步还可以撤销，需[逐次注入分配失败](../engineering/allocation-history.md#recovery)，在同一次启动中检查原状态和下一笔提交。
 
+[第九批](../engineering/reservations-reuse.md#heap)先记录申请顺序、大小、对齐和释放时点，再按当前堆的空闲区安排每次申请。已经释放的块可以供后续申请复用。在上面那笔失败的写入中，固件重新规划后只需预留 2,512 B，分布在四段，最长 736 B。原先失败的 728 B 申请得以成功。
+
+固件只核对节点数、载荷宽度和批量，缺少对应轨迹或三项参数不符就拒绝原批次。即使三项参数一致，工具链、实现和插入历史的变化也可能改变分配顺序。写入成功后可以核对实际轨迹，无法靠这一步提前阻止未预见的申请。
+
+存储实现也能把部分失败交还给应用。当前源码为内存 Store 提供默认关闭的 [`fallible-writes`](../architecture/fallible-reservations.md)。事务插入或更新载荷、插入关系时先为撤销日志留出空间，插入关系还检查绑定向量的容量。预留失败会中止事务，后续写入和提交回放第一次错误。[逐次注入](../engineering/reservations-reuse.md#recovery)验证了这两处，树节点等普通分配仍可能导致终止。
+
 若将来有设备要求**完全无堆**，先写明记录上限、可用缓冲区和空间不足的表现。例如，访问集合已满时，返回到一半的材料不能冒充完整闭包。只有调用方能给出容量、错误处理与验收负载，才有依据选择固定容量实现。
 
 <a id="view"></a>
@@ -69,9 +75,9 @@
 
 ## 4. 把计算接到另一个程序
 
-本地使用时直接传值或借用视图。应用若已持有一批交付记录，可以直接用 [`meros-proto-graph`](../../tools/meros-proto/graph/README.md) 检查引用，借用检查后的视图取闭包。建索引、复制记录仍需分配内存。图包默认使用 `no_std + alloc`，[交叉编译检查](../engineering/allocation-history.md#split)独立于前述十八个计算库。
+本地使用时直接传值或借用视图。应用若已持有一批交付记录，可以直接用 [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 检查引用，借用检查后的视图取闭包。建索引、复制记录仍需分配内存。这个[独立发布的 Rust 包](../engineering/reservations-reuse.md#graph)默认使用 `no_std + alloc`，无需引入前述十八个计算库或主机读写库。
 
-离开进程时，应用选择可交付的范围和领域规则。主机上的 [`meros-proto`](../../tools/meros-proto/README.md) 复用图包，并负责在字节预算内读写一个 JSON 值。[文档索引](../../tools/evidence-index/src/handoff.rs)在应用层把计算和交付接在一起。库内算法无需知道对方程序名、文件路径或 JSON 字段。其他语言也可以独立实现一端。
+离开进程时，应用选择可交付的范围和领域规则。[`meros-proto` 主机源码预览](../../tools/meros-proto/README.md)复用 `meros-graph`，并负责在字节预算内读写一个 JSON 值。[文档索引](../../tools/evidence-index/src/handoff.rs)在应用层把计算和交付接在一起。库内算法无需知道对方程序名、文件路径或 JSON 字段。其他语言也可以独立实现一端。
 
 [独立 Store 消费者](../engineering/facade-store.md#consumer)在主机上把入边查询结果交给另一个程序。它保留目标身份和原始编号顺序，包括没有入边的节点。接收方可以据此区分空列表、遗漏观察和漏边。对照实验中的固件直接在本地检查答案，无需把交付库链接进固件。
 

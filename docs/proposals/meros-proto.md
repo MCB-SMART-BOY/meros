@@ -61,7 +61,7 @@
 
 ### Rust 参考库怎样完成一次筛选
 
-[Rust 参考实现](../engineering/allocation-history.md#split)由两个源码预览包组成，都设置了 `publish = false`。[`meros-proto-graph`](../../tools/meros-proto/graph/README.md) 默认使用 `no_std + alloc`，可直接检查内存中的记录图并沿引用筛选。[`meros-proto`](../../tools/meros-proto/README.md) 在主机上重新导出图类型，使用 `std` 处理文件和管道。拆分没有冻结交付约定。
+[Rust 参考实现](../engineering/reservations-reuse.md#graph)由两个包组成。[`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已独立发布到 crates.io，默认使用 `no_std + alloc`。应用在内存中构造记录图，用 [`Delivery::check`](../../tools/meros-proto/graph/README.md) 检查整份记录，再由 `View::select` 沿引用筛选。[`meros-proto`](../../tools/meros-proto/README.md) 仍是主机源码预览，依赖图包并重新导出原有类型，使用 `std` 处理文件和管道。图包的版本不决定 `meros-trial/1` 的兼容性，交付约定仍在试验。
 
 以[引用与评审题](proto-trial.md#task)和[真实索引导出](../../tools/evidence-index/README.md#handoff)为例，程序按以下步骤完成一次筛选。
 
@@ -91,6 +91,12 @@
 [离线读者](../../tools/meros-audit/src/history.rs)按计划确定输入次序，另列迟到的旧版本。把声明与同版本的全部命中合并时，若缺少 `session` 的第二批，就把 `c039` 至 `c076` 一并列入补跑范围。旧版本即使交齐也不能填补缺口。
 
 材料齐全时，分别给两个组件注入故障，用三种输入对照局部补跑与完整重跑。只按声明、只看每项最后一次观察、合并声明与同版本命中，六组中分别有 4、5、6 组结果一致。合并策略找出了全部失败，也额外执行了四次在完整重跑中通过的测试。选择时还要计入[采集覆盖记录的成本](../engineering/allocation-history.md#cost)。这些观察无法保证未来输入走过的每一条路径都已记录。
+
+[第九批](../engineering/reservations-reuse.md#holdout)在同一份测试源码中保留三处条件调用。读者先用三种输入的记录选定补跑范围，再用未参与采集的五种输入验证。以 `duplicate-indexed` 为例，`c053` 这时才通过索引引擎读回两条端点相同、编号不同的关系。引擎漏掉第一条时，历史命中的并集漏选了这个测试。扩到所有已知调用者所在的测试目标也找不到它，因为它属于另一个目标。
+
+两个组件各注入一次故障，每轮共比较十组结果。仅按声明、只取最近观察、合并声明与命中、再扩大到同一测试目标，分别漏掉 5、4、3、1 次失败。
+
+本轮有两个测试文件与已审版本不同。把这两个文件中的用例全部纳入，无论从并集还是从声明出发，每组都选到相同的 35 项，合并结果逐项符合 76 项完整重跑。只用声明和文件版本就能作出这次选择，比较[采集与复用成本](../engineering/reservations-reuse.md#cost)时应单列这种方法。补跑可用于发现失败，改过的断言仍须审查。
 
 ### 程序不认识对方，使用者如何知道往哪里接？
 

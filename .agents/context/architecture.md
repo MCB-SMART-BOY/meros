@@ -57,7 +57,9 @@
 
 [三种分配策略](../../docs/engineering/allocation-history.md#heap)用 `cargo xtask run firmware-allocation-tests` 检查主机驱动，再用 `cargo xtask smoke firmware-allocation` 在 QEMU 中对照。分段预留要核对每次申请所需的连续空间。[逐次注入失败](../../docs/engineering/allocation-history.md#recovery)时，只有在同一次启动中读回旧状态并继续提交，才能确认这次回滚后仍可写入。
 
-[交付参考实现](../../docs/engineering/allocation-history.md#split)的图包独立于十八个计算库。`cargo xtask profile portable` 另查 `meros-proto-graph` 的默认和 `serde` 两种配置。用 `cargo xtask run proto-tests` 检查主机组合。图内引用正确仍需另查跨批次的版本和身份。
+[按申请轨迹预留](../../docs/engineering/reservations-reuse.md#heap)用 `cargo xtask smoke firmware-planned`，先核对申请的大小、对齐与释放时点，再区分写前拒绝、原批提交和终止。`cargo xtask smoke firmware-recovery` 另启用内存 Store 的 [`fallible-writes`](../../docs/architecture/fallible-reservations.md)。核对首错回放、编号、索引和[同一次启动中的再次提交](../../docs/engineering/reservations-reuse.md#recovery)。可恢复范围限于已检查的预留。
+
+[`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已[独立发布](../../docs/engineering/reservations-reuse.md#graph)。主机源码预览 `meros-proto` 依赖它并保留原有接口。两包均独立于十八个计算库。`cargo xtask profile portable` 另查图包的默认和 `serde` 两种配置，`cargo xtask run graph-tests proto-tests` 检查独立图包和主机组合。
 
 ## 拿到回执或快照，能确认什么？
 
@@ -68,6 +70,8 @@
 [第七批联合复核](../../docs/engineering/admission-coverage.md#verify)需当前工具链的 `llvm-tools`。用 `cargo xtask smoke verify-guard` 对照程序可枚举的调用方、登记路径和逐项覆盖观察。用 `cargo xtask smoke audit-guard` 检查漏登或绕行时的[补跑范围](../../docs/engineering/admission-coverage.md#refresh)。分别核对普通执行和额外的覆盖率执行。覆盖图缺少测试与组件的配对记录时拒收。补跑后仍须处理未登记的调用方、依赖和待审断言。
 
 [第八批复核](../../docs/engineering/allocation-history.md#verify)也需要 `llvm-tools`。用 `cargo xtask smoke audit-history` 对照三种补跑策略。按[计划顺序](../../docs/engineering/allocation-history.md#history)核对各输入的批次，另列迟到的旧版。缺批时保留该批全部用例，同版本较早的命中也不能被后一次未命中抹去。分别统计漏掉的失败、额外执行的通过项与[采集成本](../../docs/engineering/allocation-history.md#cost)。
+
+[第九批复核](../../docs/engineering/reservations-reuse.md#verify)用 `cargo xtask smoke audit-reuse`。先固定选择，再换[未参与采集的输入](../../docs/engineering/reservations-reuse.md#holdout)。已知调用者所在目标之外仍可能有遗漏。对照声明加待审测试文件的选择，单独核算[采集与补跑成本](../../docs/engineering/reservations-reuse.md#cost)。补跑不能批准待审断言。
 
 - [进程内 Runtime](../../docs/engineering/runtime.md#提交和失败)按分区串行，独立分区可并行。分别核对入队、Store 提交、业务耐久、结果交付与外部效果。丢票不取消已接纳的写；响应丢失时先按业务操作 ID 查持久记录，再决定是否重试。
 - [图投影](../../docs/engineering/architecture.md#用工作区检验边界)只发布已提交的结果。业务已落盘而图更新失败时，从权威状态追赶或重建，查询标明已应用版本。进程内有界回放遇缺口取快照，重启或回退更换世代。只有确认同库、可信且覆盖完整，才能把缺失当作删除；见[旧投影不覆盖 WorkItem 的反例](../../tools/projection-prototype/docs/l2-validation.md#limitations)。

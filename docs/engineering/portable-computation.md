@@ -16,7 +16,11 @@
 
 [逐次注入失败](allocation-history.md#recovery)时，25 次应用申请返回错误，能在原 Store 上核对回滚并继续提交。45 次内部普通申请失败导致终止。每次重新启动都会重建初始状态，无法从下一次成功推断上次已经回滚。
 
-[记录图的交叉编译](allocation-history.md#split)另查 `meros-proto-graph`。这个包独立于应用入口的十八个库，默认和启用 `serde` 两种配置都可用 `no_std + alloc`。固件实验只依赖默认 `meros`，没有在模拟器里运行记录图。
+[第九批](reservations-reuse.md#heap)先在 64 KiB 堆上记录 24 种写入的分配顺序、大小、对齐和释放时点。固件用当前堆的空闲区模拟这些申请，再决定能否开启事务。`cargo xtask smoke firmware-planned` 在原来的 216 组中完成 157 笔写入，含上轮直接分配能写完、分段预留却终止的全部 9 笔。其余 59 笔在写入前被拒，其中 12 笔总量不足、47 笔受碎片影响。拒绝后都能提交小事务，全程没有终止。这个结果只覆盖已校准的写入。
+
+[事务中的失败](reservations-reuse.md#recovery)另用 `cargo xtask smoke firmware-recovery` 复现。这次显式启用内存 Store 的 [`fallible-writes`](../architecture/fallible-reservations.md)。在相同的 70 次单点注入中，应用能处理原来的 25 次失败，另有 10 次撤销日志和 5 次关系绑定的预留失败返回给调用者。这 40 次都能在同一个 Store 上回读并继续提交，其余 30 次仍使固件终止。
+
+[记录图的交叉编译](reservations-reuse.md#graph)另查已发布的 [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0)。这个包独立于应用入口的十八个库，默认和启用 `serde` 两种配置都可用 `no_std + alloc`。上述固件没有链接或运行记录图包。
 
 两种注册表分别测量。[类型注册表](evidence-verification.md#cost)有两种普通查询变慢，部分规模的内存占用增加。[编解码注册表](obligation-audit.md#registry)在 512 种类型、无捕获闭包时，建表峰值从 166,792 降到 110,752 字节。同一负载下，整份快照的恢复时间在首次测量中略增，在复测中略降。
 
