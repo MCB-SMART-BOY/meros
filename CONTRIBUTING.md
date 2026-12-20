@@ -4,13 +4,13 @@
 
 如果只想了解 Meros 能做什么，从[首页](README.md)和[上手指南](docs/guides/getting-started.md)读起。下面用的是你下载的仓库源码；只需会在终端运行命令、用编辑器查找文字，第一次练习用不到 Rust 语法。
 
-本仓库维护模块化的 `meros`、规范与参考工具。独立包 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 有自己的源码、测试和发行流程。修改共同计算行为前，请核对[职责划分](docs/engineering/architecture.md#modules)和[迁移对照](docs/guides/library-choice.md#migration)，在受影响的实现中分别验证。
+本仓库维护 `meros` 的应用接口、DAG、兼容导出、一致性测试、规范和参考工具。底层实现与类型在 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 维护。修改底层行为时先在独立库补回归测试并发布，再在这里升级依赖，按[职责划分](docs/engineering/architecture.md#modules)和[迁移对照](docs/guides/library-choice.md#migration)复核调用方。
 
 ## 在本地试一次小改动
 
 用 [rustup](https://rustup.rs/) 安装最新稳定版 Rust，使用默认工具链。随附的 Cargo 负责编译和运行程序。
 
-**只做练习**，用[入门指南](docs/guides/getting-started.md)下载的固定发布版 `v0.3.1` 就够了。**准备贡献改动**，请用当前开发版。已有所需源码，可以跳过下载，直接运行下面的 `cargo run` 命令。
+**只做练习**，用[入门指南](docs/guides/getting-started.md)下载的固定发布版 `v0.4.0` 就够了。**准备贡献改动**，请用当前开发版。已有所需源码，可以跳过下载，直接运行下面的 `cargo run` 命令。
 
 首次下载开发版时，在存放项目的文件夹里打开终端。如果已经有 `meros` 文件夹，就在它的上一级操作。确认这里还没有 `meros-dev` 文件夹，再逐行运行。第一行用 [Git](https://git-scm.com/downloads) 下载默认分支（当前为 `master`）的最新代码，第二行进入新副本：
 

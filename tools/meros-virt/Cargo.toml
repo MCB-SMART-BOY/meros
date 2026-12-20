@@ -27,7 +27,6 @@ test = true
 
 [dependencies]
 meros = { path = "../../crates/meros" }
-meros-store-memory = { path = "../../crates/implementations/meros-store-memory", optional = true, features = ["fallible-writes"] }
 
 [features]
 stress = []
@@ -35,7 +34,7 @@ exhaust = ["stress"]
 admission = []
 allocation = ["admission"]
 planned = ["allocation"]
-recovery = ["allocation", "dep:meros-store-memory"]
+recovery = ["allocation", "meros/fallible-writes"]
 joint = ["planned", "recovery"]
 endurance = ["joint"]
 

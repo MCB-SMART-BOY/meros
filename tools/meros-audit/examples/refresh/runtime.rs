@@ -1,10 +1,11 @@
 //! Prebuild once. Change the runtime request only. Produce both isolated
 //! and shared evidence, keeping each independent producer's cache private.
-use super::{Lab, Result, evolution::snapshot, execute, reuse::save};
+use super::{Lab, Result, execute};
 use meros_audit::{
-    digest,
+    digest, registry,
     runtime::{Bundle, Job, Plan, observations},
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,34 +20,90 @@ const PRODUCERS: [&str; 7] = [
 ];
 const READERS: [&str; 3] = ["failures", "paths", "sizes"];
 
+fn save(lab: &Lab, name: &str, value: &impl Serialize) -> Result<()> {
+    fs::write(file(lab, name), serde_json::to_vec_pretty(value)?)?;
+    Ok(())
+}
+
+fn snapshot(lab: &Lab) -> Result<BTreeMap<String, String>> {
+    let library = registry::resolve(&lab.source.join("Cargo.toml"))?;
+    library.check_consumer(
+        &lab.source
+            .join("benchmarks/meros-equivalent-control/Cargo.toml"),
+    )?;
+    let mut files = library.files()?;
+    for entry in walkdir::WalkDir::new(&lab.source)
+        .into_iter()
+        .filter_entry(|entry| entry.file_name() != "target")
+    {
+        let entry = entry?;
+        if entry.file_type().is_dir() {
+            continue;
+        }
+        if !entry.file_type().is_file() {
+            return Err("unexpected input in experiment checkout".into());
+        }
+        let path = entry.path();
+        let name = path
+            .strip_prefix(&lab.source)?
+            .to_str()
+            .ok_or("non-UTF8 input")?
+            .replace('\\', "/");
+        if files.insert(name, digest(&fs::read(path)?)).is_some() {
+            return Err("duplicate input path".into());
+        }
+    }
+    Ok(files)
+}
+
 fn workspace(lab: &Lab) -> Result<Job> {
     let bytes = execute(Command::new("cargo").current_dir(&lab.source).args([
         "metadata",
         "--format-version",
         "1",
-        "--no-deps",
         "--locked",
     ]))?;
     let meta: Value = serde_json::from_slice(&bytes)?;
     let packages = meta["packages"].as_array().ok_or("no workspace")?;
-    let mut names = Vec::new();
+    // The workspace now delegates to a registry package. Use Cargo's
+    // resolved normal edges, keeping distinct versions of a crate separate.
+    let mut names = BTreeMap::new();
     for p in packages {
-        names.push(p["name"].as_str().ok_or("unnamed package")?);
+        let name = p["name"].as_str().ok_or("unnamed package")?;
+        let version = p["version"].as_str().ok_or("unversioned package")?;
+        let id = p["id"].as_str().ok_or("missing package id")?;
+        if names.insert(format!("{name}@{version}"), id).is_some() {
+            return Err("ambiguous package name and version".into());
+        }
     }
-    names.sort();
+    let positions: BTreeMap<_, _> = names
+        .values()
+        .copied()
+        .enumerate()
+        .map(|(i, id)| (id, i))
+        .collect();
+    let position = |id: &Value| -> Result<usize> {
+        let id = id.as_str().ok_or("missing package id")?;
+        Ok(*positions.get(id).ok_or("unknown package id")?)
+    };
     let mut edges = BTreeSet::new();
-    for p in packages {
-        let from = names.binary_search(&p["name"].as_str().unwrap()).unwrap();
-        for dep in p["dependencies"].as_array().ok_or("missing dependencies")? {
-            if dep["kind"].is_null()
-                && let Ok(to) =
-                    names.binary_search(&dep["name"].as_str().ok_or("unnamed dependency")?)
+    for node in meta["resolve"]["nodes"]
+        .as_array()
+        .ok_or("missing resolved graph")?
+    {
+        let from = position(&node["id"])?;
+        for dep in node["deps"].as_array().ok_or("missing dependencies")? {
+            if dep["dep_kinds"]
+                .as_array()
+                .ok_or("missing dependency kinds")?
+                .iter()
+                .any(|k| k.get("kind") == Some(&Value::Null))
             {
-                edges.insert((from, to));
+                edges.insert((from, position(&dep["pkg"])?));
             }
         }
     }
-    save(lab, "packages", &names)?;
+    save(lab, "packages", &names.keys().collect::<Vec<_>>())?;
     Ok(Job {
         engine: "indexed".into(),
         path: "engine".into(),

@@ -1,6 +1,6 @@
 # 首批重构验收 · 先交付文档图，再决定查哪一页
 
-**两条路径已经可以分别使用。** 底层 [`meros-types`](../../crates/foundation/meros-types/src/lib.rs) 和 [`meros-dag`](../../crates/mechanisms/meros-dag/src/lib.rs) 只依赖 `core` 与 `alloc`。带 `std` 的 [`meros-proto`](../../tools/meros-proto/README.md) 负责读写和检查一份局部记录图。[文档索引](../../tools/evidence-index/src/handoff.rs)通过 `meros` 提取路径与链接，导出程序退出后，另一个进程无需访问仓库、状态文件或 Store 就能反查。
+**两条路径已经可以分别使用。** 底层 [`meros-types`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/foundation/meros-types/src/lib.rs) 和 [`meros-dag`](../../crates/mechanisms/meros-dag/src/lib.rs) 只依赖 `core` 与 `alloc`。带 `std` 的 [`meros-proto`](../../tools/meros-proto/README.md) 负责读写和检查一份局部记录图。[文档索引](../../tools/evidence-index/src/handoff.rs)通过 `meros` 提取路径与链接，导出程序退出后，另一个进程无需访问仓库、状态文件或 Store 就能反查。
 
 [操作示例](../../tools/evidence-index/README.md#handoff) · [底层构建](#portable) · [四轮对照](#replay) · [复查方法](#verify)
 

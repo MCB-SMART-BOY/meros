@@ -2,6 +2,17 @@
 
 ## 开发中
 
+## v0.4.0
+
+- `meros` 直接使用 `libmeros` 的 Store、编号、错误和事务。普通依赖树含自身共三个包。
+- 默认支持 `no_std + alloc`，同步升级到 `meros-dag 0.1.1`。主机线程由 `runtime` 开启。
+- 新增 `Links` 复用两个角色名，正反查询保留每条关系的身份。原有的查询和构建器仍可用。
+- `meros-core 0.5` 保留兼容导入，`meros-conformance 0.4` 使用相同的组件接口。见[升级步骤与调用方对照](v0.4.md)。
+
+## 0.4 之前的源码预览
+
+下列实验按当时源码记录。需要直接修改旧实现的故障注入实验请检出 [meros-preview-wave11](https://github.com/MCB-SMART-BOY/meros/tree/meros-preview-wave11)。
+
 ### 第十一批源码预览
 
 - [未知插删历史和连续失败](../engineering/unknown-runtime.md#history)新增 `cargo xtask smoke firmware-endurance`。保留第十批联合实验，按相同空闲区比对四种策略，在主分配路径持续拒绝时检查多轮撤销。
@@ -69,7 +80,7 @@
 
 | 如果实现或调用了 | 迁移方式 |
 | --- | --- |
-| [`RelationRead`](../../crates/semantics/meros-relation/src/lib.rs) 或 [`Query`](../../crates/meros/src/query.rs) | `relations_of`、`involving_role`、`bindings_of` 返回迭代器。改用 `.count()` 或 `.next()`，写入前先收集仍需使用的 ID。角色名借用读取视图。`QueryEngine` 和 `relation_record` 保留自有结果 |
+| [`RelationRead`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/semantics/meros-relation/src/lib.rs) 或 [`Query`](../../crates/meros/src/query.rs) | `relations_of`、`involving_role`、`bindings_of` 返回迭代器。改用 `.count()` 或 `.next()`，写入前先收集仍需使用的 ID。角色名借用读取视图。`QueryEngine` 和 `relation_record` 保留自有结果 |
 | `DerivationRead::derivation_bindings_of` | 返回 `Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError>`，可直接转交 `bindings_of(id)`。仅在视图结束后仍需保留角色名时复制 |
 | 自定义推导引擎 | 构造 `DerivationProduct` 时传入 `SchemaId`、规则、按规则顺序的 `endpoints: [from, to]` 和 `inputs: [first, second]`。`binding_refs()` 借用数组。使用 `DerivationPlan::try_new(products)` 在应用前拒绝重复触发、前向引用与跨 Schema 产品引用 |
 | `TransactionWrite` | 实现 `check_write(&self) -> Result<(), MerosError>`，中止后返回首个写错误，空计划同样受检。`meros_core::apply_derivation_plan` 可在规划所用视图内应用 |

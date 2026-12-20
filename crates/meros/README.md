@@ -4,60 +4,42 @@ Meros is an embedded Rust library for relational computing. Store your own Rust 
 
 Record a citation once and look it up as an outgoing link or a backlink. Each citation has its own ID, so a review can refer to that specific citation, the reviewer and the supporting report.
 
-This crate is the modular entry point. For a single dependency-free `no_std + alloc` crate, see [libmeros](https://github.com/MCB-SMART-BOY/libmeros). Pick one per store. They define distinct Rust types. The DAG, change window and optional host runtime belong to `meros`.
+Add `meros` for the application API. It uses [libmeros](https://crates.io/crates/libmeros) directly. Values from the same resolved version of `libmeros` work here without conversion.
 
 ## Installation
 
-Use the latest [stable Rust](https://rustup.rs/). For an existing project, run just the last command in its directory.
-
 ```sh
-cargo new notes
-cd notes
-cargo add meros@0.3.1
+cargo add meros@0.4.0
 ```
 
 ## Quickstart
 
-Save this program as `src/main.rs` in the new project and run `cargo run`. It checks that both queries return the ID of the same citation and exits silently on success.
+Save this as `src/main.rs` and run `cargo run`. Both lookups return the same relation ID. Each insertion keeps its own identity, even for a repeated pair.
 
 ```rust
-use meros::{Provenance::Declared, prelude::*};
+use meros::{Links, MerosError, Provenance::Declared, Store};
 
 fn main() -> Result<(), MerosError> {
-    let mut store = Store::new();
-    store.register_type::<&str>("note")?;
-    let note = RoleTarget::Data("note".into());
-    SchemaBuilder::new("cites")
-        .exactly_one("source", note.clone())
-        .exactly_one("target", note)
-        .register(&mut store)?;
+    let mut db = Store::new();
+    db.register_type::<&str>("note")?;
+    let cites = Links::new("cites", "from", "to");
+    cites.register(&mut db, "note", "note")?;
 
-    let a = store.insert("Cache design", Declared)?;
-    let b = store.insert("Load test results", Declared)?;
-    let roles = [("source", a), ("target", b)];
-    let citation = store.insert_relation("cites", &roles, Declared)?;
+    let a = db.insert("Cache design", Declared)?;
+    let b = db.insert("Test results", Declared)?;
+    let id = cites.insert(&mut db, a, b, Declared)?;
 
-    let query = Query::new(&store);
-    let id = citation.object_id();
-    assert!(query.involving_role("cites", "source", a)?.eq([id]));
-    assert!(query.involving_role("cites", "target", b)?.eq([id]));
+    assert!(cites.sources(&db, b)?.eq([(id, a)]));
+    assert!(cites.targets(&db, a)?.eq([(id, b)]));
     Ok(())
 }
 ```
 
-[API reference](https://docs.rs/meros/0.3.1/meros/) · [Task planner example](examples/readme_demo.rs) · [Getting started (Chinese)](../../docs/guides/getting-started.md)
+[`Links`](https://docs.rs/meros/0.4.0/meros/struct.Links.html) holds the schema name and two role names. Use `insert_in` inside a transaction. Use `Store::register_schema` directly when you need optional or repeated roles, a third role, or a reference to a relation.
 
-## Using the workspace version without the standard library
+## Using the library without the standard library
 
-The workspace facade builds with `no_std` and `alloc` by default. The [default composition](../meros-core/README.md), DAG helpers, synchronous `commit` and `ChangeWindow` all work without a thread scheduler. Choose a target with pointer-width atomics. For a bare-metal executable, supply startup code, a global allocator and a panic handler.
-
-Keep the `runtime` feature disabled for bare-metal builds. It uses `std` for an owner thread, a bounded mailbox and ticket synchronization. From the repository root, check the portable libraries on RISC-V and exercise the owner threads on your host.
-
-```sh
-rustup target add riscv64gc-unknown-none-elf
-cargo xtask profile portable
-cargo xtask smoke runtime
-```
+Both `meros` and `libmeros` use `no_std + alloc` by default. Supply an allocator on a target with pointer-width atomics. The optional `runtime` feature uses host threads and `std`. The `fallible-writes` feature forwards to `libmeros` and checks reservations for undo logs and relation bindings. Other allocations may still terminate the process on exhaustion.
 
 ## Prelude
 
@@ -65,7 +47,7 @@ cargo xtask smoke runtime
 
 ## Facade helpers
 
-The **facade** is the set of shortcuts `meros` offers on top of the component interfaces. The example above uses two: `SchemaBuilder` and `Query`.
+The **facade** is the set of shortcuts `meros` offers on top of the component interfaces. Start with `Links` for named pairs. Use `SchemaBuilder` and `Query` for more general schemas and read views.
 
 | Task | API | What to check |
 | --- | --- | --- |
@@ -101,13 +83,13 @@ Await the ticket once or call `wait()`. Clone the returned `Arc<Commit<T>>` to s
 
 `MerosCore::builder()` selects storage, query algorithms, rules for deriving new relations and the snapshot format. The store supplies transactions. Compare two stores in the [modular example](examples/modular_architecture.rs), then check the [composition contracts](../meros-core/README.md) and [conformance suites](../meros-conformance/README.md).
 
-This crate implements **Meros Facade 1.0**, profile `facade.default`. Its [direct runtime dependencies](Cargo.toml) are `meros-core` and `meros-dag`. The [standard range](../../docs/architecture/compatibility.md) is `^1.0`. Crate versions evolve independently; the `0.x` Rust API can change incompatibly. Check the [changelog](CHANGELOG.md) before upgrading.
+This crate implements **Meros Facade 1.0**, profile `facade.default`. Its [direct runtime dependencies](Cargo.toml) are `libmeros` and `meros-dag`. The [standard range](../../docs/architecture/compatibility.md) is `^1.0`. Crate versions evolve independently; the `0.x` Rust API can change incompatibly. Check the [changelog](CHANGELOG.md) before upgrading.
 
 ## Resource, concurrency and recovery boundaries
 
 - The default `Store` and `DefaultMerosCore` cannot be shared by reference across threads (`!Sync`). Each owner processes jobs serially. Independent owners may run concurrently, with no atomic commit across owners.
-- State lives in memory. To keep it after exit, `BoundStore` can export and recover a complete snapshot in the [CSR v1 format](../implementations/meros-codec-csr/README.md) tied to a fixed `StoreId`. Scopes whose members are computed by Rust functions cannot be exported. Applications handle file publication and crash recovery.
-- [Transitive derivation](../implementations/meros-derivation-transitive/README.md) can store indirect dependencies together with the IDs of the links that first produced them. Deleting an input does not retract the conclusion or its history. Budget space for both.
+- State lives in memory. To keep it after exit, `BoundStore` can export and recover a complete snapshot in the [CSR v1 format](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/csr.rs) tied to a fixed `StoreId`. Scopes whose members are computed by Rust functions cannot be exported. Applications handle file publication and crash recovery.
+- [Transitive derivation](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/transitive.rs) can store indirect dependencies together with the IDs of the links that first produced them. Deleting an input does not retract the conclusion or its history. Budget space for both.
 - The [project roadmap](../../docs/roadmap.md) distinguishes current features from proposed ones.
 
 ## Documentation and contributing

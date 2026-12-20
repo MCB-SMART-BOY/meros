@@ -1,15 +1,15 @@
 //! Unified read-only query facade over any [`StoreRead`] implementation.
 //!
 //! [`Query`] is a thin convenience wrapper around the public read contracts
-//! re-exported by `meros-core`. It does not add Core semantics, cache state or
+//! provided by `libmeros`. It does not add Core semantics, cache state or
 //! alter transaction read consistency. All reads use the same
 //! borrowed store. Because the wrapper only requires [`StoreRead`], it works
-//! uniformly with the default [`Store`](meros_core::Store),
-//! [`BoundStore`](meros_core::BoundStore), snapshot views and any other
+//! uniformly with the default [`Store`](libmeros::composition::Store),
+//! [`BoundStore`](libmeros::composition::BoundStore), snapshot views and any other
 //! compatible backend.
 
 use alloc::vec::Vec;
-use meros_core::{MerosError, ObjectId, Provenance, Revision, StoreRead};
+use libmeros::composition::{MerosError, ObjectId, Provenance, Revision, StoreRead};
 
 /// Borrowed read-only query facade over any [`StoreRead`] implementation.
 ///
@@ -33,8 +33,8 @@ impl<'a, S: StoreRead> Query<'a, S> {
 
     /// All data object ids registered under `type_key`, in ascending id order.
     ///
-    /// The filter uses [`meros_core::ObjectRead::object_ids`] and
-    /// [`meros_core::ObjectRead::type_key_of`] from the public read contracts, so it works
+    /// The filter uses [`libmeros::composition::ObjectRead::object_ids`] and
+    /// [`libmeros::composition::ObjectRead::type_key_of`] from the public read contracts, so it works
     /// on every [`StoreRead`] implementation rather than depending on a
     /// concrete backend's inherent methods.
     pub fn objects_of_type(&self, type_key: &str) -> Vec<ObjectId> {

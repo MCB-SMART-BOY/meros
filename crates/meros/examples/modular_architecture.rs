@@ -1,10 +1,10 @@
 //! Modular architecture example: official default composition and custom Store composition.
 
-use meros_conformance::SnapshotStore;
-use meros_core::{
+use meros::composition::{
     CapabilityProvider, MerosCore, MerosError, Multiplicity, Provenance, RoleTarget, StoreRead,
     StoreWrite, TransactionWrite, TransactionalStore, TypeKey,
 };
+use meros_conformance::SnapshotStore;
 
 #[derive(Clone, Copy, Debug)]
 struct Note;
@@ -54,7 +54,7 @@ where
 }
 
 fn main() -> Result<(), MerosError> {
-    build_and_run(meros_core::Store::new(), "default")?;
+    build_and_run(meros::composition::Store::new(), "default")?;
     build_and_run(SnapshotStore::default(), "custom-store")?;
     Ok(())
 }

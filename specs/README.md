@@ -35,43 +35,32 @@ Tests show what the current code does. If a result appears to contradict a speci
 
 If you are replacing a component, find its **module standard** below. A standard describes the behavior required of any implementation, regardless of language. Each of the 12 standards maps its rules to clauses in the frozen specifications. These mappings are normative traceability links; they do not modify the frozen texts. Each standard covers Data Model, Operations, Semantics, Invariants, State, Failure, Interoperability and Conformance.
 
-| Standard module | Document | Reference/default crates |
+The following paths refer to the [libmeros 0.1.0 source tree](https://github.com/MCB-SMART-BOY/libmeros/tree/v0.1.0/src) unless noted. A standard identifies behavior. Its implementations may share one Rust package.
+
+| Standard module | Document | Reference source |
 | --- | --- | --- |
-| Foundation / Identity & Types | [foundation/standard.md](foundation/standard.md) | `meros-types` |
-| Object | [object/standard.md](object/standard.md) | `meros-object` |
-| Provenance | [provenance/standard.md](provenance/standard.md) | `meros-provenance` |
-| Schema | [schema/standard.md](schema/standard.md) | `meros-schema` |
-| Scope | [scope/standard.md](scope/standard.md) | `meros-scope` |
-| Relation | [relation/standard.md](relation/standard.md) | `meros-relation` |
-| Query | [query/standard.md](query/standard.md) | `meros-query`, `meros-query-indexed` |
-| Store | [store/standard.md](store/standard.md) | `meros-store`, `meros-store-memory` |
-| Transaction | [transaction/standard.md](transaction/standard.md) | `meros-transaction` |
-| Derivation | [derivation/standard.md](derivation/standard.md) | `meros-derivation`, `meros-derivation-transitive` |
-| Codec | [codec/standard.md](codec/standard.md) | `meros-codec`, `meros-codec-csr` |
-| Conformance | [conformance/standard.md](conformance/standard.md) | `meros-conformance` |
+| Foundation / Identity & Types | [foundation/standard.md](foundation/standard.md) | `types.rs`, `types/` |
+| Object | [object/standard.md](object/standard.md) | `object.rs`, `object/types.rs` |
+| Provenance | [provenance/standard.md](provenance/standard.md) | `provenance.rs` |
+| Schema | [schema/standard.md](schema/standard.md) | `schema.rs`, `schema/definition.rs` |
+| Scope | [scope/standard.md](scope/standard.md) | `scope.rs`, `memory/scope.rs`, `memory/dynamic.rs` |
+| Relation | [relation/standard.md](relation/standard.md) | `relation.rs`, `memory/relation.rs` |
+| Query | [query/standard.md](query/standard.md) | `query.rs`, `query/engine.rs`, `indexed.rs` |
+| Store | [store/standard.md](store/standard.md) | `store.rs`, `memory/` |
+| Transaction | [transaction/standard.md](transaction/standard.md) | `transaction.rs`, `memory/transaction.rs` |
+| Derivation | [derivation/standard.md](derivation/standard.md) | `derivation.rs`, `transitive.rs`, `transitive/session.rs` |
+| Codec | [codec/standard.md](codec/standard.md) | `codec.rs`, `codec/bound_store.rs`, `csr.rs` |
+| Conformance | [conformance/standard.md](conformance/standard.md) | [meros-conformance](../crates/meros-conformance/src/lib.rs) in this repository |
 
-Standard versions are independent of Rust library (crate) versions. Rust implementations declare the standard version and the groups of capabilities they support (profiles) through `meros_types::CapabilityProvider` and package metadata. Third-party implementations depend only on the interface crates and run the shared behavior checks (public conformance suites).
+Standard versions are independent of Rust package versions. Implementations use `libmeros::composition::CapabilityProvider` to report their standards and supported profiles. Run the [conformance suites](../crates/meros-conformance/README.md) against the same types.
 
-Use the [compatibility matrix](../docs/architecture/compatibility.md) to match versions, required profiles and tests to your component. [MMAS-001](../docs/architecture/mmas-001-modular-architecture.md) explains how the components fit together.
+Use the [compatibility matrix](../docs/architecture/compatibility.md) to match versions, required profiles and tests to your component. [MMAS-001](../docs/architecture/mmas-001-modular-architecture.md) records the earlier modular layout.
 
 ## Historical source path mapping
 
-The frozen specifications and early decision and release records (Stage A, M-009 and Release Gate) refer to a time when the code lived in one Rust crate. Use this table to find the same responsibilities after the split into multiple crates (M6). The old paths describe the layout at the time, not a requirement on today's implementation.
+Older frozen texts refer to the original monolithic implementation or the separate M6 packages. The [last modular tree](https://github.com/MCB-SMART-BOY/meros/tree/1de90a62534136ab35ff71853201768744928696/crates) preserves those source references. Use the table above to locate each responsibility today. The move changes package ownership only. The frozen clauses and standard versions still apply.
 
-| Pre-M6 monolithic module (historical) | Current location |
-| --- | --- |
-| identity / type keys / errors / revision | `crates/foundation/meros-types` |
-| object model and provenance | `crates/semantics/meros-object` (+ `meros-provenance`) |
-| schema declarations and validation | `crates/semantics/meros-schema` |
-| scope views, set algebra, dynamic scope semantics | `crates/semantics/meros-scope` + `crates/implementations/meros-store-memory` |
-| relation records, bindings, and validation | `crates/semantics/meros-relation` + `meros-query`/`meros-store-memory` |
-| store state, transactions, indexes | `crates/implementations/meros-store-memory` + `meros-store`/`meros-transaction` contracts |
-| derivation engine and lineage | `crates/mechanisms/meros-derivation` + `crates/implementations/meros-derivation-transitive` |
-| codec registry/state and CSR format | `crates/mechanisms/meros-codec` + `crates/implementations/meros-codec-csr` (+ `CodecError`/identity in `meros-types`) |
-
-For example, older texts use `Store::derive()` and `Transaction::derive()` to describe when to compute new links from existing ones. Today the algorithm lives in `meros-derivation-transitive`. The Rust extension traits `DeriveExt` and `DeriveTransactionExt` provide the same method calls. `StoreWrite` does not require a derivation algorithm.
-
-`MerosCore` assembles four components: Store, Query, Derivation and Codec. The selected store supplies transactions. A separate Transaction standard describes their behavior; it does not imply a fifth component to select.
+The extension traits `DeriveExt` and `DeriveTransactionExt` supply the `derive()` calls. `MerosCore` assembles four components (Store, Query, Derivation and Codec). The selected store supplies transactions.
 
 ## License
 

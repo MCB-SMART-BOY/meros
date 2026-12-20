@@ -1,6 +1,8 @@
 # Meros 在不同堆预算下的读写与回滚
 
-默认固件只依赖 [`meros` 默认入口](../../crates/meros/Cargo.toml)。`firmware-virt` 保留[第五批的查询检查](../../docs/engineering/facade-store.md#firmware)。写入对象 1、2 和关系 3，再比较 `Query` 与 `IndexedQuery` 查到的入边。两条路径必须都找到关系 3，载荷也必须匹配。`firmware-budgets` 在同一检查上增加持续读写和资源耗尽实验。
+固件只有一个直接依赖，使用本地 [`meros`](../../crates/meros/Cargo.toml) 的默认入口。它从 crates.io 的 `libmeros 0.1.0` 取得内存 Store 和查询引擎，另依赖本地 `meros-dag`。固件不启用主机线程功能 `runtime`。
+
+`firmware-virt` 保留[第五批的查询检查](../../docs/engineering/facade-store.md#firmware)。写入对象 1、2 和关系 3，再比较 `Query` 与 `IndexedQuery` 查到的入边。两条路径必须都找到关系 3，载荷也必须匹配。`firmware-budgets` 在同一检查上增加持续读写和资源耗尽实验。
 
 `firmware-admission` 在[打开事务之前预留写入空间](#admission)。若总量不够或空闲空间过于分散，检查未改变的状态，并在相同内存压力下提交一笔更小的事务。`firmware-allocation` 复用这些负载，[比较三种分配策略，并逐次注入分配失败](#allocation)。第九批在此基础上验证[按分配轨迹预留](#planned)和 [Store 内部申请失败后的恢复](#recovery)。第十批[联合运行两者](#joint)，用插入和删除历史检验轨迹，再向回滚过程注入故障。第十一批让预留判断看不到历史标签，测试[连续多笔事务主分配路径都失败](#endurance)时的行为。
 
@@ -22,9 +24,11 @@ cargo xtask smoke firmware-endurance
 ```
 
 - 前两行只用主机工具链，检查对齐、释放复用、相邻空闲块合并、扩容失败后的内容、预留区边界、单次故障注入与拒绝后的提交记录。
-- `portable` 构建并检查十八个库，检查固件并链接默认的 release ELF。若只需链接，用 `cargo xtask smoke firmware-link`。
+- `portable` 为 RISC-V 编译 `meros-dag`、`meros-core`、`meros` 和它们依赖的 `libmeros`，对三个工作区库和各固件配置运行 Clippy，再链接默认的 release ELF。若只需链接，用 `cargo xtask smoke firmware-link`。
 - 最后八行要求 `timeout` 和 `qemu-system-riscv64` 可执行。[启动配置](qemu.toml)只使用一个 hart，每次启动最多 15 秒。默认 ELF 在 `tools/meros-virt/target/riscv64gc-unknown-none-elf/release/meros-virt`，设置 `CARGO_TARGET_DIR` 会改变路径。[主机构建器](examples/runner/build.rs)分别使用 `target/budgets`、`target/admission`、`target/allocation/<堆字节数>`、`target/planned/<堆字节数>`、`target/recovery`、`target/joint/<堆字节数>` 和 `target/endurance/<堆字节数>`。
 - [主机驱动](examples/budgets.rs)按档位分别构建和启动。它核对串口阶段、分配失败记录和退出码。默认的读取错误、意外 panic、编译错误和超时都会使验证失败。预期耗尽的三次启动应退出 1。
+
+**如何比较历史数字**　下文的运行次数、申请位置、堆占用和恢复比例来自第五至第十一批实验，原代码见 [meros-preview-wave11](https://github.com/MCB-SMART-BOY/meros/tree/meros-preview-wave11/tools/meros-virt)。更换计算库来源或工具链后，要用当前 ELF 在 QEMU 上重新采集。仅通过 `portable` 可以确认编译、静态检查和链接，无法确认这些运行结果。
 
 ## 固件怎样观测内存和状态
 
@@ -169,7 +173,9 @@ MEROS_HEAP_BYTES=12288 cargo run --locked --release --target riscv64gc-unknown-n
 
 ## Store 内部哪些申请可以返回错误？
 
-`firmware-recovery` 通过[可选依赖](Cargo.toml)开启内存 Store 的 `fallible-writes`。原有 `firmware-allocation` 和按轨迹预留的实验都使用默认写入路径。原始 723 次启动的记录在改动前后逐字节相同。开启可选功能后单独重复 5 次探测和 70 次单点注入。五组均观察到原来 14 个申请位置。
+[固件的 `recovery` 功能](Cargo.toml)同时启用 `allocation` 和 `meros/fallible-writes`，后者由[应用入口](../../crates/meros/Cargo.toml)转发到 `libmeros/fallible-writes`。普通 `firmware-allocation` 和 `firmware-planned` 仍使用默认写入路径。主机上用 `cargo xtask run fallible-store-tests` 验证启用该功能时的行为，用 `cargo xtask smoke firmware-recovery` 在 QEMU 上逐点注入故障。
+
+第九批实验中，原始 723 次启动的记录在改动前后逐字节相同。开启可选功能后单独重复 5 次探测和 70 次单点注入。五组均观察到原来 14 个申请位置。
 
 | 申请序号 | 实测用途 | 每组已发出的临时编号数 | 回滚后试插编号 | 五组返回错误次数 |
 | --- | --- | ---: | ---: | ---: |

@@ -10,11 +10,11 @@ description = "Functionally equivalent plain Rust versus meros-core engineering 
 publish = false
 
 [dependencies]
-meros-core = { version = "0.4.0", path = "../../crates/meros-core" }
+meros-core = { version = "0.5.0", path = "../../crates/meros-core" }
 
 [dev-dependencies]
 meros-conformance = { path = "../../crates/meros-conformance" }
-meros = { version = "0.3.1", path = "../../crates/meros" }
+meros = { version = "0.4.0", path = "../../crates/meros" }
 meros-proto = { path = "../../tools/meros-proto" }
 serde = { version = "1", features = ["derive"] }
 

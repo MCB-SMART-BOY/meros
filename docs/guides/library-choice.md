@@ -1,76 +1,45 @@
-# 选一个库，跑通一次查询
+# 在 Rust 项目里使用 Meros
 
-**新项目想在进程里存对象、管理集合、按角色查关系、做事务或保存快照，先用 [`libmeros`](https://github.com/MCB-SMART-BOY/libmeros/releases/tag/v0.1.0)。** 已在使用 `meros`，或需要它的 DAG、关系集合差分、变更窗口和主机线程入口，继续用[模块化入口](../../README.md#快速开始)。两个包都能单独使用。
+**写应用先添加 `meros`。** [首页的完整程序](../../README.md#快速开始)只用一个依赖就能写入引用、正查和反查。已有 `libmeros` 的项目可以按需添加这层辅助接口，继续使用已有的 Store。
 
-## 从一个空项目开始
+| 要做什么 | 可用的入口 |
+| --- | --- |
+| 建立两个数据对象之间的联系，反查时保留每次引用的编号 | `meros::Links`。重复插入产生不同的关系实例 |
+| 提交一组修改并得到修订号、更新一组唯一链接、检查有向无环图 | `meros::commit`、`Links::managed`、`meros::dag` |
+| 只需要内存存储、关系计算、事务、快照或可替换组件 | [libmeros](https://docs.rs/libmeros/0.1.0/libmeros/) 独立使用时没有普通依赖。上述计算能力也能从 `meros` 直接取得 |
+| 多个线程排队操作一份数据 | 显式启用 `meros` 的 [runtime](../engineering/runtime.md) 功能，需要主机线程和 `std` |
 
-```sh
-cargo new notes
-cd notes
-cargo add libmeros@0.1.0
-```
+两个库默认都用 `no_std + alloc`。目标需要指针宽原子操作，最终程序提供分配器。`fallible-writes` 只为撤销日志和关系绑定的部分预留失败返回错误，其他分配耗尽仍可能终止程序。
 
-将 `src/main.rs` 替换为以下内容，执行 `cargo run`。断言通过时没有输出。
+## 共用已有的 Store
+
+如果下游库已经用 `libmeros` 创建数据，可以直接借用它。下面这段代码同时使用两个包名，需在同一项目中添加 `meros = "0.4"` 和 `libmeros = "0.1"`。
 
 ```rust
-use libmeros::{MerosError, Provenance::Declared, Store};
+use meros::{Links, MerosError, Provenance::Declared};
 
 fn main() -> Result<(), MerosError> {
-    let mut db = Store::new();
+    let mut db = libmeros::Store::new();
     db.register_type::<&str>("note")?;
-    db.register_data_relation("cites", [("from", "note"), ("to", "note")])?;
-
-    let a = db.insert("缓存设计", Declared)?;
-    let b = db.insert("压测记录", Declared)?;
-    let id = db.insert_relation("cites", &[("from", a), ("to", b)], Declared)?;
-
+    let cites = Links::new("cites", "from", "to");
+    cites.register(&mut db, "note", "note")?;
+    let a: libmeros::ObjectId = db.insert("方案", Declared)?;
+    let b: meros::ObjectId = db.insert("实验", Declared)?;
+    let id: libmeros::RelationId = cites.insert(&mut db, a, b, Declared)?;
     assert!(db.related(b, "cites", "to", "from")?.eq([(id, a)]));
-    assert!(db.related(a, "cites", "from", "to")?.eq([(id, b)]));
     Ok(())
 }
 ```
 
-`register_type` 将应用定义的 Rust 类型和一个稳定的类型名关联。这里用静态字面量，读取文件时可改用 `String` 或自己的结构体。载荷需满足 `'static + Send + Sync`，应用负责保持已存数据在逻辑上不可变。
-
-`register_data_relation` 的每一对参数分别是角色名和类型名，每个角色恰好绑定一个对象。关系需要指向集合、另一次引用，或某个角色允许零个或多个值时，改用 `register_schema`。
-
-`related(b, "cites", "to", "from")` 从目标笔记出发，逐条给出「这次引用的编号、来源笔记的编号」。再次写入相同的引用会得到两项，只有来源编号相同。评语要绑定第二次引用时，拿第二个关系编号的 `object_id()`。见[可运行的评审示例](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/examples/review.rs)。
-
-| 如果你需要 | 选择 |
-| --- | --- |
-| 找到每条反向链接并保留身份 | `libmeros` 的 `Store::related`。起点不存在或角色拼错会报错，合法查询没有匹配时返回空迭代器 |
-| 连没有绑定输出角色的实例也要找出 | 两个包都有 `involving_role` 和 `bindings_of`，先查实例再检查绑定 |
-| 已有一批起点，只需要端点对 | 两个包都有 `RoleJoinExt::role_join`。保留重复次数，跳过查不到的起点，不返回关系编号 |
-| 一组修改共同成败 | 两个包都有 `Store::transaction`，见[回滚和重试](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/examples/transaction.rs)。外部文件写入由应用处理 |
-| 退出后恢复 | 给 Store 绑定身份并注册载荷编码，保存并恢复 CSR v1 快照。动态谓词不能写入快照，参见[操作边界](operating-boundaries.md) |
-
-## 版本和迁移
-
-| | [libmeros 0.1.0](https://docs.rs/libmeros/0.1.0/libmeros/) | [meros 0.3.1](https://docs.rs/meros/0.3.1/meros/) |
-| --- | --- | --- |
-| 正常依赖树，含入口 | 一个包，零依赖 | 18 个 Meros 包，用户只添加 `meros` |
-| 宿主要求 | `no_std + alloc`，需要堆分配器和指针宽原子操作 | 按已发布的主机版本使用。此仓库的预览源码另已迁到 `no_std + alloc`，线程能力由 `runtime` 启用 |
-| 普通读写 | `libmeros::Store` | `meros::Store`，可选 `registry::SchemaBuilder` 和 `query::Query` |
-| 更换实现 | `libmeros::composition` | `meros::MerosCore::builder()` |
-| 进程外交换 | 由应用选择格式 | 由应用选择格式 |
-
-**不要将两个包的类型混传。** `libmeros` 是从[这个版本](https://github.com/MCB-SMART-BOY/meros/tree/aaff1000278d35d94c75b1cf390378cd32d67a24/crates)提取的独立实现。当前 `meros` 没有依赖它。即使两个 `ObjectId` 打印相同，类型也不同。即使只使用一个包，两个 Store 里的同号对象也可能毫无关系。
-
-迁移时先查公开函数参数、返回值和调用方持有的类型。只用共同 Store 方法的程序可以在一个独立构建中用 Cargo 别名 `meros = { package = "libmeros", version = "0.1" }` 替换原来的依赖，保留原导入名。依赖 `prelude`、`SchemaBuilder`、`commit` 等上层接口的程序需先处理这些调用。已有数据请保留旧版本和备份，在副本中验证业务键、关系身份、载荷编码与恢复结果后再切换。
-
-[同一份客户端测试](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/tests/common_store.rs)分别使用两个注册表包运行，覆盖平行引用、反查方向与次数、回滚后重试、递归集合和非法写入。五项通过只说明这些调用可共用。它们没有覆盖整个 API 或跨版本快照。独立库的 `fallible-writes` 仅检查撤销日志与关系绑定的空间预留，堆耗尽仍可能终止进程。
+`Links` 保存三个名字，不持有数据库。打开旧存档时可以重新创建描述，已有的关系规则无需再次注册。合法查询没有匹配会得到空迭代器，起点不存在或角色名错误会得到错误。每个输出角色可以有多个值时用 [完整的关系声明](relation-modeling.md) 和 `Store::related`。需要看没有绑定输出的实例时，查 `involving_role` 再读绑定。
 
 <a id="migration"></a>
 
-## 哪些程序能直接换依赖？
+## 从旧包升级
 
-在仓库外用原始示例和工具源码建立隔离构建。只在清单中切换计算库，保留程序源码。
+1. 只依赖 `meros` 时把版本改为 `0.4`，直接运行原程序和测试。可以保留 `SchemaBuilder`、`Query` 和原有导入。需要缩短双角色读写时再换用 [Links](../releases/v0.4.md#links)。
+2. 如果多个库的公开签名传递 Store、编号、错误或 trait，统一升级到 `meros 0.4`、`meros-core 0.5` 和开发依赖 `meros-conformance 0.4` 中实际用到的包。原有单独的底层接口包改从 `meros` 或 `libmeros::composition` 导入。
+3. 用 `cargo tree -i libmeros` 核对来源和版本。`meros 0.3` 与旧组件仍有各自的类型。同版本的路径依赖和注册表包也可能是不同的 Rust 类型。所有调用方要解析到同一份 `libmeros`。
+4. 保留旧程序和备份，在副本中核对[恢复与回滚](operating-boundaries.md)。两个 Store 即使类型相同，也各自分配编号。跨库引用仍需校验存储身份或映射业务键。
 
-| 调用方 | 结果和原因 |
-| --- | --- |
-| [课程示例](../../crates/meros-core/examples/tour.rs)和[六个组合场景](../../crates/meros-core/examples/poc.rs) | 两份代码分别使用注册表的 `meros-core 0.4.1`、`meros 0.3.1` 和 `libmeros 0.1.0`。每份代码在三个包上的标准输出逐字节相同。这里使用 Cargo 别名保留 `meros_core` 导入名 |
-| [文档索引](../../tools/evidence-index/src/state.rs) | 在隔离副本里把本地 `meros` 改为注册表 `libmeros` 后，`cargo check --lib` 在四处导入时报错。单包的 `CodecState` 位于 `composition`，没有原来的 `prelude` 和 `relations` 模块。仅替换包名无法迁移 `BinaryRelation` 等辅助接口，现有工具继续使用 `meros` |
-
-如果同一份业务代码依赖实例身份，迁移后还要检查重复写入、回滚后的编号和错误类型。只比较打印结果不足以证明全部行为等价。
-
-只交换记录时可另看 [meros-graph](../../tools/meros-proto/graph/README.md)。[meros-proto](../../tools/meros-proto/README.md) 是基于 `std` 的主机端参考实现，仍以源码提供。安装计算库无需接入任何交付工具。
+见[真实调用方与存档对照](../releases/v0.4.md#verification)以及[跨包测试](../../crates/meros/tests/shared_store.rs)。要把结果交给其他进程，可另看[交付指南](compose.md)。普通读写无需协议、命令行工具或后台服务。

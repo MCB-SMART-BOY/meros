@@ -1,6 +1,6 @@
 [package]
 name = "meros-conformance"
-version = "0.3.0"
+version = "0.4.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -8,17 +8,7 @@ description = "Meros standard conformance suites and reports"
 readme = "README.md"
 
 [dependencies]
-meros-types = { version = "0.2.1", path = "../foundation/meros-types" }
-meros-object = { version = "0.2.0", path = "../semantics/meros-object" }
-meros-provenance = { version = "0.1.0", path = "../semantics/meros-provenance" }
-meros-schema = { version = "0.2.1", path = "../semantics/meros-schema" }
-meros-scope = { version = "0.4.1", path = "../semantics/meros-scope" }
-meros-relation = { version = "0.3.0", path = "../semantics/meros-relation" }
-meros-derivation = { version = "0.3.0", path = "../mechanisms/meros-derivation" }
-meros-store = { version = "0.4.0", path = "../mechanisms/meros-store" }
-meros-query = { version = "0.3.0", path = "../mechanisms/meros-query" }
-meros-transaction = { version = "0.3.0", path = "../mechanisms/meros-transaction" }
-meros-codec = { version = "0.3.0", path = "../mechanisms/meros-codec" }
+libmeros = "0.1.0"
 
 [lints]
 workspace = true
@@ -27,7 +17,3 @@ workspace = true
 standard = "Meros Conformance Standard"
 standard-version = "1.0"
 profiles = ["conformance.store", "conformance.module"]
-
-[dev-dependencies]
-meros-core = { version = "0.4.0", path = "../meros-core" }
-meros-store-memory = { version = "0.4.0", path = "../implementations/meros-store-memory" }

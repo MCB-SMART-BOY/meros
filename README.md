@@ -4,46 +4,42 @@
 
 笔记 A 两次引用 B。要找反向链接，可以沿两条引用找到 A。要给第二次引用写评语，可以直接引用那条记录的编号。集合能把笔记、引用和评语放在一起。
 
-[使用指南](docs/README.md) · [API](https://docs.rs/meros/0.3.1/meros/) · [设计哲学](docs/philosophy.md) · [架构](docs/engineering/architecture.md) · [路线图](docs/roadmap.md)
+[crates.io](https://crates.io/crates/meros) · [API](https://docs.rs/meros/0.4.0/meros/) · [使用指南](docs/README.md) · [从 0.3 升级](docs/releases/v0.4.md) · [设计哲学](docs/philosophy.md) · [路线图](docs/roadmap.md)
 
 ## 快速开始
 
-下面用本仓库的 [`meros 0.3.1`](https://crates.io/crates/meros/0.3.1)。新项目只需内存计算，或需要 `no_std + alloc`，可直接选独立的 [`libmeros 0.1.0`](https://crates.io/crates/libmeros/0.1.0)，见[单包示例与选择指南](docs/guides/library-choice.md)。**任选一个入口即可。**
-
-用[最新稳定版 Rust](https://rustup.rs/) 新建项目。已有项目只需在项目目录运行最后一行。
+已有 Rust 项目直接运行最后一行。
 
 ```sh
 cargo new meros-demo
 cd meros-demo
-cargo add meros@0.3.1
+cargo add meros@0.4.0
 ```
 
-将下面的程序保存为新项目的 `src/main.rs`，运行 `cargo run`。程序从两个方向查到同一条引用，再核对角色和来源笔记。所有断言通过时没有输出。
+将下面的[示例](crates/meros/examples/links.rs)保存为 `src/main.rs`，运行 `cargo run`。两次查询从不同方向找到同一条引用，断言通过时没有输出。
 
 ```rust
-use meros::{MerosError, Provenance::Declared, RoleTarget, Store, registry::SchemaBuilder};
+use meros::{Links, MerosError, Provenance::Declared, Store};
 
 fn main() -> Result<(), MerosError> {
-    let mut store = Store::new();
-    store.register_type::<&str>("note")?;
-    let note = RoleTarget::Data("note".into());
-    SchemaBuilder::new("cites")
-        .exactly_one("source", note.clone())
-        .exactly_one("target", note)
-        .register(&mut store)?;
+    let mut db = Store::new();
+    db.register_type::<&str>("note")?;
+    let cites = Links::new("cites", "from", "to");
+    cites.register(&mut db, "note", "note")?;
 
-    let a = store.insert("缓存设计", Declared)?;
-    let b = store.insert("压测记录", Declared)?;
-    let citation = store.insert_relation("cites", &[("source", a), ("target", b)], Declared)?;
+    let a = db.insert("缓存设计", Declared)?;
+    let b = db.insert("压测记录", Declared)?;
+    let id = cites.insert(&mut db, a, b, Declared)?;
 
-    let id = citation.object_id();
-    assert!(store.involving_role("cites", "source", a)?.eq([id]));
-    assert!(store.involving_role("cites", "target", b)?.eq([id]));
-    assert!(store.bindings_of(id)?.eq([("source", a), ("target", b)]));
-    assert_eq!(*store.get::<&str>(a)?, "缓存设计");
+    assert!(cites.sources(&db, b)?.eq([(id, a)]));
+    assert!(cites.targets(&db, a)?.eq([(id, b)]));
     Ok(())
 }
 ```
+
+`Links` 只记一次关系名和角色名。`sources` 找谁引用了 B，`targets` 找 A 引用了谁。每项结果都是一对编号，分别指向这次引用和另一端的笔记。重复插入会产生新的引用编号。
+
+**添加 `meros` 一个依赖即可。** 它直接使用 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 的 Store、类型与事务。两者默认使用 `no_std + alloc`。如果已有 `libmeros` 的 Store，可以直接传给上面的 `cites`，无需复制或转换。见[选库与互用](docs/guides/library-choice.md)。
 
 ## 进一步了解
 

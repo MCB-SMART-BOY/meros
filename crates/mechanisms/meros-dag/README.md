@@ -2,9 +2,9 @@
 
 Which task should appear first when several tasks are ready? `meros-dag` puts prerequisites before the tasks that need them. At every step it takes the smallest ready key, so editing a list and rebuilding it from scratch give the same order. A circular dependency is rejected: this is a **directed acyclic graph** (DAG).
 
-If ordering is all you need, run `cargo add meros-dag@0.1.0` in a Rust project. This crate has no dependencies. If you already use [meros](https://crates.io/crates/meros), import `meros::dag::Dag` instead. The graph is separate from stored Meros relations, which may contain cycles.
+If ordering is all you need, run `cargo add meros-dag@0.1.1` in a Rust project. This crate has no dependencies. If you already use [meros](https://crates.io/crates/meros), import `meros::dag::Dag` instead. The graph is separate from stored Meros relations, which may contain cycles.
 
-For `no_std` builds, use a path dependency on the workspace version of `meros-dag`. It uses `alloc` for graph storage and `Arc` to share a state token between the graph and its plans. The final executable must provide an allocator, and the target must support pointer-width atomics.
+Starting with 0.1.1, `meros-dag` builds with `no_std` by default. It uses `alloc` for graph storage and `Arc` to share a state token between the graph and its plans. The final executable must provide an allocator, and the target must support pointer-width atomics.
 
 ## Try an edit before applying it
 

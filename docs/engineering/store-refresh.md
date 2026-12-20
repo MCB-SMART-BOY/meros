@@ -16,16 +16,16 @@
 
 | 默认实现 | 它实际提供什么 | 如何核对 |
 | --- | --- | --- |
-| [meros-query-indexed](../../crates/implementations/meros-query-indexed/Cargo.toml) | 索引查询 | 对每个目标比较全部入边 ID |
-| [meros-derivation-transitive](../../crates/implementations/meros-derivation-transitive/Cargo.toml) | 传递推导及会话 | 与独立遍历比较可达对，原样再推导应新增零项 |
-| [meros-codec-csr](../../crates/implementations/meros-codec-csr/Cargo.toml) | CSR 编解码 | 核对恢复后的绑定、来源、谱系以及再次导出的字节，拒绝截断输入 |
-| [meros-store-memory](../../crates/implementations/meros-store-memory/Cargo.toml) | 对象与关系存储、缓存、事务 | 核对提交、回滚、未提交写入的可见性及缓存失效 |
+| [meros-query-indexed](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/implementations/meros-query-indexed/Cargo.toml) | 索引查询 | 对每个目标比较全部入边 ID |
+| [meros-derivation-transitive](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/implementations/meros-derivation-transitive/Cargo.toml) | 传递推导及会话 | 与独立遍历比较可达对，原样再推导应新增零项 |
+| [meros-codec-csr](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/implementations/meros-codec-csr/Cargo.toml) | CSR 编解码 | 核对恢复后的绑定、来源、谱系以及再次导出的字节，拒绝截断输入 |
+| [meros-store-memory](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/implementations/meros-store-memory/Cargo.toml) | 对象与关系存储、缓存、事务 | 核对提交、回滚、未提交写入的可见性及缓存失效 |
 
 本次显式从 `core`、`alloc` 导入已有实现所需的类型和宏，沿用原算法和容器。真实 Store 的动态缓存使用内部可变性。动态 Scope 测试中的 `std::sync::Mutex` 只用于主机测试。没有修改冻结规范或引入 Core 第三方依赖。
 
 `cargo xtask profile portable` 在 `riscv64gc-unknown-none-elf` 上构建并对十六个库运行 Clippy。仓库外的独立 `no_std` 库直接实例化四个默认实现，同一份代码通过目标构建、目标 Clippy 及两项主机测试。四个实现和 `meros-core`、`meros-conformance` 的主机回归在迁移前后均有 222 项通过，默认跳过的长回放由主机完整检查单独执行。
 
-第四批结束时，完整 `meros` 的目标构建停在当时仍用 `std` 的 [meros-core](../../crates/meros-core/src/lib.rs)。[第五批](facade-store.md#portable)完成了余下两个库的迁移和固件链接。
+第四批结束时，完整 `meros` 的目标构建停在当时仍用 `std` 的 [meros-core](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/meros-core/src/lib.rs)。[第五批](facade-store.md#portable)完成了余下两个库的迁移和固件链接。
 
 <a id="cost"></a>
 

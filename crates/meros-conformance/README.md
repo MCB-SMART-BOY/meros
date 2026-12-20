@@ -2,7 +2,7 @@
 
 Suppose one transaction creates a task, adds it to a group and links it to an owner. If the transaction fails, all three changes must disappear together. How do you check a new storage implementation without looking at its internals? This crate runs the same checks through the public Rust interfaces. Passing those checks is evidence of **conformance** to the behavior callers rely on.
 
-Add `meros-conformance` as a **development dependency** when implementing a replacement. Application code that just uses [meros](https://crates.io/crates/meros) does not need it. The suites depend only on the contract crates. `SnapshotStore` is an independent test store that saves a copy for rollback instead of using the default store's undo log.
+Add `meros-conformance` as a **development dependency** when implementing a replacement. Application code that just uses [meros](https://crates.io/crates/meros) does not need it. Version 0.4 uses the traits and IDs of [libmeros 0.1](https://docs.rs/libmeros/0.1.0/libmeros/composition/), shared with meros 0.4 and meros-core 0.5. `SnapshotStore` is an independent test store that saves a copy for rollback instead of using the default store's undo log.
 
 ## Start with the behavior you need
 

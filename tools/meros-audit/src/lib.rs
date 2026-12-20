@@ -4,6 +4,7 @@ mod evolution;
 mod guard;
 mod history;
 mod plan;
+pub mod registry;
 mod routes;
 pub mod runtime;
 mod store;

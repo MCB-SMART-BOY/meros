@@ -8,7 +8,7 @@
 use alloc::string::String;
 use core::fmt;
 
-use meros_core::{CodecError, MerosError};
+use libmeros::composition::{CodecError, MerosError};
 
 /// An error paired with caller-supplied context.
 ///

@@ -15,8 +15,9 @@ use meros::prelude::{
 use meros::relations::{BinaryRelation, Edge, RelationChanges, SupportDelta};
 
 use crate::model::{
-    EvidenceDocument, Reader, SCHEMA_LINKS_TO, TYPE_KEY_DOCUMENT, codec_registry, fnv1a64,
-    is_valid_digest, put_string, register_adapter, scan_measured, scan_repo, valid_index_path,
+    DOC_LINKS, EvidenceDocument, Reader, SCHEMA_LINKS_TO, TYPE_KEY_DOCUMENT, codec_registry,
+    fnv1a64, is_valid_digest, put_string, register_adapter, scan_measured, scan_repo,
+    valid_index_path,
 };
 use crate::{
     CORRUPT_STATE, Error, INJECTED_FAILURE, IO_ERROR, MEROS_ERROR, ROOT_MISMATCH, Result,
@@ -26,8 +27,7 @@ use crate::{
 const MAGIC: &[u8] = b"EVINDEX2";
 const SNAPSHOT: &str = "index.bin";
 const BACKUP: &str = "index.bin.bak";
-const LINKS: BinaryRelation<'static> =
-    BinaryRelation::new(SCHEMA_LINKS_TO, "source", "target", Provenance::Observed);
+const LINKS: BinaryRelation<'static> = DOC_LINKS.managed(Provenance::Observed);
 
 /// External identity directory entry: filesystem path to Meros object binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -304,14 +304,11 @@ impl EvidenceIndex {
         let Some(entry) = self.directory.get(path) else {
             return Ok(Vec::new());
         };
-        let incoming = Query::new(&self.store)
-            .involving_role(SCHEMA_LINKS_TO, "target", entry.object_id)
-            .map_err(map_meros)?;
-        let mut sources = Vec::new();
-        for relation in incoming {
-            let (source, _) = self.endpoints(relation)?;
-            sources.push(self.path_of(source)?.to_owned());
-        }
+        let mut sources = DOC_LINKS
+            .sources(&self.store, entry.object_id)
+            .map_err(map_meros)?
+            .map(|(_, source)| self.path_of(source).map(str::to_owned))
+            .collect::<Result<Vec<_>>>()?;
         sources.sort_unstable();
         Ok(sources)
     }
@@ -732,12 +729,8 @@ impl EvidenceIndex {
                 .map(|e| e.object_id)
         };
         let mut insert_link = |tx: &mut meros::Transaction<'_>, source, target| -> Result<()> {
-            let relation = tx
-                .insert_relation(
-                    SCHEMA_LINKS_TO,
-                    &[("source", source), ("target", target)],
-                    Provenance::Observed,
-                )
+            let relation = DOC_LINKS
+                .insert_in(tx, source, target, Provenance::Observed)
                 .map_err(map_meros)?
                 .object_id();
             links.added.push(Edge {

@@ -8,42 +8,33 @@
 
 ```text
 你的 Rust 程序
-  ├─ 选择一个计算库
-  │   ├─ libmeros    单包，Store 和可替换组件
-  │   └─ meros       模块化入口，另含 DAG、变更窗口和可选主机线程
-  └─ 按需保存或交换结果
-      ├─ 保存本库状态       BoundStore 与 CSR 快照，应用负责落盘
-      └─ 交给其他程序       应用自选格式，或试用独立的 Proto 参考库
+└── meros 0.4                 Links、查询辅助、提交回执、变更窗口、可选 runtime
+    ├── libmeros 0.1         Store、身份、约束、事务、查询、推导、快照与组件装配
+    └── meros-dag 0.1        按需检查有向无环约束
 ```
 
-图中两种计算库是可选入口。当前 `meros` 仍通过 `meros-core` 装配自己的实现，与 [`libmeros`](https://github.com/MCB-SMART-BOY/libmeros) 没有 Cargo 依赖关系。两个包的类型不互通。读写都只需要一个库，参见[选择和迁移](../guides/library-choice.md)。
+这是 `cargo tree --locked -p meros -e normal` 的普通依赖方向。应用只需要添加一个直接依赖。默认构建使用 `no_std + alloc`，显式启用 `runtime` 才引入主机线程。保存文件、解释业务键、选择跨进程格式由应用决定。
 
 <a id="modules"></a>
 
-## 18 个模块需要 18 个发布包吗？
+## 从 18 个包到 3 个包
 
-对只要一个内存 Store 的用户，**保留职责划分就够了**。原工作区用独立 crate 限制依赖方向，可以测试替代实现，也允许其他项目单独采用组件。代价是版本、公开类型和依赖来源必须彼此兼容。每个模块都可命名，不能单凭这一点判断它需要独立发行。
+原来的 18 个包给出了职责划分。用户只要在两个数据对象之间插入一条关系，就会依赖整套包。现在其中 16 项职责由 [libmeros 的模块](https://github.com/MCB-SMART-BOY/libmeros/tree/v0.1.0/src)共同实现，另外两个包保留独立用途。工作区中的测试工具和兼容入口不进入应用的普通依赖树。
 
-在此仓库执行 `cargo tree --locked -p meros -e normal`，含入口共 18 包。下表按可独立使用的价值评估所有 18 个包。计数不包含开发用的 `meros-conformance` 和 `xtask`。
+| 旧职责（省略 meros- 前缀） | 现在由谁负责 |
+| --- | --- |
+| types、provenance、object、schema、relation、scope | `libmeros` 统一定义编号、错误、载荷、来源、角色和集合 |
+| store、transaction、query、derivation、codec | `libmeros::composition` 公开能力接口。存储提供其事务实现 |
+| store-memory、query-indexed、derivation-transitive、codec-csr | `libmeros` 提供四个默认实现和行为测试 |
+| core | 构建器和能力检查位于 `libmeros::composition`。原 [meros-core](../../crates/meros-core/src/lib.rs) 只保留兼容导出 |
+| dag | [meros-dag](../../crates/mechanisms/meros-dag/README.md) 可独立使用。普通关系和集合仍允许环 |
+| meros | 直接导出底层类型，在调用侧组织常用操作。见 [Links](../../crates/meros/src/links.rs) 和[文档索引](../../tools/evidence-index/src/state.rs) |
 
-| 原模块（省略 `meros-` 前缀） | 数量 | 对调用者的意义与取舍 |
-| --- | ---: | --- |
-| `types`、`provenance` | 2 | 对象编号、版本、错误与来源应有统一定义。同一程序不应为每种值选择包版本。单包从根导出常用类型 |
-| `object`、`schema`、`relation`、`scope` | 4 | 注册、关系实例和集合有各自的校验规则，保留独立模块与测试。应用可在同一 Store 中组合它们 |
-| `store`、`transaction` | 2 | 保留可读、可写、可事务化的能力区别。一次提交或撤销由同一个后端负责，普通用户只调用 `Store::transaction` |
-| `query`、`derivation`、`codec` | 3 | 查询、推导和状态恢复的约束不同，保留可替换接口。只查询时不必学习编解码 |
-| `store-memory`、`query-indexed`、`derivation-transitive`、`codec-csr` | 4 | 保留四种默认实现和替换边界。替换实现需要的 trait 一起提供，减少配对版本的工作 |
-| `core` | 1 | 负责装配和能力检查。单包把这部分放进 `composition`，直接建库跳过 Builder |
-| `dag` | 1 | 无环约束只适用于部分问题。这个算法可以单独使用，在原工作区保留，单包不带入 |
-| `meros` 应用入口 | 1 | 既有调用方保留原有辅助函数、变更窗口和可选 `runtime`。单包以 Store 为入口，省去这层依赖 |
+### 同一类型只有一个实现来源
 
-[独立包 0.1.0 的源码](https://github.com/MCB-SMART-BOY/libmeros/tree/v0.1.0/src)取自前六行的 16 个包，合并为普通 Rust 模块，保留计算路径和行为测试。它还提供[按角色读写的简写](api-friction.md#first-use)。在空项目添加它，`cargo tree -e normal` 只多一个包。包数能说明要解析多少依赖，无法单独证明编译更快、产物更小或内存更省。
+`meros::Store`、`meros_core::Store` 与 `libmeros::Store` 指向同一个类型，前提是 Cargo 将它们解析到同一份包。一次事务可以同时用底层写入和 `Links::insert_in`。校验、错误、撤销和编号分配始终由同一个存储执行。见[迁移指南](../guides/library-choice.md#migration)与[跨包回归测试](../../crates/meros/tests/shared_store.rs)。
 
-### 维护两个入口的代价
-
-两份源码有分歧风险。独立库由自己的仓库发布，模块化工作区继续服务已有依赖和替换验证。[实际迁移对照](../guides/library-choice.md#migration)同时保留成功与失败的调用方。修改共同的可观察行为时检查[冻结规范](../../specs/README.md)、两边的对应测试和[同一份调用程序](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/tests/common_store.rs)。涉及错误顺序、事务或快照时，补上触发该问题的反例。一个仓库的修复不会自动进入另一份发行包。
-
-若将来由 `meros` 直接复用单包，须让应用、可替换组件和公开签名同时切换到同一套类型，并验证现有使用者与存档。现在保留[模块矩阵](../architecture/compatibility.md)和原包名，避免依赖者被迫迁移。下文沿本仓库的实现追踪一次真实操作。
+底层修复在独立库中实现并发布，随后在本仓库更新依赖和锁文件，复核[规范](../../specs/README.md)、[组合测试](../architecture/compatibility.md)与[调用方](../releases/v0.4.md#verification)。门面新增的辅助调用留在这里。减少包数只能说明依赖结构发生了变化，编译时间、产物大小与内存需要分别测量。
 
 <a id="从一个事务看-meros-的分层"></a>
 
@@ -59,7 +50,7 @@ Lin 负责「写设计文档」和「实现核心」。实现要等设计完成�
 2. **看第 5 步怎样把两个任务连起来。** 依赖记录 `demo.depends_on` 里，`task` 是要做的任务，`prerequisite` 是它的前置任务。这两个位置叫角色。第 3 步注册的关系规则（Schema）要求每个位置各填一个任务。第 5 步实际填的是 `task = code`、`prerequisite = design`，另一条记录把发布连到实现。
 3. **看第 7 步从哪端查。** 示例打印的是「实现核心」的前置任务：`involving_role("demo.depends_on", "task", code)` 找到符合条件的关系编号，`binding_pair` 读出两个角色对应的编号，再按后一个编号读取标题。反过来查时，用 `"prerequisite", design` 找关系，再取 `task` 对应的编号。这样只走一步；找发布还得从实现再查一步。
 
-到这里，改查询只需改调用点。若查到的关系不对，沿 [`Query::involving_role`](../../crates/meros/src/query.rs) 往下看。它把请求交给当前借用的存储；[默认内存实现](../../crates/implementations/meros-store-memory/src/relation.rs)按对象、关系名和角色查索引。`binding_pair` 在 `Query` 里按指定顺序配对。两次读取使用同一份只读数据。
+到这里，改查询只需改调用点。若查到的关系不对，沿 [`Query::involving_role`](../../crates/meros/src/query.rs) 往下看。它把请求交给当前借用的存储；[默认内存实现](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/memory/relation.rs)按对象、关系名和角色查索引。`binding_pair` 在 `Query` 里按指定顺序配对。两次读取使用同一份只读数据。
 
 `Query` 属于应用入口 [`meros`](../../crates/meros/README.md)。这个入口也叫 facade，负责把常用操作放到一起。示例用的是 `Query::new(core.store())`。若要检查替换后的查询引擎，改从 [`core.query().involving_role(...)`](../../benchmarks/meros-equivalent-control/examples/store_workload/workload.rs#L184-L189) 发起同样的读取。
 
@@ -72,9 +63,9 @@ Lin 负责「写设计文档」和「实现核心」。实现要等设计完成�
 | 到哪里查 | 在这一步能看到什么 |
 | --- | --- |
 | [示例第 8 步](../../crates/meros/examples/readme_demo.rs) | 应用决定把「创建临时任务」和「指定负责人」放进同一笔事务，即两步共同成功或一起撤销。前面写好的三项任务在这笔事务之外 |
-| [`core.transaction`](../../crates/meros-core/src/lib.rs) → [事务接口](../../crates/mechanisms/meros-transaction/src/lib.rs) | `coordinate` 把这一组操作交给选中的存储。[默认存储](../../crates/implementations/meros-store-memory/src/contracts.rs)转给 `Store::transaction`。同一笔事务里，后一步已经能引用刚建的任务 |
-| [关系写入](../../crates/implementations/meros-store-memory/src/relation.rs) | `insert_relation_inner` 在发放关系编号之前核对规则和引用。负责人编号 `999` 不存在，拒绝这条关系 |
-| [内存事务](../../crates/implementations/meros-store-memory/src/transaction.rs) | 记录首次写入错误。撤销时，`restore` 按相反顺序还原数据和索引。表示库内已提交变化的修订号（`Revision`）没有推进，临时任务已拿到的编号也不会再发给别人 |
+| [`core.transaction`](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/composition.rs) → [事务接口](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/transaction.rs) | `coordinate` 把这一组操作交给选中的存储。[默认存储](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/memory/contracts.rs)转给 `Store::transaction`。同一笔事务里，后一步已经能引用刚建的任务 |
+| [关系写入](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/memory/relation.rs) | `insert_relation_inner` 在发放关系编号之前核对规则和引用。负责人编号 `999` 不存在，拒绝这条关系 |
+| [内存事务](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/memory/transaction.rs) | 记录首次写入错误。撤销时，`restore` 按相反顺序还原数据和索引。表示库内已提交变化的修订号（`Revision`）没有推进，临时任务已拿到的编号也不会再发给别人 |
 
 可以用[事务测试](../../crates/meros-core/tests/transaction.rs)里的 `assert_restored` 查看怎样从公开查询逐一核对，或按[验证指南](verification.md)运行其中一个用例。
 
@@ -82,15 +73,12 @@ Lin 负责「写设计文档」和「实现核心」。实现要等设计完成�
 
 ## 改实现时从哪里进入
 
-Rust 把独立编译的库称为 crate。仓库把「实现必须满足什么」和「默认怎样实现」放在不同的 crate 中，方便用相同的测试检查替换后的行为。
-
 | 要找的代码 | 入口 |
 | --- | --- |
-| 编号、引用、关系规则、集合与数据来源 | [基础类型](../../crates/foundation/)和[语义模块](../../crates/semantics/) |
-| 不同实现共同提供的操作 | [公开接口](../../crates/mechanisms/)约定如何读写、查询、执行事务、推导和编解码快照 |
-| 数据和索引如何维护 | [默认实现](../../crates/implementations/)包含内存存储、索引查询、传递推导和快照编解码器 |
-| 如何选用这些实现 | [`meros-core`](../../crates/meros-core/README.md)组合存储、查询引擎、推导引擎和编解码器，检查它们所需的能力。事务由选中的存储提供 |
-| 替换后怎样核对结果、顺序和错误 | [`meros-conformance`](../../crates/meros-conformance/README.md)向默认和独立实现提供相同的行为测试。测试替代存储可参考 `SnapshotStore` |
+| 编号、语义、存储和四个默认实现 | [源码位置对照](../../specs/README.md#historical-source-path-mapping) |
+| 如何选择与组合这些实现 | [组件装配](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/composition.rs) |
+| 替换后怎样核对结果、顺序和错误 | [meros-conformance](../../crates/meros-conformance/README.md) 向默认存储和替代实现提供相同的测试，可参考 `SnapshotStore` |
+| 多个应用共用的便利操作 | [meros](../../crates/meros/src/lib.rs) 与 [API 取舍](api-friction.md) |
 
 例如，需要由已知依赖算出间接依赖时，可以显式声明传递规则并触发[推导](../../specs/provenance-and-derivation.md)。`core.derive()` 先在只读数据上算出待写的关系（`DerivationPlan`），有结果时再在一个事务里写入关系和推导依据。上面的示例只查直接记录。
 

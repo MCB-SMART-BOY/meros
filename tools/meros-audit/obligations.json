@@ -5,7 +5,7 @@
     "crates/meros-core/tests/derivation_reference.rs": "6855c08a1b83275a7a6dff55075db0b5b8bc57e9642a5fc04265a2d01b583618",
     "crates/meros-core/tests/provenance.rs": "1378807273bfa21cb7b8532e9042bdf305e141ecc08601584e89f320f3fda4d5",
     "crates/meros-core/tests/snapshot_composition.rs": "c4c334f2ddd3318649111d3efb96f9bd3e9b6fb30e25751d1b1cd5ba3797ee64",
-    "specs/README.md": "c2877334490ea3ed66964819c98ea5930c16d410150401931064e2cce8fdf0f2",
+    "specs/README.md": "0cbcc16e82b65d39b27a495937e3a2273455e510bb7f4652f43fdff6a3db6c0f",
     "specs/codec-and-identity.md": "cbfa4b1be44399c762f5b94c165478eb03ade8cac1c6767e357d686679fbf29d",
     "specs/derivation/standard.md": "d8f904c18e869ac48d609633a87f47330dd0ad25389ae062d7e53ac835a4ec6c",
     "specs/object-model.md": "d22f57ce99c6f65bea02c7533e7271d872b244f186067b3ed03daeafe89a488e",
@@ -16,7 +16,7 @@
     "specs/scope-semantics.md": "13d8b8e67c049deeb84d75f0a7e50ba38a30a691306e16965aa46d523d2b0129",
     "specs/snapshot-semantics.md": "04651b670a3df496fb28deed1931d13ade5979a9a471631d318f5f8f6ec507db",
     "specs/transaction-read-consistency.md": "ed0971f21ea3b8fe31d335da21b28dba6702e2c861ca44d80e4c1ab665de9ca2",
-    "xtask/tests/release_metadata.rs": "83da1e0173ffb38c64ec3d13dd9d7982a6ab7cc96fe87fe87721c8d863210429"
+    "xtask/tests/release_metadata.rs": "33219b5bbf76ae2f710dd2c3acadf8da16373aa65ef02634ebabc3d25e593455"
   },
   "obligations": [
     {

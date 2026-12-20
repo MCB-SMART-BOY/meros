@@ -12,7 +12,7 @@
 
 ## 只看最后一条会得到什么？
 
-在仓库根目录用 jq 读取[实际发布信息测试的一批记录](../proposals/examples/retry-release.json)。样本从实验记录中抽取这一批，保留旧版通过、本轮重试通过、迟到的首次失败，再重复交付一次失败结果和结束记录。`c073` 对应 [`release_metadata_and_documentation_are_consistent`](../../xtask/tests/release_metadata.rs#L152-L166)。
+在仓库根目录用 jq 读取[实际发布信息测试的一批记录](../proposals/examples/retry-release.json)。样本从实验记录中抽取这一批，保留旧版通过、本轮重试通过、迟到的首次失败，再重复交付一次失败结果和结束记录。`c073` 对应 [`release_metadata_and_documentation_are_consistent`](../../xtask/tests/release_metadata.rs#L134-L148)。
 
 ```sh
 jq -ce '
@@ -64,7 +64,7 @@ jq -ce '
 | `snapshot_composition` | `c065–c072` | 前三项实际通过后，调度脚本停止派发其余五项 | 整批重跑 8 项通过 |
 | `release_metadata` | `c073` | 具名失败，退出 101 | 同一二进制重试通过，退出 0 |
 
-快照批在用例之间停止派发，没有杀掉正在执行的测试。发布信息批只在第一次执行的子进程中把 `RLIMIT_NOFILE` 软限制降到 4。[读取文档](../../xtask/tests/release_metadata.rs#L125)时实际触发 `Too many open files`。重试恢复正常限制，源码和程序均未改变。这是刻意注入的资源故障，不能据此判断测试平时会随机失败。
+快照批在用例之间停止派发，没有杀掉正在执行的测试。发布信息批只在第一次执行的子进程中把 `RLIMIT_NOFILE` 软限制降到 4。[读取文档](../../xtask/tests/release_metadata.rs#L107)时实际触发 `Too many open files`。重试恢复正常限制，源码和程序均未改变。这是刻意注入的资源故障，不能据此判断测试平时会随机失败。
 
 我们在 Linux aarch64、rustc 和 Cargo 1.100.1 下取得 158 条具名结果和 15 条结束记录。执行和故障均保留原始日志。迟到、乱序、截留和重复用这些记录的副本模拟。未部署分布式调度服务。
 

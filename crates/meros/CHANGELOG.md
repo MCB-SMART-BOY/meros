@@ -1,6 +1,10 @@
 # Changelog — meros
 
-## Unreleased
+## 0.4.0
+
+- Share the registry `libmeros 0.1` types and implementations directly. Upgrade clients exposing old Meros types together.
+- Add `Links` for named directional reads and instance-preserving writes. Export `composition` and include `RoleJoinExt` in the prelude.
+- Forward `fallible-writes` to libmeros for the two supported reservations.
 
 - Build the default facade with `core` and `alloc`, including synchronous transactions and bounded replay. The optional `runtime` feature keeps its `std` owner thread and ticket API.
 

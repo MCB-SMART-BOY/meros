@@ -2,7 +2,7 @@
 
 # 用 Meros 查任务依赖：改了设计，先检查哪项工作？
 
-本页使用模块化的 `meros`。只需单包的读者可以从 [libmeros 反向链接示例](library-choice.md)开始。
+本页只需添加 `meros`。如果程序已有 `libmeros` 的 Store，见[共用已有的 Store](library-choice.md)。
 
 Lin 负责「写设计文档」和「实现核心」。实现依赖设计，第三项任务「发布 v0.1」依赖实现。三项都在本周计划里。
 
@@ -19,11 +19,11 @@ Lin 负责「写设计文档」和「实现核心」。实现依赖设计，第�
 还没有源码？安装 [Git](https://git-scm.com/downloads)，确认 `git --version` 能显示版本号，然后在准备存放项目的文件夹里逐行运行：
 
 ```sh
-git clone --depth 1 --branch v0.3.1 https://github.com/MCB-SMART-BOY/meros.git
+git clone --depth 1 --branch v0.4.0 https://github.com/MCB-SMART-BOY/meros.git
 cd meros
 ```
 
-这会下载 v0.3.1 发布时的源码并进入 `meros` 文件夹。Git 提示 `detached HEAD` 是因为选了固定版本，可以继续按当前网页练习。
+这会下载 v0.4.0 发布时的源码并进入 `meros` 文件夹。Git 提示 `detached HEAD` 是因为选了固定版本，可以继续按当前网页练习。
 
 在仓库根目录（同时有 `Cargo.toml`、`Cargo.lock` 和 `crates/` 的那一层）运行：
 
@@ -158,7 +158,7 @@ cargo run --locked -p meros --example reverse_demo
 ```sh
 cargo new meros-demo
 cd meros-demo
-cargo add meros@0.3.1
+cargo add meros@0.4.0
 ```
 
 第一行让 Rust 的项目工具 Cargo 创建 `meros-demo` 项目，第二行进入它的目录，第三行把 [meros](../../crates/meros/README.md) 加入项目依赖。首次下载需要联网。
@@ -175,31 +175,20 @@ struct Task {
 fn main() -> Result<(), MerosError> {
     let mut store = Store::new();
     store.register_type::<Task>("demo.task")?;
-    let task = RoleTarget::Data(TypeKey::from("demo.task"));
-    SchemaBuilder::new("demo.depends_on")
-        .exactly_one("task", task.clone())
-        .exactly_one("prerequisite", task)
-        .register(&mut store)?;
+    let depends = Links::new("demo.depends_on", "task", "prerequisite");
+    depends.register(&mut store, "demo.task", "demo.task")?;
 
     let receipt = commit(&mut store, |tx| -> Result<_, MerosError> {
         let design = tx.insert(Task { title: "写设计文档" }, Provenance::Declared)?;
         let code = tx.insert(Task { title: "实现核心" }, Provenance::Declared)?;
-        tx.insert_relation(
-            "demo.depends_on",
-            &[("task", code), ("prerequisite", design)],
-            Provenance::Declared,
-        )?;
+        depends.insert_in(tx, code, design, Provenance::Declared)?;
         Ok(design)
     })?;
 
-    let query = Query::new(&store);
     let design = receipt.value;
-    for relation in query.involving_role("demo.depends_on", "prerequisite", design)? {
-        let (task_id, _) = query
-            .binding_pair(relation, "task", "prerequisite")?
-            .expect("depends_on binds one task and one prerequisite");
-        let title = query.get::<Task>(task_id)?.title;
-        println!("{title} 依赖 {}", query.get::<Task>(design)?.title);
+    for (_, task_id) in depends.sources(&store, design)? {
+        let title = store.get::<Task>(task_id)?.title;
+        println!("{title} 依赖 {}", store.get::<Task>(design)?.title);
     }
     Ok(())
 }
@@ -217,9 +206,9 @@ cargo run
 
 读代码时从 `main` 里的三段看起：
 
-1. `Store::new()` 准备内存里的存储。`register_type` 告诉它怎样认出任务。依赖里要区分「任务」和「前置任务」两个位置（角色），两次 `exactly_one` 规定每个位置各填一项任务。
+1. `Store::new()` 准备内存里的存储。`register_type` 告诉它怎样认出任务。依赖里要区分「任务」和「前置任务」两个位置（角色），`depends.register` 规定每个位置各填一项任务。
 2. `commit` 把两个任务和一条依赖放在同一笔事务里，让它们一起成功或一起撤销。`Provenance::Declared` 表示这些信息由程序自己声明。`Ok(design)` 让程序在写入成功后能从 `receipt.value` 取得设计任务的编号。
-3. `Query` 用这个编号反查谁依赖它，再读出标题。想自己定义另一种联系，继续看[关系建模](relation-modeling.md)。
+3. `depends.sources` 用这个编号反查谁依赖它，再读出标题。想自己定义另一种联系，继续看[关系建模](relation-modeling.md)。
 
 如果仍看到新建程序的问候语，确认改的是 `meros-demo/src/main.rs`，保存后在 `meros-demo` 目录重跑。若编译器找不到 `meros`，检查同一目录下的 `Cargo.toml` 是否已经列出这项依赖。
 
@@ -227,7 +216,7 @@ cargo run
 
 ## 可选：用校园事务研究删除和分组
 
-为什么一项任务还在清单里就删不掉？怎样让清单随优先级变化？熟悉 Rust 后，可以用下面的例子逐步观察每次修改的结果。它直接使用组合默认存储和查询实现的 `meros-core`。
+为什么一项任务还在清单里就删不掉？怎样让清单随优先级变化？熟悉 Rust 后，可以用下面的例子逐步观察每次修改的结果。它使用 `meros-core` 提供的兼容导入。
 
 <details>
 <summary>展开校园案例：注册、修改、删除、回滚和查询的十个实验</summary>

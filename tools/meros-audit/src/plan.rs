@@ -9,25 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) const EXTRA: &[u8] = include_bytes!("../../meros-evidence/cases-extra.json");
 pub(crate) const MAPPING: &[u8] = include_bytes!("../plan76.json");
 
-// Hash these directories separately. Unclassified build inputs stay global.
+// These names remain stable on the wire. A module includes both its root
+// file and its submodules. Unclassified build inputs stay global.
 pub const COMPONENTS: [(&str, &str); 5] = [
-    (
-        "meros-codec-csr",
-        "crates/implementations/meros-codec-csr/src/",
-    ),
-    (
-        "meros-derivation-transitive",
-        "crates/implementations/meros-derivation-transitive/src/",
-    ),
-    (
-        "meros-query-indexed",
-        "crates/implementations/meros-query-indexed/src/",
-    ),
-    (
-        "meros-store-memory",
-        "crates/implementations/meros-store-memory/src/",
-    ),
-    ("xtask", "xtask/src/"),
+    ("meros-codec-csr", "libmeros/src/csr"),
+    ("meros-derivation-transitive", "libmeros/src/transitive"),
+    ("meros-query-indexed", "libmeros/src/indexed"),
+    ("meros-store-memory", "libmeros/src/memory"),
+    ("xtask", "xtask/src"),
 ];
 
 #[derive(Deserialize)]

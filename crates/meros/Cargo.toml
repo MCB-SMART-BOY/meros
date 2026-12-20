@@ -1,18 +1,19 @@
 [package]
 name = "meros"
-version = "0.3.1"
+version = "0.4.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Meros open modular relational computing facade"
+description = "Embedded relational computing with libmeros, link updates, DAG tools and an optional owner thread"
 readme = "README.md"
 
 [features]
 runtime = []
+fallible-writes = ["libmeros/fallible-writes"]
 
 [dependencies]
-meros-dag = { version = "0.1.0", path = "../mechanisms/meros-dag" }
-meros-core = { version = "0.4.1", path = "../meros-core" }
+meros-dag = { version = "0.1.1", path = "../mechanisms/meros-dag" }
+libmeros = "0.1.0"
 
 [lints]
 workspace = true
@@ -23,7 +24,7 @@ standard-version = "1.0"
 profiles = ["facade.default"]
 
 [dev-dependencies]
-meros-conformance = { version = "0.3.0", path = "../meros-conformance" }
+meros-conformance = { version = "0.4.0", path = "../meros-conformance" }
 
 [[bench]]
 name = "runtime_cost"

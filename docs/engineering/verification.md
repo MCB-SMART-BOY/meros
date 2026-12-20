@@ -2,7 +2,7 @@
 
 如果改的是链接，就检查读者能不能打开它；如果改的是事务，就要检查写到一半出错后还能查到什么。先挑一项能暴露这次错误的检查，确认它实际跑到了，再决定还要覆盖哪些调用方。
 
-这里的命令检查本仓库。独立发行的 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 可以单独运行 `cargo test --locked`，无需本工作区或 `xtask`。比较两个包时，见[相同调用方的验证范围](../guides/library-choice.md#migration)。
+本仓库的 [`meros`](../../crates/meros/Cargo.toml)、[`meros-core`](../../crates/meros-core/Cargo.toml) 和 [`meros-conformance`](../../crates/meros-conformance/Cargo.toml) 共用 crates.io 的 `libmeros`。[依赖检查](dependencies.md#检查一次变更)核对实际选中的来源和功能。在 [libmeros 的独立仓库](https://github.com/MCB-SMART-BOY/libmeros)里可运行 `cargo test --locked` 检查计算库自身。
 
 ## 第一次运行
 
@@ -18,7 +18,9 @@ cargo xtask doctor
 
 文档检查不会运行示例。比如改了[任务示例](../../crates/meros/examples/readme_demo.rs)，再运行 `cargo run --locked -q -p meros --example readme_demo`，逐字核对引用的输出。要核对 Rust 源码注释生成的接口文档，运行 `cargo xtask run docs-build`，警告也会导致失败。
 
-**改了写入行为。** 例如，任务创建了，分配给不存在的负责人却失败了。把两步放在同一笔事务里，失败后应撤销这笔修改。要查撤销（回滚）连同查询索引、修订号是否一起恢复，可以单跑[这项测试](../../crates/meros-core/tests/transaction.rs)：
+**改了应用入口或升级了计算库。** 运行 `cargo test --locked -p meros --test shared_store`。这组[跨入口测试](../../crates/meros/tests/shared_store.rs)把 `libmeros::Store` 交给 `meros::Links`，保留同一对端点上的两条关系，核对按角色查询、失败后整笔回滚和重试时编号不复用。
+
+**改了写入行为。** 例如，任务创建了，分配给不存在的负责人却失败了。把两步放在同一笔事务里，失败后应撤销这笔修改。要查回滚时查询索引、修订号是否一起恢复，可以单跑[事务测试](../../crates/meros-core/tests/transaction.rs)中的一项。
 
 ```sh
 cargo test --locked -p meros-core --test transaction explicit_rollback_restores_objects_indexes_and_revision -- --exact
@@ -33,25 +35,19 @@ cargo test --locked -p meros-core --test transaction explicit_rollback_restores_
 - **区分计划与结果。** 例如 `cargo xtask quick --dry-run` 只展开任务。`cargo xtask list` 列出[任务清单](../../xtask/tasks.toml)里的参数、影响范围和顺序。交付时写明实际命令、结果、未执行的检查与原因，保留对应日志。
 - **找出缺少结果的用例。** 先用同一构建配置保存预计运行的完整名字。把通过、失败和明确忽略的名字都与清单核对。若只有成功列表、汇总与具名行不符或上游未正常结束，将没有记录的项标为未知。[八项测试的小例子](test-result-gaps.md#replay)演示命令成功后怎样发现缺口。
 - **核对重试。** 保留每次发起的运行、批次、尝试序号、构建和结束状态。先按约定找出哪次尝试支撑当前结论，再检查它的结果是否收齐。首次失败不能被重试抹掉。同一消息送到两次也不能算执行两次。[六批回放](batch-replay.md#validity)分别核对了计划完成、全部通过和历史完整。
-- **跨副本运行时核对实际读取路径。** [发布信息测试](../../xtask/tests/release_metadata.rs#L152-L164)现在从 Cargo 运行时的包目录定位仓库。旧实现曾在 B 读取 A 的文档。新检查用[连同构建目录复制、只破坏 B 的许可证](evidence-verification.md#roots)验证了修复。涉及其他测试时仍需核对它们各自的路径来源。
+- **跨副本运行时核对实际读取路径。** [发布信息测试](../../xtask/tests/release_metadata.rs#L134-L146)现在从 Cargo 运行时的包目录定位仓库。旧实现曾在 B 读取 A 的文档。新检查用[连同构建目录复制、只破坏 B 的许可证](evidence-verification.md#roots)验证了修复。涉及其他测试时仍需核对它们各自的路径来源。
 
 ## 先固定可观察行为
 
-项目把一组围绕同一操作的检查叫作 `smoke` 场景。`cargo xtask smoke --list` 列出可选项。下面按出错时能看到的现象查找。
+项目把一组围绕同一操作的检查叫作 `smoke` 场景。用 `cargo xtask smoke --list` 查看说明。下表列当前源码可运行的场景，需要旧实现源码的六项另见[历史源码实验](#历史源码实验)。
 
 | 要防止的问题 | 单独运行 | 怎样核对 |
 | --- | --- | --- |
 | 改了一个链接，别的链接也换了编号 | `cargo xtask smoke relation-identity` | [被引用的关系](../../crates/meros/tests/relation_identity.rs)必须保留编号。检查整组替换遭拒后完全回滚、精确修改成功、空提交不增版本。两个存储实现还对照重建结果，核对同批增减抵消、最后一条直接引用、联合删除和漏收的更新 |
 | 测试命令成功却没有覆盖计划 | `cargo xtask run verify-evidence` | [独立测试清单](../../tools/meros-evidence/cases.json)覆盖六个集成目标共 73 项。查 `failed`、`ignored`、`missing`，按[工具说明](../../tools/meros-evidence/README.md)保存和重放回执 |
-| 已有回执，改动后哪些要重跑 | `cargo xtask smoke audit-refresh` | [隔离对照](facade-store.md#refresh)先算补跑范围，与完整 76 项和独立查询逐项比对。包含 13 组，另可指定历史文件 |
 | 测试全过，默认索引是否漏掉入边 | `cargo xtask smoke verify-store-evidence` | [联合复核](facade-store.md#consumer)需要 45 组义务全部有支持，并独立核对 576 组实际入边。检查 `complete`，不能只看具名测试数 |
 | 树和链是否经过登记的入口 | `cargo xtask smoke verify-route-evidence` | 主机 CI 的[当前联合检查](budgets-routes.md#routes)包括上一行的范围，再加树的 64 次和链的 32 次读取。检查 `routes`、`calls` 和 `complete` |
-| 替换实现、改调用方或推导会话 | `cargo xtask smoke audit-routes` | 在临时副本执行[13 组对照](budgets-routes.md#refresh)，逐组比较局部和完整重跑。指定故障必须被找出，失败结果不能退回旧通过记录 |
-| 怀疑调用方或测试依赖漏登记 | `cargo xtask smoke verify-guard` | 需要 `rustup component add llvm-tools`。比较实际可执行清单、每项测试的两份文件命中记录与声明。查看 `guard.unregistered`、`guard.undeclared`、`review` 和 `complete` |
-| 判断扩大补跑是否足够 | `cargo xtask smoke audit-guard` | [14 组隔离对照](admission-coverage.md#refresh)，对照执行增加的测试、覆盖进程和读取。新登记、未登记、条件绕行以及变更后的断言需要分别核对 |
-| 换输入或分批次会漏选吗 | `cargo xtask smoke audit-history` | 需要 `llvm-tools`。先按两版测试的覆盖图选择，再跑[六组真实故障](allocation-history.md#history)，核对各项漏选、额外补跑、回执大小与采集用时。用[保存命令](../../tools/meros-audit/README.md#history)做离线复查 |
-| 未采集过的输入会漏选吗 | `cargo xtask smoke audit-reuse` | 需要 `llvm-tools`。先冻结七种选择，再用五种[新输入](reservations-reuse.md#holdout)轮换重跑。保留[从未读取覆盖的对照](../../tools/meros-audit/README.md#reuse)，计时不设通过门槛 |
-| 测试文件没改，哪些结果仍相符 | `cargo xtask smoke audit-evolution` | 需要 `llvm-tools`。逐版保留独立缓存，对照[16 次转换和完整 76 项](rollback-evolution.md#versions)。用[保存命令](../../tools/meros-audit/README.md#evolution)复核开销 |
+| 怀疑调用方或测试依赖漏登记 | `cargo xtask smoke verify-guard` | 需要 `rustup component add llvm-tools`。核对可执行清单和实际解析到的 `libmeros` 中索引、推导会话两个文件的逐项命中记录。查看 `guard.unregistered`、`guard.undeclared`、`review` 和 `complete` |
 | 源码和程序都没改，配置与输入改变了什么 | `cargo xtask smoke audit-runtime` | 对照三组独立缓存和三位读者，复核[有序入边和共享代价](unknown-runtime.md#runtime)。不需要 LLVM 插桩 |
 | 仓库外的依赖工具能否交付可读结果 | `cargo xtask smoke graph-impact` | 在 PATH 中提供[独立应用](../../tools/meros-proto/README.md#impact)。从 Cargo 的原始编号重算正反依赖，对照交付的局部记录 |
 | 两版依赖图有哪些变化 | `cargo xtask smoke graph-diff` | 在 PATH 提供外部应用 0.2.0，`CARGO_IMPACT_MAP_DIR` 指向其源码根目录。见[双快照验收](../../tools/meros-proto/README.md#diff) |
@@ -67,7 +63,9 @@ cargo test --locked -p meros-core --test transaction explicit_rollback_restores_
 
 ## 换环境或数据来源时，分别验证什么？
 
-在已安装 `riscv64gc-unknown-none-elf` 的稳定 Rust 工具链上验证[十八个库](facade-store.md#portable)。`portable` 执行目标构建和 Clippy，并[链接最小固件](../../tools/meros-virt/README.md)。只链接用 `cargo xtask smoke firmware-link`。有 `timeout` 和 `qemu-system-riscv64` 时可用 `cargo xtask smoke firmware-virt` 单独启动。主机 `cargo xtask verify` 包含两份测试计划、独立 Store 查询和联合复核，不要求安装裸机目标、模拟器或 Git 历史。
+先用 `rustup target add riscv64gc-unknown-none-elf` 安装目标，再运行 `cargo xtask profile portable`。它对 `meros-dag`、`meros-core` 和 `meros` 做目标构建和 Clippy 检查，编译它们依赖的 `libmeros`，并[链接最小固件](../../tools/meros-virt/README.md)。只链接用 `cargo xtask smoke firmware-link`。有 `timeout` 和 `qemu-system-riscv64` 时可用 `cargo xtask smoke firmware-virt` 单独启动。
+
+`meros-conformance` 和 `meros` 的可选线程功能 `runtime` 在主机验证。主机 `cargo xtask verify` 包含两份测试计划、独立 Store 查询和联合复核，无需裸机目标、模拟器或 Git 历史。下列固件实验的规模和观察值来自[既有实验记录](../../tools/meros-virt/README.md)。换用新的计算库或构建环境后，请以重新执行的串口记录为准。
 
 主机检查 `cargo xtask run firmware-heap-tests lint-budget-runner` 覆盖分配器和驱动。安装模拟器后另跑 `cargo xtask smoke firmware-budgets`。它检查[九档预算和一次追加增长](budgets-routes.md#heap)，成功运行须释放全部活跃分配，预期终止须在对应阶段报告同一申请失败并退出 1。三次终止均不能证明事后状态。`portable` 单独检查默认固件和压力固件的 Clippy。
 
@@ -75,7 +73,7 @@ cargo test --locked -p meros-core --test transaction explicit_rollback_restores_
 
 `cargo xtask run firmware-allocation-tests lint-allocation-runner` 检查主机端能否识别错误退出或漏掉的恢复步骤。`cargo xtask smoke firmware-allocation` 针对[三种分配策略](allocation-history.md#heap)逐例启动模拟器。注入失败后，必须在原来那次启动中查到旧状态并成功提交，才记录为恢复。`portable` 还会检查启用 `allocation` 的固件，以及[独立图包](allocation-history.md#split)的默认构建和只启用 `serde` 的构建。单独检查图包运行 `cargo xtask run check-proto-graph check-proto-serde`。
 
-`cargo xtask smoke firmware-planned` 校准 24 条轨迹，再逐项对照[216 组提交或拒绝](reservations-reuse.md#heap)。`cargo xtask smoke firmware-recovery` 用同样的 70 次注入检查 Store 的可选功能。二者分别启用。主机上运行 `cargo xtask run fallible-store-tests graph-tests proto-tests`。`portable` 还检查可恢复写入的交叉构建，以及规划和恢复两种固件的 Clippy。
+`cargo xtask smoke firmware-planned` 校准 24 条轨迹，再逐项对照[216 组提交或拒绝](reservations-reuse.md#heap)。`cargo xtask smoke firmware-recovery` 通过 `meros/fallible-writes` 开启计算库的预留检查，在 QEMU 上逐点注入失败。主机上的 `cargo xtask run fallible-store-tests` 单独验证启用该功能时的应用入口、兼容包和一致性测试。`portable` 另查可恢复写入的交叉构建，以及规划和恢复两种固件的 Clippy。
 
 `cargo xtask smoke firmware-joint` 在同一固件启用轨迹规划和可恢复写入，另测历史、主区连续拒绝与[回滚再次失败](rollback-evolution.md#recovery)。主机核对使用 `cargo xtask run firmware-heap-tests firmware-allocation-tests lint-allocation-runner`，交叉检查用 `cargo xtask run lint-firmware-joint`。对照样本中有预期终止，判断依据包括固件退出码、在哪一步耗尽以及是否在同次启动完成重读和再提交。
 
@@ -132,7 +130,7 @@ Cargo 把一起构建和测试的一组包叫作工作区。[根工作区](../..
 | 改代码时快速检查相关行为 | `cargo xtask quick` | 格式、核心依赖限制、模块间依赖、关系编号、依赖排序、传递推导和文档索引。文档链接要另跑 `cargo xtask docs` |
 | 替换模块 | `cargo xtask run dependency-graph conformance` | 核对依赖方向，用[一致性测试](../../crates/meros-conformance/README.md)比较不同实现对同样操作的结果。留意跳过的可选能力 |
 | 交付前完整检查 | `cargo xtask verify` 或 `cargo xtask ci` | 两者等价。检查格式、Clippy、全特性工作区测试、两份测试计划、默认 Store 行为、不开启线程的应用入口、严格接口文档、[协作配置工具](../../tools/meros-uah/README.md)、示例、文档索引、等价对照和 10,000 步回放 |
-| 复核发布包 | `cargo xtask release-check` | [仓库的自动检查](../../.github/workflows/ci.yml)使用此入口。完整检查后分别验证根工作区 19 个包和独立的 `meros-graph`。允许带未提交修改预演，不打标签或上传 |
+| 复核发布包 | `cargo xtask release-check` | [仓库的自动检查](../../.github/workflows/ci.yml)使用此入口。完整检查后验证根工作区的四个公开包和独立的 `meros-graph`。`libmeros` 只作为依赖参与构建。可带未提交修改预演，不打标签或上传 |
 
 [生成清单](verification.generated.md)列出本次源码的任务组合与库包版本，不记录测试通过数。`cargo xtask evidence --check` 只检查清单与[兼容矩阵](../architecture/compatibility.md)，不重跑测试。改动组合或版本后用 `cargo xtask evidence --write` 更新清单，检查差异。已发布的版本查[变更记录](../releases/changelog.md)。
 
@@ -145,6 +143,19 @@ Cargo 把一起构建和测试的一组包叫作工作区。[根工作区](../..
 记录实际命令、编译器、来源提交、未提交状态、机器和样本。计时用例输出到标准输出，xtask 运行信息写入标准错误。构建目录由 Cargo 解析。
 
 [旧投影原型](../../tools/projection-prototype/docs/l2-validation.md)依赖已发布的 `meros-core 0.3.0`。需要复现时单独执行 `cargo xtask smoke projection-history` 或 `cargo xtask bench dependency-strategies`。两者不参与当前源码的默认验证与计时。
+
+### 历史源码实验
+
+下表六项会在临时副本中修改旧实现包以注入故障。这些源码和对应的读者保存在 `meros-preview-wave11`。按[旧版工作树复现步骤](../../tools/meros-audit/README.md#重放旧版源码实验)切换到该标签，再运行表中的命令。当前分支执行这六项会提示使用旧标签并退出。当前的 `verify-guard` 和 `audit-runtime` 仍按[上表](#先固定可观察行为)执行。
+
+| 要复核的问题 | 仅在 `meros-preview-wave11` 运行 | 怎样核对 |
+| --- | --- | --- |
+| 已有回执，改动后哪些要重跑 | `cargo xtask smoke audit-refresh` | [隔离对照](facade-store.md#refresh)先算补跑范围，与完整 76 项和独立查询逐项比对。包含 13 组，另可指定历史文件 |
+| 替换实现、改调用方或推导会话 | `cargo xtask smoke audit-routes` | 在临时副本执行[13 组对照](budgets-routes.md#refresh)，逐组比较局部和完整重跑。指定故障必须被找出，失败结果不能退回旧通过记录 |
+| 判断扩大补跑是否足够 | `cargo xtask smoke audit-guard` | 需要 `llvm-tools`。[14 组隔离对照](admission-coverage.md#refresh)，对照执行增加的测试、覆盖进程和读取。新登记、未登记、条件绕行以及变更后的断言需要分别核对 |
+| 换输入或分批次会漏选吗 | `cargo xtask smoke audit-history` | 需要 `llvm-tools`。先按两版测试的覆盖图选择，再跑[六组真实故障](allocation-history.md#history)，核对各项漏选、额外补跑、回执大小与采集用时。用[保存命令](../../tools/meros-audit/README.md#history)做离线复查 |
+| 未采集过的输入会漏选吗 | `cargo xtask smoke audit-reuse` | 需要 `llvm-tools`。先冻结七种选择，再用五种[新输入](reservations-reuse.md#holdout)轮换重跑。保留[从未读取覆盖的对照](../../tools/meros-audit/README.md#reuse)，计时不设通过门槛 |
+| 测试文件没改，哪些结果仍相符 | `cargo xtask smoke audit-evolution` | 需要 `llvm-tools`。逐版保留独立缓存，对照[16 次转换和完整 76 项](rollback-evolution.md#versions)。用[保存命令](../../tools/meros-audit/README.md#evolution)复核开销 |
 
 ## 如何解读发布证据
 

@@ -87,9 +87,11 @@ Lin 负责「写设计文档」和「实现核心」。实现依赖设计，「�
 
 ## 4. 完整建模示例
 
+两个角色各填一个数据对象时，可以像[上手指南](getting-started.md#new-project)那样用 `Links`。如果一条关系可以同时绑定多个目标，就要明确声明各个角色允许的数量。
+
 前面的每条依赖只连两个任务。换个例子试试：**一篇计划可以引用多篇笔记，换错了能否保留旧引用？** 笔记「计划」原来引用「草稿」，现在要改成引用「定稿」。假设每次要一起核实整组引用，就让一条关系里有一个来源 `source`，至少一个目标 `target`。如果每处引用都要单独记行号和出处，就该给每处引用独立编号。
 
-下面是完整的 Rust 程序。照[入门的新项目步骤](getting-started.md#new-project)准备最新稳定版 Rust。在仓库外用 `cargo new note-links` 新建练习项目，进入 `note-links` 目录后用 `cargo add meros@0.3.1` 添加发布包。用下面整段替换项目的 `src/main.rs`，保存后运行 `cargo run`。
+下面是完整的 Rust 程序。照[入门的新项目步骤](getting-started.md#new-project)准备最新稳定版 Rust。在仓库外用 `cargo new note-links` 新建练习项目，进入 `note-links` 目录后用 `cargo add meros@0.4.0` 添加发布包。用下面整段替换项目的 `src/main.rs`，保存后运行 `cargo run`。
 
 读代码先找三个名字：`old` 记下旧关系的编号，`invalid` 是一次故意漏填目标的尝试，`next` 是补齐目标后的新记录。Rust 用 `Result` 表示成功的值或错误，`?` 把错误交给调用者。`assert!`、`assert_eq!` 和 `assert_ne!` 分别检查条件成立、两者相等和两者不同。检查失败时程序会停下来。
 
@@ -206,7 +208,7 @@ for target in targets {
 | 全部角色和值 | `bindings_of` 按写入顺序枚举；顺序不代表优先级 |
 | 按传入次序批量读笔记 | `get_many::<Note>` 遇到首个错误就返回；`get_many_each::<Note>` 每个位置独立返回成功或错误 |
 
-若已知整条关系的内容，想查有没有相同的记录，直接在默认内存库 `Store` 上调用 [`store.find_equivalent`](../../crates/implementations/meros-store-memory/src/relation.rs#L176-L201)。它按同一规则下每个角色所填的对象集合比较，忽略书写顺序，只返回首个匹配的关系编号。要找出全部匹配，用 `store.equivalent_instances`。
+若已知整条关系的内容，想查有没有相同的记录，直接在默认内存库 `Store` 上调用 [`store.find_equivalent`](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/memory/relation.rs)。它按同一规则下每个角色所填的对象集合比较，忽略书写顺序，只返回首个匹配的关系编号。要找出全部匹配，用 `store.equivalent_instances`。
 
 <a id="上下文错误contextualerror"></a>
 

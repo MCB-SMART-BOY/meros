@@ -3,209 +3,26 @@
 version = 4
 
 [[package]]
+name = "libmeros"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bba08b54e6e3cec9ed2fbbe6592f47c310f2ff8be62a98bcb7018f2c9cc36e17"
+
+[[package]]
 name = "meros"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
- "meros-core",
+ "libmeros",
  "meros-dag",
 ]
 
 [[package]]
-name = "meros-codec"
-version = "0.3.1"
-dependencies = [
- "meros-derivation",
- "meros-object",
- "meros-provenance",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-transaction",
- "meros-types",
-]
-
-[[package]]
-name = "meros-codec-csr"
-version = "0.2.0"
-dependencies = [
- "meros-codec",
- "meros-derivation",
- "meros-object",
- "meros-provenance",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-types",
-]
-
-[[package]]
-name = "meros-core"
-version = "0.4.1"
-dependencies = [
- "meros-codec",
- "meros-codec-csr",
- "meros-derivation",
- "meros-derivation-transitive",
- "meros-object",
- "meros-provenance",
- "meros-query",
- "meros-query-indexed",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-store-memory",
- "meros-transaction",
- "meros-types",
-]
-
-[[package]]
 name = "meros-dag"
-version = "0.1.0"
-
-[[package]]
-name = "meros-derivation"
-version = "0.3.0"
-dependencies = [
- "meros-schema",
- "meros-types",
-]
-
-[[package]]
-name = "meros-derivation-transitive"
-version = "0.3.0"
-dependencies = [
- "meros-derivation",
- "meros-provenance",
- "meros-schema",
- "meros-store",
- "meros-transaction",
- "meros-types",
-]
-
-[[package]]
-name = "meros-object"
-version = "0.2.0"
-dependencies = [
- "meros-provenance",
- "meros-types",
-]
-
-[[package]]
-name = "meros-provenance"
-version = "0.1.0"
-dependencies = [
- "meros-types",
-]
-
-[[package]]
-name = "meros-query"
-version = "0.3.0"
-dependencies = [
- "meros-derivation",
- "meros-object",
- "meros-provenance",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-types",
-]
-
-[[package]]
-name = "meros-query-indexed"
-version = "0.3.0"
-dependencies = [
- "meros-object",
- "meros-query",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-types",
-]
-
-[[package]]
-name = "meros-relation"
-version = "0.3.1"
-dependencies = [
- "meros-object",
- "meros-provenance",
- "meros-schema",
- "meros-types",
-]
-
-[[package]]
-name = "meros-schema"
-version = "0.2.1"
-dependencies = [
- "meros-object",
- "meros-types",
-]
-
-[[package]]
-name = "meros-scope"
-version = "0.4.1"
-dependencies = [
- "meros-object",
- "meros-provenance",
- "meros-types",
-]
-
-[[package]]
-name = "meros-store"
-version = "0.4.0"
-dependencies = [
- "meros-derivation",
- "meros-object",
- "meros-provenance",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-types",
-]
-
-[[package]]
-name = "meros-store-memory"
-version = "0.4.1"
-dependencies = [
- "meros-codec",
- "meros-derivation",
- "meros-object",
- "meros-provenance",
- "meros-query",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-transaction",
- "meros-types",
-]
-
-[[package]]
-name = "meros-transaction"
-version = "0.3.0"
-dependencies = [
- "meros-derivation",
- "meros-object",
- "meros-provenance",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-types",
-]
-
-[[package]]
-name = "meros-types"
-version = "0.2.1"
+version = "0.1.1"
 
 [[package]]
 name = "meros-virt"
 version = "0.1.0"
 dependencies = [
  "meros",
- "meros-store-memory",
 ]

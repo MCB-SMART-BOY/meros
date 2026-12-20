@@ -45,7 +45,7 @@
 
 ## 模块能独立替换，状态也能各自提交吗？
 
-按 [MMAS-001 的权责矩阵](../../docs/architecture/mmas-001-modular-architecture.md#82-权责矩阵)，Store 是库内状态的唯一权威。索引、缓存可以重建，历史谱系则随产品保存。[默认组合](../../crates/meros-core/README.md)包含 Store、Query、Derivation、Codec，事务是 Store 后端能力。契约不反向依赖默认实现。
+按 [MMAS-001 的权责矩阵](../../docs/architecture/mmas-001-modular-architecture.md#82-权责矩阵)，Store 是库内状态的唯一权威。索引、缓存可以重建，历史谱系则随产品保存。由 [libmeros](../../docs/engineering/architecture.md#modules) 统一提供的默认组合包含 Store、Query、Derivation、Codec，事务是 Store 后端能力。契约不反向依赖默认实现。
 
 按[组合矩阵](../../docs/architecture/compatibility.md#组合前的检查)核对类型、标准版本与必需能力，动态 Scope 等可选能力单独验证。确认公开入口实际调用了替代实现，再与默认实现运行同一套[黑盒检查](../../crates/meros-conformance/README.md)，比较结果、顺序、错误和回滚。检查 `skipped`，零失败不代表测到了该能力。
 

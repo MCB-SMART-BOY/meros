@@ -9,7 +9,7 @@
 use alloc::{string::String, vec::Vec};
 use core::any::Any;
 
-use meros_core::{MerosError, Multiplicity, RoleTarget, SchemaId, StoreWrite, TypeKey};
+use libmeros::composition::{MerosError, Multiplicity, RoleTarget, SchemaId, StoreWrite, TypeKey};
 
 /// Register a Rust payload type `T` under `key`.
 ///

@@ -1,7 +1,7 @@
 //! Trusted local collection. Only this binary executes Cargo or visits sources.
 use meros_audit::{
     Basis, COMPONENTS, CONSUMER, Capture, DYNAMIC, Guard, Inputs, LIMIT, Result, SESSION, STORE,
-    Selection, digest, read_routes, route_component, trace_receipt,
+    Selection, digest, read_routes, registry, route_component, trace_receipt,
 };
 use meros_proto::{read_object, write_json};
 use std::{
@@ -13,8 +13,6 @@ use std::{
 use walkdir::WalkDir;
 
 const CONTROL: &str = "benchmarks/meros-equivalent-control/";
-const DYNAMIC_FILE: &str = "crates/implementations/meros-store-memory/src/dynamic.rs";
-const SESSION_FILE: &str = "crates/implementations/meros-derivation-transitive/src/session.rs";
 const ROUTE_TOOL: &str = "route_evidence";
 
 fn foreign_script(file: &Path) -> bool {
@@ -29,6 +27,30 @@ fn foreign_script(file: &Path) -> bool {
 }
 
 fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
+    let library = registry::resolve(&root.join("Cargo.toml"))?;
+    library.check_consumer(&root.join("tools/evidence-index/Cargo.toml"))?;
+    if selection.includes_store() {
+        library.check_consumer(&root.join(CONTROL).join("Cargo.toml"))?;
+    }
+    inventory(root, selection, library.files()?)
+}
+
+fn component(path: &str, selection: &Selection) -> Option<&'static str> {
+    match path.strip_prefix("libmeros/") {
+        Some(registry::SESSION) if selection.includes_routes() => Some(SESSION),
+        Some(registry::DYNAMIC) if selection.includes_store() => Some(DYNAMIC),
+        _ => COMPONENTS.iter().find_map(|&(name, prefix)| {
+            let suffix = path.strip_prefix(prefix)?;
+            (suffix == ".rs" || suffix.starts_with('/')).then_some(name)
+        }),
+    }
+}
+
+fn inventory(
+    root: &Path,
+    selection: &Selection,
+    library: BTreeMap<String, String>,
+) -> Result<Inputs> {
     let mut documents = BTreeMap::new();
     let mut originals = BTreeMap::new();
     let mut code = BTreeMap::new();
@@ -37,6 +59,12 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
         for name in selection.component_names() {
             components.insert(name, BTreeMap::new());
         }
+    }
+    for (path, hash) in library {
+        component(&path, selection)
+            .and_then(|name| components.get_mut(name))
+            .unwrap_or(&mut code)
+            .insert(path, hash);
     }
     let mut metadata = BTreeMap::new();
     let mut tests = BTreeMap::new();
@@ -152,17 +180,10 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
         if implementation {
             let group = if let Some(name) = route {
                 components.get_mut(name)
-            } else if selection.includes_routes() && path == SESSION_FILE {
-                components.get_mut(SESSION)
             } else if consumer {
                 components.get_mut(CONSUMER)
-            } else if selection.includes_store() && path == DYNAMIC_FILE {
-                components.get_mut(DYNAMIC)
             } else {
-                COMPONENTS
-                    .iter()
-                    .find(|(_, prefix)| path.starts_with(prefix))
-                    .and_then(|(name, _)| components.get_mut(name))
+                component(&path, selection).and_then(|name| components.get_mut(name))
             };
             group
                 .unwrap_or(&mut code)
@@ -469,6 +490,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn registry_modules_are_grouped_only_at_reviewed_boundaries() -> Result<()> {
+        let routed = Selection::routed()?;
+        let extended = Selection::extended()?;
+        let session = "libmeros/src/transitive/session.rs";
+        let dynamic = "libmeros/src/memory/dynamic.rs";
+        assert_eq!(component(session, &routed), Some(SESSION));
+        assert_eq!(
+            component(session, &extended),
+            Some("meros-derivation-transitive")
+        );
+        assert_eq!(component(dynamic, &routed), Some(DYNAMIC));
+        for path in [
+            dynamic,
+            "libmeros/src/memory.rs",
+            "libmeros/src/memory/store.rs",
+        ] {
+            assert_eq!(component(path, &extended), Some("meros-store-memory"));
+        }
+        for path in [
+            "libmeros/src/memory_extra.rs",
+            "libmeros/src/composition.rs",
+            "libmeros/package-id",
+            "Cargo.lock",
+        ] {
+            assert_eq!(component(path, &routed), None);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn publication_inputs_and_build_products_are_distinct() -> Result<()> {
         let selection = Selection::load()?;
         let dir = tempfile::tempdir()?;
@@ -489,7 +540,7 @@ mod tests {
         for path in selection.test_sources() {
             write(path, b"test")?;
         }
-        let read = || inputs(root, &selection);
+        let read = || inventory(root, &selection, BTreeMap::new());
         let baseline = read()?;
         write("tools/example/target/generated.py", b"ignored")?;
         write(".agents/state/report.md", b"ignored")?;

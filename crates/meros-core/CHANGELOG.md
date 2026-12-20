@@ -1,6 +1,8 @@
 # Changelog — meros-core
 
-## Unreleased
+## 0.5.0
+
+- Re-export `libmeros::composition` and preserve both legacy BoundStore aliases. The pre-0.5 package family defines different types.
 
 - Build the default composition with `core` and `alloc`. Keep capability checks and `BuildError` semantics unchanged.
 

@@ -365,7 +365,7 @@ materialized graph after an unrelated write and one equivalent edge.
 
 A full pass still reads every instance. In the closed ring the previous
 algorithm examined 96 × 95 × 96 = 875,520 possible compositions and wrote
-zero products. The [planner](../../crates/implementations/meros-derivation-transitive/src/lib.rs)
+zero products. The [planner](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/implementations/meros-derivation-transitive/src/lib.rs)
 now borrows binding names and subtracts known targets one 64-bit block at a
 time. For these contiguous IDs there are two blocks per row, or 18,240 block
 comparisons. Only missing targets require trigger lookup. Empty blocks occupy
@@ -378,7 +378,7 @@ at 100k. The 166,660 products still exceed the CSR stream budget.
 
 Ordinary store, snapshot planning and open-transaction paths recompute from
 current facts as specified by [P1-3](../../specs/provenance-and-derivation.md).
-The opt-in [TransitiveSession](../../crates/implementations/meros-derivation-transitive/src/session.rs)
+The opt-in [TransitiveSession](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/implementations/meros-derivation-transitive/src/session.rs)
 holds an exclusive borrow. Its first call plans in full. A successful closure
 makes the next unchanged call constant work. Unannotated edits leave it closed.
 Two or more eligible edits before deriving fall back to a full plan. The

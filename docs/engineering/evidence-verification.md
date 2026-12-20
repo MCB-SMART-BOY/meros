@@ -34,7 +34,7 @@
 
 1. 在完整副本 A 构建并运行。连同构建目录一起复制到 B，破坏 B 的 `LICENSE-MIT`，保留 A。
 2. 原先使用编译时 `CARGO_MANIFEST_DIR` 的测试仍读 A，B 的验证误报 73 项通过。
-3. [发布信息测试](../../xtask/tests/release_metadata.rs#L152-L164)改从 Cargo 执行测试时的 `xtask` 目录找到仓库根。重复上述复制后，B 返回 72 项通过、1 项失败，准确指出许可证检查。A 仍通过。
+3. [发布信息测试](../../xtask/tests/release_metadata.rs#L134-L146)改从 Cargo 执行测试时的 `xtask` 目录找到仓库根。重复上述复制后，B 返回 72 项通过、1 项失败，准确指出许可证检查。A 仍通过。
 
 该修复覆盖这一个读取路径。使用其他共享构建产物时仍需单独验证来源。采集器同时移除了子进程继承的 `RUST_TEST_NOCAPTURE`，避免普通打印干扰逐行读取。具名行、汇总、结束时间格式或进程状态不符时拒绝交付。
 
@@ -60,15 +60,15 @@
 
 ## 五个语义包怎样接到首批两个包上？
 
-按普通依赖从 [`meros-provenance`](../../crates/semantics/meros-provenance/README.md) 开始，其后是 [`meros-object`](../../crates/semantics/meros-object/README.md)。从这里分出两支。一支经过 [`meros-schema`](../../crates/semantics/meros-schema/README.md) 到 [`meros-relation`](../../crates/semantics/meros-relation/README.md)，另一支是 [`meros-scope`](../../crates/semantics/meros-scope/README.md)。连同[首批两个库](portable-computation.md#pilot)，七包已无条件使用 `no_std`，需要动态内存时使用 `alloc`。保持公开接口和 Core 规范，未引入新的普通依赖。
+按普通依赖从 [`meros-provenance`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/semantics/meros-provenance/README.md) 开始，其后是 [`meros-object`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/semantics/meros-object/README.md)。从这里分出两支。一支经过 [`meros-schema`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/semantics/meros-schema/README.md) 到 [`meros-relation`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/semantics/meros-relation/README.md)，另一支是 [`meros-scope`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/semantics/meros-scope/README.md)。连同[首批两个库](portable-computation.md#pilot)，七包已无条件使用 `no_std`，需要动态内存时使用 `alloc`。保持公开接口和 Core 规范，未引入新的普通依赖。
 
-七包在 `riscv64gc-unknown-none-elf` 上均通过构建和 Clippy。另一个独立的 `no_std` 库组合七包完成类型注册、来源标记、作用域去重、角色检查与依赖排序，通过相同目标的构建和主机测试。第二批结束时，完整 `meros` 入口的裸机构建从 `meros-provenance` 推进到 [`meros-derivation`](../../crates/mechanisms/meros-derivation/src/lib.rs)，仍因需要 `std` 报 E0463。[第三批](obligation-audit.md#portable)已移植这一层的五个包，当前阻碍构建的是四个默认实现。使用 `Arc` 的目标须有指针宽度原子操作，最终程序需要分配器。未链接固件或在设备运行。
+七包在 `riscv64gc-unknown-none-elf` 上均通过构建和 Clippy。另一个独立的 `no_std` 库组合七包完成类型注册、来源标记、作用域去重、角色检查与依赖排序，通过相同目标的构建和主机测试。第二批结束时，完整 `meros` 入口的裸机构建从 `meros-provenance` 推进到 [`meros-derivation`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/mechanisms/meros-derivation/src/lib.rs)，仍因需要 `std` 报 E0463。[第三批](obligation-audit.md#portable)已移植这一层的五个包，当前阻碍构建的是四个默认实现。使用 `Arc` 的目标须有指针宽度原子操作，最终程序需要分配器。未链接固件或在设备运行。
 
 <a id="cost"></a>
 
 ## 类型注册表的代价
 
-[`TypeRegistry`](../../crates/semantics/meros-object/src/types.rs) 原有两张哈希表。现在两张有序表共享类型键，按键保留进程内类型编号和静态类型名。按键反查类型无需扫描另一张表，`keys()` 直接按字典序遍历。同一组测试在新旧实现上核对了幂等、双向冲突、失败后状态和键序。
+[`TypeRegistry`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/semantics/meros-object/src/types.rs) 原有两张哈希表。现在两张有序表共享类型键，按键保留进程内类型编号和静态类型名。按键反查类型无需扫描另一张表，`keys()` 直接按字典序遍历。同一组测试在新旧实现上核对了幂等、双向冲突、失败后状态和键序。
 
 在 Linux aarch64、Rust 1.100.1 上用同一份外部探针分别构建两份 release 程序。相同逻辑 CPU 上交替运行 12 对进程。下表是 512 种类型时每键耗时的中位数，单位为纳秒。查找只测命中。
 

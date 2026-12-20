@@ -9,26 +9,11 @@ This lists the selected checks, not results. Use [the verification guide](verifi
 - **performance** — `scaling-bench`, `scaling-mechanisms`, `equivalent-control-bench`, `relation-updates`, `topology`, `relation-propagation`, `runtime-cost`, `evidence-update`, `store-workload`
 - **release** — `format`, `fmt-harness`, `fmt-consumer`, `fmt-proto`, `fmt-evidence`, `fmt-audit`, `fmt-control`, `fmt-firmware`, `lint-workspace`, `lint-harness`, `lint-consumer`, `lint-proto`, `lint-evidence`, `lint-audit`, `lint-control`, `lint-budget-runner`, `firmware-heap-tests`, `lint-admission-runner`, `firmware-admission-tests`, `lint-allocation-runner`, `firmware-allocation-tests`, `facade-default`, `verify-evidence`, `verify-evidence-76`, `verify-route-evidence`, `test-workspace`, `harness-tests`, `harness`, `proto-tests`, `graph-tests`, `fallible-store-tests`, `evidence-tests`, `audit-tests`, `evidence-index`, `evidence-reference`, `state-machine-long`, `control-tests`, `store-workload-check`, `docs-build`, `example-tour`, `example-poc`, `example-modular`, `package-check`, `package-graph`
 
-## Publishable crates (19)
+## Publishable crates (4)
 
 | Crate | Version |
 | --- | --- |
-| `meros` | 0.3.1 |
-| `meros-codec` | 0.3.1 |
-| `meros-codec-csr` | 0.2.0 |
-| `meros-conformance` | 0.3.0 |
-| `meros-core` | 0.4.1 |
-| `meros-dag` | 0.1.0 |
-| `meros-derivation` | 0.3.0 |
-| `meros-derivation-transitive` | 0.3.0 |
-| `meros-object` | 0.2.0 |
-| `meros-provenance` | 0.1.0 |
-| `meros-query` | 0.3.0 |
-| `meros-query-indexed` | 0.3.0 |
-| `meros-relation` | 0.3.1 |
-| `meros-schema` | 0.2.1 |
-| `meros-scope` | 0.4.1 |
-| `meros-store` | 0.4.0 |
-| `meros-store-memory` | 0.4.1 |
-| `meros-transaction` | 0.3.0 |
-| `meros-types` | 0.2.1 |
+| `meros` | 0.4.0 |
+| `meros-conformance` | 0.4.0 |
+| `meros-core` | 0.5.0 |
+| `meros-dag` | 0.1.1 |

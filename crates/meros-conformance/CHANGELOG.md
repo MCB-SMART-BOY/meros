@@ -1,5 +1,9 @@
 # Changelog — meros-conformance
 
+## 0.4.0
+
+- Use the same registry `libmeros 0.1` traits as meros 0.4 and meros-core 0.5. Keep the independent snapshot test backend.
+
 ## 0.3.0
 
 - Exercise borrowed derivation bindings in the independent snapshot backend, transaction and replacement engine.

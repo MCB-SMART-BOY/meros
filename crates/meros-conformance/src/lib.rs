@@ -1,28 +1,29 @@
 //! Public Meros conformance suites and reports.
 #![forbid(unsafe_code)]
 
+use libmeros::composition;
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::sync::Arc;
 
-use meros_codec::{CodecError, CodecObject, CodecRegistry, CodecState, CodecStateData, StateCodec};
-use meros_derivation::{DerivationRead, Deriver, Lineage};
-use meros_object::{ObjectKind, ObjectLookup, ObjectRead, TypeRegistry};
-use meros_provenance::Provenance;
-use meros_query::QueryEngine;
-use meros_relation::RelationRead;
-use meros_schema::SchemaRead;
-use meros_schema::{AlgebraicAnnotation, Multiplicity, RoleSpec, RoleTarget, SchemaDef};
-use meros_scope::{DynamicScopeWrite, ScopeRead, ScopeView};
-use meros_store::{StoreRead, StoreWrite};
-use meros_transaction::{
-    TransactionControl, TransactionWrite, TransactionalStore, apply_derivation_plan,
-};
-use meros_types::{
+use composition::Provenance;
+use composition::QueryEngine;
+use composition::RelationRead;
+use composition::SchemaRead;
+use composition::{AlgebraicAnnotation, Multiplicity, RoleSpec, RoleTarget, SchemaDef};
+use composition::{
     Capability, CapabilityProvider, MerosError, ObjectId, RelationId, Revision, SchemaId, ScopeId,
     StoreId, TypeKey,
+};
+use composition::{CodecError, CodecObject, CodecRegistry, CodecState, CodecStateData, StateCodec};
+use composition::{DerivationRead, Deriver, Lineage};
+use composition::{DynamicScopeWrite, ScopeRead, ScopeView};
+use composition::{ObjectKind, ObjectLookup, ObjectRead, TypeRegistry};
+use composition::{StoreRead, StoreWrite};
+use composition::{
+    TransactionControl, TransactionWrite, TransactionalStore, apply_derivation_plan,
 };
 
 /// Capability profile declared by an implementation.
@@ -1184,7 +1185,7 @@ impl ObjectLookup for SnapshotStore {
     }
 }
 
-impl meros_object::ObjectRead for SnapshotStore {
+impl composition::ObjectRead for SnapshotStore {
     fn exists(&self, id: ObjectId) -> bool {
         find_entry(&self.state.objects, id).is_some()
     }
@@ -1221,7 +1222,7 @@ impl meros_object::ObjectRead for SnapshotStore {
     }
 }
 
-impl meros_schema::SchemaRead for SnapshotStore {
+impl composition::SchemaRead for SnapshotStore {
     fn schema(&self, key: &str) -> Option<&SchemaDef> {
         self.state.schemas.get(key)
     }
@@ -1230,7 +1231,7 @@ impl meros_schema::SchemaRead for SnapshotStore {
     }
 }
 
-impl meros_scope::ScopeRead for SnapshotStore {
+impl composition::ScopeRead for SnapshotStore {
     fn scope_members(&self, scope: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
         let entry = find_entry(&self.state.objects, scope).ok_or(MerosError::NotFound(scope))?;
         match &entry.kind {
@@ -1274,7 +1275,7 @@ impl meros_scope::ScopeRead for SnapshotStore {
     }
 }
 
-impl meros_relation::RelationRead for SnapshotStore {
+impl composition::RelationRead for SnapshotStore {
     fn relations_of<'a>(
         &'a self,
         schema_key: &'a str,
@@ -1342,7 +1343,7 @@ impl meros_relation::RelationRead for SnapshotStore {
     }
 }
 
-impl meros_derivation::LineageRead for SnapshotStore {
+impl composition::LineageRead for SnapshotStore {
     fn lineage_of(&self, id: ObjectId) -> Option<Lineage> {
         self.state.lineages.get(&id).cloned()
     }
@@ -1696,7 +1697,7 @@ impl Deref for SnapshotTx<'_> {
     }
 }
 
-impl meros_object::ObjectRead for SnapshotTx<'_> {
+impl composition::ObjectRead for SnapshotTx<'_> {
     fn exists(&self, id: ObjectId) -> bool {
         self.store.exists(id)
     }
@@ -1720,7 +1721,7 @@ impl meros_object::ObjectRead for SnapshotTx<'_> {
     }
 }
 
-impl meros_schema::SchemaRead for SnapshotTx<'_> {
+impl composition::SchemaRead for SnapshotTx<'_> {
     fn schema(&self, key: &str) -> Option<&SchemaDef> {
         self.store.schema(key)
     }
@@ -1729,7 +1730,7 @@ impl meros_schema::SchemaRead for SnapshotTx<'_> {
     }
 }
 
-impl meros_scope::ScopeRead for SnapshotTx<'_> {
+impl composition::ScopeRead for SnapshotTx<'_> {
     fn scope_members(&self, scope: ObjectId) -> Result<Vec<ObjectId>, MerosError> {
         self.store.scope_members(scope)
     }
@@ -1738,7 +1739,7 @@ impl meros_scope::ScopeRead for SnapshotTx<'_> {
     }
 }
 
-impl meros_relation::RelationRead for SnapshotTx<'_> {
+impl composition::RelationRead for SnapshotTx<'_> {
     fn relations_of<'a>(
         &'a self,
         schema_key: &'a str,
@@ -1761,7 +1762,7 @@ impl meros_relation::RelationRead for SnapshotTx<'_> {
     }
 }
 
-impl meros_derivation::LineageRead for SnapshotTx<'_> {
+impl composition::LineageRead for SnapshotTx<'_> {
     fn lineage_of(&self, id: ObjectId) -> Option<Lineage> {
         self.store.lineage_of(id)
     }
@@ -1905,7 +1906,7 @@ fn snapshot_transaction_replays_first_error_and_rolls_back_on_commit() {
     assert!(store.insert(Item(3), Provenance::Declared).unwrap() > added);
 }
 
-impl meros_store::StoreTransaction for SnapshotStore {
+impl composition::StoreTransaction for SnapshotStore {
     type Session<'a>
         = SnapshotTx<'a>
     where
@@ -2053,7 +2054,7 @@ impl CapabilityProvider for SnapshotStore {
     }
 }
 
-impl meros_scope::ScopeMaterializer for SnapshotStore {
+impl composition::ScopeMaterializer for SnapshotStore {
     fn materialize_scope(
         &mut self,
         members: BTreeSet<ObjectId>,
@@ -2063,10 +2064,10 @@ impl meros_scope::ScopeMaterializer for SnapshotStore {
     }
 }
 
-impl meros_scope::DynamicScopeWrite for SnapshotStore {
+impl composition::DynamicScopeWrite for SnapshotStore {
     fn create_dynamic_scope<P>(&mut self, predicate: P) -> ScopeId
     where
-        P: meros_scope::ScopePredicate<Self> + 'static,
+        P: composition::ScopePredicate<Self> + 'static,
     {
         let predicate =
             Arc::new(move |store: &SnapshotStore, id: ObjectId| predicate.matches(store, id))

@@ -58,7 +58,7 @@
 
 ## 哪些证据仍有效？
 
-[对照程序](../../tools/meros-audit/examples/refresh/routes.rs)在临时源码副本内制造变更。先用当前材料检查旧回执，只为 `refresh` 中的项目补交新回执，随后针对相同源码独立执行完整计划。两个读者分别核对测试结果、义务、入边差异、入口次数和最终判定。运行名和替换来源各自保留。
+[对照程序](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/tools/meros-audit/examples/refresh/routes.rs)在临时源码副本内制造变更。先用当前材料检查旧回执，只为 `refresh` 中的项目补交新回执，随后针对相同源码独立执行完整计划。两个读者分别核对测试结果、义务、入边差异、入口次数和最终判定。运行名和替换来源各自保留。
 
 | 变化 | 需要补跑 | 补跑后与完整重跑共同观察到的结果 |
 | --- | --- | --- |

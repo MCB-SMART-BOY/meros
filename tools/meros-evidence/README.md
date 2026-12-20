@@ -11,6 +11,8 @@ cargo xtask run verify-evidence-76
 
 第一条命令调用 `verify` 核对 73 项，第二条调用 `verify76` 核对 76 项。两者都在本次调用中运行测试，将观察编码为 [meros-proto](../meros-proto/README.md) 记录图，再从字节重新解析，检查完整图并核对计划。这两个入口不接受预先生成的回执。`cargo xtask evidence --check` 另行核对生成清单和版本。
 
+测试仍从 `crates/meros-core/tests/` 运行。`meros-core` 重导出 `libmeros::composition`，测试使用 Cargo 锁定的发布实现。`c073` 继续在 `xtask` 检查发布材料。联合审计还会[核对依赖来源和源码版本](../meros-audit/README.md#依据和信任边界)。
+
 要把记录带走，在仓库根目录用 Bash 执行以下命令。正式使用时给每次执行单独的运行名并保存构建来源。只有采集命令成功后才能使用文件。
 
 ```sh
@@ -70,11 +72,11 @@ cargo xtask run verify-evidence-76
 
 若要判断**规范修改后哪些通过记录仍可用**，请从 [`meros-materials`](../meros-audit/README.md) 开始。它把回执与文档索引、测试源码和实现等输入版本关联起来，供 `meros-audit` 按[审查过的义务](../meros-audit/obligations.json)离线复查。单份回执缺少这些材料。
 
-保留[第三批复核](../../docs/engineering/obligation-audit.md#versions)时使用 `meros-materials capture RUN`。准备从 73 项扩充到 76 项时，先用 `meros-materials capture73 RUN` 按原计划执行，同时记录扩展复核所需的组件和测试版本。补跑用 `meros-materials capture76 RUN ID,...`。在仓库根目录执行 `cargo xtask smoke audit-refresh` 可以对照局部补跑和完整重跑。
+保留[第三批复核](../../docs/engineering/obligation-audit.md#versions)时使用 `meros-materials capture RUN`。准备从 73 项扩充到 76 项时，先用 `meros-materials capture73 RUN` 按原计划执行，同时记录扩展复核所需的组件和测试版本。补跑用 `meros-materials capture76 RUN ID,...`。旧版故障注入命令 `cargo xtask smoke audit-refresh` 需要在 [meros-preview-wave11 工作树](../meros-audit/README.md#重放旧版源码实验)执行。
 
 需要核对默认查询引擎时，使用[联合材料](../meros-audit/README.md)。`cargo xtask smoke verify-store-evidence` 同时核对 76 项和独立消费者交付的 576 次入边查询。`store` 只在联合采集和复核中表示这份观察。两份测试计划的编号与执行入口保持原样。
 
-[按调用方复核](../../docs/engineering/budgets-routes.md#routes)用 `cargo xtask smoke verify-route-evidence`。除上述范围外还检查 `tree` 和 `chain`，它们只用于 `meros-materials capture-routes`。原 73 项和 76 项的测试编号、身份及通过条件不变。`cargo xtask smoke audit-routes` 对照哪些具名测试和哪些调用方需要补交。
+[按调用方复核](../../docs/engineering/budgets-routes.md#routes)用 `cargo xtask smoke verify-route-evidence`。除上述范围外还检查 `tree` 和 `chain`，它们只用于 `meros-materials capture-routes`。原 73 项和 76 项的测试编号、身份及通过条件不变。旧版 `cargo xtask smoke audit-routes` 只在 `meros-preview-wave11` 工作树运行。
 
 [检查依赖漏登记](../../docs/engineering/admission-coverage.md#discovery)时，`cargo xtask smoke verify-guard` 会为同一批选定的测试另做逐项 LLVM 覆盖执行。每个覆盖进程的状态必须和普通回执一致。`meros-evidence` 的原始 73 项与 76 项计划继续独立运行，无需 LLVM 工具。
 

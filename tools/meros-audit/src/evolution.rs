@@ -9,8 +9,8 @@ pub const MODES: [&str; 4] = ["plain", "session", "indexed", "auto"];
 type Cases = BTreeSet<String>;
 
 const CALLEES: [&str; 2] = [
-    "crates/implementations/meros-derivation-transitive/src/session.rs",
-    "crates/implementations/meros-query-indexed/src/lib.rs",
+    "libmeros/src/transitive/session.rs",
+    "libmeros/src/indexed.rs",
 ];
 
 fn derivation_cases(plan: &Selection) -> Cases {
@@ -41,6 +41,7 @@ pub fn file_delta(
                 || path.split('/').any(|part| matches!(part, "" | "." | ".."))
         }) || CALLEES.iter().any(|file| !files.contains_key(*file))
             || !files.contains_key("crates/meros-core/src/lib.rs")
+            || !files.contains_key("libmeros/package-id")
             || plan
                 .test_sources()
                 .iter()
@@ -200,6 +201,7 @@ mod tests {
             ("tools/meros-evidence/cases.json", crate::CATALOGUE),
             ("tools/meros-evidence/cases-extra.json", crate::plan::EXTRA),
             ("crates/meros-core/src/lib.rs", &b"dispatch"[..]),
+            ("libmeros/package-id", &b"package"[..]),
             (CALLEES[0], &b"session"[..]),
             (CALLEES[1], &b"indexed"[..]),
         ] {
@@ -212,6 +214,9 @@ mod tests {
         assert_eq!(size(&before, &files)?, 0);
         files.insert(CALLEES[0].to_owned(), crate::digest(b"new"));
         assert_eq!(size(&before, &files)?, 35);
+        files.insert("libmeros/package-id".into(), crate::digest(b"upgrade"));
+        assert_eq!(size(&before, &files)?, 76);
+        files.insert("libmeros/package-id".into(), crate::digest(b"package"));
         files.insert("unknown.rs".into(), crate::digest(b"!"));
         assert_eq!(size(&before, &files)?, 76);
         assert_eq!(size(&files, &before)?, 76);

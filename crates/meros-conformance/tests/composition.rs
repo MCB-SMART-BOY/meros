@@ -1,21 +1,22 @@
+use libmeros::composition;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use meros_conformance::{
-    SnapshotStore, run_codec_conformance, run_derivation_conformance,
-    run_dynamic_scope_conformance, run_object_conformance, run_provenance_conformance,
-    run_query_conformance, run_relation_conformance, run_schema_conformance, run_scope_conformance,
-    run_store_conformance, run_transaction_conformance,
-};
-use meros_core::{
+use composition::MerosError;
+use composition::{
     AlgebraicAnnotation, Capability, CapabilityProvider, CodecError, CodecRegistry, CodecState,
     ComponentKind, CsrCodec, DecodedCodecState, DerivationInput, DerivationPlan, DerivationProduct,
     DerivationRead, Deriver, MerosCore, ModularBoundStore, Multiplicity, ObjectId, ObjectRead,
     Provenance, QueryEngine, RelationRead, RoleTarget, SchemaRead, ScopeId, ScopeRead, StateCodec,
     Store, StoreId, StoreRead, StoreWrite, TransactionWrite, TypeKey,
 };
-use meros_types::MerosError;
+use meros_conformance::{
+    SnapshotStore, run_codec_conformance, run_derivation_conformance,
+    run_dynamic_scope_conformance, run_object_conformance, run_provenance_conformance,
+    run_query_conformance, run_relation_conformance, run_schema_conformance, run_scope_conformance,
+    run_store_conformance, run_transaction_conformance,
+};
 
 struct Tag;
 
@@ -343,7 +344,7 @@ impl StateCodec for CustomCodec {
         &self,
         store_id: &StoreId,
         state: &dyn CodecState,
-        revision: meros_types::Revision,
+        revision: composition::Revision,
         registry: &CodecRegistry,
     ) -> Result<Vec<u8>, CodecError> {
         self.encodes.fetch_add(1, Ordering::SeqCst);
@@ -591,7 +592,7 @@ fn builder_validates_component_standards_and_profiles() {
         .err()
         .expect("profile owned by another standard must fail");
     assert!(
-        matches!(err, meros_core::BuildError::UnknownProfile { .. }),
+        matches!(err, composition::BuildError::UnknownProfile { .. }),
         "{err}"
     );
 
@@ -604,10 +605,10 @@ fn builder_validates_component_standards_and_profiles() {
 
     let codec_err = MerosCore::builder().codec(CustomCodec::default()).build();
     assert!(codec_err.is_ok());
-    assert!(meros_core::REQUIRED_PROFILES.contains(&"store.transactional"));
-    assert!(!meros_core::REQUIRED_PROFILES.contains(&"scope.dynamic"));
-    assert!(!meros_core::REQUIRED_PROFILES.contains(&"transaction.base"));
-    assert!(meros_core::REQUIRED_PROFILES.contains(&"derivation.transitive"));
+    assert!(composition::REQUIRED_PROFILES.contains(&"store.transactional"));
+    assert!(!composition::REQUIRED_PROFILES.contains(&"scope.dynamic"));
+    assert!(!composition::REQUIRED_PROFILES.contains(&"transaction.base"));
+    assert!(composition::REQUIRED_PROFILES.contains(&"derivation.transitive"));
 
     // Component-kind validation rejects wrong standard/profile ownership for
     // every kind, including Transaction Standard.
@@ -639,7 +640,7 @@ fn builder_validates_component_standards_and_profiles() {
         ),
     ];
     for &(kind, standard, profiles) in cases {
-        let valid = meros_core::validate_capability(
+        let valid = composition::validate_capability(
             kind,
             Capability {
                 standard,
@@ -648,7 +649,7 @@ fn builder_validates_component_standards_and_profiles() {
             },
         );
         assert!(valid.is_ok(), "{kind:?}: {valid:?}");
-        let wrong_std = meros_core::validate_capability(
+        let wrong_std = composition::validate_capability(
             kind,
             Capability {
                 standard: "Meros Store Standard",
@@ -661,10 +662,10 @@ fn builder_validates_component_standards_and_profiles() {
         } else {
             assert!(matches!(
                 wrong_std,
-                Err(meros_core::BuildError::WrongStandard { .. })
+                Err(composition::BuildError::WrongStandard { .. })
             ));
         }
-        let foreign = meros_core::validate_capability(
+        let foreign = composition::validate_capability(
             kind,
             Capability {
                 standard,
@@ -674,7 +675,7 @@ fn builder_validates_component_standards_and_profiles() {
         );
         assert!(matches!(
             foreign,
-            Err(meros_core::BuildError::UnknownProfile { .. })
+            Err(composition::BuildError::UnknownProfile { .. })
         ));
     }
     let version_err = MerosCore::builder()
@@ -684,17 +685,17 @@ fn builder_validates_component_standards_and_profiles() {
         .unwrap();
     assert!(matches!(
         version_err,
-        meros_core::BuildError::UnsupportedStandard { .. }
+        composition::BuildError::UnsupportedStandard { .. }
     ));
     assert!(matches!(
         MerosCore::builder()
             .derivation(WrongStandardDeriver)
             .build(),
-        Err(meros_core::BuildError::WrongStandard { .. })
+        Err(composition::BuildError::WrongStandard { .. })
     ));
     assert!(matches!(
         MerosCore::builder().query(WrongStandardQuery).build(),
-        Err(meros_core::BuildError::WrongStandard { .. })
+        Err(composition::BuildError::WrongStandard { .. })
     ));
 }
 
@@ -861,7 +862,7 @@ impl ObjectRead for NoDynamicStore {
     fn object_ids(&self) -> Vec<ObjectId> {
         self.0.object_ids()
     }
-    fn kind_of(&self, id: ObjectId) -> Option<meros_core::ObjectKind> {
+    fn kind_of(&self, id: ObjectId) -> Option<composition::ObjectKind> {
         self.0.kind_of(id)
     }
     fn type_key_of(&self, id: ObjectId) -> Option<&str> {
@@ -878,7 +879,7 @@ impl ObjectRead for NoDynamicStore {
     }
 }
 impl SchemaRead for NoDynamicStore {
-    fn schema(&self, key: &str) -> Option<&meros_core::SchemaDef> {
+    fn schema(&self, key: &str) -> Option<&composition::SchemaDef> {
         self.0.schema(key)
     }
     fn schema_keys(&self) -> Vec<String> {
@@ -915,8 +916,8 @@ impl RelationRead for NoDynamicStore {
         self.0.bindings_of(id)
     }
 }
-impl meros_core::LineageRead for NoDynamicStore {
-    fn lineage_of(&self, id: ObjectId) -> Option<meros_core::Lineage> {
+impl composition::LineageRead for NoDynamicStore {
+    fn lineage_of(&self, id: ObjectId) -> Option<composition::Lineage> {
         self.0.lineage_of(id)
     }
 }
@@ -924,7 +925,7 @@ impl DerivationRead for NoDynamicStore {
     fn derivation_schema_names(&self) -> Vec<String> {
         self.0.derivation_schema_names()
     }
-    fn derivation_schema(&self, key: &str) -> Option<&meros_core::SchemaDef> {
+    fn derivation_schema(&self, key: &str) -> Option<&composition::SchemaDef> {
         self.0.derivation_schema(key)
     }
     fn derivation_relations_of(&self, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
@@ -938,7 +939,7 @@ impl DerivationRead for NoDynamicStore {
     }
 }
 impl StoreRead for NoDynamicStore {
-    fn revision(&self) -> meros_types::Revision {
+    fn revision(&self) -> composition::Revision {
         self.0.revision()
     }
 }
@@ -953,7 +954,7 @@ impl StoreWrite for NoDynamicStore {
         &mut self,
         key: &str,
         roles: I,
-    ) -> Result<meros_core::SchemaId, MerosError>
+    ) -> Result<composition::SchemaId, MerosError>
     where
         I: IntoIterator<Item = (&'a str, RoleTarget, Multiplicity)>,
     {
@@ -986,7 +987,7 @@ impl StoreWrite for NoDynamicStore {
         schema_key: &str,
         bindings: &[(&str, ObjectId)],
         provenance: Provenance,
-    ) -> Result<meros_core::RelationId, MerosError> {
+    ) -> Result<composition::RelationId, MerosError> {
         self.0.insert_relation(schema_key, bindings, provenance)
     }
     fn create_scope<I: IntoIterator<Item = ObjectId>>(
@@ -1006,22 +1007,22 @@ impl StoreWrite for NoDynamicStore {
         self.0.remove(id)
     }
 }
-impl meros_core::StoreTransaction for NoDynamicStore {
+impl composition::StoreTransaction for NoDynamicStore {
     type Session<'a>
         = meros_conformance::SnapshotTx<'a>
     where
         Self: 'a;
     fn begin_session(&mut self) -> Self::Session<'_> {
-        meros_core::StoreTransaction::begin_session(&mut self.0)
+        composition::StoreTransaction::begin_session(&mut self.0)
     }
 }
-impl meros_core::TransactionalStore for NoDynamicStore {
+impl composition::TransactionalStore for NoDynamicStore {
     type Tx<'a>
         = meros_conformance::SnapshotTx<'a>
     where
         Self: 'a;
     fn begin(&mut self) -> Self::Tx<'_> {
-        meros_core::TransactionalStore::begin(&mut self.0)
+        composition::TransactionalStore::begin(&mut self.0)
     }
 }
 

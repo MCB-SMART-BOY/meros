@@ -41,7 +41,7 @@ effect = "read-only"
 
 [tasks.conformance]
 description = "conformance"
-argv = ["cargo", "test", "-p", "meros-core", "--test", "modular_composition"]
+argv = ["cargo", "test", "-p", "meros-conformance", "--test", "composition"]
 effect = "read-only"
 
 [tasks.timer]
@@ -281,32 +281,29 @@ fn repository_manifest_validates() {
     ];
     assert_eq!(manifest.profiles["portable"].tasks, portable);
     for id in cross {
-        let steps = manifest.resolve_task(id).unwrap();
-        for package in [
-            "meros-types",
-            "meros-dag",
-            "meros-provenance",
-            "meros-object",
-            "meros-schema",
-            "meros-scope",
-            "meros-relation",
-            "meros-derivation",
-            "meros-store",
-            "meros-query",
-            "meros-transaction",
-            "meros-codec",
-            "meros-query-indexed",
-            "meros-derivation-transitive",
-            "meros-codec-csr",
-            "meros-store-memory",
-            "meros-core",
-            "meros",
-        ] {
-            assert!(
-                steps[0].task.argv.windows(2).any(|a| a == ["-p", package]),
-                "{id}: {package}"
-            );
-        }
+        let argv = &manifest.tasks[id].argv;
+        let packages = argv
+            .windows(2)
+            .filter(|a| a[0] == "-p")
+            .map(|a| a[1].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(packages, ["meros-dag", "meros-core", "meros"], "{id}");
+        assert!(argv.iter().any(|arg| arg == "--no-default-features"));
+        assert!(
+            argv.windows(2)
+                .any(|a| a == ["--target", "riscv64gc-unknown-none-elf"])
+        );
+    }
+    for (id, feature) in [
+        ("check-fallible-store", "fallible-writes"),
+        ("fallible-store-tests", "meros/fallible-writes"),
+    ] {
+        let argv = &manifest.tasks[id].argv;
+        assert!(argv.windows(2).any(|a| a == ["-p", "meros"]), "{id}");
+        assert!(
+            argv.windows(2).any(|a| a == ["--features", feature]),
+            "{id}"
+        );
     }
     for profile in ["quick", "ci", "release", "performance"] {
         let steps = manifest.resolve_profile(profile).unwrap();
@@ -321,6 +318,7 @@ fn repository_manifest_validates() {
                 | "firmware-budgets"
                 | "lint-firmware"
                 | "lint-firmware-stress"
+                | "audit-refresh"
                 | "audit-routes"
                 | "lint-firmware-admission"
                 | "firmware-admission"

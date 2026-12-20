@@ -6,7 +6,7 @@ pub use reconcile::{BinaryRelation, Edge, ReconcileError, RelationChanges, Targe
 pub use support::SupportDelta;
 
 use alloc::{string::String, vec::Vec};
-use meros_core::{
+use libmeros::composition::{
     MerosError, ObjectId, Provenance, RelationId, RelationRead, TransactionWrite,
     TransactionalStore,
 };

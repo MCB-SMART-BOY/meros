@@ -1,347 +1,121 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use toml::Value;
 
-fn member_manifest(root: &Path, member: &str) -> toml::Value {
-    let text = fs::read_to_string(root.join(member).join("Cargo.toml"))
-        .unwrap_or_else(|e| panic!("read {member}/Cargo.toml: {e}"));
+fn manifest(dir: &Path) -> Value {
+    let path = dir.join("Cargo.toml");
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     toml::from_str(&text).unwrap()
 }
 
-fn meros_dependencies(root: &Path, member: &str) -> BTreeSet<String> {
-    let manifest = member_manifest(root, member);
-    let mut deps = BTreeSet::new();
-    if let Some(table) = manifest.get("dependencies").and_then(toml::Value::as_table) {
-        for key in table.keys() {
-            if key.starts_with("meros") || key == "xtask" {
-                deps.insert(key.clone());
-            }
-        }
-    }
-    deps
+fn dependencies<'a>(manifest: &'a Value, section: &str) -> BTreeSet<&'a str> {
+    manifest
+        .get(section)
+        .and_then(Value::as_table)
+        .into_iter()
+        .flat_map(|table| table.keys().map(String::as_str))
+        .collect()
 }
 
 #[test]
 fn workspace_members_and_dependency_dag_are_frozen_and_acyclic() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("xtask lives inside repository root");
-    let root_manifest: toml::Value =
-        toml::from_str(&fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();
-    let workspace = root_manifest.get("workspace").unwrap();
-    let members: Vec<String> = workspace["members"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_str().unwrap().to_owned())
-        .collect();
-    let expected_members: Vec<&str> = vec![
-        "crates/foundation/meros-types",
-        "crates/semantics/meros-provenance",
-        "crates/semantics/meros-object",
-        "crates/semantics/meros-schema",
-        "crates/semantics/meros-scope",
-        "crates/semantics/meros-relation",
-        "crates/mechanisms/meros-dag",
-        "crates/mechanisms/meros-derivation",
-        "crates/mechanisms/meros-store",
-        "crates/mechanisms/meros-query",
-        "crates/mechanisms/meros-transaction",
-        "crates/mechanisms/meros-codec",
-        "crates/implementations/meros-store-memory",
-        "crates/implementations/meros-query-indexed",
-        "crates/implementations/meros-derivation-transitive",
-        "crates/implementations/meros-codec-csr",
-        "crates/meros-core",
-        "crates/meros-conformance",
-        "crates/meros",
-        "xtask",
-    ];
-    assert_eq!(members, expected_members);
-
-    // Package name -> member path
-    let mut names: BTreeMap<String, String> = BTreeMap::new();
-    for member in &members {
-        let manifest = member_manifest(root, member);
-        let name = manifest["package"]["name"].as_str().unwrap().to_owned();
-        names.insert(name, member.clone());
-    }
-
-    let allowed: BTreeMap<&str, Vec<&str>> = BTreeMap::from([
-        ("meros-types", vec![]),
-        ("meros-provenance", vec!["meros-types"]),
-        ("meros-object", vec!["meros-types", "meros-provenance"]),
-        ("meros-schema", vec!["meros-types", "meros-object"]),
+    // Cargo runs integration tests in the package under test, even if a
+    // copied build directory contains binaries from another checkout.
+    let root = Path::new("..");
+    let workspace = manifest(root);
+    let members = workspace["workspace"]["members"].as_array().unwrap();
+    let expected = [
+        ("crates/mechanisms/meros-dag", "meros-dag", &[][..]),
+        ("crates/meros-core", "meros-core", &["libmeros"]),
         (
-            "meros-scope",
-            vec!["meros-types", "meros-provenance", "meros-object"],
-        ),
-        (
-            "meros-relation",
-            vec![
-                "meros-types",
-                "meros-provenance",
-                "meros-object",
-                "meros-schema",
-            ],
-        ),
-        ("meros-derivation", vec!["meros-types", "meros-schema"]),
-        (
-            "meros-store",
-            vec![
-                "meros-types",
-                "meros-provenance",
-                "meros-object",
-                "meros-schema",
-                "meros-scope",
-                "meros-relation",
-                "meros-derivation",
-            ],
-        ),
-        (
-            "meros-query",
-            vec![
-                "meros-types",
-                "meros-object",
-                "meros-provenance",
-                "meros-schema",
-                "meros-scope",
-                "meros-relation",
-                "meros-derivation",
-                "meros-store",
-            ],
-        ),
-        (
-            "meros-transaction",
-            vec![
-                "meros-types",
-                "meros-object",
-                "meros-provenance",
-                "meros-schema",
-                "meros-scope",
-                "meros-relation",
-                "meros-derivation",
-                "meros-store",
-            ],
-        ),
-        (
-            "meros-codec",
-            vec![
-                "meros-types",
-                "meros-object",
-                "meros-provenance",
-                "meros-schema",
-                "meros-scope",
-                "meros-relation",
-                "meros-derivation",
-                "meros-store",
-                "meros-transaction",
-            ],
-        ),
-        (
-            "meros-store-memory",
-            vec![
-                "meros-types",
-                "meros-provenance",
-                "meros-object",
-                "meros-schema",
-                "meros-scope",
-                "meros-relation",
-                "meros-derivation",
-                "meros-store",
-                "meros-query",
-                "meros-transaction",
-                "meros-codec",
-            ],
-        ),
-        (
-            "meros-query-indexed",
-            vec![
-                "meros-types",
-                "meros-object",
-                "meros-schema",
-                "meros-scope",
-                "meros-relation",
-                "meros-query",
-                "meros-store",
-            ],
-        ),
-        (
-            "meros-derivation-transitive",
-            vec![
-                "meros-types",
-                "meros-provenance",
-                "meros-schema",
-                "meros-derivation",
-                "meros-transaction",
-                "meros-store",
-            ],
-        ),
-        (
-            "meros-codec-csr",
-            vec![
-                "meros-types",
-                "meros-object",
-                "meros-provenance",
-                "meros-schema",
-                "meros-scope",
-                "meros-relation",
-                "meros-derivation",
-                "meros-store",
-                "meros-codec",
-            ],
-        ),
-        (
+            "crates/meros-conformance",
             "meros-conformance",
-            vec![
-                "meros-types",
-                "meros-object",
-                "meros-provenance",
-                "meros-schema",
-                "meros-scope",
-                "meros-relation",
-                "meros-derivation",
-                "meros-store",
-                "meros-query",
-                "meros-transaction",
-                "meros-codec",
-            ],
+            &["libmeros"],
         ),
-        (
-            "meros-core",
-            vec![
-                "meros-types",
-                "meros-provenance",
-                "meros-object",
-                "meros-schema",
-                "meros-scope",
-                "meros-relation",
-                "meros-derivation",
-                "meros-store",
-                "meros-query",
-                "meros-transaction",
-                "meros-codec",
-                "meros-store-memory",
-                "meros-query-indexed",
-                "meros-derivation-transitive",
-                "meros-codec-csr",
-            ],
-        ),
-        ("meros-dag", vec![]),
-        ("meros", vec!["meros-core", "meros-dag"]),
-        ("xtask", vec![]),
-    ]);
-
-    let mut graph: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (name, member) in &names {
-        let deps = meros_dependencies(root, member);
-        let allow = allowed
-            .get(name.as_str())
-            .unwrap_or_else(|| panic!("package {name} missing from frozen DAG table"));
-        for dep in &deps {
-            assert!(
-                names.contains_key(dep),
-                "package {name} depends on unknown Meros package {dep}"
-            );
-            assert!(
-                allow.contains(&dep.as_str()),
-                "forbidden dependency edge: {name} -> {dep}; allowed: {allow:?}"
-            );
-        }
-        let allowed_set: BTreeSet<&str> = allow.iter().copied().collect();
-        let actual_set: BTreeSet<&str> = deps.iter().map(String::as_str).collect();
-        assert_eq!(actual_set, allowed_set, "DAG declaration drift for {name}");
-        graph.insert(name.clone(), deps.into_iter().collect());
-    }
-
-    // Explicit forbidden rules from MMAS-001.
-    let standard_modules = [
-        "meros-types",
-        "meros-provenance",
-        "meros-object",
-        "meros-schema",
-        "meros-scope",
-        "meros-relation",
-        "meros-derivation",
-        "meros-store",
-        "meros-query",
-        "meros-transaction",
-        "meros-codec",
+        ("crates/meros", "meros", &["libmeros", "meros-dag"]),
+        ("xtask", "xtask", &[]),
     ];
-    for module in standard_modules {
-        assert!(!graph[module].iter().any(|d| d == "meros-core"));
-        assert!(!graph[module].iter().any(|d| d.contains("-memory")
-            || d.contains("-indexed")
-            || d.contains("-transitive")
-            || d.contains("-csr")));
-    }
-    assert!(!graph["meros-conformance"].iter().any(|d| d == "meros-core"));
-    for default in [
-        "meros-store-memory",
-        "meros-query-indexed",
-        "meros-derivation-transitive",
-        "meros-codec-csr",
-    ] {
-        assert!(!graph[default].iter().any(|d| d == "meros-core"));
-    }
-    assert!(
-        !graph["meros"]
-            .iter()
-            .any(|d| d != "meros-core" && d != "meros-dag")
-    );
-    assert!(!graph["xtask"].iter().any(|d| d.starts_with("meros")));
+    assert_eq!(members.len(), expected.len());
 
-    // Cycle check (DFS).
-    fn visit(
-        node: &str,
-        graph: &BTreeMap<String, Vec<String>>,
-        visiting: &mut BTreeSet<String>,
-        done: &mut BTreeSet<String>,
-    ) {
-        if done.contains(node) {
-            return;
-        }
+    // Workspace order is topological. The registry library is a leaf
+    // (checked against Cargo.lock in boundaries.rs).
+    let mut available = BTreeSet::from(["libmeros"]);
+    for (member, (path, name, allowed)) in members.iter().zip(expected) {
+        assert_eq!(member.as_str(), Some(path));
+        let dir = root.join(path);
+        let package = manifest(&dir);
+        assert_eq!(package["package"]["name"].as_str(), Some(name));
         assert!(
-            visiting.insert(node.to_owned()),
-            "dependency cycle at {node}"
+            package.get("target").is_none(),
+            "{name}: target-specific dependencies"
         );
-        for dep in &graph[node] {
-            visit(dep, graph, visiting, done);
-        }
-        visiting.remove(node);
-        done.insert(node.to_owned());
-    }
-    let mut visiting = BTreeSet::new();
-    let mut done = BTreeSet::new();
-    for node in graph.keys() {
-        visit(node, &graph, &mut visiting, &mut done);
-    }
+        assert!(
+            package.get("build-dependencies").is_none(),
+            "{name}: build dependencies"
+        );
+        assert!(
+            package["package"].get("build").is_none() && !dir.join("build.rs").exists(),
+            "{name}: build script"
+        );
 
-    // Test/example dev-dependencies are outside the library DAG; only the
-    // explicit fixtures below may use them, and build scripts are forbidden.
-    for (name, member) in &names {
-        let manifest = member_manifest(root, member);
-        assert!(
-            manifest.get("build-dependencies").is_none(),
-            "package {name} must not declare build-dependencies"
-        );
-        let mut dev: BTreeSet<&str> = BTreeSet::new();
-        if let Some(table) = manifest
-            .get("dev-dependencies")
-            .and_then(toml::Value::as_table)
-        {
-            for key in table.keys() {
-                dev.insert(key.as_str());
-            }
+        let mut deps = dependencies(&package, "dependencies");
+        if name == "xtask" {
+            // The engineering tool can use third-party libraries.
+            deps.retain(|dep| dep.starts_with("meros") || *dep == "libmeros" || *dep == "xtask");
         }
-        let allowed_dev: BTreeSet<&str> = match name.as_str() {
-            "meros-conformance" => ["meros-core", "meros-store-memory"].into_iter().collect(),
-            "meros" => ["meros-conformance"].into_iter().collect(),
-            _ => BTreeSet::new(),
-        };
         assert_eq!(
-            dev, allowed_dev,
-            "dev-dependencies must stay limited to replacement/example fixtures for {name}"
+            deps,
+            allowed.iter().copied().collect(),
+            "{name}: library dependencies"
+        );
+        for dep in deps {
+            assert!(
+                available.contains(dep),
+                "{name} -> {dep} violates topological order"
+            );
+        }
+        assert!(available.insert(name));
+        let dev = dependencies(&package, "dev-dependencies");
+        if name == "meros" {
+            assert_eq!(dev, BTreeSet::from(["meros-conformance"]));
+        } else {
+            assert!(
+                dev.is_empty(),
+                "{name}: unexpected dev-dependencies {dev:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn facade_uses_current_local_packages_and_opt_in_features() {
+    let dir = Path::new("../crates/meros");
+    let facade = manifest(dir);
+    for (section, name, path) in [
+        ("dependencies", "meros-dag", "../mechanisms/meros-dag"),
+        (
+            "dev-dependencies",
+            "meros-conformance",
+            "../meros-conformance",
+        ),
+    ] {
+        let dep = &facade[section][name];
+        assert_eq!(dep["path"].as_str(), Some(path));
+        assert_eq!(
+            dep["version"],
+            manifest(&dir.join(path))["package"]["version"]
         );
     }
+    let features = &facade["features"];
+    assert!(
+        features
+            .get("default")
+            .is_none_or(|f| f.as_array().unwrap().is_empty())
+    );
+    assert!(features["runtime"].as_array().unwrap().is_empty());
+    assert_eq!(
+        features["fallible-writes"].as_array().unwrap(),
+        &[Value::from("libmeros/fallible-writes")]
+    );
 }

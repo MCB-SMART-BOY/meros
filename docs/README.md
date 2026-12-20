@@ -2,9 +2,9 @@
 
 <a id="第一次来读到哪儿就够了"></a>
 
-**先查一次反向链接。** 跟着[快速开始](../README.md#快速开始)用 `meros 0.3.1` 记录「笔记 A 引用 B」。从 A 查引用，从 B 查反向链接，两次都能找到同一个关系编号。
+**先查一次反向链接。** 跟着[快速开始](../README.md#快速开始)用 `meros 0.4.0` 记录「笔记 A 引用 B」。从 A 查引用，从 B 查反向链接，两次都能找到同一个关系编号。
 
-**要把库嵌入自己的项目？** [选库指南](guides/library-choice.md)比较模块化的 `meros` 和从中提取的独立单包 `libmeros 0.1.0`。后者默认使用 `no_std + alloc`，需要分配器。下方入门示例使用 `meros`。
+**写应用只需添加 `meros`。** 它直接复用 `libmeros` 的 Store、编号和事务。已有代码使用底层库时，见[同一份数据如何互用](guides/library-choice.md)。
 
 <a id="把对象和关系用起来"></a>
 
@@ -18,7 +18,7 @@
 | 保存记录，重启后接着用 | 默认存储在内存中。[保存与恢复](guides/operating-boundaries.md)说明应用如何保存快照、选择恢复点和处理写入失败。 |
 | 让多个线程修改同一批记录 | 了解主机上的[请求队列与提交回执](engineering/runtime.md)，再判断[哪些请求可以重试](guides/operating-boundaries.md#retry)。 |
 | 让用户共享清单并控制文件访问 | [集合规则](../specs/scope-semantics.md)只决定成员关系。[工作区案例](engineering/architecture.md#用工作区检验边界)说明应用如何另行检查归属和权限。 |
-| 升级现有程序 | 按所用版本查[变更记录](releases/changelog.md)和[迁移说明](releases/v0.3.md)。 |
+| 升级现有程序 | 按所用版本查[变更记录](releases/changelog.md)和[迁移说明](releases/v0.4.md)。 |
 
 <a id="看完整应用"></a>
 

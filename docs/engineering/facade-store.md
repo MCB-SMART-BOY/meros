@@ -10,7 +10,7 @@
 
 ## 默认应用入口需要什么？
 
-从[第四批的十六个库](store-refresh.md#portable)开始。先迁移 [`meros-core`](../../crates/meros-core/src/lib.rs)，保留默认实现的组合与能力检查。再迁移 [`meros`](../../crates/meros/src/lib.rs)，显式导入 `alloc` 中的集合、字符串与宏，错误链使用 `core::error::Error`。这两步各自先在目标上复现缺少 `std` 的编译错误，再分别验证目标构建。
+从[第四批的十六个库](store-refresh.md#portable)开始。先迁移 [`meros-core`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/meros-core/src/lib.rs)，保留默认实现的组合与能力检查。再迁移 [`meros`](../../crates/meros/src/lib.rs)，显式导入 `alloc` 中的集合、字符串与宏，错误链使用 `core::error::Error`。这两步各自先在目标上复现缺少 `std` 的编译错误，再分别验证目标构建。
 
 `meros` 默认普通依赖树含自身共十八个库，均使用 `no_std + alloc`，需要堆和指针宽度原子操作。没有新增 Core 第三方依赖或更改冻结规范。[`runtime`](runtime.md) 仍是需要显式启用的主机功能。打开它会引入 `std`，原有所有者线程、有限队列与票据继续工作。在该裸机目标上显式开启该功能，编译器报告找不到 `std`。
 
@@ -27,7 +27,7 @@
 
 ## 链接成功以后能执行什么？
 
-[独立固件](../../tools/meros-virt/README.md)只直接依赖默认 `meros`。先写入载荷 11、22，再写入从对象 1 到对象 2 的关系 3。分别用应用的 `Query` 读视图和默认组合的 `IndexedQuery`，按角色 `to` 读取对象 2 的入边。两条路径分别与写入返回的 ID 比较。故障版只在临时副本里让 [`IndexedQuery::involving_role`](../../crates/implementations/meros-query-indexed/src/lib.rs) 对每次读取跳过第一项。
+[独立固件](../../tools/meros-virt/README.md)只直接依赖默认 `meros`。先写入载荷 11、22，再写入从对象 1 到对象 2 的关系 3。分别用应用的 `Query` 读视图和默认组合的 `IndexedQuery`，按角色 `to` 读取对象 2 的入边。两条路径分别与写入返回的 ID 比较。故障版只在临时副本里让 [`IndexedQuery::involving_role`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/implementations/meros-query-indexed/src/lib.rs) 对每次读取跳过第一项。
 
 | QEMU virt 单核 | 直接读视图匹配 | 索引返回条数 | 分配游标 | 退出码 |
 | --- | --- | ---: | ---: | ---: |
@@ -84,7 +84,7 @@ PASS heap_cursor=4904
 
 **14 组局部与全量判断逐组一致，8 组通过，6 组保留故障或待审结论。** 共补跑 167 项具名测试和 5 次消费者。仓库外的 SQLite 读者按四元测试身份与图内角色复算，逐组核对真实回执、差异和裁决。两种读者共用登记的测试与义务清单。结论的适用范围受这些人工选择限制。
 
-**为什么缓存故障要跑七项？** [`dynamic.rs`](../../crates/implementations/meros-store-memory/src/dynamic.rs)还负责创建动态 Scope。[七项调用清单](../../tools/meros-audit/store.json)包含来源 `c059、c060`，快照 `c068、c069`，导出 `c074` 与事务 `c075、c076`。在共同创建入口加入必然失败的断言后，完整重跑恰好只有这七项失败。于是同一个热缓存故障从[上一轮](store-refresh.md#changes)的 75 项缩到 7 项，仍能定位 `c075`。若只跑两个缓存用例，就无法发现创建路径上的另外五项失败。
+**为什么缓存故障要跑七项？** [`dynamic.rs`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/implementations/meros-store-memory/src/dynamic.rs)还负责创建动态 Scope。[七项调用清单](../../tools/meros-audit/store.json)包含来源 `c059、c060`，快照 `c068、c069`，导出 `c074` 与事务 `c075、c076`。在共同创建入口加入必然失败的断言后，完整重跑恰好只有这七项失败。于是同一个热缓存故障从[上一轮](store-refresh.md#changes)的 75 项缩到 7 项，仍能定位 `c075`。若只跑两个缓存用例，就无法发现创建路径上的另外五项失败。
 
 此处按已核对的文件职责选取测试，未做自动调用图推断。若增加跨模块入口、改变共享缓存类型或移动职责，需重审依赖并用全量执行核对。其他 Store 源码仍保守地牵动 75 项和独立消费者。共同构建输入变化时停用整批旧结果。未审规范即使重跑全绿也要人工复核。
 

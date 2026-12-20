@@ -1,7 +1,7 @@
 //! Trusted diagnostic producer. Run each named test in a fresh process so
 //! coverage cannot leak between cases. Compare each instrumented result with
 //! the ordinary test receipt before using the observed dependencies.
-use meros_audit::{Result, SESSION};
+use meros_audit::{Result, SESSION, registry};
 use meros_proto::{read_object, write_json};
 use serde::Serialize;
 use serde_json::Value;
@@ -13,14 +13,8 @@ use std::{
 };
 
 const WATCH: [(&str, &str); 2] = [
-    (
-        "meros-query-indexed",
-        "crates/implementations/meros-query-indexed/src/lib.rs",
-    ),
-    (
-        SESSION,
-        "crates/implementations/meros-derivation-transitive/src/session.rs",
-    ),
+    ("meros-query-indexed", registry::INDEXED),
+    (SESSION, registry::SESSION),
 ];
 const LIMIT: usize = 64 * 1024;
 type Catalogue = BTreeMap<String, [String; 4]>;
@@ -99,7 +93,12 @@ fn build(package: &str, target: &str, source: &Path, dir: &Path) -> Result<PathB
             env::var_os("CARGO_TARGET_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("target"))
-                .join("trace"),
+                // LLVM reports embed absolute source paths. Shared target
+                // directories must not reuse binaries from another checkout.
+                .join("trace")
+                .join(meros_audit::digest(
+                    env::current_dir()?.as_os_str().as_encoded_bytes(),
+                )),
         )
         .output()?;
     let mut binary = None;
@@ -160,7 +159,12 @@ fn verdict(text: &str, code: Option<i32>, test: &str) -> Result<&'static str> {
 
 // Some binaries have no instantiation of a watched generic method. Absence
 // from that binary supplies no positive dependency and cannot erase a rule.
-fn hits(report: &Value, root: &Path, source: &Path) -> Result<BTreeSet<&'static str>> {
+fn hits(
+    report: &Value,
+    root: &Path,
+    source: &Path,
+    library: &Path,
+) -> Result<BTreeSet<&'static str>> {
     let data = report["data"].as_array().ok_or("missing LLVM data")?;
     if report["type"] != "llvm.coverage.json.export" || data.len() != 1 {
         return Err("expected coverage for one instrumented binary".into());
@@ -181,7 +185,7 @@ fn hits(report: &Value, root: &Path, source: &Path) -> Result<BTreeSet<&'static 
         if covered != 0 {
             ran |= path == source;
             for (label, watch) in WATCH {
-                if path == root.join(watch) {
+                if path == library.join(watch) {
                     result.insert(label);
                 }
             }
@@ -202,7 +206,13 @@ fn llvm(cmd: &mut Command) -> Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
-fn observe(tools: &Path, binary: &Path, source: &Path, test: &str) -> Result<Observation> {
+fn observe(
+    tools: &Path,
+    binary: &Path,
+    source: &Path,
+    test: &str,
+    library: &Path,
+) -> Result<Observation> {
     let dir = tempfile::tempdir()?;
     let raw = dir.path().join("one.profraw");
     let profile = dir.path().join("one.profdata");
@@ -251,6 +261,7 @@ fn observe(tools: &Path, binary: &Path, source: &Path, test: &str) -> Result<Obs
         &serde_json::from_slice(&bytes)?,
         &env::current_dir()?,
         source,
+        library,
     )?;
     Ok(Observation { hit, status })
 }
@@ -262,7 +273,8 @@ fn run() -> Result<()> {
     };
     let cases = selection(csv.to_str().ok_or("expected UTF-8 test IDs")?)?;
     let root = env::current_dir()?;
-    if WATCH.iter().any(|(_, path)| !root.join(path).is_file()) {
+    let library = registry::resolve(&root.join("Cargo.toml"))?.directory;
+    if WATCH.iter().any(|(_, path)| !library.join(path).is_file()) {
         return Err("missing watched component source".into());
     }
     let tools = llvm_tools()?;
@@ -277,8 +289,8 @@ fn run() -> Result<()> {
                 e.insert(build(&package, &target, &source, dir.path())?)
             }
         };
-        let observation =
-            observe(&tools, binary, &source, &test).map_err(|e| format!("{id} {test}: {e}"))?;
+        let observation = observe(&tools, binary, &source, &test, &library)
+            .map_err(|e| format!("{id} {test}: {e}"))?;
         results.insert(id, observation);
     }
     write_json(io::stdout().lock(), &results, LIMIT)?;
@@ -314,19 +326,21 @@ mod tests {
     fn bind_coverage_to_the_test_source_and_match_exact_component_paths() {
         let root = Path::new("checkout");
         let source = root.join("tests/use.rs");
+        let library = root.join("registry/libmeros");
         let row =
             |path: &str, n| json!({"filename":path, "summary":{"lines":{"covered":n,"count":1}}});
         let mut report = json!({"type":"llvm.coverage.json.export","data":[{"files":[
-            row("tests/use.rs",1), row(WATCH[1].1,1), row(WATCH[0].1,0), row("other/lib.rs",1)
+            row("tests/use.rs",1), row("registry/libmeros/src/transitive/session.rs",1),
+            row("registry/libmeros/src/indexed.rs",0), row("other/src/indexed.rs",1)
         ]}]});
         assert_eq!(
-            hits(&report, root, &source).unwrap(),
+            hits(&report, root, &source, &library).unwrap(),
             BTreeSet::from([SESSION])
         );
         report["data"][0]["files"][0] = row("tests/use.rs", 0);
-        assert!(hits(&report, root, &source).is_err());
+        assert!(hits(&report, root, &source, &library).is_err());
         report["data"][0]["files"][0] = row("tests/use.rs", 2);
-        assert!(hits(&report, root, &source).is_err());
-        assert!(hits(&json!({}), root, &source).is_err());
+        assert!(hits(&report, root, &source, &library).is_err());
+        assert!(hits(&json!({}), root, &source, &library).is_err());
     }
 }

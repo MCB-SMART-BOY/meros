@@ -6,19 +6,41 @@
 
 ## 先用 xtask 复现
 
-在仓库根目录运行两份计划和两种联合验收。最后两条分别复现[第五批](../../docs/engineering/facade-store.md#refresh)和[第六批](../../docs/engineering/budgets-routes.md#refresh)的变更对照，均在临时源码副本中执行。
+在仓库根目录运行两份计划和两种联合验收。测试经 `meros-core` 的重导出使用 crates.io 上的 `libmeros`。审计另核对文档索引与 Store 消费者实际解析到的依赖。
 
 ```sh
 cargo xtask run verify-evidence verify-evidence-76
 cargo xtask smoke verify-store-evidence
 cargo xtask smoke verify-route-evidence
-cargo xtask smoke audit-refresh
-cargo xtask smoke audit-routes
 ```
+
+### 重放旧版源码实验
+
+[第五批](../../docs/engineering/facade-store.md#refresh)至[第十批](../../docs/engineering/rollback-evolution.md#versions)的六个故障注入实验需要在隔离副本中修改当时的本地实现包。对应驱动、断言版本和读者一起保存在 [meros-preview-wave11](https://github.com/MCB-SMART-BOY/meros/tree/meros-preview-wave11/tools/meros-audit)。当前分支运行这些驱动会报错退出，采集器只读 Cargo 解析到的发布源码。复核历史回执也要使用对应版本的读者。
+
+```sh
+old="$(mktemp -d)/wave11"
+git worktree add --detach "$old" meros-preview-wave11
+(
+  set -e
+  cd "$old"
+  cargo xtask smoke audit-refresh
+  cargo xtask smoke audit-routes
+  # 以下四项需要 llvm-tools
+  cargo xtask smoke audit-guard
+  cargo xtask smoke audit-history
+  cargo xtask smoke audit-reuse
+  cargo xtask smoke audit-evolution
+)
+```
+
+当前分支的 `verify-guard` 可直接检查发布包的覆盖情况。[运行时对照](#runtime)只改变调用请求，也可在当前分支运行。
 
 ## 调用声明可能遗漏时，怎样自动扩大补跑？
 
-安装 `rustup component add llvm-tools`，在仓库根目录运行 `cargo xtask smoke verify-guard` 核对当前声明。`cargo xtask smoke audit-guard` 在独立源码副本里执行[14 组对照](../../docs/engineering/admission-coverage.md#refresh)。保存原始输入和报告可用下面的命令，输出目录须在仓库外且尚未创建。
+安装 `rustup component add llvm-tools`，在仓库根目录运行 `cargo xtask smoke verify-guard` 核对当前声明。它按 Cargo 实际选择的 `libmeros` 目录精确匹配 `src/indexed.rs` 与 `src/transitive/session.rs`。
+
+下方命令只在 `meros-preview-wave11` 工作树中执行[14 组对照](../../docs/engineering/admission-coverage.md#refresh)。保存原始输入和报告可用下面的命令，输出目录须在仓库外且尚未创建。
 
 ```sh
 set -eu
@@ -33,7 +55,7 @@ jq '{complete,undeclared:.guard.undeclared,failures:(.observed | with_entries(se
 - 程序的 `--inventory` 从真实调度表枚举形状。已知 `tree` 与 `chain` 要求固定形状。新增调用方限于相同的编号与入边约定，16 至 512 个节点、1 至节点数减一的分支数。总调用方上限 16。没有声明的名字按 `indexed/engine` 诊断，`guard.unregistered` 会阻止完成。`expansion` 记录何种变化触发了整组补跑。
 - [`meros-trace`](src/bin/meros-trace.rs)对每个所选测试另做一次独立的覆盖执行。两次状态必须一致。覆盖图每个测试必须同时给出索引和会话两个源文件的观察。缺少记录、重复配对、工具报错或运行标签不符都会拒收。未命中不会取消声明。此模式从 [route-policy.json](route-policy.json) 读取 `session_cases` 和可选 `indexed_cases`，按有序、无重复的测试编号记录。声明绑定在该次运行中，旧回执仍可按自己的声明核对。第六批的 `capture-routes` 继续使用编译时策略。
 - `guard.undeclared` 列出缺少声明的正向命中。历史遗漏与实现变更同时出现时，离线程序扩大到相应测试目标。改变测试源码也会触发诊断执行，旧断言的版本审查不会自动解除。`refresh` 和 `review` 可能同时包含一个编号。
-- [第七批独立复核](../../docs/engineering/admission-coverage.md)另以 SQLite 核对了 42 份报告。当前读者重放第三至第六批共 136 份历史报告，按 JSON 内容比较一致。
+- [第七批独立复核](../../docs/engineering/admission-coverage.md)另以 SQLite 核对了 42 份报告。当时的读者重放第三至第六批共 136 份历史报告，按 JSON 内容比较一致。
 
 
 ## 怎么判断引擎是否被调用？
@@ -62,7 +84,7 @@ jq '{complete,undeclared:.guard.undeclared,failures:(.observed | with_entries(se
 
 - `routes.<调用方>.state` 区分 `supported`、`missing`、`stale`、`failed`、`misrouted` 与 `review`。读者检查目标全集、每条入边和入口计数。即使所有答案正确，只要有一次读取绕过指定入口，就不能满足声明。坏的绑定、未声明的回执或计数总数错误会拒收整份输入。
 - 输入中的 `routes` 随运行绑定，变化按调用方判断。`retired_callers` 记录已从当前声明移除的历史调用方。直接读取从 Store 取数。扫描引擎通过构建器装配，依赖保留组件的能力声明。`tree` 和 `chain` 是已登记的示例，未知名称会拒收。新增路径或改变依赖要复核[入口和组件](src/routes.rs)以及[会话清单](route-policy.json)。
-- 保存所有对照材料时，在仓库根目录运行 `cargo run -q --locked --manifest-path tools/meros-audit/Cargo.toml --example refresh -- --routes --out "$HOME/meros-route-run"`，选一个尚不存在的输出目录。每组含基线、当前材料、初查、合并、完整回执及完整报告，需要补交的组另有 `partial.json`。受信任的实际读取计数由生产者提供，离线读者不会重新执行查询。
+- 保存旧版对照材料时，在 `meros-preview-wave11` 工作树根目录运行 `cargo run -q --locked --manifest-path tools/meros-audit/Cargo.toml --example refresh -- --routes --out "$HOME/meros-route-run"`，选一个尚不存在的输出目录。每组含基线、当前材料、初查、合并、完整回执及完整报告，需要补交的组另有 `partial.json`。受信任的实际读取计数由生产者提供，离线读者不会重新执行查询。
 
 
 ## 联合验收缺了消费者，怎样只补它？
@@ -90,7 +112,7 @@ jq '{complete,undeclared:.guard.undeclared,failures:(.observed | with_entries(se
 
 - **验收看 `complete`。** `summary`、`uncovered_components` 和 `other_specs` 只反映 76 项对应的 45 组义务。`store_inputs` 另列独立消费者涉及的组件和规范。`store.observed.mismatches` 以树规模和目标编号定位每处差异。`store.state` 区分 `supported`、`missing`、`stale`、`failed` 和 `review`。
 - `store` 是独立选择项。只补它时，交付中只有 `basis` 与 `store`，不会生成测试回执。读者按树形重算预期，拒绝重复目标、缺行、虚假预期与错误的运行绑定。缺整份 Store 回执则判缺失。有效交付可以包含查询失败，读者输出报告仍退出 0。`verify-store` 要求联合通过才退出 0。
-- [联合规则](store.json)单列消费者和 `dynamic.rs` 的摘要。改变查询实现或消费者只需更新 `store`。改变动态 Scope 源文件时重新执行七项，其他内存 Store 源码变化需要 75 项和 `store`。新入口、公共类型或调用路径变化须复核依赖范围。不同采集模式的材料不混用。
+- [联合规则](store.json)单列消费者和 `dynamic.rs` 的摘要。历史实验在其他输入不变时单独改动动态 Scope，重新执行七项。当前升级 `libmeros` 会改变全局版本，须重新采集整批。新入口、公共类型或调用路径变化须复核依赖范围。不同采集模式的材料不混用。
 - 第六批读者离线重放第三批 22 份、第四批 33 份、第五批 42 份历史报告，按 JSON 比较全部相同。不同模式继续使用各自的回执和当前材料。
 
 ## 只验证两份具名测试计划
@@ -141,7 +163,9 @@ jq '{complete,undeclared:.guard.undeclared,failures:(.observed | with_entries(se
 
 [版本判断](src/audit.rs)使用规范与测试源码的已审 SHA-256。扩展计划接受规范末尾额外的空行，并保留原始摘要。已审历史版本只允许按列明的方向继承指定断言。未知版本必须重新核对。`requires` 记录跨规范依赖，`presence` 要求文件存在，`c073` 还依赖许可、任务表、文档布局等发布材料。
 
-四个默认实现及 `xtask` 的 `src/` 各有独立摘要，按目标与实现的人工映射复核。公共机制、清单、构建脚本或相关工具的实现摘要变化，保守地停用整批旧证据。改变目标调用路径时应同时复审映射。测试源码、计划和规范版本变化时须核对断言后再更新摘要。不同策略之间的自动迁移尚未定义。
+[依赖采集器](src/registry.rs)用 `cargo metadata --locked` 查找唯一的 crates.io `libmeros`，核对主工作区、文档索引和本次选用的独立消费者。解析版本或来源不一致、用本地路径替换、关键文件缺失时都会停止。摘要使用包身份和包内相对路径，不记录本机缓存目录。锁文件、包身份、清单、公共机制或相关工具变化时，整批旧证据失效。
+
+扩展计划保留原有组件名。四组实现分别对应 `libmeros` 的 `csr`、`transitive`、`indexed`、`memory` 模块文件及其子目录，另有 `xtask/src/`。Store 模式单列 `memory/dynamic.rs`，调用方模式还单列 `transitive/session.rs`。改变目标调用路径时应同时复审映射。测试源码、计划和规范版本变化时须核对断言后再更新摘要。本次 `c073` 仍检查八份冻结规范文件是否存在，更新的[审查摘要](obligations.json)覆盖新模块索引和发布清单测试。
 
 扫描跳过 `.git`、`target`、指定构建目录和 `.agents/state`，不接收符号链接。两次扫描无法排除中途修改又还原。指纹用于发现误配，不认证提供者，也不封存工具链、环境或外部依赖内容。调用者仍需信任采集者并确认当前材料的时点。
 
@@ -151,7 +175,7 @@ jq '{complete,undeclared:.guard.undeclared,failures:(.observed | with_entries(se
 
 ## 组合多次覆盖观察
 
-`cargo xtask smoke audit-history` 运行[第八批对照](../../docs/engineering/allocation-history.md#history)。需要当前 Rust 的 `llvm-tools`。要保留每批输入、选择、计时和真实测试回执，在仓库根目录运行下列命令。请使用尚不存在的仓库外目录。
+本节在 `meros-preview-wave11` 工作树运行。`cargo xtask smoke audit-history` 运行[第八批对照](../../docs/engineering/allocation-history.md#history)。需要当前 Rust 的 `llvm-tools`。要保留每批输入、选择、计时和真实测试回执，在仓库根目录运行下列命令。请使用尚不存在的仓库外目录。
 
 ```sh
 out="$(mktemp -d)/coverage"
@@ -180,7 +204,7 @@ cmp "$out/clean.json" "$out/replayed.json"
 
 ## 未参与采集的输入会漏掉哪些失败？
 
-用 `cargo xtask smoke audit-reuse` 实测[第九批对照](../../docs/engineering/reservations-reuse.md#holdout)。需要 `llvm-tools`。为保留回执，在仓库根目录使用一个新的外部目录。以下命令用 Bash 和 jq 离线复算两个选择。第二次判定只接收 `source.json`，可以移走所有覆盖文件。
+本节在 `meros-preview-wave11` 工作树运行。用 `cargo xtask smoke audit-reuse` 实测[第九批对照](../../docs/engineering/reservations-reuse.md#holdout)。需要 `llvm-tools`。为保留回执，在仓库根目录使用一个新的外部目录。以下命令用 Bash 和 jq 离线复算两个选择。第二次判定只接收 `source.json`，可以移走所有覆盖文件。
 
 ```bash
 out="$(mktemp -d)/reuse"
@@ -207,7 +231,7 @@ diff -u <(jq -S . "$out/source-selection.json") <(jq -S . "$out/control.json")
 
 ## 连续改实现时，哪些错误会留在缓存里？
 
-`cargo xtask smoke audit-evolution` 在仓库外的临时副本里替换推导入口，切换会话和索引路径。它检查八个测试文件与仓库及审查摘要逐字节一致，保持原 73 项与扩展 76 项计划。先取得四份初始全量回执，再比较 16 次版本转换。需要 Rust 的 `llvm-tools`。要保存回执，使用仓库外尚不存在的目录。
+本节在 `meros-preview-wave11` 工作树运行。`cargo xtask smoke audit-evolution` 在仓库外的临时副本里替换推导入口，切换会话和索引路径。它检查八个测试文件与仓库及审查摘要逐字节一致，保持原 73 项与扩展 76 项计划。先取得四份初始全量回执，再比较 16 次版本转换。需要 Rust 的 `llvm-tools`。要保存回执，使用仓库外尚不存在的目录。
 
 ```bash
 out="$(mktemp -d)/evolution"
@@ -242,7 +266,7 @@ cmp "$out/replay-source.json" "$out/v08-source.json"
 - 普通回执的运行标识由版本、配置、策略和完整材料指纹组成。`missed` 比较相邻两次完整结果与本轮选择，`stale` 比较本策略更新后的缓存与本版完整结果。漏选一个修复可能使旧的通过重新碰巧答对，两列须分别核对。
 - `costs.json` 按版本记录测试预构建、材料、采集与选例。每版先确定选择，执行各策略，最后才在指定的健康版本重新采集。因为 `file-delta` 在全部输入上与 `domain` 的具体选择相同，单独测量清单获取与判定费用，复用同一组重跑时间。详见[累计计费](../../docs/engineering/rollback-evolution.md#cost)。
 
-[离线选择](src/evolution.rs) · [版本序列与计时](examples/refresh/evolution.rs) · [实验结果](../../docs/engineering/rollback-evolution.md#versions)
+[离线选择](src/evolution.rs) · [版本序列与计时](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/tools/meros-audit/examples/refresh/evolution.rs) · [实验结果](../../docs/engineering/rollback-evolution.md#versions)
 
 <a id="runtime"></a>
 
@@ -257,6 +281,8 @@ cargo run --release -q --locked --manifest-path tools/meros-audit/Cargo.toml \
 ```
 
 [实验驱动](examples/refresh/runtime.rs)在隔离的工作区预建程序，记录源码树和十一份程序的指纹。先验收旧计划 73 项。每轮独立全跑的 76 项只接收固定的测试选择。[外部请求](../../benchmarks/meros-equivalent-control/examples/runtime_evidence.rs)单独走标准输入，测试本身不读取它。输入、回执、报告都在源码树外。每轮结束重新核对源码和程序，任何漂移都会中止对照。
+
+当前的 `workspace` 请求使用 Cargo 解析的完整包清单和普通依赖边，包含 `libmeros`。同名的不同版本分别编号，`packages.json` 给出顺序。第十一批原始测量只包含当时的工作区成员，复现那份输入请用 `meros-preview-wave11`。
 
 ### 在没有源码树的读者进程中复算
 

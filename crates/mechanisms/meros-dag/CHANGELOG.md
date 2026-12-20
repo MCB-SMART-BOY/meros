@@ -1,6 +1,6 @@
 # Changelog — meros-dag
 
-## Unreleased
+## 0.1.1
 
 - Build with `no_std` and `alloc`, preserving ordering, edit validation and stale-plan checks.
 

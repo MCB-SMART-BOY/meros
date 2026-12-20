@@ -40,7 +40,7 @@ cargo build --locked --lib -p meros --no-default-features --target riscv64gc-unk
 
 **原始提交报 E0463，找不到 `std`。** 关闭默认特性本身无法移除源码对标准库的依赖。[应用入口](../../crates/meros/Cargo.toml)的 `runtime` 特性只控制[线程运行时](runtime.md)。
 
-实验补丁改动 44 个源文件，增加 199 行，删除 106 行，没有新增产品依赖。库在非测试构建中使用 `no_std`，入口启用 `runtime` 时仍用标准库。除从 `core` 和 `alloc` 显式导入类型与宏外，还把[类型注册表](../../crates/semantics/meros-object/src/types.rs)和[编解码注册表](../../crates/mechanisms/meros-codec/src/lib.rs)里的 `HashMap` 换成了 `BTreeMap`。前者为名称另存一份字符串，枚举时可以直接按键序读取，省去收集再排序的步骤。这份隔离补丁当时没有测量内存与速度。两种注册表的正式实现分别在第二批和第三批接受了测量。
+实验补丁改动 44 个源文件，增加 199 行，删除 106 行，没有新增产品依赖。库在非测试构建中使用 `no_std`，入口启用 `runtime` 时仍用标准库。除从 `core` 和 `alloc` 显式导入类型与宏外，还把[类型注册表](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/semantics/meros-object/src/types.rs)和[编解码注册表](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/mechanisms/meros-codec/src/lib.rs)里的 `HashMap` 换成了 `BTreeMap`。前者为名称另存一份字符串，枚举时可以直接按键序读取，省去收集再排序的步骤。这份隔离补丁当时没有测量内存与速度。两种注册表的正式实现分别在第二批和第三批接受了测量。
 
 | 应用补丁后检查了什么 | 结果 |
 | --- | --- |
@@ -49,17 +49,17 @@ cargo build --locked --lib -p meros --no-default-features --target riscv64gc-unk
 | 单独以 release 模式运行[被忽略的状态机测试](../../crates/meros-core/tests/state_machine.rs#L1856) | 10,000 步逐步对照通过 |
 | 主机上为 `meros` 启用 `runtime` | 19 项通过，与默认测试有重叠 |
 
-这次早期试验只生成库，未链接固件或在设备上执行。`no_std + alloc` 仍使用[堆分配](https://doc.rust-lang.org/alloc/)，最终程序须提供分配器。[类型键](../../crates/foundation/meros-types/src/type_key.rs)等处保留了 [`Arc`](https://doc.rust-lang.org/alloc/sync/struct.Arc.html)，还要求目标支持指针宽度的原子操作。确认设备支持前，需在目标上核对链接、体积、峰值内存及分配失败时的行为。完全无堆的实现另需验证容量上限与临时空间。
+这次早期试验只生成库，未链接固件或在设备上执行。`no_std + alloc` 仍使用[堆分配](https://doc.rust-lang.org/alloc/)，最终程序须提供分配器。[类型键](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/foundation/meros-types/src/type_key.rs)等处保留了 [`Arc`](https://doc.rust-lang.org/alloc/sync/struct.Arc.html)，还要求目标支持指针宽度的原子操作。确认设备支持前，需在目标上核对链接、体积、峰值内存及分配失败时的行为。完全无堆的实现另需验证容量上限与临时空间。
 
 <a id="pilot"></a>
 
 ## 首批迁移与早期试改的区别
 
-[第四轮](plan-replay.md#evidence)另取含当时本地修改的副本，只应用前述补丁中 [`meros-types`](../../crates/foundation/meros-types/Cargo.toml) 和 [`meros-dag`](../../crates/mechanisms/meros-dag/Cargo.toml) 的八个源文件改动。二者都没有普通依赖。这一步不换注册表、不改包名，也不引入新依赖。
+[第四轮](plan-replay.md#evidence)另取含当时本地修改的副本，只应用前述补丁中 [`meros-types`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/foundation/meros-types/Cargo.toml) 和 [`meros-dag`](../../crates/mechanisms/meros-dag/Cargo.toml) 的八个源文件改动。二者都没有普通依赖。这一步不换注册表、不改包名，也不引入新依赖。
 
 两个库的 `riscv64gc-unknown-none-elf` 构建和 Clippy 均通过。主机两包 11 项测试、启用 `runtime` 的 19 项、六批 73 项及 `cargo xtask verify` 的 20 项检查分别通过，覆盖范围有重叠。再次编译整个 `meros` 入口，当时的下一处 E0463 出现在 `meros-provenance`，已在[第二批](evidence-verification.md#portable)移除。此前的 18 库实验使用完整补丁，这次只验证第一步能否独立交付。
 
-先前外部 `meros-plan-lab` 的 `readiness/leaf.patch` 只用于还原当时的隔离试改。当前源码已经正式移植 [`meros-types`](../../crates/foundation/meros-types/src/lib.rs) 和 [`meros-dag`](../../crates/mechanisms/meros-dag/src/lib.rs)。两包都无条件启用 `#![no_std]`，测试中需要的宏也从 `alloc` 引用。运行 `cargo xtask profile portable` 核对当前源码，勿叠加旧补丁。仍需宿主分配器和指针宽度原子操作。见[迁移顺序和后续工作](../roadmap.md#refactor)。
+先前外部 `meros-plan-lab` 的 `readiness/leaf.patch` 只用于还原当时的隔离试改。当前源码已经正式移植 [`meros-types`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/foundation/meros-types/src/lib.rs) 和 [`meros-dag`](../../crates/mechanisms/meros-dag/src/lib.rs)。两包都无条件启用 `#![no_std]`，测试中需要的宏也从 `alloc` 引用。运行 `cargo xtask profile portable` 核对当前源码，勿叠加旧补丁。仍需宿主分配器和指针宽度原子操作。见[迁移顺序和后续工作](../roadmap.md#refactor)。
 
 <a id="views"></a>
 
@@ -71,7 +71,7 @@ cargo build --locked --lib -p meros --no-default-features --target riscv64gc-unk
 
 | 固定视图 | 起点和可跟随的引用 | 实际核对 |
 | --- | --- | --- |
-| 内存 Store | 用 [`relations_of`](../../crates/implementations/meros-store-memory/src/relation.rs#L83) 取评审，用 [`bindings_of`](../../crates/implementations/meros-store-memory/src/relation.rs#L265) 读角色。非关系对象到此为止，找不到对象仍报错 | 按本库 `ObjectId` 核对七个对象，排除 `r1`，保留 `r2`、`v1`、`v2` |
+| 内存 Store | 用 [`relations_of`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/implementations/meros-store-memory/src/relation.rs#L83) 取评审，用 [`bindings_of`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/implementations/meros-store-memory/src/relation.rs#L265) 读角色。非关系对象到此为止，找不到对象仍报错 | 按本库 `ObjectId` 核对七个对象，排除 `r1`，保留 `r2`、`v1`、`v2` |
 | 文件中的评审 | 用本份局部名建索引，从 `review` 跟随 `roles` | 恰好选出 A、B、E、P、r2、v1、v2 |
 | [分工与交接](../proposals/examples/work-handoff.json) | 单独识别这份样本的约定，起点换为 `handoff` | 选出 link1、note1、person1、work1 |
 

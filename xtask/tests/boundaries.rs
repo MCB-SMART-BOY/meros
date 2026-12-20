@@ -7,9 +7,7 @@ fn parse(path: &Path) -> toml::Value {
 
 #[test]
 fn license_and_dependency_boundaries_hold() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("xtask lives inside repository root");
+    let root = Path::new("..");
     for (path, marker) in [
         ("LICENSE-MIT", "MIT License"),
         ("LICENSE-APACHE", "Apache License"),
@@ -26,57 +24,44 @@ fn license_and_dependency_boundaries_hold() {
     );
     for legacy in [
         "crates/meros-core/src/bound_store.rs",
-        "crates/semantics/meros-scope/src/scope.rs",
-        "crates/semantics/meros-relation/src/relation.rs",
-        "crates/implementations/meros-store-memory/src/derivation.rs",
+        "crates/foundation",
+        "crates/semantics",
+        "crates/implementations",
     ] {
         assert!(
             !root.join(legacy).exists(),
-            "legacy/uncompiled source file must be removed: {legacy}"
+            "legacy/uncompiled source must be removed: {legacy}"
         );
     }
 
-    // meros-core is the default composition crate: it may depend only on
-    // Meros contract/default crates, never external crates, and keeps no
-    // dev/build dependencies.
-    let core = parse(&root.join("crates/meros-core/Cargo.toml"));
-    for key in ["dev-dependencies", "build-dependencies"] {
-        if let Some(value) = core.get(key) {
-            assert!(
-                value.as_table().is_some_and(|t| t.is_empty()),
-                "meros-core {key} must stay empty"
-            );
-        }
-    }
-    let deps = core
-        .get("dependencies")
-        .and_then(toml::Value::as_table)
-        .expect("meros-core dependencies table");
-    assert!(!deps.is_empty(), "meros-core must compose modular crates");
-    for key in deps.keys() {
-        assert!(
-            key.starts_with("meros"),
-            "meros-core must not depend on external crate {key}"
+    // Keep a single type identity across the facade, compatibility imports
+    // and conformance suite. A path override or a second copy is a different
+    // package even if both claim to implement the same standards.
+    for name in ["meros", "meros-core", "meros-conformance"] {
+        let manifest = parse(&root.join("crates").join(name).join("Cargo.toml"));
+        assert_eq!(
+            manifest["dependencies"]["libmeros"].as_str(),
+            Some("0.1.0"),
+            "{name} must use the shared libmeros registry dependency"
         );
     }
-
-    // All standard/semantic/mechanism/default crates stay std-only besides
-    // their Meros dependencies and never depend on external crates.
-    let root_manifest = parse(&root.join("Cargo.toml"));
-    for member in root_manifest["workspace"]["members"].as_array().unwrap() {
-        let member = member.as_str().unwrap();
-        let manifest = parse(&root.join(member).join("Cargo.toml"));
-        let name = manifest["package"]["name"].as_str().unwrap();
-        if name == "xtask" || name == "meros-core" {
-            continue;
-        }
-        if let Some(table) = manifest.get("dependencies").and_then(toml::Value::as_table) {
-            for key in table.keys() {
-                assert!(
-                    key.starts_with("meros"),
-                    "{name} has unexpected external dependency {key}"
-                );
-            }
-        }
-    }
+    let lock = parse(&root.join("Cargo.lock"));
+    let libraries: Vec<_> = lock["package"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|pkg| pkg["name"].as_str() == Some("libmeros"))
+        .collect();
+    let [library] = libraries.as_slice() else {
+        panic!("expected one shared libmeros, found {}", libraries.len());
+    };
+    assert_eq!(
+        library.get("source").and_then(toml::Value::as_str),
+        Some("registry+https://github.com/rust-lang/crates.io-index"),
+        "libmeros must resolve from crates.io"
+    );
+    assert!(
+        library.get("dependencies").is_none(),
+        "libmeros must remain a dependency-free leaf"
+    );
 }

@@ -6,25 +6,7 @@ fn parse(path: &Path) -> toml::Value {
 }
 
 const CRATES: &[(&str, &str)] = &[
-    (
-        "meros-types",
-        "Meros Foundation / Identity & Types Standard",
-    ),
-    ("meros-provenance", "Meros Provenance Standard"),
-    ("meros-object", "Meros Object Standard"),
-    ("meros-schema", "Meros Schema Standard"),
-    ("meros-scope", "Meros Scope Standard"),
-    ("meros-relation", "Meros Relation Standard"),
     ("meros-dag", "Meros DAG utility"),
-    ("meros-derivation", "Meros Derivation Standard"),
-    ("meros-store", "Meros Store Standard"),
-    ("meros-query", "Meros Query Standard"),
-    ("meros-transaction", "Meros Transaction Standard"),
-    ("meros-codec", "Meros Codec Standard"),
-    ("meros-store-memory", "Meros Store Standard"),
-    ("meros-query-indexed", "Meros Query Standard"),
-    ("meros-derivation-transitive", "Meros Derivation Standard"),
-    ("meros-codec-csr", "Meros Codec Standard"),
     ("meros-core", "Meros Composition Contract"),
     ("meros-conformance", "Meros Conformance Standard"),
     ("meros", "Meros Facade"),
@@ -218,6 +200,14 @@ fn release_metadata_and_documentation_are_consistent() {
     assert_eq!(members.len(), CRATES.len() + 1); // + xtask
     for (_, manifest) in &members {
         let name = manifest["package"]["name"].as_str().unwrap_or("member");
+        assert_eq!(
+            manifest["package"]
+                .get("publish")
+                .and_then(toml::Value::as_bool)
+                == Some(false),
+            name == "xtask",
+            "only xtask must disable publishing"
+        );
         assert!(
             manifest["package"].get("rust-version").is_none(),
             "{name} must not declare rust-version"

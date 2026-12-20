@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use meros::CodecError;
-use meros::prelude::{CodecRegistry, MerosError, RoleTarget, SchemaBuilder, StoreWrite, TypeKey};
+use meros::prelude::{CodecRegistry, Links, MerosError, StoreWrite};
 
 use crate::{Error, IO_ERROR, Result};
 
@@ -14,6 +14,7 @@ use crate::{Error, IO_ERROR, Result};
 pub const TYPE_KEY_DOCUMENT: &str = "evidence.document/v1";
 /// Relation schema key: source document links to target document.
 pub const SCHEMA_LINKS_TO: &str = "evidence.links_to";
+pub(crate) const DOC_LINKS: Links<'static> = Links::new(SCHEMA_LINKS_TO, "source", "target");
 /// Magic prefix for the manual payload v1 byte encoding.
 const PAYLOAD_MAGIC: &[u8; 6] = b"EVDOC1";
 
@@ -37,11 +38,7 @@ pub struct EvidenceDocument {
 /// Register the adapter's type key and link relation schema.
 pub fn register_adapter<S: StoreWrite>(store: &mut S) -> std::result::Result<(), MerosError> {
     store.register_type::<EvidenceDocument>(TYPE_KEY_DOCUMENT)?;
-    let document = RoleTarget::Data(TypeKey::from(TYPE_KEY_DOCUMENT));
-    SchemaBuilder::new(SCHEMA_LINKS_TO)
-        .exactly_one("source", document.clone())
-        .exactly_one("target", document)
-        .register(store)?;
+    DOC_LINKS.register(store, TYPE_KEY_DOCUMENT, TYPE_KEY_DOCUMENT)?;
     Ok(())
 }
 

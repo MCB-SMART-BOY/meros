@@ -19,7 +19,7 @@
 3. [采集器](../../tools/meros-audit/src/bin/meros-materials.rs)从真实工作树调用 `evidence-index` 和 `meros-evidence`。把索引、输入摘要与测试回执保存在一起，复核时再采一份当前材料。原有两种交付格式都保留。执行前后文件变化就放弃该次采集。
 4. [独立程序](../../tools/meros-audit/README.md)只带上述清单和映射，读取两份文件。它借助 `meros-proto` 分别解析图中的角色和引用，按路径连接规范，按完整测试身份连接观察。它列出新旧引用文档、缺失结果、需要复核的依据和仍可用的通过项。局部编号只在各自的图中使用。
 
-例如 [Schema 标准](../../specs/schema/standard.md)和[推导标准](../../specs/derivation/standard.md)可以被很多文档引用。增加链接不会增加一次测试。`c073` 的[这段断言](../../xtask/tests/release_metadata.rs#L328-L342)只要求八份冻结文件存在。它还检查许可证、文档布局和生成的检查计划等，所以发布材料变动也要重跑它。
+例如 [Schema 标准](../../specs/schema/standard.md)和[推导标准](../../specs/derivation/standard.md)可以被很多文档引用。增加链接不会增加一次测试。`c073` 的[这段断言](../../xtask/tests/release_metadata.rs#L318-L332)只要求八份冻结文件存在。它还检查许可证、文档布局和生成的检查计划等，所以发布材料变动也要重跑它。
 
 | 这份选集无法回答的问题 | 已另行执行通过的仓库测试 |
 | --- | --- |
@@ -64,11 +64,11 @@
 
 | 模块 | 同批中先要具备的能力 |
 | --- | --- |
-| [meros-derivation](../../crates/mechanisms/meros-derivation/Cargo.toml) | 无，可先迁移推导契约 |
-| [meros-store](../../crates/mechanisms/meros-store/Cargo.toml) | derivation |
-| [meros-query](../../crates/mechanisms/meros-query/Cargo.toml) | derivation、store |
-| [meros-transaction](../../crates/mechanisms/meros-transaction/Cargo.toml) | derivation、store |
-| [meros-codec](../../crates/mechanisms/meros-codec/Cargo.toml) | derivation、store、transaction |
+| [meros-derivation](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/mechanisms/meros-derivation/Cargo.toml) | 无，可先迁移推导契约 |
+| [meros-store](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/mechanisms/meros-store/Cargo.toml) | derivation |
+| [meros-query](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/mechanisms/meros-query/Cargo.toml) | derivation、store |
+| [meros-transaction](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/mechanisms/meros-transaction/Cargo.toml) | derivation、store |
+| [meros-codec](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/mechanisms/meros-codec/Cargo.toml) | derivation、store、transaction |
 
 查询和事务可以分别构建。十二包及一个直接依赖它们的外部库在 `riscv64gc-unknown-none-elf` 通过构建和 Clippy。外部库另在主机接入具体 Store，核对写入、推导、查询、事务和 CSR 恢复。目标仍需分配器及指针宽度原子操作。第三批没有链接固件。[第五批](facade-store.md#firmware)完成链接后，在 QEMU 虚拟机中执行了最小固件。
 
@@ -78,7 +78,7 @@
 
 ## 编解码注册表的代价
 
-[CodecRegistry](../../crates/mechanisms/meros-codec/src/lib.rs)原来按键用有序表，反向按类型用哈希表。现在两张有序表共享 `Arc<str>` 键，编码器也省去一份常驻键副本，在类型错误时再构造报错所需的键。这几处一起变化，数据不能拆成单独一项优化的收益。[上一批的 TypeRegistry](evidence-verification.md#cost)是另一张表。
+[CodecRegistry](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/mechanisms/meros-codec/src/lib.rs)原来按键用有序表，反向按类型用哈希表。现在两张有序表共享 `Arc<str>` 键，编码器也省去一份常驻键副本，在类型错误时再构造报错所需的键。这几处一起变化，数据不能拆成单独一项优化的收益。[上一批的 TypeRegistry](evidence-verification.md#cost)是另一张表。
 
 Linux aarch64，Rust 1.100.1，release，固定逻辑 CPU 6。14、16、112、128、448、512 种类型分别覆盖旧哈希表三个扩容点前后。预热后交替次序串行运行 12 对独立进程，表中是各进程每次操作平均耗时的中位数。内存用另一个程序记录活跃堆申请峰值，扣除开始前已有分配，未计入碎片、栈、分配器内部和进程其他开销。
 

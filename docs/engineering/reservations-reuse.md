@@ -32,7 +32,7 @@
 
 ## Store 在返回错误后能否继续提交？
 
-这组试验**单独**打开内存 Store 的 [`fallible-writes`](../../crates/implementations/meros-store-memory/README.md)，沿用原来五组各 14 个申请位置。每次只拒绝一个位置。第八批的 648 次策略对照、5 次探测和 70 次注入，在原源码及本批默认路径上重跑，723 次的输出逐字节一致。
+这组试验**单独**打开内存 Store 的 [`fallible-writes`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/implementations/meros-store-memory/README.md)，沿用原来五组各 14 个申请位置。每次只拒绝一个位置。第八批的 648 次策略对照、5 次探测和 70 次注入，在原源码及本批默认路径上重跑，723 次的输出逐字节一致。
 
 | 申请位置 | 五组内的次数 | 默认路径 | 开启可恢复写入 |
 | --- | ---: | --- | --- |
@@ -41,7 +41,7 @@
 | 12，关系绑定缓冲 48 B | 5 | 终止 | 返回错误并回滚 |
 | 1、4、6、8、10、13，对象共享分配和树节点 | 30 | 终止 | 终止 |
 
-[事务](../../crates/implementations/meros-store-memory/src/transaction.rs)在发出新编号或改动状态前为撤销记录预留空间。[关系写入](../../crates/implementations/meros-store-memory/src/relation.rs)检查绑定缓冲的实际申请。上述 15 次新增恢复均返回 `MerosError::AllocationFailed`，再次写入和显式提交都回放首错。随后在**原 Store** 核对载荷、来源、对象、关系、正反索引和修订号 6，在原压力下提交到 7。三个位置此前分别发出 0、3、4 个临时编号，下一次成功插入分别取得 4、7、8。
+[事务](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/implementations/meros-store-memory/src/transaction.rs)在发出新编号或改动状态前为撤销记录预留空间。[关系写入](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/implementations/meros-store-memory/src/relation.rs)检查绑定缓冲的实际申请。上述 15 次新增恢复均返回 `MerosError::AllocationFailed`，再次写入和显式提交都回放首错。随后在**原 Store** 核对载荷、来源、对象、关系、正反索引和修订号 6，在原压力下提交到 7。三个位置此前分别发出 0、3、4 个临时编号，下一次成功插入分别取得 4、7、8。
 
 可恢复样本从 25 增至 40。其余 30 次退出 1，没有可供验证的事后状态。带检查的 16 KiB 探测固件 `text` 增加 20,350 B，包含核对代码。参见[错误与编号边界](../architecture/fallible-reservations.md)。该功能默认关闭，使用本批同一份源码的类型、Schema 和 Store。未验证同时启用轨迹规划、持续耗尽、回滚时第二次失败或重启恢复。
 
@@ -49,7 +49,7 @@
 
 ## 哪些新输入绕过了历史覆盖？
 
-保存原 [73 项](../../tools/meros-evidence/cases.json)和 [76 项](../../tools/meros-audit/plan76.json)计划、声明和审查指纹。在[临时副本](../../tools/meros-audit/examples/refresh/holdout.rs)里给两份真实测试文件增加条件分支。先用 `idle`、`session`、`indexed` 采集，每个输入分为前 38 和后 38 项。每批都有普通回执和通过 `meros-proto` 交付的 LLVM 观察。冷、热各运行 228 项普通测试和 228 项插桩测试，倒序交付后得到相同选择。
+保存原 [73 项](../../tools/meros-evidence/cases.json)和 [76 项](../../tools/meros-audit/plan76.json)计划、声明和审查指纹。在[临时副本](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/tools/meros-audit/examples/refresh/holdout.rs)里给两份真实测试文件增加条件分支。先用 `idle`、`session`、`indexed` 采集，每个输入分为前 38 和后 38 项。每批都有普通回执和通过 `meros-proto` 交付的 LLVM 观察。冷、热各运行 228 项普通测试和 228 项插桩测试，倒序交付后得到相同选择。
 
 [离线读者](../../tools/meros-audit/src/history.rs)要求训练记录完整、输入名无重复、两组输入不相交。选择先冻结。下面五种输入只做普通执行，每种都先得到未注入故障的 76 项通过基线。随后分别让会话在非空 Store 上创建失败、让索引查询漏掉第一项。每次局部补跑只覆盖同一输入的旧结果，完整重跑在独立进程取得。已知故障位置只用于事后核对。
 

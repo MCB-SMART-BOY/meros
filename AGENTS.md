@@ -6,7 +6,7 @@ Meros 是可组合的关系计算框架。小任务从[上下文索引](.agents/
 
 - 设计、开发和评审时，从[设计决策指引](.agents/context/architecture.md)按问题查[设计哲学](docs/philosophy.md)、契约与反例，说明取舍和验证依据。[文档门户](docs/README.md)管理文档放置，[路线图](docs/roadmap.md)区分现状与方向。提案和归档的采用情况以当前裁决为准。
 - [规范](specs/README.md)定义冻结的 Core 可观察行为。语义变化先走 Stage A 裁决，再在 Stage B 实现、测试并登记。以 [MMAS-001](docs/architecture/mmas-001-modular-architecture.md) 和[模块矩阵](docs/architecture/compatibility.md)核对组合与替换。
-- [应用入口](crates/meros/README.md)组合公开能力，[meros-core](crates/meros-core/README.md)负责默认实现组合。Core 使用 Safe Rust，仅依赖 Meros 内部 crate。独立工具可按[依赖规则](docs/engineering/dependencies.md)使用成熟 Rust 库。
+- [应用入口](crates/meros/README.md)组合公开能力，[libmeros](https://github.com/MCB-SMART-BOY/libmeros) 维护底层类型、实现与装配，[meros-core](crates/meros-core/README.md)保留兼容导出。Core 使用 Safe Rust。独立工具可按[依赖规则](docs/engineering/dependencies.md)使用成熟 Rust 库。
 - 对象身份独立于内容和版本。Scope 直接成员、递归可达和集合等价分别验证。具名多元关系保留身份，写前验证 Schema 和引用，组合查询固定读视图，多对象修改写明原子边界。
 - 区分声明、观察、推导和实际效果。[工作区案例](docs/engineering/architecture.md#用工作区检验边界)说明通用 Scope、独立 DAG 和进程内 Runtime 的边界。管理归属、授权、业务提交、迁移和外部效果由应用负责。
 

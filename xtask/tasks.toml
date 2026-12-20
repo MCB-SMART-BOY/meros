@@ -96,12 +96,12 @@ argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-audit/Cargo
 effect = "read-only"
 
 [tasks.core-dependency-boundary]
-description = "Verify license files, TRADEMARK policy and meros-core zero dependency boundary"
+description = "Verify licenses, trademark policy and the shared crates.io libmeros dependency"
 argv = ["cargo", "test", "--locked", "-q", "-p", "xtask", "--test", "boundaries"]
 effect = "read-only"
 
 [tasks.dependency-graph]
-description = "Verify workspace classification and acyclic module dependency DAG"
+description = "Verify the workspace package graph, local paths and opt-in facade features"
 argv = ["cargo", "test", "--locked", "-q", "-p", "xtask", "--test", "dependencies"]
 effect = "read-only"
 
@@ -193,25 +193,25 @@ effect = "read-only"
 
 [tasks.audit-guard]
 kind = "smoke"
-description = "Compare widened reruns with complete captures after caller and dependency omissions"
+description = "Compare widened reruns after injected omissions (meros-preview-wave11 only)"
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--guard"]
 effect = "read-only"
 
 [tasks.audit-history]
 kind = "smoke"
-description = "Measure three coverage policies across inputs, batches and revisions against complete reruns"
+description = "Measure coverage across inputs, batches and revisions (meros-preview-wave11 only)"
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--history"]
 effect = "read-only"
 
 [tasks.audit-reuse]
 kind = "smoke"
-description = "Replay unseen inputs and measure accumulated rerun costs against complete runs"
+description = "Replay unseen inputs and compare rerun costs (meros-preview-wave11 only)"
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--reuse"]
 effect = "read-only"
 
 [tasks.audit-evolution]
 kind = "smoke"
-description = "Compare independent rerun caches and costs across sixteen implementation transitions"
+description = "Compare rerun costs over sixteen implementation transitions (meros-preview-wave11 only)"
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--evolution"]
 effect = "read-only"
 
@@ -235,13 +235,13 @@ effect = "read-only"
 
 [tasks.audit-routes]
 kind = "smoke"
-description = "Compare partial and full runs after changing engines, callers, dispatch and derivation sessions"
+description = "Change engines, callers and derivation sessions in local sources (meros-preview-wave11 only)"
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--routes"]
 effect = "read-only"
 
 [tasks.audit-refresh]
 kind = "smoke"
-description = "Compare partial and full test and Store deliveries, including injected failures"
+description = "Inject failures into local Store sources and compare partial and full runs (meros-preview-wave11 only)"
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh"]
 effect = "read-only"
 
@@ -431,13 +431,13 @@ argv = ["cargo", "run", "--locked", "--release", "--target", "riscv64gc-unknown-
 effect = "read-only"
 
 [tasks.build-no-std]
-description = "Cross-compile the eighteen portable crates for bare-metal RISC-V"
-argv = ["cargo", "build", "--locked", "--lib", "-p", "meros-types", "-p", "meros-dag", "-p", "meros-provenance", "-p", "meros-object", "-p", "meros-schema", "-p", "meros-relation", "-p", "meros-scope", "-p", "meros-derivation", "-p", "meros-store", "-p", "meros-query", "-p", "meros-transaction", "-p", "meros-codec", "-p", "meros-query-indexed", "-p", "meros-derivation-transitive", "-p", "meros-codec-csr", "-p", "meros-store-memory", "-p", "meros-core", "-p", "meros", "--no-default-features", "--target", "riscv64gc-unknown-none-elf"]
+description = "Cross-compile the three portable workspace libraries and libmeros for bare-metal RISC-V"
+argv = ["cargo", "build", "--locked", "--lib", "-p", "meros-dag", "-p", "meros-core", "-p", "meros", "--no-default-features", "--target", "riscv64gc-unknown-none-elf"]
 effect = "read-only"
 
 [tasks.lint-no-std]
-description = "Lint the eighteen portable crates for bare-metal RISC-V"
-argv = ["cargo", "clippy", "--locked", "--lib", "-p", "meros-types", "-p", "meros-dag", "-p", "meros-provenance", "-p", "meros-object", "-p", "meros-schema", "-p", "meros-relation", "-p", "meros-scope", "-p", "meros-derivation", "-p", "meros-store", "-p", "meros-query", "-p", "meros-transaction", "-p", "meros-codec", "-p", "meros-query-indexed", "-p", "meros-derivation-transitive", "-p", "meros-codec-csr", "-p", "meros-store-memory", "-p", "meros-core", "-p", "meros", "--no-default-features", "--target", "riscv64gc-unknown-none-elf", "--", "-D", "warnings"]
+description = "Lint the three portable workspace libraries for bare-metal RISC-V"
+argv = ["cargo", "clippy", "--locked", "--lib", "-p", "meros-dag", "-p", "meros-core", "-p", "meros", "--no-default-features", "--target", "riscv64gc-unknown-none-elf", "--", "-D", "warnings"]
 effect = "read-only"
 
 [tasks.scaling-bench]
@@ -529,13 +529,13 @@ argv = ["cargo", "package", "--workspace", "--locked", "--allow-dirty", "--exclu
 effect = "artifact"
 
 [tasks.check-fallible-store]
-description = "Check fallible Store writes without std on RISC-V"
-argv = ["cargo", "check", "--locked", "--target", "riscv64gc-unknown-none-elf", "-p", "meros-store-memory", "--features", "fallible-writes"]
+description = "Check fallible writes through the facade without std on RISC-V"
+argv = ["cargo", "check", "--locked", "--target", "riscv64gc-unknown-none-elf", "-p", "meros", "--features", "fallible-writes"]
 effect = "read-only"
 
 [tasks.fallible-store-tests]
-description = "Exercise the opt-in Store reservations through the default core and conformance tests"
-argv = ["cargo", "test", "--locked", "-p", "meros-store-memory", "-p", "meros-core", "-p", "meros-conformance", "--features", "meros-store-memory/fallible-writes"]
+description = "Test facade, core and conformance with meros forwarding fallible writes to libmeros"
+argv = ["cargo", "test", "--locked", "-p", "meros", "-p", "meros-core", "-p", "meros-conformance", "--features", "meros/fallible-writes"]
 effect = "read-only"
 
 [tasks.graph-tests]
@@ -549,7 +549,7 @@ argv = ["cargo", "package", "--locked", "--allow-dirty", "--manifest-path", "too
 effect = "artifact"
 
 [profiles.portable]
-description = "Cross-compile and lint eighteen no_std libraries and link a RISC-V firmware image"
+description = "Cross-compile and lint the no_std libraries and link a RISC-V firmware image"
 tasks = ["build-no-std", "lint-no-std", "fmt-firmware", "lint-firmware", "lint-firmware-stress", "lint-firmware-admission", "lint-firmware-allocation", "lint-firmware-planned", "lint-firmware-recovery", "lint-firmware-joint", "lint-firmware-endurance", "check-fallible-store", "check-proto-graph", "check-proto-serde", "firmware-link"]
 
 [profiles.quick]

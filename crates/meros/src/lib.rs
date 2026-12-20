@@ -1,61 +1,16 @@
-//! # meros — official user-facing facade
+//! # Meros
 //!
-//! `meros` is the application entry point for the modular Meros library. It is a
-//! thin facade over [`meros_core`]'s default composition and hides modular crate
-//! wiring and builder types for everyday use while re-exporting the public
-//! Meros API. New users should start here. Implementations and architecture-level
-//! extension belong in `meros-core` and the contract crates. The `0.x` API may
-//! evolve with the development branch.
-//!
-//! Use [`relations::BinaryRelation`] to reconcile complete target sets
-//! while retaining unchanged edge IDs. Publish successful changes to a
-//! [`ChangeWindow`] for bounded, in-process replay by version.
-//!
-//! ## Composition
-//!
-//! The underlying composition has four replaceable components:
-//!
-//! - **Store**: object, schema, scope, relation and lineage state.
-//! - **Query**: relation and object lookup over a store.
-//! - **Derivation**: derivation planning and lineage products.
-//! - **Codec**: identity-bound snapshot export and recovery.
-//!
-//! Transaction is a Store backend capability ([`StoreTransaction`] +
-//! [`TransactionalStore`]), not a fifth generic component parameter. The
-//! default composition ([`DefaultMerosCore`]) wires the official in-memory
-//! `Store`, indexed query, transitive derivation and CSR v1 codec. Use
-//! [`MerosCore::builder`] and [`MerosCoreBuilder`] to substitute compatible
-//! implementations.
-//!
-//! ## Quick start
+//! Store typed objects, name their relationships and query from either end.
+//! The [`Store`], IDs, errors and traits come directly from [`libmeros`].
+//! [`Links`] keeps the role names together without losing parallel instances.
 //!
 //! ```rust
-//! use meros::{MerosError, Provenance::Declared, RoleTarget, Store, registry::SchemaBuilder};
-//!
-//! fn main() -> Result<(), MerosError> {
-//!     let mut store = Store::new();
-//!     store.register_type::<&str>("note")?;
-//!     let note = RoleTarget::Data("note".into());
-//!     SchemaBuilder::new("cites")
-//!         .exactly_one("source", note.clone())
-//!         .exactly_one("target", note)
-//!         .register(&mut store)?;
-//!
-//!     let a = store.insert("缓存设计", Declared)?;
-//!     let b = store.insert("压测记录", Declared)?;
-//!     let citation = store.insert_relation("cites", &[("source", a), ("target", b)], Declared)?;
-//!
-//!     let id = citation.object_id();
-//!     assert!(store.involving_role("cites", "source", a)?.eq([id]));
-//!     assert!(store.involving_role("cites", "target", b)?.eq([id]));
-//!     assert!(store.bindings_of(id)?.eq([("source", a), ("target", b)]));
-//!     assert_eq!(*store.get::<&str>(a)?, "缓存设计");
-//!     Ok(())
-//! }
+#![doc = include_str!("../examples/links.rs")]
 //! ```
 //!
-//! Use [`Store::new`] directly for ordinary reads and writes. The example
-//! in `examples/quickstart.rs` also covers transactions and [`BoundStore`].
+//! For set reconciliation see [`relations::BinaryRelation`]. For replaceable
+//! storage, query, derivation and codec implementations see [`composition`].
+//! [`Store::transaction`] groups writes. [`commit()`] adds a receipt.
 //!
 //! ## Facade helpers
 //!
@@ -94,7 +49,7 @@
 //!   live replication protocol or concurrent backup mechanism.
 //!
 //! Long-term architecture and roadmap direction are intentionally outside this
-//! facade's API; see the repository `docs/roadmap.md` and `meros-core` for
+//! facade's API; see the repository `docs/roadmap.md` and `libmeros::composition` for
 //! composition and extension contracts.
 #![forbid(unsafe_code)]
 #![no_std]
@@ -103,10 +58,19 @@ extern crate alloc;
 #[cfg(feature = "runtime")]
 extern crate std;
 
-pub use meros_core::*;
+#[doc(no_inline)]
+pub use libmeros::composition::*;
+#[doc(no_inline)]
+pub use libmeros::composition::{
+    BoundStore as DefaultBoundStore, ModularBoundStore as GenericBoundStore,
+};
+#[doc(inline)]
+pub use libmeros::*;
 pub use meros_dag as dag;
 
 mod commit;
+mod links;
+pub use links::Links;
 mod window;
 pub use commit::{Commit, commit};
 pub use window::{ChangeWindow, Transition, VersionMismatch};
@@ -127,12 +91,12 @@ pub mod prelude {
         Registry, SchemaBuilder, SchemaRole, register_schema, register_type,
     };
     pub use crate::relations::replace_relations_involving;
-    pub use crate::{Commit, commit};
-    pub use meros_core::{
+    pub use crate::{
         BoundStore, CodecRegistry, DefaultBoundStore, DefaultMerosCore, DerivationRead,
         LineageRead, MerosCore, MerosCoreBuilder, MerosError, Multiplicity, ObjectId, ObjectKind,
-        ObjectRead, Provenance, RelationId, RelationRead, Revision, RoleTarget, SchemaId,
-        SchemaRead, ScopeRead, Store, StoreId, StoreRead, StoreTransaction, StoreWrite,
+        ObjectRead, Provenance, RelationId, RelationRead, Revision, RoleJoinExt, RoleTarget,
+        SchemaId, SchemaRead, ScopeRead, Store, StoreId, StoreRead, StoreTransaction, StoreWrite,
         TransactionControl, TransactionWrite, TransactionalStore, TypeKey,
     };
+    pub use crate::{Commit, Links, commit};
 }

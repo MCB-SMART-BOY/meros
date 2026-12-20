@@ -2,7 +2,7 @@
 
 > **Status**: Proposal
 >
-> 提案中有关独立打包的部分已落实为 [`libmeros 0.1.0`](https://crates.io/crates/libmeros/0.1.0)。先读[使用指南](../guides/library-choice.md)与[拆分决定](../engineering/architecture.md#modules)。下文保留研究时的名称与模块化工作区实验。通用外部数据视图、无堆运行、C ABI 和额外平台保证仍未承诺。
+> 提案中有关独立打包的部分已落实为 [`libmeros 0.1.0`](https://crates.io/crates/libmeros/0.1.0)。`meros 0.4` 已直接依赖该包。先读[使用指南](../guides/library-choice.md)与[拆分决定](../engineering/architecture.md#modules)。下文保留研究时的名称与模块化工作区实验。通用外部数据视图、无堆运行、C ABI 和额外平台保证仍未承诺。
 
 笔记程序已经把文档和引用存在自己的数据库里。为了选出评审所需的材料，它需要把所有笔记重新插入一份 Meros Store 吗？换成只拿到导出文件的读者，它又需要启动原来的程序吗？
 
@@ -14,7 +14,7 @@
 
 ## 1. 把运行环境的要求写到操作上
 
-[默认应用入口及其普通依赖](../engineering/facade-store.md#portable)共十八个库，均已使用 `no_std + alloc`。使用者可以直接选择内存 Store、索引查询、传递推导和 CSR 编解码，也可以通过 `meros-core` 组合它们或直接使用 `meros`。显式启用 `runtime` 才需要 `std` 和主机线程。下表按 Rust 运行环境划分候选能力。小写的 `core` 指 Rust 基础库，Meros 的 Core 指[已冻结的关系语义与行为](../../specs/README.md)。
+[默认应用入口及其普通依赖](../engineering/facade-store.md#portable)在当时共十八个库，均已使用 `no_std + alloc`。使用者可以直接选择内存 Store、索引查询、传递推导和 CSR 编解码，也可以通过 `meros-core` 组合它们或直接使用 `meros`。显式启用 `runtime` 才需要 `std` 和主机线程。下表按 Rust 运行环境划分候选能力。小写的 `core` 指 Rust 基础库，Meros 的 Core 指[已冻结的关系语义与行为](../../specs/README.md)。
 
 | 可用条件 | 适合尝试的操作 | 需要向调用者说明的成本 |
 | --- | --- | --- |
@@ -59,7 +59,7 @@
 | 核对一份新绑定是否符合规则 | 已登记的模式、目标种类和身份、角色名、基数及重复约束 | 把角色压成单值映射，会覆盖同一角色的第二个合法目标 |
 | 重现库内按角色连接的结果 | 给定左侧输入的顺序、每个实例和绑定的枚举顺序、重数及错误约定 | 先按端点去重会改变结果。换用局部编号排序也未必保留原顺序 |
 
-现有 [`ObjectLookup`](../../crates/semantics/meros-object/src/lib.rs#L67) 让规则检查只问目标的种类、类型和模式。[`RelationRead::bindings_of`](../../crates/semantics/meros-relation/src/lib.rs#L102) 允许借用并遍历一条关系的多个绑定。这些接口使用库内 `ObjectId`。若要求文件读者实现完整的 `ObjectRead`，它还得解释类型化载荷和来源，即使当前操作根本用不到这些信息。
+现有 [`ObjectLookup`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/semantics/meros-object/src/lib.rs#L67) 让规则检查只问目标的种类、类型和模式。[`RelationRead::bindings_of`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/semantics/meros-relation/src/lib.rs#L102) 允许借用并遍历一条关系的多个绑定。这些接口使用库内 `ObjectId`。若要求文件读者实现完整的 `ObjectRead`，它还得解释类型化载荷和来源，即使当前操作根本用不到这些信息。
 
 先在调用端试验更小的读取方式。[两份评审的例子](../engineering/portable-computation.md#views)只要求同一视图内能区分实例。Store 可以用 `ObjectId`，文件可以用局部名。每个目标按它所在的视图解析。发现另一份文件中也有 `r2`，不能据此把两次引用合并。需要连用多份输入时，保留输入归属，跨来源匹配由应用给出依据。
 

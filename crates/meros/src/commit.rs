@@ -1,4 +1,6 @@
-use meros_core::{MerosError, Revision, TransactionControl, TransactionWrite, TransactionalStore};
+use libmeros::composition::{
+    MerosError, Revision, TransactionControl, TransactionWrite, TransactionalStore,
+};
 
 /// One successful transaction on one store. The caller chooses the payload:
 /// e.g. changed IDs, a projection, or just `()`. A receipt contains no history.

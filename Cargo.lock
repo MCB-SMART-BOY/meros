@@ -89,6 +89,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "libmeros"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bba08b54e6e3cec9ed2fbbe6592f47c310f2ff8be62a98bcb7018f2c9cc36e17"
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -96,223 +102,30 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "meros"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
+ "libmeros",
  "meros-conformance",
- "meros-core",
  "meros-dag",
 ]
 
 [[package]]
-name = "meros-codec"
-version = "0.3.1"
-dependencies = [
- "meros-derivation",
- "meros-object",
- "meros-provenance",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-transaction",
- "meros-types",
-]
-
-[[package]]
-name = "meros-codec-csr"
-version = "0.2.0"
-dependencies = [
- "meros-codec",
- "meros-derivation",
- "meros-object",
- "meros-provenance",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-types",
-]
-
-[[package]]
 name = "meros-conformance"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
- "meros-codec",
- "meros-core",
- "meros-derivation",
- "meros-object",
- "meros-provenance",
- "meros-query",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-store-memory",
- "meros-transaction",
- "meros-types",
+ "libmeros",
 ]
 
 [[package]]
 name = "meros-core"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
- "meros-codec",
- "meros-codec-csr",
- "meros-derivation",
- "meros-derivation-transitive",
- "meros-object",
- "meros-provenance",
- "meros-query",
- "meros-query-indexed",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-store-memory",
- "meros-transaction",
- "meros-types",
+ "libmeros",
 ]
 
 [[package]]
 name = "meros-dag"
-version = "0.1.0"
-
-[[package]]
-name = "meros-derivation"
-version = "0.3.0"
-dependencies = [
- "meros-schema",
- "meros-types",
-]
-
-[[package]]
-name = "meros-derivation-transitive"
-version = "0.3.0"
-dependencies = [
- "meros-derivation",
- "meros-provenance",
- "meros-schema",
- "meros-store",
- "meros-transaction",
- "meros-types",
-]
-
-[[package]]
-name = "meros-object"
-version = "0.2.0"
-dependencies = [
- "meros-provenance",
- "meros-types",
-]
-
-[[package]]
-name = "meros-provenance"
-version = "0.1.0"
-dependencies = [
- "meros-types",
-]
-
-[[package]]
-name = "meros-query"
-version = "0.3.0"
-dependencies = [
- "meros-derivation",
- "meros-object",
- "meros-provenance",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-types",
-]
-
-[[package]]
-name = "meros-query-indexed"
-version = "0.3.0"
-dependencies = [
- "meros-object",
- "meros-query",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-types",
-]
-
-[[package]]
-name = "meros-relation"
-version = "0.3.1"
-dependencies = [
- "meros-object",
- "meros-provenance",
- "meros-schema",
- "meros-types",
-]
-
-[[package]]
-name = "meros-schema"
-version = "0.2.1"
-dependencies = [
- "meros-object",
- "meros-types",
-]
-
-[[package]]
-name = "meros-scope"
-version = "0.4.1"
-dependencies = [
- "meros-object",
- "meros-provenance",
- "meros-types",
-]
-
-[[package]]
-name = "meros-store"
-version = "0.4.0"
-dependencies = [
- "meros-derivation",
- "meros-object",
- "meros-provenance",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-types",
-]
-
-[[package]]
-name = "meros-store-memory"
-version = "0.4.1"
-dependencies = [
- "meros-codec",
- "meros-derivation",
- "meros-object",
- "meros-provenance",
- "meros-query",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-transaction",
- "meros-types",
-]
-
-[[package]]
-name = "meros-transaction"
-version = "0.3.0"
-dependencies = [
- "meros-derivation",
- "meros-object",
- "meros-provenance",
- "meros-relation",
- "meros-schema",
- "meros-scope",
- "meros-store",
- "meros-types",
-]
-
-[[package]]
-name = "meros-types"
-version = "0.2.1"
+version = "0.1.1"
 
 [[package]]
 name = "miniz_oxide"

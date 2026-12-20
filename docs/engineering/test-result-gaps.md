@@ -52,7 +52,7 @@ two_paths_distinguish_live_reachability_from_historical_products
 | `specs/snapshot-semantics.md` | 11 | 2 | 9 |
 | 去重后 | 22 | 6 | 73 |
 
-`meros-core` 的 `contracts`、`derivation`、`derivation_reference`、`provenance`、`snapshot_composition` 分别列出 23、27、8、6、8 项。`xtask` 的 `release_metadata` 只有一项。[它同时提及两份规范](../../xtask/tests/release_metadata.rs#L328-L342)，对它们只检查文件是否存在。73 是计划用例数，无法换算成规范覆盖率。
+`meros-core` 的 `contracts`、`derivation`、`derivation_reference`、`provenance`、`snapshot_composition` 分别列出 23、27、8、6、8 项。`xtask` 的 `release_metadata` 只有一项。[它同时提及两份规范](../../xtask/tests/release_metadata.rs#L318-L332)，对它们只检查文件是否存在。73 是计划用例数，无法换算成规范覆盖率。
 
 我们在两次运行中分别排除了一项能追到具体断言的测试。
 
@@ -99,7 +99,7 @@ two_paths_distinguish_live_reachability_from_historical_products
 
 ## 还有一种更隐蔽的错误，结果来自另一份工作树
 
-实验当时的发布信息测试用编译时的 `CARGO_MANIFEST_DIR` 定位项目根目录。首次做失败对照时，B 明明缺少 `docs/legal/trademark.md`，测试却通过了。我们在两个临时副本里单独复现了这个现象。当前[测试](../../xtask/tests/release_metadata.rs#L152-L164)已改用运行时目录，见[第二批重构的复测](evidence-verification.md#roots)。
+实验当时的发布信息测试用编译时的 `CARGO_MANIFEST_DIR` 定位项目根目录。首次做失败对照时，B 明明缺少 `docs/legal/trademark.md`，测试却通过了。我们在两个临时副本里单独复现了这个现象。当前[测试](../../xtask/tests/release_metadata.rs#L134-L146)已改用运行时目录，见[第二批重构的复测](evidence-verification.md#roots)。
 
 | 从哪里启动 | 使用的测试程序 | 实际观察 |
 | --- | --- | --- |

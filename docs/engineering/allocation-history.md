@@ -54,7 +54,7 @@
 
 ## 同一项测试换了输入，选哪些用例重跑？
 
-[73 项原计划](../../tools/meros-evidence/cases.json)和[扩展的 3 项](../../tools/meros-evidence/cases-extra.json)都保留。下列对照使用完整的 76 项计划。[探针](../../tools/meros-audit/examples/refresh/probes.rs)只改临时副本，在现有断言旁增加对真实 Store 的读取，原测试、声明和已审版本不变。旧版 v1 只给 `c032` 增加路径，新版 v2 移去它，改由 `c039` 执行。
+[73 项原计划](../../tools/meros-evidence/cases.json)和[扩展的 3 项](../../tools/meros-evidence/cases-extra.json)都保留。下列对照使用完整的 76 项计划。[探针](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/tools/meros-audit/examples/refresh/probes.rs)只改临时副本，在现有断言旁增加对真实 Store 的读取，原测试、声明和已审版本不变。旧版 v1 只给 `c032` 增加路径，新版 v2 移去它，改由 `c039` 执行。
 
 每版依次用 `idle`、`session`、`indexed` 三种输入，各拆为 `c001…c038` 和 `c039…c076` 两批。第一种输入不增加调用，第二种对照会话规划，第三种核对索引入边。每批交付普通测试图和逐测试 LLVM 覆盖图，两种执行结果必须一致。总计 12 份交付，456 项普通执行和 456 项插桩执行。
 
