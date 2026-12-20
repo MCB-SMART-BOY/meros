@@ -2,6 +2,12 @@
 
 ## 开发中
 
+### 第十一批源码预览
+
+- [未知插删历史和连续失败](../engineering/unknown-runtime.md#history)新增 `cargo xtask smoke firmware-endurance`。保留第十批联合实验，按相同空闲区比对四种策略，在主分配路径持续拒绝时检查多轮撤销。
+- [共享验证交付](../engineering/unknown-runtime.md#cost)新增 `cargo xtask smoke audit-runtime` 以及离线 `runtime-select`、`runtime-read`。保持计算库与测试不变，单独核对有序输入、调用方及实际查询。
+- [独立应用 0.2.0](../engineering/unknown-runtime.md#diff)新增双快照比较。`cargo xtask smoke graph-diff` 用真实 Cargo 数据复核。应用继续使用 `meros-graph 0.1.0`。
+
 ### 第十批源码预览
 
 - [联合固件](../engineering/rollback-evolution.md#heap)新增 `cargo xtask smoke firmware-joint`。原 216 组提交 158 笔，另测四种插删历史。原 30 个终止点可经备用区接管后恢复，保留回滚再失败的容量不足对照。

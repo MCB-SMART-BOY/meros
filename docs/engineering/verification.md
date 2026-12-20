@@ -50,7 +50,9 @@ cargo test --locked -p meros-core --test transaction explicit_rollback_restores_
 | 换输入或分批次会漏选吗 | `cargo xtask smoke audit-history` | 需要 `llvm-tools`。先按两版测试的覆盖图选择，再跑[六组真实故障](allocation-history.md#history)，核对各项漏选、额外补跑、回执大小与采集用时。用[保存命令](../../tools/meros-audit/README.md#history)做离线复查 |
 | 未采集过的输入会漏选吗 | `cargo xtask smoke audit-reuse` | 需要 `llvm-tools`。先冻结七种选择，再用五种[新输入](reservations-reuse.md#holdout)轮换重跑。保留[从未读取覆盖的对照](../../tools/meros-audit/README.md#reuse)，计时不设通过门槛 |
 | 测试文件没改，哪些结果仍相符 | `cargo xtask smoke audit-evolution` | 需要 `llvm-tools`。逐版保留独立缓存，对照[16 次转换和完整 76 项](rollback-evolution.md#versions)。用[保存命令](../../tools/meros-audit/README.md#evolution)复核开销 |
+| 源码和程序都没改，配置与输入改变了什么 | `cargo xtask smoke audit-runtime` | 对照三组独立缓存和三位读者，复核[有序入边和共享代价](unknown-runtime.md#runtime)。不需要 LLVM 插桩 |
 | 仓库外的依赖工具能否交付可读结果 | `cargo xtask smoke graph-impact` | 在 PATH 中提供[独立应用](../../tools/meros-proto/README.md#impact)。从 Cargo 的原始编号重算正反依赖，对照交付的局部记录 |
+| 两版依赖图有哪些变化 | `cargo xtask smoke graph-diff` | 在 PATH 提供外部应用 0.2.0，`CARGO_IMPACT_MAP_DIR` 指向其源码根目录。见[双快照验收](../../tools/meros-proto/README.md#diff) |
 | 计划通过但怀疑漏掉某个实现 | `cargo xtask smoke store-workload-check` | 直接调用四个默认实现，核对入边编号、推导、事务、缓存及快照。用 `cargo xtask bench store-workload` 对同一负载计时 |
 | 文件改名后，更新旧索引和从头建索引的结果不同 | `cargo xtask smoke evidence-index` | 在[真实文档副本](../../tools/evidence-index/tests/evidence.rs)上移动目标、修复断链、重复更新。每次保存后重新加载，对比完整导入结果及未变关系的编号 |
 | 更新和重建共用同一个解析错误 | `cargo xtask smoke evidence-reference` | 用[独立解析器与关系模型](../../tools/evidence-index/examples/plain_equivalence.rs)扫描当前 `docs/`、`specs/`，检查文档、链接、反向引用、增删改和恢复 |
@@ -74,6 +76,8 @@ cargo test --locked -p meros-core --test transaction explicit_rollback_restores_
 `cargo xtask smoke firmware-planned` 校准 24 条轨迹，再逐项对照[216 组提交或拒绝](reservations-reuse.md#heap)。`cargo xtask smoke firmware-recovery` 用同样的 70 次注入检查 Store 的可选功能。二者分别启用。主机上运行 `cargo xtask run fallible-store-tests graph-tests proto-tests`。`portable` 还检查可恢复写入的交叉构建，以及规划和恢复两种固件的 Clippy。
 
 `cargo xtask smoke firmware-joint` 在同一固件启用轨迹规划和可恢复写入，另测历史、主区连续拒绝与[回滚再次失败](rollback-evolution.md#recovery)。主机核对使用 `cargo xtask run firmware-heap-tests firmware-allocation-tests lint-allocation-runner`，交叉检查用 `cargo xtask run lint-firmware-joint`。对照样本中有预期终止，判断依据包括固件退出码、在哪一步耗尽以及是否在同次启动完成重读和再提交。
+
+`cargo xtask smoke firmware-endurance` 运行八次校准、十八条持续故障链和 576 组四种策略的[未知历史对照](unknown-runtime.md#history)，共 2,330 次启动。需 QEMU 支持 `-icount` 及指令计数器。`cargo xtask run lint-firmware-endurance` 已纳入 `portable`。报告规划代价时要把写前拒绝和实际完成的工作分开。
 
 ```sh
 cargo xtask profile portable

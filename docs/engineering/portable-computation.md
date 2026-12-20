@@ -22,6 +22,8 @@
 
 [第十批联合验收](rollback-evolution.md#recovery)把两种能力放在同一个固件中，再从原堆划出备用区。主区拒绝和分配器最终返回空指针是两件事。若备用区给出了地址，应用检查接管标记后撤销。若逆操作也要申请空间，须保证这部分容量一直可用到回滚完成。实验只覆盖指定的单 hart 负载。
 
+[第十一批](unknown-runtime.md#resources)在未标注历史下比较写前预留。按占用缩小范围后，直接能写的 400 笔中完成 389 笔，放行后没有失败。共同成功的 200 笔仍需直接写的 4.54 倍指令。固件还验证了[跨事务持续拒绝](unknown-runtime.md#recovery)，不改变默认库的分配约定。
+
 [记录图的交叉编译](reservations-reuse.md#graph)另查已发布的 [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0)。这个包独立于应用入口的十八个库，默认和启用 `serde` 两种配置都可用 `no_std + alloc`。上述固件没有链接或运行记录图包。
 
 两种注册表分别测量。[类型注册表](evidence-verification.md#cost)有两种普通查询变慢，部分规模的内存占用增加。[编解码注册表](obligation-audit.md#registry)在 512 种类型、无捕获闭包时，建表峰值从 166,792 降到 110,752 字节。同一负载下，整份快照的恢复时间在首次测量中略增，在复测中略降。

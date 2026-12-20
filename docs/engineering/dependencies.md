@@ -29,6 +29,8 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 `cargo xtask smoke firmware-joint` 通过固件的 `joint` 同时启用 `planned` 和 `recovery`。[备用区与回滚验证](rollback-evolution.md#recovery)使用固件自身的同一块堆。
 
+[持续失败固件](../../tools/meros-virt/README.md#endurance)的 `endurance` 依赖 `joint`。`cargo xtask smoke firmware-endurance` 另用 RISC-V 指令计数器和 QEMU `-icount`，常规计算库不读取这些计数。
+
 在 [libmeros 的候选设计](../proposals/libmeros.md#host)中，借用式操作先检查能否只用 Rust `core`，需要动态内存的实现再使用 `alloc`。带 `std` 的宿主按需接入工作线程、文件、管道和其他系统能力。先分别编译和测试这些组合，避免宿主或测试依赖掩盖计算库对 `std` 的需求。
 
 [记录图与主机读写](reservations-reuse.md#graph)共用[独立工作区](../../tools/meros-proto/Cargo.toml)与锁文件。依赖方向为 `meros-proto` → `meros-graph`。两个包和计算库之间没有相互依赖。应用可以同时调用两端。
@@ -36,6 +38,7 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 - [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已独立发布到 crates.io。[默认配置](../../tools/meros-proto/graph/Cargo.toml)使用 `no_std + alloc`，没有第三方依赖。启用可选的 `serde` 仍可脱离 `std` 编译。`cargo xtask profile portable` 检查这两种目标构建。`cargo xtask run graph-tests package-graph` 分别测试独立图包和验证本地打包结果，不上传。
 - [`meros-proto`](../../tools/meros-proto/README.md) 保持 `publish = false`。它按版本和本地路径引用 `meros-graph`，启用图包的 `std` 和 `serde`，并重新导出原有图类型。主机输入输出使用 `serde` 与 `serde_json`。`cargo xtask run proto-tests` 检查主机组合。[早期联合试验](joint-trial.md)只加载可信样本，参考库另验[重复键、预算和跨程序失败](reference-handoff.md)。
 - [独立 Cargo 应用](../../tools/meros-proto/README.md#impact)有自己的清单和锁文件，使用注册表图包。`cargo xtask smoke graph-impact` 从 `PATH` 调用 `cargo-impact-map`，无需给主工作区增加依赖。
+- `cargo xtask smoke graph-diff` 调用同一外部应用的 0.2.0 版，用 `CARGO_IMPACT_MAP_DIR` 定位[两版外部样本及独立核对结果](../../tools/meros-proto/README.md#diff)。
 
 若程序同时使用两个包，可直接沿用 `meros_proto::Delivery`。另行引入 `meros_graph::Delivery` 时要[核对图包来源和版本](../../tools/meros-proto/README.md#选择依赖)。本地路径和 crates.io 上的同名同版本包会产生不同的 Rust 类型。
 
@@ -52,6 +55,8 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 `cargo xtask smoke audit-reuse` 先按三种输入采集覆盖记录，再用[五种新输入](reservations-reuse.md#holdout)复核。完整对照需要 LLVM。独立的 `source-only` 读者只用声明和源码版本选取用例，无需插桩结果。比较[采集与补跑成本](reservations-reuse.md#cost)时，要保留这个对照。
 
 `cargo xtask smoke audit-evolution` 复用相同的 LLVM 环境。已保存材料可用[离线选择命令](../../tools/meros-audit/README.md#evolution)复算。文件清单对照不需要 LLVM 或覆盖记录。
+
+`cargo xtask smoke audit-runtime` 在隔离副本中构建 `runtime_evidence`，由同一组程序处理独立请求。普通离线读者不访问工作区。复核外部归档时还可用 Python 标准库[独立重算](unknown-runtime.md#verify)。
 
 ## 检查一次变更
 

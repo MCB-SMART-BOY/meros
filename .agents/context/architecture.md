@@ -75,6 +75,8 @@
 
 [第十批](../../docs/engineering/rollback-evolution.md)用 `cargo xtask smoke firmware-joint` 检查插删历史、备用分配和回滚期间再次拒绝，用 `cargo xtask smoke audit-evolution` 核对测试源码不变时连续版本的选择。`cargo xtask smoke graph-impact` 另需仓库外的 `cargo-impact-map`，见[准备方式](../../tools/meros-proto/README.md#impact)。
 
+[第十一批](../../docs/engineering/unknown-runtime.md)用 `cargo xtask smoke firmware-endurance` 复核盲测、持续拒绝与指令数，用 `cargo xtask smoke audit-runtime` 复核运行配置、输入次序及多位读者。跨版本依赖差异由 [`cargo xtask smoke graph-diff`](../../tools/meros-proto/README.md#diff) 核对。
+
 - [进程内 Runtime](../../docs/engineering/runtime.md#提交和失败)按分区串行，独立分区可并行。分别核对入队、Store 提交、业务耐久、结果交付与外部效果。丢票不取消已接纳的写；响应丢失时先按业务操作 ID 查持久记录，再决定是否重试。
 - [图投影](../../docs/engineering/architecture.md#用工作区检验边界)只发布已提交的结果。业务已落盘而图更新失败时，从权威状态追赶或重建，查询标明已应用版本。进程内有界回放遇缺口取快照，重启或回退更换世代。只有确认同库、可信且覆盖完整，才能把缺失当作删除；见[旧投影不覆盖 WorkItem 的反例](../../tools/projection-prototype/docs/l2-validation.md#limitations)。
 - [CSR](../../specs/codec-and-identity.md)是确定性快照，不提供耐久日志或跨文件原子性。恢复先暂存、全量校验，未知格式或动态 Scope 整笔拒绝。发号高水位不能从存活对象推算。同身份恢复由外部权威确认最新可信状态；用旧快照开分支须换 `StoreId`。

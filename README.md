@@ -26,13 +26,15 @@ Meros 是一个可嵌入 Rust 应用的关系计算库。你定义数据类型�
 - [遇到从未采集过的输入，还能只跑命中过的测试吗？](docs/engineering/reservations-reuse.md#holdout) 五种新输入暴露了三个遗漏。扩大到同一目标的 27 项仍漏掉另一个目标里的 `c053`。按两份改动过的测试文件补跑 35 项，在这次对照中与全跑 76 项一致，无需采集覆盖。
 - [测试源码没变，为什么仍会漏选？](docs/engineering/rollback-evolution.md#versions) 入口变更后，21 项测试开始走索引。沿用首版命中会漏掉 74 次状态变化。按已审目标补跑 35 项，入口改变时跑全 76 项，64 轮结果都与全跑一致。[文件清单与执行合计估时](docs/engineering/rollback-evolution.md#cost)为 22.22 秒，全跑为 35.47 秒。
 
+**如果连实现也没改呢？** 在[运行时请求实验](docs/engineering/unknown-runtime.md#runtime)中，程序和源码始终相同。只看配置，16 轮里有 6 轮与全跑一致。再核对调用方和有序输入，16 轮都一致。同一份按需证据交给[三个读者](docs/engineering/unknown-runtime.md#cost)，累计省 1.22 秒，其中 1.01 秒来自首次建立缓存。
+
 **源码预览**　默认 `meros` 及其普通依赖共[十八个库](docs/engineering/facade-store.md#portable)，均使用 `no_std + alloc`。最终程序提供分配器，主机应用可启用 `runtime` 使用线程。下方快速开始仍使用已发布的 0.3.1。
 
-**堆不够时还能继续写吗？** 在 QEMU RISC-V 上[联合启用预留规划和可恢复写入](docs/engineering/rollback-evolution.md#heap)，216 组里 158 组提交，58 组写前拒绝后都能提交小事务。从原 16 KiB 堆划出 464 B 备用区，[上批会终止的 30 个单点故障](docs/engineering/rollback-evolution.md#recovery)全部能回滚并再提交。若回滚时连续三次申请也遭拒绝，恢复索引需要更多空间。这次分成 112 B 和 928 B 后，两种布局都能恢复。
+**堆不够时还能继续写吗？** [上批](docs/engineering/rollback-evolution.md#recovery)能在单次分配失败后撤销并再提交。这次从删除前开始让主分配路径[连续 16 轮拒绝申请](docs/engineering/unknown-runtime.md#recovery)，从原 16 KiB 堆划出 688 + 928 B 后，两种布局每轮都能删边并回滚，解除故障后能再提交。另有 576 笔[未知插删历史](docs/engineering/unknown-runtime.md#history)对照，筛选可能的树分裂位置后，389 笔提交，11 笔误拒，放行后没有失败。规划成本仍高。
 
 **把结果交给另一个程序。** [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已独立发布。运行 `cargo add meros-graph@0.1.0` 即可使用[记录、角色引用、校验和筛选](tools/meros-proto/graph/README.md)。默认使用 `no_std + alloc`，无第三方依赖。记录有各自的编号，同一组端点可以出现多次，引用可以成环。[主机库 `meros-proto`](tools/meros-proto/README.md) 继续提供有界 JSON 读写，随仓库源码交付。
 
-- [仓库外的 Cargo 依赖工具](docs/engineering/rollback-evolution.md#consumer)用已发布图包保留同一对包之间不同种类的依赖。三个真实快照的 848 次正反向查询都与 SQLite 独立重算一致。
+- [cargo-impact-map 0.2.0](docs/engineering/unknown-runtime.md#diff) 独立使用注册表图包，能比较两个 Cargo 依赖快照。两版 `cargo-deny` 都有 188 个包和 372 条依赖，仍有四条 Windows 依赖换了版本。
 - [文档索引](tools/evidence-index/README.md#handoff)可以先导出路径图，稍后离线查询任意页面的反向链接。
 - [`meros-evidence`](tools/meros-evidence/README.md) 保留原 73 项计划，扩展计划可从 76 项中按编号精确执行。两份计划都纳入 `cargo xtask verify`。
 - [`meros-audit`](tools/meros-audit/README.md) 组合文档索引、测试回执与 [Store 查询结果](benchmarks/meros-equivalent-control/examples/store_evidence.rs)，列出可沿用、需补跑和待复核的证据。
@@ -48,6 +50,9 @@ Meros 是一个可嵌入 Rust 应用的关系计算库。你定义数据类型�
 | 改变插删历史，在回滚期间再次拒绝分配 | `cargo xtask smoke firmware-joint` |
 | 保持测试文件不变，对照 16 次版本变化 | `cargo xtask smoke audit-evolution` |
 | 核对[外部应用](tools/meros-proto/README.md#impact)交付的依赖范围 | `cargo xtask smoke graph-impact` |
+| 盲测插删历史、跨事务失败和指令开销 | `cargo xtask smoke firmware-endurance` |
+| 只改配置和输入，对照共享与独立生产 | `cargo xtask smoke audit-runtime` |
+| 比较[两份真实 Cargo 快照](tools/meros-proto/README.md#diff) | `cargo xtask smoke graph-diff` |
 
 安装条件和历次实验命令见[验证指南](docs/engineering/verification.md#portable)。后续取舍见[路线图](docs/roadmap.md#refactor)。
 

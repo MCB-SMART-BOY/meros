@@ -14,11 +14,14 @@
 | 怎么组合不同时间的覆盖记录 | [两版、三种输入和两批执行](engineering/allocation-history.md#history) → [离线重放](../tools/meros-audit/README.md#history) | 实际漏掉哪些失败，额外跑了几项，采集覆盖本身花了多久 |
 | 旧的命中能否预测新输入 | [未采集的五种输入](engineering/reservations-reuse.md#holdout) → [多轮实测](engineering/reservations-reuse.md#cost) → [保存和复算](../tools/meros-audit/README.md#reuse) | 区分补跑本身的节省和收集覆盖带来的增益 |
 | 测试源码不变，如何识别新增调用 | [连续 16 次版本转换](engineering/rollback-evolution.md#versions) → [累计净收益](engineering/rollback-evolution.md#cost) → [离线复算](../tools/meros-audit/README.md#evolution) | 分开统计漏掉的变化和缓存中的错误答案 |
+| 程序未改，改变输入能否沿用结果 | [调用方和有序输入](engineering/unknown-runtime.md#runtime) → [三种读法的成本](engineering/unknown-runtime.md#cost) → [离线复算](../tools/meros-audit/README.md#runtime) | 比较原始关系与入口，另计材料复核成本 |
 | 在固件中校验交付图 | [图包和主机库的边界](engineering/reservations-reuse.md#graph) → [meros-graph 0.1.0](https://crates.io/crates/meros-graph/0.1.0) → [使用示例](../tools/meros-proto/graph/README.md) | 何处需要分配器、序列化或主机 I/O |
 | 一个依赖升级后要复核哪些包 | [仓库外 Cargo 应用](engineering/rollback-evolution.md#consumer) → [主机交付验证](../tools/meros-proto/README.md#impact) | 保留同端点的多种依赖，区分选取范围和实际构建 |
+| 两个版本有哪些依赖改了去向 | [快照对照](engineering/unknown-runtime.md#diff) → [跨版命令](../tools/meros-proto/README.md#diff) | 分清版本配对、实例变化、平台范围与歧义 |
 | 评估裸机编译和内存代价 | [应用入口和固件](engineering/facade-store.md#portable) → [Store 实测](engineering/store-refresh.md#cost) → [编解码注册表](engineering/obligation-audit.md#registry) → [类型注册表](engineering/evidence-verification.md#cost) | 哪些入口需要标准库，模拟器里跑了什么，建图、推导和快照各付出多少代价 |
 | 有限堆上能否持续提交和回滚 | [持续读写](engineering/budgets-routes.md#heap) → [写前预留](engineering/admission-coverage.md#heap) → [定点故障](engineering/allocation-history.md#recovery) → [按生命周期预留与恢复](engineering/reservations-reuse.md#heap) | 核对拒绝、回滚和下一次提交，定位仍会终止的申请 |
 | 回滚时又遇到分配失败怎么办 | [不同插删历史](engineering/rollback-evolution.md#history) → [回滚期间的再次申请](engineering/rollback-evolution.md#recovery) → [固件复现](../tools/meros-virt/README.md#joint) | 区分备用区接管、返回错误和终止 |
+| 没有历史标签时如何预留 | [保留组](engineering/unknown-runtime.md#history) → [持续拒绝](engineering/unknown-runtime.md#recovery) → [指令开销](engineering/unknown-runtime.md#resources) | 同时看写前误拒和放行后失败 |
 | 替换库内实现 | [工程架构](engineering/architecture.md) → [组合矩阵](architecture/compatibility.md) → [规范](../specs/README.md) | 什么必须相同，哪些行为留给应用 |
 | 在不同环境复用关系计算 | [libmeros 提案](proposals/libmeros.md) → [可移植性实验](engineering/portable-computation.md#portability) → [不同数据源的对照](engineering/portable-computation.md#views) | 哪些操作需要分配内存，哪些只需读到关系，何时需要完整存储 |
 | 研究陌生程序如何组合 | [Unix 与 Meros](philosophy.md#unix) → [Meros Proto 提案](proposals/meros-proto.md) → [真实工具对照](engineering/read-only-composition.md) | 如何判断可以直连、需要映射还是应该拒绝 |
