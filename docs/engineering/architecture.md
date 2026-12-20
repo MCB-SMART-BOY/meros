@@ -42,9 +42,11 @@ flowchart TD
 | [Meros Proto](../proposals/meros-proto.md) | 独立于语言的候选交付约定。说明交付范围、实例与引用、操作保证和失败边界 | 其他语言可以自行实现一端，无须链接 Rust 库或采用 Meros Store |
 | [`meros-proto`](../../tools/meros-proto/README.md) | 独立的 `std` Rust 参考库。实现有界 JSON 读写、局部编号、单值角色校验和引用闭包 | 当前可读取文件、筛选并再交付。是否导入、如何映射业务身份、何时发布由调用者决定 |
 
-[十二个底层库](obligation-audit.md#portable)已使用 `no_std + alloc`，覆盖基础类型、DAG、五个语义包和推导、存储、查询、事务、编解码机制。四个默认实现仍使用 `std`，完整的 `meros` 入口还不能为裸机目标构建。计算库和交付库互不依赖。
+[十六个底层库](store-refresh.md#portable)已使用 `no_std + alloc`。在基础类型、DAG、五个语义包和五个机制包之上，宿主可以直接组合内存 Store、索引查询、传递推导和 CSR 编解码。四个默认实现之间没有普通依赖。组合层 `meros-core` 仍用 `std`，完整的 `meros` 入口尚不能在裸机目标构建。计算库和交付库互不依赖。
 
 [文档索引](../../tools/evidence-index/src/handoff.rs)从 Store 交付路径和链接，[测试证据工具](../../tools/meros-evidence/src/receipt.rs)直接把具名测试结果编码为四个角色的关系。[`meros-materials` 与 `meros-audit`](../../tools/meros-audit/README.md)分别负责本地采集和离线核对。读者在每份图内解析局部编号，按[已审查的映射](../../tools/meros-audit/obligations.json)关联规范与测试，再核对输入版本。文档引用只用来定位要复查的页面。
+
+[扩展计划](store-refresh.md#plans)给原先的 73 项增加三个测试。应用声明每个测试目标用到了哪些实现、哪些旧结果在指定的规范修订后仍适用。`xtask` 负责[运行对照](store-refresh.md#verify)，独立读者按交付的材料与内置规则核对补跑范围。
 
 [同源交付试验](joint-trial.md#replay)用现有接口走通了其中一条路径。Store 提供已提交的读视图，应用把库内编号换成本批局部名，进程退出后独立程序从文件重算。三处检查分别有自己的依据。发送者看得见一个角色是否绑定了多人，读者看得见引用是否悬空，调用方知道管道里的进程是否全部成功。[实测反例](joint-trial.md#failures)说明为什么三者不能互相代替。
 

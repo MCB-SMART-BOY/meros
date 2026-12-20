@@ -167,6 +167,30 @@ description = "Execute the six integration targets and verify every planned resu
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-evidence/Cargo.toml", "--", "verify"]
 effect = "read-only"
 
+[tasks.verify-evidence-76]
+kind = "smoke"
+description = "Verify the 73 named cases plus dynamic export and two transaction cache cases"
+argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-evidence/Cargo.toml", "--", "verify76"]
+effect = "read-only"
+
+[tasks.audit-refresh]
+kind = "smoke"
+description = "Compare partial and full 76-case audits in isolated copies of the working tree"
+argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh"]
+effect = "read-only"
+
+[tasks.store-workload-check]
+kind = "smoke"
+description = "Check the Store benchmark workload, including cache and CSR round trips"
+argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--example", "store_workload", "--", "--check"]
+effect = "read-only"
+
+[tasks.store-workload]
+kind = "bench"
+description = "Measure Store writes, queries, transactions, derivation, caches and CSR"
+argv = ["cargo", "run", "--locked", "--release", "-q", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--example", "store_workload"]
+effect = "artifact"
+
 [tasks.evidence-index]
 kind = "smoke"
 description = "Replay real documents, compare with a fresh build and recover persisted snapshots"
@@ -202,13 +226,13 @@ argv = ["cargo", "check", "--locked", "-p", "meros", "--no-default-features", "-
 effect = "read-only"
 
 [tasks.build-no-std]
-description = "Cross-compile the twelve portable crates for bare-metal RISC-V"
-argv = ["cargo", "build", "--locked", "--lib", "-p", "meros-types", "-p", "meros-dag", "-p", "meros-provenance", "-p", "meros-object", "-p", "meros-schema", "-p", "meros-relation", "-p", "meros-scope", "-p", "meros-derivation", "-p", "meros-store", "-p", "meros-query", "-p", "meros-transaction", "-p", "meros-codec", "--no-default-features", "--target", "riscv64gc-unknown-none-elf"]
+description = "Cross-compile the sixteen portable crates for bare-metal RISC-V"
+argv = ["cargo", "build", "--locked", "--lib", "-p", "meros-types", "-p", "meros-dag", "-p", "meros-provenance", "-p", "meros-object", "-p", "meros-schema", "-p", "meros-relation", "-p", "meros-scope", "-p", "meros-derivation", "-p", "meros-store", "-p", "meros-query", "-p", "meros-transaction", "-p", "meros-codec", "-p", "meros-query-indexed", "-p", "meros-derivation-transitive", "-p", "meros-codec-csr", "-p", "meros-store-memory", "--no-default-features", "--target", "riscv64gc-unknown-none-elf"]
 effect = "read-only"
 
 [tasks.lint-no-std]
-description = "Lint the twelve portable crates for bare-metal RISC-V"
-argv = ["cargo", "clippy", "--locked", "--lib", "-p", "meros-types", "-p", "meros-dag", "-p", "meros-provenance", "-p", "meros-object", "-p", "meros-schema", "-p", "meros-relation", "-p", "meros-scope", "-p", "meros-derivation", "-p", "meros-store", "-p", "meros-query", "-p", "meros-transaction", "-p", "meros-codec", "--no-default-features", "--target", "riscv64gc-unknown-none-elf", "--", "-D", "warnings"]
+description = "Lint the sixteen portable crates for bare-metal RISC-V"
+argv = ["cargo", "clippy", "--locked", "--lib", "-p", "meros-types", "-p", "meros-dag", "-p", "meros-provenance", "-p", "meros-object", "-p", "meros-schema", "-p", "meros-relation", "-p", "meros-scope", "-p", "meros-derivation", "-p", "meros-store", "-p", "meros-query", "-p", "meros-transaction", "-p", "meros-codec", "-p", "meros-query-indexed", "-p", "meros-derivation-transitive", "-p", "meros-codec-csr", "-p", "meros-store-memory", "--no-default-features", "--target", "riscv64gc-unknown-none-elf", "--", "-D", "warnings"]
 effect = "read-only"
 
 [tasks.scaling-bench]
@@ -299,6 +323,10 @@ description = "Build and verify release archives without publishing, including u
 argv = ["cargo", "package", "--workspace", "--locked", "--allow-dirty", "--exclude", "xtask"]
 effect = "artifact"
 
+[profiles.portable]
+description = "Cross-compile and lint all sixteen no_std libraries on RISC-V"
+tasks = ["build-no-std", "lint-no-std"]
+
 [profiles.quick]
 description = "Fast feedback on contracts, dependency boundaries and the live consumer"
 tasks = ["format", "core-dependency-boundary", "dependency-graph", "relation-identity", "dag-edits", "derivation-reference", "evidence-index"]
@@ -322,6 +350,7 @@ tasks = [
     "lint-control",
     "facade-default",
     "verify-evidence",
+    "verify-evidence-76",
     "test-workspace",
     "harness-tests",
     "harness",
@@ -332,6 +361,7 @@ tasks = [
     "evidence-reference",
     "state-machine-long",
     "control-tests",
+    "store-workload-check",
     "docs-build",
     "example-tour",
     "example-poc",
@@ -340,7 +370,7 @@ tasks = [
 
 [profiles.performance]
 description = "Repeatable current-source baselines, independent of correctness CI"
-tasks = ["scaling-bench", "scaling-mechanisms", "equivalent-control-bench", "relation-updates", "topology", "relation-propagation", "runtime-cost", "evidence-update"]
+tasks = ["scaling-bench", "scaling-mechanisms", "equivalent-control-bench", "relation-updates", "topology", "relation-propagation", "runtime-cost", "evidence-update", "store-workload"]
 
 [profiles.release]
 description = "Extend CI with real archive verification without publication"

@@ -1,0 +1,5 @@
+{
+  "c074": ["meros-core", "codec", "crates/meros-core/tests/codec.rs", "export_rejects_dynamic_scopes_and_forgotten_transactions"],
+  "c075": ["meros-core", "read_consistency", "crates/meros-core/tests/read_consistency.rs", "a1_02_hot_cache_never_hides_transaction_writes"],
+  "c076": ["meros-core", "read_consistency", "crates/meros-core/tests/read_consistency.rs", "a1_13_cold_in_transaction_evaluation_builds_no_shared_cache_entry"]
+}

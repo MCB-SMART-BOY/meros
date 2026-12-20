@@ -1,8 +1,11 @@
 //! Internal object records and the public provenance tag.
 
-use std::any::Any;
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    vec::Vec,
+};
+use core::any::Any;
 
 use crate::dynamic::DynamicPredicate;
 use meros_provenance::Provenance;

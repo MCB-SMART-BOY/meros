@@ -1,0 +1,28 @@
+{
+  "reviewed": {
+    "crates/meros-core/tests/codec.rs": "53c7a69e72dcb5332671c7881ff908007257e5022d94ada8e5a46ed8690c4753",
+    "crates/meros-core/tests/read_consistency.rs": "a91ed9d7951449257bacf34de42a437a4d4cb1e9b2f8b25fd10ad81245f8b5bf"
+  },
+  "assignments": {
+    "dynamic-export": ["c074"],
+    "transaction-cache": ["c075", "c076"]
+  },
+  "targets": {
+    "contracts": ["meros-store-memory"],
+    "derivation": ["meros-store-memory", "meros-derivation-transitive"],
+    "derivation_reference": ["meros-store-memory", "meros-derivation-transitive"],
+    "provenance": ["meros-store-memory"],
+    "snapshot_composition": ["meros-store-memory"],
+    "release_metadata": ["xtask"],
+    "codec": ["meros-store-memory", "meros-codec-csr"],
+    "read_consistency": ["meros-store-memory"]
+  },
+  "revisions": [
+    {
+      "path": "specs/snapshot-semantics.md",
+      "from": "17b5e5734dbf411e240398b55d9c7d70416d5d404db816c4bfd713e728b632ad",
+      "to": "04651b670a3df496fb28deed1931d13ade5979a9a471631d318f5f8f6ec507db",
+      "retained": ["snapshot-revision", "snapshot-set-laws", "lazy-read", "role-join"]
+    }
+  ]
+}

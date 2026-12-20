@@ -1,6 +1,8 @@
 # 第三批重构验收 · 规范变了，哪些测试结果还能用？
 
-**73 项通过，仍有两条验证义务缺少证据。** 我们把六个测试目标中的断言与规范逐项核对，列出 45 条要检查的规则。当前选集能支持 43 条。把一份真实的旧版快照规范换回现行版本后，旧回执中仍可沿用 65 项通过结果，支持 37 条规则。
+**第三批的 73 项全部通过，仍有两条验证义务缺少证据。** 我们把六个测试目标中的断言与规范逐项核对，列出 45 条要检查的规则。这份选集能支持 43 条。把一份真实的旧版快照规范换回现行版本后，按当时的文件级规则，旧回执中仍可沿用 65 项通过结果，支持 37 条规则。
+
+[第四批](store-refresh.md#plans)保留了这份清单，并用原先选集外的三项测试组成另一份 76 项计划。扩展计划覆盖全部 45 条登记义务。针对同一次规范修订，[审查过的版本规则](store-refresh.md#changes)还允许沿用其中四组快照检查。
 
 [组合复核](#live) · [版本变化](#versions) · [十二包交叉编译](#portable) · [编解码注册表实测](#registry) · [复跑](#verify)
 
@@ -68,7 +70,7 @@
 
 查询和事务可以分别构建。十二包及一个直接依赖它们的外部库在 `riscv64gc-unknown-none-elf` 通过构建和 Clippy。外部库另在主机接入具体 Store，核对写入、推导、查询、事务和 CSR 恢复。目标仍需分配器及指针宽度原子操作。没有链接固件或在设备上执行。
 
-完整 `meros` 在同一目标的编译首先停在四个仍用 `std` 的默认实现，分别是 `meros-store-memory`、`meros-query-indexed`、`meros-derivation-transitive`、`meros-codec-csr`。后续还需核对组合层和应用入口。主机的 `runtime` 仍单独验证。本批未改冻结规范或增加 Core 第三方依赖。
+第三批结束时，完整 `meros` 在同一目标的编译首先停在四个仍用 `std` 的默认实现，分别是 `meros-store-memory`、`meros-query-indexed`、`meros-derivation-transitive`、`meros-codec-csr`。这四个库已在[第四批](store-refresh.md#portable)完成迁移。主机的 `runtime` 仍单独验证。本批未改冻结规范或增加 Core 第三方依赖。
 
 <a id="registry"></a>
 
@@ -99,7 +101,7 @@ Linux aarch64，Rust 1.100.1，release，固定逻辑 CPU 6。14、16、112、12
 
 ## 怎样复跑
 
-在仓库根目录执行。交叉检查需要安装对应 Rust 目标。`verify` 含三个新任务，完整的文件替换实验单独运行。
+在仓库根目录执行。交叉检查需要安装对应 Rust 目标。下列命令在第三批验收时检查十二个库，现已扩展到[十六个库](store-refresh.md#verify)。`verify` 包含工具的格式、Clippy 和测试，完整的文件替换实验单独运行。
 
 ```sh
 cargo xtask run build-no-std lint-no-std

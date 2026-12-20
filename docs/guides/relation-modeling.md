@@ -206,7 +206,7 @@ for target in targets {
 | 全部角色和值 | `bindings_of` 按写入顺序枚举；顺序不代表优先级 |
 | 按传入次序批量读笔记 | `get_many::<Note>` 遇到首个错误就返回；`get_many_each::<Note>` 每个位置独立返回成功或错误 |
 
-若已知整条关系的内容，想查有没有相同的记录，直接在默认内存库 `Store` 上调用 [`store.find_equivalent`](../../crates/implementations/meros-store-memory/src/relation.rs#L173-L198)。它按同一规则下每个角色所填的对象集合比较，忽略书写顺序，只返回首个匹配的关系编号。要找出全部匹配，用 `store.equivalent_instances`。
+若已知整条关系的内容，想查有没有相同的记录，直接在默认内存库 `Store` 上调用 [`store.find_equivalent`](../../crates/implementations/meros-store-memory/src/relation.rs#L176-L201)。它按同一规则下每个角色所填的对象集合比较，忽略书写顺序，只返回首个匹配的关系编号。要找出全部匹配，用 `store.equivalent_instances`。
 
 <a id="上下文错误contextualerror"></a>
 

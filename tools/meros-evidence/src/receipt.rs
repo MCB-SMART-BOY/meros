@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 const PLANNED: usize = 73;
+const EXTENDED: usize = 76;
 const ROLES: &[(&str, &str)] = &[
     ("package", "package"),
     ("target", "target"),
@@ -38,16 +39,52 @@ pub struct Receipt {
     graph: Delivery,
 }
 
-pub fn catalogue() -> Result<Vec<Case>> {
+fn base() -> Result<BTreeMap<String, Case>> {
     let cases: BTreeMap<String, Case> = read_json(&include_bytes!("../cases.json")[..], LIMIT)?;
-    if cases.len() != PLANNED
-        || cases.values().collect::<BTreeSet<_>>().len() != PLANNED
+    validate_catalogue(&cases, PLANNED)?;
+    Ok(cases)
+}
+
+fn validate_catalogue(cases: &BTreeMap<String, Case>, size: usize) -> Result<()> {
+    if cases.len() != size
+        || cases
+            .keys()
+            .enumerate()
+            .any(|(i, id)| *id != format!("c{:03}", i + 1))
+        || cases.values().collect::<BTreeSet<_>>().len() != size
         || cases
             .values()
             .flatten()
             .any(|s| s.is_empty() || s.len() > 512)
     {
         return Err("invalid built-in test selection".into());
+    }
+    Ok(())
+}
+
+pub fn catalogue() -> Result<Vec<Case>> {
+    Ok(base()?.into_values().collect())
+}
+
+/// Extend the fixed base without renumbering it. Only catalogue IDs can
+/// select tests. No user-provided name or flag ever reaches libtest.
+pub fn catalogue76(ids: Option<&str>) -> Result<Vec<Case>> {
+    let mut cases = base()?;
+    let extra: BTreeMap<String, Case> =
+        read_json(&include_bytes!("../cases-extra.json")[..], LIMIT)?;
+    if extra.len() != EXTENDED - PLANNED {
+        return Err("invalid test extension".into());
+    }
+    cases.extend(extra);
+    validate_catalogue(&cases, EXTENDED)?;
+    if let Some(ids) = ids {
+        let mut selected = BTreeSet::new();
+        for id in ids.split(',') {
+            if !cases.contains_key(id) || !selected.insert(id) {
+                return Err("unknown or repeated case ID".into());
+            }
+        }
+        cases.retain(|id, _| selected.contains(id.as_str()));
     }
     Ok(cases.into_values().collect())
 }
@@ -148,6 +185,25 @@ mod tests {
             .map(|key| (key, "pass".into()))
             .collect();
         Receipt::new("build", rows).unwrap()
+    }
+
+    #[test]
+    fn extension_preserves_the_base_and_filters_exact_identities() {
+        let all = catalogue76(None).unwrap();
+        assert_eq!(&all[..PLANNED], catalogue().unwrap());
+        assert_eq!(
+            catalogue76(Some("c076,c001,c074")).unwrap(),
+            [all[0].clone(), all[73].clone(), all[75].clone()]
+        );
+        let (report, success) = sample().check("build", all.clone()).unwrap();
+        assert!(!success);
+        assert_eq!(report["passed"], PLANNED);
+        assert_eq!(report["missing"], json!(all[PLANNED..]));
+        assert!(
+            sample()
+                .check("build", catalogue76(Some("c001")).unwrap())
+                .is_err()
+        );
     }
 
     #[test]

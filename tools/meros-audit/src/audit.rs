@@ -5,14 +5,67 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Report validity per obligation. A name in a file or a backlink supplies
 /// context only. It cannot create a mapping or make a missing observation pass.
 pub fn compare(label: &str, old: &Capture, current: &Basis) -> Result<Value> {
-    let selection = Selection::load()?;
-    let before = old.basis.validate(&selection)?;
-    let now = current.validate(&selection)?;
+    Ok(evaluate(&Selection::load()?, label, old, current, None)?.report)
+}
+
+struct Assessment<'a> {
+    report: Value,
+    refresh: BTreeSet<&'a String>,
+}
+
+/// The caller nominates a base and, optionally, one explicit repair.
+/// Never use arrival order or "prefer pass" to reconcile competing attempts.
+pub fn combine(
+    label: &str,
+    old: &Capture,
+    current: &Basis,
+    repair: Option<(&str, &Capture)>,
+) -> Result<Value> {
+    let selection = Selection::extended()?;
+    if !current.inputs.requested.is_empty() {
+        return Err("expected current materials without a run scope".into());
+    }
+    let first = evaluate(&selection, label, old, current, None)?;
+    let Some((name, patch)) = repair else {
+        return Ok(first.report);
+    };
+    patch.basis.check(&selection)?;
+    let mut expected = current.inputs.clone();
+    expected.requested.clone_from(&patch.basis.inputs.requested);
+    if name == label || patch.basis.binding(&patch.basis.inputs)? != current.binding(&expected)? {
+        return Err("repair must use a distinct run and current materials".into());
+    }
+    if expected
+        .requested
+        .iter()
+        .any(|id| !first.refresh.contains(id))
+    {
+        return Err("repair contains an unrequested or unreviewed case".into());
+    }
+    Ok(evaluate(&selection, label, old, current, Some((name, patch)))?.report)
+}
+
+fn evaluate<'a>(
+    selection: &'a Selection,
+    label: &str,
+    old: &Capture,
+    current: &Basis,
+    repair: Option<(&str, &Capture)>,
+) -> Result<Assessment<'a>> {
+    let before = old.basis.validate(selection)?;
+    let now = current.validate(selection)?;
     let a = &old.basis.inputs;
     let b = &current.inputs;
-    let mut observed = old
-        .receipt
-        .results(&old.basis.run(label)?, &selection.cases)?;
+    let mut observed = old.observations(label, selection)?;
+    let mut sources = BTreeMap::new();
+    if let Some((name, patch)) = repair {
+        let rows = patch.observations(name, selection)?;
+        for id in &patch.basis.inputs.requested {
+            // A missing or failing replacement cannot fall back to an old pass.
+            observed.insert(id.clone(), rows.get(id).copied().unwrap_or("missing"));
+            sources.insert(id.clone(), name);
+        }
+    }
     for id in selection.cases.keys() {
         observed.entry(id.clone()).or_insert("missing");
     }
@@ -20,7 +73,7 @@ pub fn compare(label: &str, old: &Capture, current: &Basis) -> Result<Value> {
         .documents
         .keys()
         .chain(b.documents.keys())
-        .filter(|p| a.documents.get(*p) != b.documents.get(*p))
+        .filter(|p| a.raw_version(p) != b.raw_version(p))
         .collect();
     let policy = &selection.policy;
     let mut dependencies: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
@@ -28,6 +81,13 @@ pub fn compare(label: &str, old: &Capture, current: &Basis) -> Result<Value> {
     let mut valid = BTreeSet::new();
     let mut supported = 0;
     let mut unmapped = 0;
+    let mut refresh = BTreeSet::new();
+    let mut review_cases = BTreeSet::new();
+    let changed_components: BTreeSet<_> = a
+        .components
+        .keys()
+        .filter(|k| a.components[*k] != b.components[*k])
+        .collect();
     for rule in &policy.obligations {
         let mut review = BTreeSet::new();
         let mut stale = BTreeSet::new();
@@ -36,19 +96,24 @@ pub fn compare(label: &str, old: &Capture, current: &Basis) -> Result<Value> {
             if b.documents.get(path) != policy.reviewed.get(path) {
                 review.insert(path);
             }
-            if a.documents.get(path) != b.documents.get(path) || !a.documents.contains_key(path) {
+            if !selection.retained(&rule.id, path, a, b) {
                 stale.insert(path);
             }
         }
+        let replaced = !rule.cases.is_empty() && rule.cases.iter().all(|c| sources.contains_key(c));
         let absent: Vec<_> = rule
             .presence
             .iter()
-            .filter(|p| !a.documents.contains_key(*p) || !b.documents.contains_key(*p))
+            .filter(|p| {
+                (!replaced && !a.documents.contains_key(*p)) || !b.documents.contains_key(*p)
+            })
             .collect();
         let mut passes = Vec::new();
         let mut blocked = BTreeMap::new();
         for case in &rule.cases {
-            let source = &selection.cases[case][2];
+            let [_, target, source, _] = &selection.cases[case];
+            let repaired = sources.contains_key(case);
+            let origin = if repaired { b } else { a };
             let mut reasons = Vec::new();
             if observed[case] != "pass" {
                 reasons.push(observed[case]);
@@ -56,30 +121,48 @@ pub fn compare(label: &str, old: &Capture, current: &Basis) -> Result<Value> {
             if !review.is_empty() {
                 reasons.push("spec_review");
             }
-            if !stale.is_empty() {
+            if !repaired && !stale.is_empty() {
                 reasons.push("spec_version");
             }
             if b.tests.get(source) != policy.reviewed.get(source) {
                 reasons.push("test_review");
             }
-            if a.tests[source] != b.tests[source] {
+            if origin.tests[source] != b.tests[source] {
                 reasons.push("test_version");
             }
-            if a.implementation != b.implementation {
+            if origin.implementation != b.implementation {
                 reasons.push("implementation");
             }
-            if case == "c073" && a.metadata != b.metadata {
+            if let Some(ext) = &selection.extension {
+                for component in &ext.targets[target] {
+                    if origin.components[component] != b.components[component] {
+                        reasons.push(component.as_str());
+                    }
+                }
+            }
+            if case == "c073" && origin.metadata != b.metadata {
                 reasons.push("metadata");
             }
-            if !absent.is_empty() {
+            if !repaired && !absent.is_empty() {
                 reasons.push("inventory");
             }
             if reasons.is_empty() {
                 passes.push(case);
                 valid.insert(case);
             } else {
+                if reasons.contains(&"test_review")
+                    || reasons.contains(&"spec_review")
+                    || absent.iter().any(|p| !b.documents.contains_key(*p))
+                {
+                    review_cases.insert(case);
+                } else {
+                    refresh.insert(case);
+                }
                 blocked.insert(case, reasons);
             }
+        }
+        if replaced {
+            stale.clear();
         }
         passes.sort();
         let state = if rule.cases.is_empty() {
@@ -95,10 +178,13 @@ pub fn compare(label: &str, old: &Capture, current: &Basis) -> Result<Value> {
         {
             "review"
         } else if blocked.values().flatten().any(|r| {
-            matches!(
-                *r,
-                "spec_version" | "test_version" | "metadata" | "implementation" | "inventory"
-            )
+            crate::COMPONENTS
+                .iter()
+                .any(|(component, _)| component == r)
+                || matches!(
+                    *r,
+                    "spec_version" | "test_version" | "metadata" | "implementation" | "inventory"
+                )
         }) {
             "stale"
         } else if blocked.values().flatten().any(|r| *r == "fail") {
@@ -124,6 +210,7 @@ pub fn compare(label: &str, old: &Capture, current: &Basis) -> Result<Value> {
             (Some(_), None) => "removed",
             (None, Some(_)) => "added",
             (Some(x), Some(y)) if x != y => "changed",
+            (Some(_), Some(_)) if a.raw_version(path) != b.raw_version(path) => "formatting",
             _ => "unchanged",
         };
         specs.insert(
@@ -140,7 +227,7 @@ pub fn compare(label: &str, old: &Capture, current: &Basis) -> Result<Value> {
         .keys()
         .filter(|s| s.starts_with("specs/") && !specs.contains_key(s))
         .collect();
-    Ok(json!({
+    let mut report = json!({
         "run": label, "observed":observed, "changed_documents":changed,
         "implementation_changed":a.implementation!=b.implementation,
         "metadata_changed":a.metadata!=b.metadata,
@@ -148,5 +235,20 @@ pub fn compare(label: &str, old: &Capture, current: &Basis) -> Result<Value> {
         "summary":{"obligations":reports.len(),"supported":supported,"open":reports.len()-supported,
             "unmapped":unmapped,"valid_passes":valid.len(),
             "observed_passes":observed.values().filter(|v|**v=="pass").count()}
-    }))
+    });
+    if let Some(ext) = &selection.extension {
+        let uncovered: Vec<_> = crate::COMPONENTS
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|name| !ext.targets.values().flatten().any(|v| v == name))
+            .collect();
+        report["components_changed"] = json!(changed_components);
+        report["implementation_changed"] =
+            json!(a.implementation != b.implementation || !changed_components.is_empty());
+        report["uncovered_components"] = json!(uncovered);
+        report["refresh"] = json!(refresh);
+        report["review"] = json!(review_cases);
+        report["replacements"] = json!(sources);
+    }
+    Ok(Assessment { report, refresh })
 }

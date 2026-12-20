@@ -14,6 +14,10 @@ Budget for all saved links, including those added by rules and the IDs of the in
 
 Supply the expected store identity and the matching registry. A wrong identity, unsupported format or missing decoder fails recovery. The bytes alone cannot prove that a file is the latest trusted snapshot. Your application chooses and publishes the file. Keep a known-good copy when replacing it; see [how the evidence index publishes a file](../../../tools/evidence-index/README.md).
 
+## Using the workspace version without the standard library
+
+The workspace version builds with `no_std` and `alloc`. On a target with a global allocator and pointer-width atomics, combine `CsrCodec` with a compatible store to encode and restore bytes in memory. The application handles persistent storage.
+
 ## Standard and conformance
 
 [Meros Codec Standard 1.0](../../../specs/codec/standard.md) · `codec.base` · `codec.clone-import`

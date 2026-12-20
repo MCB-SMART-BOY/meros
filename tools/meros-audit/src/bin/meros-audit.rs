@@ -1,15 +1,40 @@
-//! Offline only. The two files and a run label are the only runtime inputs.
-use meros_audit::{LIMIT, Result, compare, read_capture, read_current};
-use std::{fs::File, io, process::ExitCode};
+//! Offline only. The caller supplies the expected labels and material files.
+use meros_audit::{LIMIT, Result, combine, compare, read_capture, read_current};
+use std::{ffi::OsStr, fs::File, io, process::ExitCode};
+
+fn label(name: &OsStr) -> Result<&str> {
+    name.to_str().ok_or_else(|| "expected UTF-8 label".into())
+}
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [label, capture, current] = args.as_slice() else {
-        return Err("usage: meros-audit RUN CAPTURE CURRENT".into());
-    };
-    let old = read_capture(File::open(capture)?)?;
-    let now = read_current(File::open(current)?)?;
-    let report = compare(label.to_str().ok_or("expected UTF-8 label")?, &old, &now)?;
+    let report =
+        match args.as_slice() {
+            [name, capture, current] => compare(
+                label(name)?,
+                &read_capture(File::open(capture)?)?,
+                &read_current(File::open(current)?)?,
+            )?,
+            [cmd, current, name, base, extra @ ..] if cmd == "combine" => {
+                let now = read_current(File::open(current)?)?;
+                let old = read_capture(File::open(base)?)?;
+                let repair = match extra {
+                    [] => None,
+                    [run, path] => Some((label(run)?, read_capture(File::open(path)?)?)),
+                    _ => return Err("expected one optional repair label and capture".into()),
+                };
+                combine(
+                    label(name)?,
+                    &old,
+                    &now,
+                    repair.as_ref().map(|(name, capture)| (*name, capture)),
+                )?
+            }
+            _ => return Err(
+                "usage: meros-audit RUN CAPTURE CURRENT | combine CURRENT RUN BASE [RUN REPAIR]"
+                    .into(),
+            ),
+        };
     meros_proto::write_json(io::stdout().lock(), &report, LIMIT)?;
     Ok(())
 }

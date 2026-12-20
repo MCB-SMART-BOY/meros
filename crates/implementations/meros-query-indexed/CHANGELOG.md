@@ -1,5 +1,9 @@
 # Changelog — meros-query-indexed
 
+## Unreleased
+
+- Build indexed queries with `core` and `alloc`. Preserve deterministic ordering, duplicate handling and error priority.
+
 ## 0.3.0
 
 - Use borrowed relation reads and group role bindings for equivalence checks. Keep owned `QueryEngine` results.

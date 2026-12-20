@@ -1,5 +1,13 @@
-use std::any::Any;
-use std::ops::Deref;
+use alloc::{
+    borrow::ToOwned,
+    collections::{BTreeMap, BTreeSet},
+    string::String,
+    vec::Vec,
+};
+use core::{
+    any::{Any, TypeId},
+    ops::Deref,
+};
 
 use crate::transaction::Transaction;
 use meros_codec::{CodecError, CodecObject, CodecState, CodecStateData};
@@ -236,7 +244,7 @@ impl TransactionWrite for Transaction<'_> {
         schema_key: &str,
         bindings: &[(&str, ObjectId)],
         rule: meros_schema::AlgebraicAnnotation,
-        inputs: std::collections::BTreeSet<ObjectId>,
+        inputs: BTreeSet<ObjectId>,
     ) -> Result<RelationId, MerosError> {
         Transaction::insert_derived_relation(self, schema_key, bindings, rule, inputs)
     }
@@ -352,13 +360,13 @@ impl CodecState for Store {
     fn type_keys(&self) -> Vec<String> {
         self.types.keys().map(str::to_owned).collect()
     }
-    fn type_id_for_key(&self, key: &str) -> Option<std::any::TypeId> {
+    fn type_id_for_key(&self, key: &str) -> Option<TypeId> {
         self.types.type_id_of_key(key)
     }
-    fn schema_defs(&self) -> std::collections::BTreeMap<String, SchemaDef> {
+    fn schema_defs(&self) -> BTreeMap<String, SchemaDef> {
         self.schemas.clone()
     }
-    fn codec_objects(&self) -> std::collections::BTreeMap<ObjectId, CodecObject> {
+    fn codec_objects(&self) -> BTreeMap<ObjectId, CodecObject> {
         self.objects
             .iter()
             .map(|(&id, data)| {
@@ -383,7 +391,7 @@ impl CodecState for Store {
             })
             .collect()
     }
-    fn codec_lineages(&self) -> std::collections::BTreeMap<ObjectId, Lineage> {
+    fn codec_lineages(&self) -> BTreeMap<ObjectId, Lineage> {
         self.lineages.clone()
     }
     fn from_codec_state(
@@ -392,9 +400,9 @@ impl CodecState for Store {
     ) -> Result<Self, CodecError> {
         use crate::index::Indexes;
         use crate::object::{PayloadData, RelationData, ScopeData};
-        use std::num::NonZeroU64;
+        use core::num::NonZeroU64;
         let next_id = NonZeroU64::new(data.next_id).ok_or(CodecError::InvalidNextId)?;
-        let mut objects = std::collections::BTreeMap::new();
+        let mut objects = BTreeMap::new();
         let mut indexes = Indexes::default();
         for (id, object) in data.objects {
             let stored = match object {

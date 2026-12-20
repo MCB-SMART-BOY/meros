@@ -1,6 +1,6 @@
 # 关系计算能离开标准库和默认存储吗？
 
-**当前源码已有十二个包完成移植。** [首批](#pilot)两个基础库、[第二批](evidence-verification.md#portable)五个语义包和[第三批](obligation-audit.md#portable)五个机制包已用 `no_std + alloc` 通过裸机目标编译。四个默认实现仍需 `std`。下文保留早期隔离实验，含完整补丁的 18 库结果只用于检验可行性。
+**当前源码已有十六个包完成移植。** [首批](#pilot)两个基础库、[第二批](evidence-verification.md#portable)五个语义包、[第三批](obligation-audit.md#portable)五个机制包和[第四批](store-refresh.md#portable)四个默认实现已用 `no_std + alloc` 通过裸机目标编译。完整入口目前编译到 `meros-core` 仍需 `std`。下文保留早期隔离实验，含完整补丁的 18 库结果只用于检验可行性。
 
 两种注册表分别测量。[类型注册表](evidence-verification.md#cost)有两种普通查询变慢，部分规模的内存占用增加。[编解码注册表](obligation-audit.md#registry)在 512 种类型、无捕获闭包时，建表峰值从 166,792 降到 110,752 字节。同一负载下，整份快照的恢复时间在首次测量中略增，在复测中略降。
 
@@ -35,7 +35,7 @@ cargo build --locked --lib -p meros --no-default-features --target riscv64gc-unk
 
 两个库的 `riscv64gc-unknown-none-elf` 构建和 Clippy 均通过。主机两包 11 项测试、启用 `runtime` 的 19 项、六批 73 项及 `cargo xtask verify` 的 20 项检查分别通过，覆盖范围有重叠。再次编译整个 `meros` 入口，当时的下一处 E0463 出现在 `meros-provenance`，已在[第二批](evidence-verification.md#portable)移除。此前的 18 库实验使用完整补丁，这次只验证第一步能否独立交付。
 
-先前外部 `meros-plan-lab` 的 `readiness/leaf.patch` 只用于还原当时的隔离试改。当前源码已经正式移植 [`meros-types`](../../crates/foundation/meros-types/src/lib.rs) 和 [`meros-dag`](../../crates/mechanisms/meros-dag/src/lib.rs)。两包都无条件启用 `#![no_std]`，测试中需要的宏也从 `alloc` 引用。运行 `cargo xtask run build-no-std lint-no-std` 核对当前源码，勿叠加旧补丁。仍需宿主分配器和指针宽度原子操作。见[后续顺序](../roadmap.md#refactor)。
+先前外部 `meros-plan-lab` 的 `readiness/leaf.patch` 只用于还原当时的隔离试改。当前源码已经正式移植 [`meros-types`](../../crates/foundation/meros-types/src/lib.rs) 和 [`meros-dag`](../../crates/mechanisms/meros-dag/src/lib.rs)。两包都无条件启用 `#![no_std]`，测试中需要的宏也从 `alloc` 引用。运行 `cargo xtask profile portable` 核对当前源码，勿叠加旧补丁。仍需宿主分配器和指针宽度原子操作。见[后续顺序](../roadmap.md#refactor)。
 
 <a id="views"></a>
 
@@ -47,7 +47,7 @@ cargo build --locked --lib -p meros --no-default-features --target riscv64gc-unk
 
 | 固定视图 | 起点和可跟随的引用 | 实际核对 |
 | --- | --- | --- |
-| 内存 Store | 用 [`relations_of`](../../crates/implementations/meros-store-memory/src/relation.rs#L80) 取评审，用 [`bindings_of`](../../crates/implementations/meros-store-memory/src/relation.rs#L262) 读角色。非关系对象到此为止，找不到对象仍报错 | 按本库 `ObjectId` 核对七个对象，排除 `r1`，保留 `r2`、`v1`、`v2` |
+| 内存 Store | 用 [`relations_of`](../../crates/implementations/meros-store-memory/src/relation.rs#L83) 取评审，用 [`bindings_of`](../../crates/implementations/meros-store-memory/src/relation.rs#L265) 读角色。非关系对象到此为止，找不到对象仍报错 | 按本库 `ObjectId` 核对七个对象，排除 `r1`，保留 `r2`、`v1`、`v2` |
 | 文件中的评审 | 用本份局部名建索引，从 `review` 跟随 `roles` | 恰好选出 A、B、E、P、r2、v1、v2 |
 | [分工与交接](../proposals/examples/work-handoff.json) | 单独识别这份样本的约定，起点换为 `handoff` | 选出 link1、note1、person1、work1 |
 
@@ -79,4 +79,4 @@ meros_trial_closure handoff docs/proposals/examples/work-handoff.json
 
 原始补丁、实验源码和日志保存在仓库外的 `meros-nostd-lab` 实验包中。持有该包时，在包目录运行 `./replay.sh`，把 Meros 仓库路径作为第一个参数，即可从指定提交复跑两组对照。需要安装上述 Rust 目标和 Clippy。补丁 `nostd.patch` 的 SHA-256 为 `acefc1b4f7db72acf090fb6ab6131e99b66fe8b15a95604497461fbd5f8c90be`。仓库的常规验证不自动重做这两项试验。
 
-后续试验用当前依赖 `std` 的 Store 实际导出，提供者退出后由封存的 Python 和 Rust 程序重算。两者都拒绝了未入选记录中的悬空引用。多人绑定无法用单值表示时，[发送端在交付前拒绝](joint-trial.md#failures)。这组主机结果不能外推为裸机运行证据。
+后续试验用当时依赖 `std` 的 Store 实际导出，提供者退出后由封存的 Python 和 Rust 程序重算。两者都拒绝了未入选记录中的悬空引用。多人绑定无法用单值表示时，[发送端在交付前拒绝](joint-trial.md#failures)。这组主机结果不能外推为裸机运行证据。

@@ -1,5 +1,9 @@
 # Changelog — meros-store-memory
 
+## Unreleased
+
+- Build the memory store with `core` and `alloc`. Preserve single-writer ownership, index order, cache isolation and transaction rollback.
+
 ## 0.4.1
 
 - Probe the smallest participation list for equivalent bindings. Expose `equivalent_instances` to check ambiguity without collecting the adjacency.

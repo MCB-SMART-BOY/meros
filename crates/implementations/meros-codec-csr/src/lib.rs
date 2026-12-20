@@ -1,8 +1,16 @@
 //! Meros CSR v1 state codec implementation.
 #![forbid(unsafe_code)]
+#![no_std]
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+extern crate alloc;
+
+use alloc::{
+    borrow::ToOwned,
+    collections::{BTreeMap, BTreeSet},
+    string::{String, ToString},
+    sync::Arc,
+    vec::Vec,
+};
 
 use meros_codec::{
     CodecError, CodecObject, CodecRegistry, CodecState, CodecStateData, DecodedCodecState,
@@ -344,7 +352,7 @@ impl CsrCodec {
             if raw_id >= next_id_raw {
                 return Err(CodecError::ObjectIdOutOfRange(id));
             }
-            let std::collections::btree_map::Entry::Vacant(slot) = objects.entry(id) else {
+            let alloc::collections::btree_map::Entry::Vacant(slot) = objects.entry(id) else {
                 return Err(CodecError::DuplicateObjectId(id));
             };
             let kind = reader.u8()?;
@@ -700,7 +708,7 @@ impl<'a> Reader<'a> {
 
     fn str(&mut self) -> Result<&'a str, CodecError> {
         let bytes = self.bytes_limited("string", MAX_STRING_BYTES)?;
-        std::str::from_utf8(bytes).map_err(|_| CodecError::InvalidUtf8)
+        core::str::from_utf8(bytes).map_err(|_| CodecError::InvalidUtf8)
     }
 
     fn string(&mut self) -> Result<String, CodecError> {
@@ -1013,8 +1021,8 @@ fn single_role_bindings(
 #[cfg(test)]
 mod resource_limit_and_fuzz_tests {
     use super::*;
-    use std::any::TypeId;
-    use std::collections::BTreeMap;
+    use alloc::{collections::BTreeMap, vec};
+    use core::any::TypeId;
 
     #[derive(Default)]
     struct TestState;

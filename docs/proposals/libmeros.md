@@ -14,7 +14,7 @@
 
 ## 1. 把运行环境的要求写到操作上
 
-[十二个底层库](../engineering/obligation-audit.md#portable)已使用 `no_std + alloc`，包括存储、查询、事务、推导与编解码的契约和机制。四个默认实现及完整应用入口仍需 `std`。下表按 Rust 运行环境划分后续候选能力。小写的 `core` 指 Rust 基础库，Meros 的 Core 指[已冻结的关系语义与行为](../../specs/README.md)。
+[十六个底层库](../engineering/store-refresh.md#portable)已使用 `no_std + alloc`，包括内存 Store、索引查询、传递推导和 CSR 编解码四个默认实现。它们可以直接组合，`meros-core` 和完整应用入口仍需 `std`。下表按 Rust 运行环境划分候选能力。小写的 `core` 指 Rust 基础库，Meros 的 Core 指[已冻结的关系语义与行为](../../specs/README.md)。
 
 | 可用条件 | 适合尝试的操作 | 需要向调用者说明的成本 |
 | --- | --- | --- |
@@ -22,7 +22,7 @@
 | `no_std + alloc` | 建立索引和已访问集合，验证多个绑定，维护内存 Store、回滚记录和推导计划，编解码内存中的快照 | 最终程序提供分配器。说明原子操作要求、最大工作集、临时空间和失败行为。只读计算也可能耗尽内存 |
 | 带 `std` 的宿主 | 用文件或管道交付，启动工作线程，等待子进程，接入数据库 | 谁设定资源限制，谁判断交付成功，谁负责保存和恢复。宿主可自行选择线程、异步环境或同步调用 |
 
-构建时从 [`meros` 的普通依赖](../../crates/meros/Cargo.toml)一路向下核对。[早期裸机编译](../engineering/portable-computation.md#portability)暴露了关闭线程功能后仍依赖 `std` 的注册表。迁移后，[类型注册表](../engineering/evidence-verification.md#cost)有两种查询变慢，[编解码注册表](../engineering/obligation-audit.md#registry)在 512 种类型时节省了建表内存。下一步移植默认实现时，还要分别核对读取顺序、事务回滚、快照字节与实际工作集。
+构建时从 [`meros` 的普通依赖](../../crates/meros/Cargo.toml)一路向下核对。[早期裸机编译](../engineering/portable-computation.md#portability)暴露了关闭线程功能后仍依赖 `std` 的注册表。迁移后，[类型注册表](../engineering/evidence-verification.md#cost)有两种查询变慢，[编解码注册表](../engineering/obligation-audit.md#registry)在 512 种类型时节省了建表内存。[四个默认实现的主机对照](../engineering/store-refresh.md#cost)核对了读写、事务、缓存和完整快照。三种图上各阶段的活跃堆申请峰值保持一致。实际设备仍须单独验证链接与内存预算。
 
 若将来有设备要求**完全无堆**，先写明记录上限、可用缓冲区和空间不足的表现。例如，访问集合已满时，返回到一半的材料不能冒充完整闭包。只有调用方能给出容量、错误处理与验收负载，才有依据选择固定容量实现。
 

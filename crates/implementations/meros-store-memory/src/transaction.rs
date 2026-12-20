@@ -12,10 +12,8 @@
 //! `Arc` handle moved out of the slot. See `specs/object-model.md`
 //! (变更原子性、版本).
 
-use std::any::Any;
-use std::collections::BTreeSet;
-use std::ops::Deref;
-use std::sync::Arc;
+use alloc::{collections::BTreeSet, sync::Arc, vec::Vec};
+use core::{any::Any, ops::Deref};
 
 use crate::object::ObjectData;
 use crate::store::Store;
@@ -120,7 +118,7 @@ impl UndoRecord {
 ///
 /// # The one violation path: `mem::forget` (B04)
 ///
-/// `std::mem::forget` skips [`Drop`]: the undo log never replays and writes
+/// `core::mem::forget` skips [`Drop`]: the undo log never replays and writes
 /// made before the forget persist with no revision advance — the store has
 /// lost its commit-consistency guarantees. Such a store must be discarded or
 /// recovered from a trusted state; it stays read-only usable, but no
@@ -504,7 +502,7 @@ impl<'a> Transaction<'a> {
     /// `commit` does), so there is no counter value to restore — "rollback
     /// restores the revision" holds structurally, not by replay.
     fn restore(&mut self) {
-        for record in std::mem::take(&mut self.undo_log).into_iter().rev() {
+        for record in core::mem::take(&mut self.undo_log).into_iter().rev() {
             record.undo(self.store);
         }
     }
@@ -658,6 +656,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::borrow::ToOwned;
 
     struct Item(u32);
 

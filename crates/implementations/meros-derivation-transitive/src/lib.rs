@@ -5,11 +5,17 @@
 //! products and their Lineage atomically. No Store backend implements the
 //! derivation algorithm itself.
 #![forbid(unsafe_code)]
+#![no_std]
+
+extern crate alloc;
 
 mod session;
 pub use session::TransitiveSession;
 
-use std::collections::{BTreeMap, VecDeque};
+use alloc::{
+    collections::{BTreeMap, VecDeque},
+    vec::Vec,
+};
 
 use meros_derivation::{
     DerivationInput, DerivationPlan, DerivationProduct, DerivationRead, Deriver,

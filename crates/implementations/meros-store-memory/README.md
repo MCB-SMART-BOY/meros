@@ -12,6 +12,10 @@ The store keeps records and indexes (shortcuts such as a list of assignments for
 - For work from several threads, keep the store on one owner thread. Rust does not allow sharing this `!Sync` store by reference between threads. The optional [Meros Runtime](../../../docs/engineering/runtime.md) accepts jobs for the owner.
 - For recovery after exit, give the store an identity and export a complete snapshot through [meros-codec](../../mechanisms/meros-codec/README.md). The default format cannot save groups whose membership is computed by Rust functions.
 
+## Using the workspace version without the standard library
+
+The workspace version builds with `no_std` and `alloc`. Use `Store` directly on a target with a global allocator and pointer-width atomics. It keeps the same ordered indexes and revision-based dynamic scope cache. Scheduling and any necessary synchronization belong to the application.
+
 ## Standard and conformance
 
 [Meros Store Standard 1.0](../../../specs/store/standard.md) · `store.base` · `store.transactional` · `scope.dynamic`

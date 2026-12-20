@@ -9,8 +9,10 @@
 //! index-backed queries against brute-force scans after every random
 //! operation.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use meros_types::ObjectId;
 
@@ -208,7 +210,10 @@ impl Indexes {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
+    use alloc::{
+        collections::{BTreeMap, BTreeSet},
+        vec::Vec,
+    };
 
     use crate::object::ObjectData;
     use crate::store::Store;

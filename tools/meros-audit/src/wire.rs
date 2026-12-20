@@ -115,7 +115,7 @@ const ROLES: &[(&str, &str)] = &[
 ];
 const TESTS: Profile = Profile {
     contract: "urn:example:meros:test-observations:1",
-    max_records: 365,
+    max_records: 5 * 76,
     kinds: &[
         ("package", Kind::Named),
         ("target", Kind::Named),

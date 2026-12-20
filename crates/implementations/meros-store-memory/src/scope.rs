@@ -1,5 +1,8 @@
-use std::collections::{BTreeSet, VecDeque};
-use std::sync::Arc;
+use alloc::{
+    collections::{BTreeSet, VecDeque},
+    sync::Arc,
+    vec::Vec,
+};
 
 use meros_provenance::Provenance;
 use meros_scope::{ScopeMaterializer, ScopeView, validate_scope_member, validate_scope_members};
@@ -360,7 +363,7 @@ impl<'a> ScopeMembers<'a> {
 /// predicate-defined ones. Both arms are allocation-free per step.
 pub(crate) enum MemberIds<'a> {
     /// Iterator over an explicit scope's stored set, copied to ids.
-    Explicit(std::iter::Copied<std::collections::btree_set::Iter<'a, ObjectId>>),
+    Explicit(core::iter::Copied<alloc::collections::btree_set::Iter<'a, ObjectId>>),
     /// Cursor over a dynamic resolution's ascending ids.
     Dynamic {
         ids: Arc<Vec<ObjectId>>,
@@ -396,6 +399,7 @@ impl ScopeMaterializer for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
 
     struct Item;
 
@@ -787,7 +791,7 @@ mod tests {
         assert_eq!(collected.difference(&created).len(), 0);
 
         // An empty stream is the valid empty view.
-        let empty = std::iter::empty::<ObjectId>().collect::<ScopeView>();
+        let empty = core::iter::empty::<ObjectId>().collect::<ScopeView>();
         assert!(empty.is_empty());
     }
 }

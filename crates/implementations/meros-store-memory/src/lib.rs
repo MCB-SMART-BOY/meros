@@ -1,5 +1,10 @@
 //! Meros default in-memory store backend, compatibility facade and built-in codecs.
 #![forbid(unsafe_code)]
+#![no_std]
+
+extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
 mod contracts;
 mod dynamic;

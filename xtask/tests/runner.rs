@@ -241,6 +241,8 @@ fn repository_manifest_validates() {
         "lint-evidence",
         "evidence-tests",
         "verify-evidence",
+        "verify-evidence-76",
+        "store-workload-check",
         "fmt-audit",
         "lint-audit",
         "audit-tests",
@@ -251,6 +253,7 @@ fn repository_manifest_validates() {
         assert_eq!(ci.iter().filter(|step| step.id == id).count(), 1, "{id}");
     }
     let cross = ["build-no-std", "lint-no-std"];
+    assert_eq!(manifest.profiles["portable"].tasks, cross);
     for id in cross {
         let steps = manifest.resolve_task(id).unwrap();
         for package in [
@@ -266,6 +269,10 @@ fn repository_manifest_validates() {
             "meros-query",
             "meros-transaction",
             "meros-codec",
+            "meros-query-indexed",
+            "meros-derivation-transitive",
+            "meros-codec-csr",
+            "meros-store-memory",
         ] {
             assert!(
                 steps[0].task.argv.windows(2).any(|a| a == ["-p", package]),
@@ -298,6 +305,9 @@ fn case_routes_reject_wrong_kind_or_missing_id_before_launch() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     for (command, case, ok) in [
         ("bench", "relation-updates", true),
+        ("bench", "store-workload", true),
+        ("smoke", "store-workload-check", true),
+        ("smoke", "audit-refresh", true),
         ("smoke", "relation-identity", true),
         ("bench", "relation-identity", false),
         ("smoke", "relation-updates", false),

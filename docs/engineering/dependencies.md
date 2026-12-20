@@ -8,7 +8,7 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 | 需要解决的问题 | 放在哪里 | 原因 |
 | --- | --- | --- |
-| 保存关系、让一组写入共同成败、推导关系或导出快照 | [核心模块与默认实现](architecture.md) | 底层契约和机制使用 `core`、`alloc` 及 Meros 内部库，默认实现仍用 `std`。禁止 `unsafe`。组合默认实现的 `meros-core` 也不声明开发或构建依赖 |
+| 保存关系、让一组写入共同成败、推导关系或导出快照 | [核心模块与默认实现](architecture.md) | 底层契约、机制和四个默认实现使用 `core`、`alloc` 及 Meros 内部库。禁止 `unsafe`。组合默认实现的 `meros-core` 仍用 `std`，不声明开发或构建依赖 |
 | 多线程共用一份状态 | 应用入口 `meros` 的可选功能 [`runtime`](runtime.md) | 线程间交接和等待使用标准库，应用可自行选择异步执行环境 |
 | 解析 JSON、TOML 或其他文件语法 | 独立工具、基准或应用 | 可以复用成熟 Rust 库。例如负责运行仓库任务的 [`xtask`](../../xtask/Cargo.toml) 用 `serde` 和 `toml` 读取配置 |
 | 写文件或数据库、远程传输 | 独立存储实现或应用 | 应用决定怎样可靠保存、出错后怎样恢复以及谁能访问。Meros 的快照字节格式（CSR）单独版本化 |
@@ -17,7 +17,7 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 ## 可移植计算与交付分别依赖什么？
 
-[`runtime`](../../crates/meros/Cargo.toml) 控制进程内排队。[十二个底层库](obligation-audit.md#portable)可在 `riscv64gc-unknown-none-elf` 上构建。即使关闭 `runtime`，内存存储、索引查询、传递推导与 CSR 编解码四个默认实现仍依赖 `std`。Cargo 树里没有第三方库也可能依赖标准库，见[早期构建对照](portable-computation.md#portability)。
+[`runtime`](../../crates/meros/Cargo.toml) 控制进程内排队。`cargo xtask profile portable` 在 `riscv64gc-unknown-none-elf` 上构建并检查[十六个库](store-refresh.md#portable)。关闭线程运行时后，完整 `meros` 仍经由 `meros-core` 引入标准库。检查普通依赖时，还须为目标平台实际编译，见[早期构建对照](portable-computation.md#portability)。
 
 在 [libmeros 的候选设计](../proposals/libmeros.md#host)中，借用式操作先检查能否只用 Rust `core`，需要动态内存的实现再使用 `alloc`。带 `std` 的宿主按需接入工作线程、文件、管道和其他系统能力。先分别编译和测试这些组合，避免宿主或测试依赖掩盖计算库对 `std` 的需求。
 
@@ -25,7 +25,7 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 [`meros-evidence`](../../tools/meros-evidence/Cargo.toml) 使用本地 `meros-proto`、`serde` 和 `serde_json`。它独立构建，执行时由 Cargo 驱动测试，离线读取不需要 Cargo 或 Store。
 
-[`meros-audit` 工作区](../../tools/meros-audit/Cargo.toml)复用这三个依赖，并用 `sha2` 计算输入摘要。`meros-materials` 用 `walkdir` 枚举本地文件，用 `tempfile` 隔离索引状态，通过 Cargo 调用文档索引和测试采集工具。离线的 `meros-audit` 按运行标签和内置清单核对两份输入文件。上述工具依赖均留在各自工作区。
+[`meros-audit` 工作区](../../tools/meros-audit/Cargo.toml)复用这三个依赖，并用 `sha2` 计算输入摘要。`meros-materials` 用 `walkdir` 枚举本地文件，用 `tempfile` 隔离索引状态，通过 Cargo 调用文档索引和测试采集工具。离线的 `meros-audit` 按运行标签和内置清单核对执行材料与当前材料。[76 项计划](store-refresh.md#plans)还可显式指定一次补跑。上述工具依赖均留在各自工作区。
 
 ## 检查一次变更
 

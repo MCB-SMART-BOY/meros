@@ -1,9 +1,11 @@
 //! Application-owned policy over two independent meros-proto deliveries.
 mod audit;
+mod plan;
 mod wire;
 
-pub use audit::compare;
+pub use audit::{combine, compare};
 use meros_proto::read_json;
+pub use plan::COMPONENTS;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -58,16 +60,31 @@ struct Policy {
 pub struct Selection {
     cases: BTreeMap<String, Case>,
     policy: Policy,
+    extension: Option<plan::Extension>,
 }
 
 impl Selection {
     pub fn load() -> Result<Self> {
         let cases: BTreeMap<String, Case> = read_json(CATALOGUE, LIMIT)?;
         let policy: Policy = read_json(POLICY, LIMIT)?;
+        Self {
+            cases,
+            policy,
+            extension: None,
+        }
+        .validate(73)
+    }
+
+    fn validate(self, count: usize) -> Result<Self> {
+        let Self { cases, policy, .. } = &self;
         let mut obligations = BTreeSet::new();
         let mut dependencies = BTreeSet::new();
         let mut assigned = BTreeSet::new();
-        if cases.len() != 73
+        if cases.len() != count
+            || cases
+                .keys()
+                .enumerate()
+                .any(|(i, id)| *id != format!("c{:03}", i + 1))
             || cases.values().collect::<BTreeSet<_>>().len() != cases.len()
             || policy.obligations.is_empty()
         {
@@ -108,7 +125,7 @@ impl Selection {
                     .into(),
             );
         }
-        Ok(Self { cases, policy })
+        Ok(self)
     }
 
     pub fn test_sources(&self) -> BTreeSet<&str> {
@@ -116,11 +133,11 @@ impl Selection {
     }
 
     pub fn policy_id(&self) -> String {
-        digest(format!("{}:{}", digest(CATALOGUE), digest(POLICY)).as_bytes())
+        self.fingerprint(CATALOGUE, POLICY, plan::EXTRA, plan::MAPPING)
     }
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Inputs {
     pub documents: Versions,
@@ -128,6 +145,22 @@ pub struct Inputs {
     pub implementation: String,
     pub metadata: String,
     pub policy: String,
+    // Empty fields are omitted so original 73-case captures keep their run IDs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub components: Versions,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requested: Vec<String>,
+    // Keep the raw versions of files whose trailing blank lines were normalized.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub originals: Versions,
+}
+
+impl Inputs {
+    pub(crate) fn raw_version(&self, path: &str) -> Option<&String> {
+        self.originals
+            .get(path)
+            .or_else(|| self.documents.get(path))
+    }
 }
 
 impl Basis {
@@ -136,9 +169,12 @@ impl Basis {
             return Err("expected a run label of 1..128 bytes".into());
         }
         // Hash sorted, path-keyed material, independent of the graph's local IDs.
-        let (_, links) = self.index.resolve(&self.inputs.documents)?;
-        let canonical = serde_json::to_vec(&(&self.inputs, links))?;
-        Ok(format!("{label}@{}", digest(&canonical)))
+        Ok(format!("{label}@{}", self.binding(&self.inputs)?))
+    }
+
+    fn binding(&self, inputs: &Inputs) -> Result<String> {
+        let (_, links) = self.index.resolve(&inputs.documents)?;
+        Ok(digest(&serde_json::to_vec(&(inputs, links))?))
     }
 }
 
@@ -152,6 +188,7 @@ pub struct Basis {
 impl Basis {
     fn validate<'a>(&'a self, selection: &Selection) -> Result<wire::References<'a>> {
         let inputs = &self.inputs;
+        selection.check_scope(inputs)?;
         if inputs.policy != selection.policy_id()
             || !selection
                 .test_sources()
@@ -184,9 +221,24 @@ pub struct Capture {
 impl Capture {
     pub fn check(&self, label: &str, selection: &Selection) -> Result<()> {
         self.basis.check(selection)?;
-        self.receipt
-            .results(&self.basis.run(label)?, &selection.cases)?;
+        self.observations(label, selection)?;
         Ok(())
+    }
+    fn observations<'a>(
+        &'a self,
+        label: &str,
+        selection: &Selection,
+    ) -> Result<BTreeMap<String, &'a str>> {
+        let rows = self
+            .receipt
+            .results(&self.basis.run(label)?, &selection.cases)?;
+        if selection.extension.is_some() {
+            let scope = &self.basis.inputs.requested;
+            if scope.is_empty() || rows.keys().any(|id| scope.binary_search(id).is_err()) {
+                return Err("empty selection or observation outside the declared run".into());
+            }
+        }
+        Ok(rows)
     }
 }
 

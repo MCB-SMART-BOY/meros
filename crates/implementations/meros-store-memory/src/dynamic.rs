@@ -69,8 +69,7 @@
 //!   dependencies acyclic, which is a requirement on evaluation, not on Scope
 //!   structure). Swallowed cycle errors must not be read as valid answers.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
 
 use crate::object::{DynamicScopeData, ObjectData};
 use crate::store::Store;
@@ -272,8 +271,9 @@ impl DynamicScopeWrite for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
+    use core::sync::atomic::{AtomicUsize, Ordering};
     use meros_provenance::Provenance;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Tag(u32);
 

@@ -1,7 +1,11 @@
 //! Explicit, short-lived reuse of a closed state. No state lives in the backend.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use alloc::{
+    collections::{BTreeMap, BTreeSet, BinaryHeap},
+    vec,
+    vec::Vec,
+};
+use core::cmp::Reverse;
 
 use meros_derivation::{DerivationInput, DerivationPlan, DerivationProduct, Deriver};
 use meros_provenance::Provenance;

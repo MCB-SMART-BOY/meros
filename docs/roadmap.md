@@ -8,15 +8,15 @@
 
 | 研究主线 | 目前有的证据 | 下一份要交付的证据 |
 | --- | --- | --- |
-| [libmeros · 可嵌入计算](#libmeros) | [十二包交叉编译](engineering/obligation-audit.md#portable)、[两种注册表的实测](engineering/obligation-audit.md#registry) | 处理四个默认实现，实测具体 Store 的读写与恢复 |
-| [Meros Proto · 独立交付](#proto) | [合并文档索引和测试交付](engineering/obligation-audit.md#live)，追查哪些规则仍有证据 | 比较按文件和按条款复核的成本，验证跨选集更新和补证 |
+| [libmeros · 可嵌入计算](#libmeros) | [十六包交叉编译](engineering/store-refresh.md#portable)、[默认 Store 实测](engineering/store-refresh.md#cost) | 将默认组合和应用入口接到同一目标，分开验证基础功能和主机线程运行时 |
+| [Meros Proto · 独立交付](#proto) | [73 项扩到 76 项](engineering/store-refresh.md#plans)，局部补跑与全量执行逐项对照 | 记录哪些检查实际经过被替换的实现，将独立的索引检查与具名测试一同交付 |
 | [两条主线的联合试验](#joint-trial) | [同源计算](engineering/joint-trial.md#results)、[查缺结果](engineering/test-result-gaps.md#results)、[分批重试](engineering/batch-replay.md#validity)、[离线和换代](engineering/plan-replay.md#replay) | 用已有消费者比较复用代码、恢复成本与出错行为，见[重构顺序](#refactor) |
 
 ## Current
 
 今天交付的是可嵌入的 Rust 库。可在程序内直接组合查询和事务，把结果按应用自有的方式交给别人。现有 [Markdown 索引](../tools/evidence-index/README.md)已经可以把查询结果交给独立程序。[动手试一次](guides/compose.md)，看为什么一份可解析的反向链接名单可能已经过时。
 
-**当前应用入口 `meros` 仍需要 `std`。** 基础类型、DAG、五个语义包与五个机制包可单独以 `no_std + alloc` 使用。libmeros 是[计算库体系的名称](engineering/architecture.md#overview)。`meros-proto` 位于独立工具工作区，未发布，也未冻结通用协议。CSR v1 继续用于保存和恢复受控状态。
+**当前应用入口 `meros` 仍需要 `std`。** 基础类型、DAG、五个语义包、五个机制包和四个默认实现可直接以 `no_std + alloc` 组合。裸机编译现停在 `meros-core`。libmeros 是[计算库体系的名称](engineering/architecture.md#overview)。`meros-proto` 位于独立工具工作区，未发布，也未冻结通用协议。CSR v1 继续用于保存和恢复受控状态。
 
 [首页示例](../README.md#快速开始)查笔记引用，展示从两端查到同一个关系编号。另一个[可运行的任务示例](../crates/meros/examples/readme_demo.rs)演示负责人、计划、依赖和失败回滚。在仓库根目录运行以下命令，或直接看[逐行解释](guides/getting-started.md#read-output)。
 
@@ -97,15 +97,15 @@ Meros 把负责记录、查询和修改关系的基础部分称为**核心**（C
 
 <a id="refactor"></a>
 
-### 第三批重构之后，哪些部分可以继续？
+### 第四批之后，哪些部分可以继续？
 
-[首批](engineering/reference-handoff.md)移植两个基础库并导出文档索引。[第二批](engineering/evidence-verification.md)完成五个语义包，增加独立的工程验证工具。[第三批](engineering/obligation-audit.md)完成五个机制包，让另一个程序用两份交付复核具体的验证义务。
+[首批](engineering/reference-handoff.md)移植两个基础库并导出文档索引。[第二批](engineering/evidence-verification.md)完成五个语义包，增加独立的工程验证工具。[第三批](engineering/obligation-audit.md)完成五个机制包并组合两份交付。[第四批](engineering/store-refresh.md)移植四个默认实现，检验从旧计划继承证据的条件。
 
 | 工作 | 何时动手 | 何时继续或停下 |
 | --- | --- | --- |
-| 已迁移的十二包 | 运行 `cargo xtask run build-no-std lint-no-std` 和主机回归 | [两种注册表](engineering/obligation-audit.md#registry)在不同规模上各有取舍。保留小表、冲突路径和完整快照的对照 |
-| 从默认实现到 `meros` | 交叉编译已定位四个并列依赖。先用查询、推导和 CSR 核对机制接口，单独检验内存 Store 的缓存、同步和回滚，再接入组合层和应用入口 | 主机上比较同一批查询、写入、事务与恢复的结果和代价。线程运行时保留 `std`。承诺设备支持前须实际链接并运行 |
-| `meros-proto` 参考实现 | [离线读者](../tools/meros-audit/README.md)已能区分漏跑、版本失效和选集外的义务 | 把三项现有测试作为另一个计划接入，保留旧清单。用真实修订与纯排版修改比较文件级、条款级复核，记录误用与多重跑的代价 |
+| 已迁移的十六包 | `cargo xtask profile portable` 交叉编译，`cargo xtask smoke store-workload-check` 核对运行行为 | [真实文档图](engineering/store-refresh.md#cost)的阶段内存峰值相同。保留查询、推导、写入与恢复的分段对照 |
+| 从默认组合到应用入口 | 先迁移 `meros-core`，再处理 `meros` 的默认入口。保留启用 `runtime` 的主机执行路径 | 以同一个应用同时验证默认组合和可替换实现，核对错误、事务可见性与快照字节。设备支持另需链接并运行固件 |
+| `meros-proto` 参考实现 | [补跑对照](engineering/store-refresh.md#changes)发现选集没有直接调用默认索引查询。现由独立 Store 检查补足 | 把该检查的观察和版本单独交付。用实现替换和故障注入复核依赖声明。在保持局部与全量判断一致的前提下，再尝试缩小内存 Store 变更影响的 75 项范围 |
 | 整体调整包边界或冻结协议 | 两个独立真实消费者分别证明同一缺口，并且现有组合无法更便宜地解决后，再按每个公共能力决定 | 给出需要迁移的调用方、可删除的路径、兼容与拒绝用例。涉及冻结行为先做 Stage A 裁决。缺少收益时保留原包结构 |
 
 这几项可以独立验收。底层包的移植无需等待协议定稿，独立交付也无需先改造整个 Store。
@@ -118,7 +118,7 @@ Meros 把负责记录、查询和修改关系的基础部分称为**核心**（C
 
 | 顺序 | 下一步怎样验证 | 通过条件与停止条件 |
 | --- | --- | --- |
-| 1　隔离宿主依赖 | 先以 `no_std + alloc` 构建默认计算库，保留启用 `runtime` 的主机对照。记录目标、特性、分配器及原子操作要求，比较两处注册表的查找和内存开销 | 库和实际调用它的程序分别构建。核对主机可观察行为与代价。只有库编译记录时，结论止于该目标的编译可行性 |
+| 1　隔离宿主依赖 | 从已迁移的四个默认实现接入默认组合与应用入口，保留启用 `runtime` 的主机对照 | 库和实际调用它的程序分别构建。记录目标、分配器与原子操作要求。只有库编译记录时，结论止于该目标的编译可行性 |
 | 2　复用只读计算 | 从引用闭包开始，再加一项按实例计数的操作。先读 Store 和文件，再选择持有真实数据的应用，对照原生查询、直接读视图和导入 Store | 对同一范围逐项核对答案、错误和失效，计入读取次数、复制量、建索引与更新成本。若现有迭代器或原生查询更合适，保留应用写法 |
 | 3　确认哪些能力值得公开 | 让另一位使用者只依赖所需的读取或校验能力，记录还要引入哪些无关模块、实现哪些用不到的方法 | 能删掉重复实现且不分散写入权威，才评议公共接口。平台支持、无堆实现、独立发包各按[条件性方向](#conditional)判断 |
 
@@ -127,7 +127,7 @@ Meros 把负责记录、查询和修改关系的基础部分称为**核心**（C
 
 ### Meros Proto · 让第三个程序接手
 
-[本地参考实现](../tools/meros-proto/README.md)复用有界读写和角色引用检查。[第三个程序](engineering/obligation-audit.md#versions)组合路径图与具名观察，仍要另外取得文件版本与断言映射。只追加一行空白也会让八项快照证据待复核。下一步要验证缩小版本判断范围后，能否在少重跑的同时避免把语义变化漏掉。若有更新的计划，仍需[调度方的新答复](engineering/evidence-verification.md#replay)。
+[本地参考实现](../tools/meros-proto/README.md)复用有界读写和角色引用检查。第三批按文件判断，[第四批](engineering/store-refresh.md#changes)对一对已审版本保留部分断言，另按目标实际调用的实现决定补跑范围。单独记录新增观察可以还原每条判断来自哪次执行。未审过的条文仍需人读，计划是否最新仍需[调度方的新答复](engineering/evidence-verification.md#replay)。
 
 | 顺序 | 要交付什么 | 什么时候算通过 | 什么情况下停在这一层 |
 | --- | --- | --- | --- |

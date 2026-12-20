@@ -1,10 +1,17 @@
 //! The in-memory store: identity issuance, registries, and object lifecycle.
 
-use std::any::{Any, type_name};
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU64;
-use std::sync::Arc;
+use alloc::{
+    borrow::ToOwned,
+    collections::{BTreeMap, BTreeSet},
+    string::{String, ToString},
+    sync::Arc,
+    vec::Vec,
+};
+use core::{
+    any::{Any, type_name},
+    cell::RefCell,
+    num::NonZeroU64,
+};
 
 use crate::dynamic::ResolutionCache;
 use crate::index::Indexes;
@@ -510,8 +517,8 @@ impl Store {
         }
         match self.objects.get_mut(&id) {
             Some(ObjectData::Payload(data)) => {
-                let previous = std::mem::replace(&mut data.payload, Arc::new(value));
-                let previous_provenance = std::mem::replace(&mut data.provenance, provenance);
+                let previous = core::mem::replace(&mut data.payload, Arc::new(value));
+                let previous_provenance = core::mem::replace(&mut data.provenance, provenance);
                 Ok((previous, previous_provenance))
             }
             _ => unreachable!("update_payload validated this record as a data object"),
@@ -708,6 +715,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
     use meros_types::TypeKey;
 
     struct Item;
@@ -824,7 +832,7 @@ mod tests {
         assert_eq!(store.as_scope(relation.object_id()), None);
     }
 
-    use std::any::type_name;
+    use core::any::type_name;
 
     #[test]
     fn conflicting_registrations_are_rejected_without_side_effects() {

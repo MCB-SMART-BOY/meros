@@ -218,7 +218,7 @@ CSR v1 保存了导出时的下一发号位置（`next_id`，也叫高水位）�
 
 在[一次历史实验](../engineering/performance-matrix.md#scale-check)中，10 万个数据对象组成很多条短链。推导完成了，但快照超过 16 MiB，导出被拒绝，因此没有运行恢复。换一批关系，同样多的数据对象又能导出。要分别验证能否计算、导出和恢复，不能只看对象数。
 
-[CSR v1 的限制](../../crates/implementations/meros-codec-csr/src/lib.rs#L20-L26)是整份快照 16 MiB、库名或角色名等单个字符串 256 KiB、单个数据对象编码后的内容 8 MiB、每个序列 1,000,000 项。超限会报 `ResourceLimit`。
+[CSR v1 的限制](../../crates/implementations/meros-codec-csr/src/lib.rs#L28-L34)是整份快照 16 MiB、库名或角色名等单个字符串 256 KiB、单个数据对象编码后的内容 8 MiB、每个序列 1,000,000 项。超限会报 `ResourceLimit`。
 
 内存还要容纳加速查询的索引、回滚所需的记录和同时存在的输入输出缓冲。长事务没有统一超时或执行中取消机制。只有允许部分批次先成功时，才能拆开提交。
 

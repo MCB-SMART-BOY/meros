@@ -26,8 +26,15 @@ cargo xtask bench equivalent-control-bench
 | `incremental-derive` | 一条编辑能否只影响局部？ | 图形状 `shape`、编辑步骤 `step`、新增结果数 `products` |
 | `relation-propagation` | 换一批链接，哪些编号能保留，哪些目标的直接引用数会变？ | `removed`、`added`、`count_writes`、`flips` 和窗口大小 `window_bytes` |
 | `performance-matrix` | 1 万、10 万个点时，边的密度和推导如何影响内存与导出？ | 图规模、是否推导、是否超出编码预算 |
+| [`store-workload`](examples/store_workload.rs) | 内存 Store、索引查询、传递推导和 CSR 编解码各阶段需要多久？ | `direct`、`derived`、`csr_bytes` 和每个阶段的 `median_ns` |
 
 若从仓库外层脚本复用普通对照命令，底层入口为 `cargo run --locked --release --manifest-path benchmarks/meros-equivalent-control/Cargo.toml`。项目性能组合任务为 `cargo xtask profile performance`，实验清单见 [tasks.toml](../../xtask/tasks.toml)。
+
+## 在同一批数据上检查四个默认实现
+
+运行 `cargo xtask smoke store-workload-check`，用 64 个和 512 个节点的三叉树核对索引读数、事务提交和回滚、可达集合、缓存失效与快照往返。较大的一棵有 511 条直接关系，另推导出 2,018 条。检查通过后运行 `cargo xtask bench store-workload`，每种规模预热一次再执行九轮，报告每个阶段的纳秒中位数。
+
+[共用工作负载](examples/store_workload/workload.rs)把输入和断言放在计时器外。查询覆盖全部节点，事务分别不改载荷、修改 1 项或 16 项。首次推导后原样重算应得到零项新增。[第四批迁移对照](../../docs/engineering/store-refresh.md#cost)在外部另用同一份工作负载比较迁移前后的两个版本，补充文档图和独立内存计数。
 
 <a id="reading-the-build-and-derivation-timings"></a>
 ## 拆开构建与推导

@@ -6,8 +6,11 @@
 //! observable results follow the Query standard independently of the concrete
 //! Store backend.
 #![forbid(unsafe_code)]
+#![no_std]
 
-use std::collections::BTreeSet;
+extern crate alloc;
+
+use alloc::{borrow::ToOwned, collections::BTreeSet, string::String, vec::Vec};
 
 use meros_query::QueryEngine;
 use meros_relation::{equivalent_groups, group_bindings};

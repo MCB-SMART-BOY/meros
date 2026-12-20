@@ -2,6 +2,9 @@
 
 ## 开发中
 
+- 内存 Store、索引查询、传递推导和 CSR 编解码完成 `no_std + alloc` 迁移，累计十六包。新增 `cargo xtask profile portable` 和 [Store 行为与性能对照](../engineering/store-refresh.md#cost)。
+- 保留原 73 项清单并扩展到 76 项。[离线复核工具](../../tools/meros-audit/README.md)可按实现和已审规范版本复用结果。新增 `cargo xtask smoke audit-refresh` 验证局部补跑。索引查询另由 `store-workload-check` 检查。
+
 - 推导、存储、查询、事务和编解码五个机制包迁移到 `no_std + alloc`，累计十二包。[编解码注册表](../engineering/obligation-audit.md#registry)共享键，实测六个规模的 CSR v1 快照字节保持一致。
 - 新增 [`meros-materials` 和 `meros-audit`](../../tools/meros-audit/README.md)。前者记录文档索引、执行结果和材料版本，后者离线复核登记的验证义务。两个生产工具的交付格式保持不变。
 

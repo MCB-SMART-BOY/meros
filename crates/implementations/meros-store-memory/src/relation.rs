@@ -1,6 +1,9 @@
 //! Relation instances and their queries.
 
-use std::collections::{BTreeMap, BTreeSet};
+use alloc::{
+    borrow::ToOwned,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use crate::object::{ObjectData, ObjectMapLookup, RelationData};
 use crate::store::Store;
@@ -288,6 +291,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::{vec, vec::Vec};
     use meros_query::RoleJoinExt;
     use meros_schema::{Multiplicity, RoleTarget};
     struct Item;
@@ -821,7 +825,7 @@ mod tests {
             .unwrap();
 
         // 多值角色下每个被绑对象产出一对，按存储插入顺序 (裁决 3).
-        let joined = std::iter::once(owner)
+        let joined = core::iter::once(owner)
             .role_join(&store, "t.bag", "owner", "items")
             .unwrap()
             .collect::<Vec<_>>();
@@ -843,13 +847,13 @@ mod tests {
         // Construction reuses the existing error contract with involving_role's
         // priority — schema first, then roles (裁决 3: no new variants).
         assert_eq!(
-            std::iter::once(item)
+            core::iter::once(item)
                 .role_join(&store, "t.absent", "nope", "nada")
                 .err(),
             Some(MerosError::SchemaNotFound("t.absent".to_owned()))
         );
         assert_eq!(
-            std::iter::once(item)
+            core::iter::once(item)
                 .role_join(&store, "t.link", "nope", "right")
                 .err(),
             Some(MerosError::UnknownRole {
@@ -858,7 +862,7 @@ mod tests {
             })
         );
         assert_eq!(
-            std::iter::once(item)
+            core::iter::once(item)
                 .role_join(&store, "t.link", "left", "nada")
                 .err(),
             Some(MerosError::UnknownRole {
@@ -871,7 +875,7 @@ mod tests {
         // error (the left element simply binds nothing under rA).
         let unbound = store.insert(Item, Provenance::Declared).unwrap();
         assert_eq!(
-            std::iter::once(unbound)
+            core::iter::once(unbound)
                 .role_join(&store, "t.link", "left", "left")
                 .unwrap()
                 .count(),

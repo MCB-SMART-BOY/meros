@@ -41,8 +41,15 @@ cargo xtask bench equivalent-control-bench
 | 跨线程处理时，攒一批再提交能省多少 | [`runtime-cost`](runtime.md#实测的调度成本) | 用 16 个计数器比较直接写、同步等待、异步等待、最多同时发出 8 笔。核对每笔成功记录和最终值。每秒完成更多，单次等待却可能更久 |
 | 从编辑到保存，用户真的少等了吗 | [`evidence-update`](../../tools/evidence-index/docs/validation.md#full-update-stages) | 在 `docs/` 和 `specs/` 的私有副本上，改正文、改链接、不做修改各跑十轮。在同样的保存保证下比较总耗时 |
 | 数据量上升后，索引或缓存会变慢吗 | `scaling-bench`、`scaling-mechanisms` | 用独立结果核对查询、撤销后有无残留、恢复后的对象数。再看受影响的范围、各轮波动与内存 |
+| 默认实现迁移是否改变 Store 的代价 | [`store-workload`](store-refresh.md#cost) | 比较构建、按角色查询、提交、回滚、推导、动态 Scope 首次与重复读取、CSR 导出与恢复。先核对关系编号、可达集合和快照字节 |
 
 `cargo xtask profile performance` 运行[常用组合](verification.generated.md)。分阶段推导、重复推导和大图矩阵需单独选。旧投影的 [`dependency-strategies`](../../tools/projection-prototype/docs/dependency-strategies.md) 只用来复现当时的应用实验。怎样保存命令和日志见[验证指南](verification.md)。
+
+### 核对四个默认实现的迁移
+
+先运行 `cargo xtask smoke store-workload-check`，再运行 `cargo xtask bench store-workload`。[工作负载](../../benchmarks/meros-equivalent-control/examples/store_workload/workload.rs)在 64 和 512 个节点的两棵树上分别计时。查看每个阶段的九轮中位数 `median_ns`。`query` 是为全部节点收集入边的总耗时，`fixed_point` 表示不改输入再推导一次。
+
+[第四批对照](store-refresh.md#cost)还固定了迁移前 76 份文档和 606 条链接的拓扑，使用编号载荷单独测量 Store。两个版本都推导出 5,094 条新关系，CSR v1 快照的 558,887 字节逐一相同。三种图的 13 个阶段分别测量活跃堆申请量，每个阶段相对入口的新增峰值保持一致。文档图的导出和恢复计时在复测中变化方向反转。评估完整索引更新还应计入文件扫描与持久化，见[应用测量](../../tools/evidence-index/docs/validation.md#full-update-stages)。
 
 ### 读一次关系更新的计时
 

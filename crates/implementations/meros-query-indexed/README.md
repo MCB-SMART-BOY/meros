@@ -10,6 +10,10 @@ Run the same queries through each engine with the same read-only view (`StoreRea
 
 Check errors for an unknown link rule (schema) or role, result ordering and repeated matches. Measure a single role lookup with few and many matches separately from collecting all links. The [evidence index](../../../tools/evidence-index/README.md) shows the same reverse lookup for links between documents.
 
+## Using the workspace version without the standard library
+
+The workspace version builds with `no_std` and `alloc`. Supply a global allocator and a target with pointer-width atomics. Budget for the returned ID vectors and the temporary sets used to deduplicate matches.
+
 ## Standard and conformance
 
 [Meros Query Standard 1.0](../../../specs/query/standard.md) · `query.base` · `query.indexed`

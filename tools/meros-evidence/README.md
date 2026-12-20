@@ -1,14 +1,15 @@
 # meros-evidence
 
-**六个测试目标都执行成功，仍可能少跑一项。** 工具把每条具名观察和预先审定的[测试清单](cases.json)对照。当前清单取自 Meros 第二至第四轮试验，共 73 项。它只覆盖选定的六个集成测试目标，完整项目检查仍用 `cargo xtask verify`。
+**六个测试目标都执行成功，仍可能少跑一项。** 工具把每条具名观察和预先审定的清单对照。[原计划](cases.json)取自第二至第四轮试验，六个集成目标共 73 项。扩展计划保留全部原编号，再加[三个具名测试](cases-extra.json)，共 76 项，分布在八个目标中。完整项目检查仍用 `cargo xtask verify`。
 
 ## 在仓库根目录运行
 
 ```sh
 cargo xtask run verify-evidence
+cargo xtask run verify-evidence-76
 ```
 
-`verify` 在本次调用中运行测试，将观察编码为 [meros-proto](../meros-proto/README.md) 记录图，再从字节重新解析，检查完整图并核对计划。这个入口不接受预先生成的回执。`cargo xtask verify` 和 `cargo xtask ci` 都会运行它。`cargo xtask evidence --check` 另行核对生成清单和版本。
+第一条命令调用 `verify` 核对 73 项，第二条调用 `verify76` 核对 76 项。两者都在本次调用中运行测试，将观察编码为 [meros-proto](../meros-proto/README.md) 记录图，再从字节重新解析，检查完整图并核对计划。这两个入口不接受预先生成的回执。`cargo xtask evidence --check` 另行核对生成清单和版本。
 
 要把记录带走，在仓库根目录用 Bash 执行以下命令。正式使用时给每次执行单独的运行名并保存构建来源。只有采集命令成功后才能使用文件。
 
@@ -32,20 +33,44 @@ cargo xtask run verify-evidence
 
 | 命令 | 退出 0 表示什么 | 其他情况 |
 | --- | --- | --- |
-| `verify`、`check RUN` | 计划中每项都通过 | 有合法报告但未全通过时仍输出报告并退出 2。无效输入或采集错误退出 1 |
-| `capture RUN` | 收齐并核对了本次六个目标的具名报告，可以交给读者 | 即使有失败、缺项或忽略也能采集。无有效报告时退出 1 |
+| `verify`、`verify76`、`check RUN`、`check76 RUN [ID,...]` | 指定范围中每项都通过 | 有合法报告但未全通过时仍输出报告并退出 2。无效输入或采集错误退出 1 |
+| `capture RUN`、`capture76 RUN [ID,...]` | 收齐并核对了本次所选目标的具名报告，可以交给读者 | 即使有失败、缺项或忽略也能采集。无有效报告时退出 1 |
 | `gaps`、`batch`、`plan` | 输入合法，已输出判定 | 失败、等待和当前未知都可以是合法答案。无效输入退出 1 |
 
 `check` 仅读取标准输入和编译进程序的清单。`complete` 表示每个计划项都有通过或失败判定。显式忽略列入 `ignored`，完整采集中缺少的名字列入 `missing`。截断、汇总不符和上游异常会阻止本地采集发布，`unknown` 在该路径上为空。`success` 还要求零失败。命令返回 1 时诊断写入标准错误，调用方应丢弃标准输出，包括写入设备发生故障时可能留下的前缀。
 
+## 只补跑扩展计划里的三项
+
+[上一批复核](../../docs/engineering/obligation-audit.md#live)留下两条选集内无对应测试的义务。新增的 `c074` 检查动态 Scope 导出，`c075` 和 `c076` 检查事务内的热缓存与冷缓存。下面只执行这三项，再把回执交给离线读者。
+
+```sh
+(
+  set -eu
+  tmp=$(mktemp -d)
+  cargo build --locked --manifest-path tools/meros-evidence/Cargo.toml --target-dir "$tmp/build"
+  tool="$tmp/build/debug/meros-evidence"
+  "$tool" capture76 follow-up c074,c075,c076 > "$tmp/extra.json"
+  cd "$tmp"
+  "$tool" check76 follow-up c074,c075,c076 < extra.json
+)
+```
+
+```json
+{"complete":true,"failed":[],"ignored":[],"missing":[],"passed":3,"planned":3,"run":"follow-up","success":true,"unknown":[]}
+```
+
+`capture76` 和 `check76` 都接受一个逗号分隔的编号列表。省略列表时使用全部 76 项，空列表、未知编号和重复编号都会报错。读者以调用方给出的清单为准。将 73 项全部通过的回执交给 `check76` 并省略列表，会得到三条 `missing`。单独核对补跑结果也只说明这三项通过。组合时还需要执行依据和版本判断，见 [meros-audit](../meros-audit/README.md)。
+
 ## 核对依据
 
-- [采集器](src/capture.rs)按 Cargo 元数据复核包名、集成目标和源码相对路径，按目标分别执行 `cargo test --locked`，使用 `target/meros-evidence` 构建目录。普通主机配置，与工作区的全特性运行分开。要求 libtest 的 `pretty` 格式、无颜色、单测试线程及零筛除。具名行、汇总和退出码必须一致。编译出错或输出格式不符合预期时停止。只对可信的本地代码运行。
+- [采集器](src/capture.rs)按 Cargo 元数据复核包名、集成目标和源码相对路径，按目标分别执行 `cargo test --locked`，使用 `target/meros-evidence` 构建目录。普通主机配置，与工作区的全特性运行分开。要求 libtest 的 `pretty` 格式、无颜色和单测试线程。原计划执行六个完整目标，要求零筛除。扩展计划按目标把所选函数全名传给 `--exact`，允许筛除选集外的用例。选定测试没有运行时，读者根据清单报告缺项。具名行、汇总和退出码必须一致。编译出错或输出格式不符合预期时停止。只对可信的本地代码运行。
 - [回执](src/receipt.rs)只有 `run`、`count`、`graph` 三个字段。`run` 是非空标签，`count` 是观察数。图使用 `meros-trial/1` 和 `urn:example:meros:test-observations:1`。`pass`、`fail`、`ignored` 都是关系，每条通过 `package`、`target`、`source`、`test` 四个角色分别引用同种类的名字。每个名字最多 512 字节，同类去重，必须被引用。全图最多 365 条记录。
 - 局部编号和行序均可变。读者按四个名字精确核对身份，拒绝未知测试、重复结果、悬空引用和错误数量。运行名相同不能证明来源、时间或源码相同，离线文件只适用于所记录的一次运行。验证现在的工作树请执行 `verify`。
-- 调整测试时一并审查 `cases.json`。保持已有编号的含义，若改动计划规模，同步更新 `PLANNED`、测试及说明。请独立审查新增、移除和重命名的原因。运行后的名单不能自行决定原本应该执行什么。
+- 调整测试时一并审查 `cases.json` 和 `cases-extra.json`。保持已有编号的含义，若改动计划规模，同步更新 `PLANNED`、`EXTENDED`、测试及说明。请独立审查新增、移除和重命名的原因。运行后的名单不能自行决定原本应该执行什么。
 
-若要判断**规范修改后哪些通过记录仍可用**，请从 [`meros-materials capture RUN`](../meros-audit/README.md) 开始。它调用这里的 `capture`，把运行与文档索引、测试源码和实现等输入版本关联起来。`meros-audit` 再按[审查过的义务](../meros-audit/obligations.json)离线复查。单份回执缺少这些材料。变更所选测试源码时，还要复核相关映射。见[第三批验收](../../docs/engineering/obligation-audit.md#versions)。
+若要判断**规范修改后哪些通过记录仍可用**，请从 [`meros-materials`](../meros-audit/README.md) 开始。它把回执与文档索引、测试源码和实现等输入版本关联起来，供 `meros-audit` 按[审查过的义务](../meros-audit/obligations.json)离线复查。单份回执缺少这些材料。
+
+保留[第三批复核](../../docs/engineering/obligation-audit.md#versions)时使用 `meros-materials capture RUN`。准备从 73 项扩充到 76 项时，先用 `meros-materials capture73 RUN` 按原计划执行，同时记录扩展复核所需的组件和测试版本。补跑用 `meros-materials capture76 RUN ID,...`。在仓库根目录执行 `cargo xtask smoke audit-refresh` 可以对照局部补跑和完整重跑。
 
 <a id="offline"></a>
 

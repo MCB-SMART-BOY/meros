@@ -1,5 +1,5 @@
 //! Trusted local collection. Only this binary executes Cargo or visits sources.
-use meros_audit::{Basis, Capture, Inputs, LIMIT, Result, Selection, digest};
+use meros_audit::{Basis, COMPONENTS, Capture, Inputs, LIMIT, Result, Selection, digest};
 use meros_proto::{read_object, write_json};
 use std::{
     collections::BTreeMap,
@@ -22,7 +22,14 @@ fn foreign_script(file: &Path) -> bool {
 
 fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
     let mut documents = BTreeMap::new();
+    let mut originals = BTreeMap::new();
     let mut code = BTreeMap::new();
+    let mut components = BTreeMap::new();
+    if selection.extended_plan() {
+        for (name, _) in COMPONENTS {
+            components.insert(name, BTreeMap::new());
+        }
+    }
     let mut metadata = BTreeMap::new();
     let mut tests = BTreeMap::new();
     let sources = selection.test_sources();
@@ -106,12 +113,26 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
         if !implementation && !test && !meta {
             continue;
         }
-        let hash = digest(&fs::read(file)?);
+        let bytes = fs::read(file)?;
+        let hash = digest(&bytes);
         if indexed {
-            documents.insert(path.clone(), hash.clone());
+            let text = selection.document_text(&path, &bytes);
+            let version = if text.len() != bytes.len() {
+                originals.insert(path.clone(), hash.clone());
+                digest(text)
+            } else {
+                hash.clone()
+            };
+            documents.insert(path.clone(), version);
         }
         if implementation {
-            code.insert(path.clone(), hash.clone());
+            let group = COMPONENTS
+                .iter()
+                .find(|(_, prefix)| path.starts_with(prefix))
+                .and_then(|(name, _)| components.get_mut(name));
+            group
+                .unwrap_or(&mut code)
+                .insert(path.clone(), hash.clone());
         }
         if test {
             tests.insert(path.clone(), hash.clone());
@@ -122,23 +143,39 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
             metadata.insert(path, if presence { "present".to_owned() } else { hash });
         }
     }
-    let policy = digest(
-        format!(
-            "{}:{}",
-            digest(&fs::read(root.join("tools/meros-evidence/cases.json"))?),
-            digest(&fs::read(root.join("tools/meros-audit/obligations.json"))?)
-        )
-        .as_bytes(),
+    let optional = |path: &str| {
+        if selection.extended_plan() {
+            fs::read(root.join(path))
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    let policy = selection.fingerprint(
+        &fs::read(root.join("tools/meros-evidence/cases.json"))?,
+        &fs::read(root.join("tools/meros-audit/obligations.json"))?,
+        &optional("tools/meros-evidence/cases-extra.json")?,
+        &optional("tools/meros-audit/plan76.json")?,
     );
     if policy != selection.policy_id() || tests.len() != sources.len() {
         return Err("rebuild the collector or restore the selected test sources and policy".into());
     }
     Ok(Inputs {
+        originals,
         documents,
         tests,
         implementation: digest(&serde_json::to_vec(&code)?),
         metadata: digest(&serde_json::to_vec(&metadata)?),
         policy,
+        components: components
+            .into_iter()
+            .map(|(name, files)| {
+                if files.is_empty() {
+                    return Err(format!("missing component: {name}").into());
+                }
+                Ok((name.to_owned(), digest(&serde_json::to_vec(&files)?)))
+            })
+            .collect::<Result<_>>()?,
+        requested: Vec::new(),
     })
 }
 
@@ -160,11 +197,19 @@ fn invoke(tool: &str, args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-fn collect(label: Option<&str>) -> Result<()> {
+fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<()> {
     if !Path::new("xtask/tasks.toml").is_file() {
         return Err("start at the Meros repository root".into());
     }
-    let selection = Selection::load()?;
+    let selection = match command {
+        "capture" | "current" => Selection::load()?,
+        _ => Selection::extended()?,
+    };
+    let requested = if selection.extended_plan() && label.is_some() {
+        selection.requested(command == "capture73", subset)?
+    } else {
+        Vec::new()
+    };
     let start = inputs(Path::new("."), &selection)?;
     let temp = tempfile::tempdir()?;
     let state = temp.path().to_str().ok_or("expected UTF-8 state path")?;
@@ -176,19 +221,33 @@ fn collect(label: Option<&str>) -> Result<()> {
         "evidence-index",
         &["export", "--root", ".", "--state", state],
     )?;
-    let basis = Basis {
+    let mut basis = Basis {
         inputs: start,
         index: read_object(&export[..], 16 * 1024 * 1024)?,
     };
+    basis.inputs.requested = requested;
     basis.check(&selection)?;
     let receipt = if let Some(label) = label {
         let run = basis.run(label)?;
-        let bytes = invoke("meros-evidence", &["capture", &run])?;
+        let mut args = vec![
+            if command == "capture76" {
+                "capture76"
+            } else {
+                "capture"
+            },
+            &run,
+        ];
+        if let Some(ids) = subset {
+            args.push(ids);
+        }
+        let bytes = invoke("meros-evidence", &args)?;
         Some((label, read_object(&bytes[..], 4 * 1024 * 1024)?))
     } else {
         None
     };
-    if basis.inputs != inputs(Path::new("."), &selection)? {
+    let mut end = inputs(Path::new("."), &selection)?;
+    end.requested.clone_from(&basis.inputs.requested);
+    if basis.inputs != end {
         return Err("inputs changed during collection; discard this observation".into());
     }
     if let Some((label, receipt)) = receipt {
@@ -204,9 +263,12 @@ fn collect(label: Option<&str>) -> Result<()> {
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
-        [cmd] if cmd == "current" => collect(None),
-        [cmd, label] if cmd == "capture" => collect(Some(label)),
-        _ => Err("usage: meros-materials capture RUN | current".into()),
+        [cmd] if matches!(cmd.as_str(), "current" | "current76") => collect(cmd, None, None),
+        [cmd, label] if matches!(cmd.as_str(), "capture" | "capture73" | "capture76") => {
+            collect(cmd, Some(label), None)
+        }
+        [cmd, label, ids] if cmd == "capture76" => collect(cmd, Some(label), Some(ids)),
+        _ => Err("usage: meros-materials capture|capture73|capture76 RUN [IDS for capture76] | current|current76".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

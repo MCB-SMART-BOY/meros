@@ -43,9 +43,19 @@ fn basis() -> Value {
 
 // Unspecified cases pass. Reuse one local node per distinct (kind, name).
 fn capture(old: &Value, changes: &[(&str, &str)]) -> Value {
+    capture_for(old, RUN, changes)
+}
+
+fn capture_for(old: &Value, label: &str, changes: &[(&str, &str)]) -> Value {
     let basis: Basis = serde_json::from_value(old.clone()).unwrap();
-    let cases: BTreeMap<String, [String; 4]> =
+    let mut cases: BTreeMap<String, [String; 4]> =
         serde_json::from_str(include_str!("../../meros-evidence/cases.json")).unwrap();
+    if !basis.inputs.components.is_empty() {
+        let extra: BTreeMap<String, [String; 4]> =
+            serde_json::from_str(include_str!("../../meros-evidence/cases-extra.json")).unwrap();
+        cases.extend(extra);
+        cases.retain(|id, _| basis.inputs.requested.contains(id));
+    }
     let mut nodes = BTreeMap::new();
     let mut records = vec![];
     let mut count = 0;
@@ -72,7 +82,7 @@ fn capture(old: &Value, changes: &[(&str, &str)]) -> Value {
         records.push(json!({"id":case,"kind":status,"roles":roles}));
         count += 1;
     }
-    json!({"basis":old,"receipt":{"run":basis.run(RUN).unwrap(),"count":count,
+    json!({"basis":old,"receipt":{"run":basis.run(label).unwrap(),"count":count,
         "graph":{"wire":"meros-trial/1","contract":"urn:example:meros:test-observations:1",
                  "records":records}}})
 }
@@ -296,4 +306,196 @@ fn reject_unchecked_indices_wrong_policies_and_positional_inputs() {
     array["receipt"] = json!([receipt["run"], receipt["count"], receipt["graph"]]);
     rejected(RUN, &array, &now);
     rejected(RUN, &old, &json!([now["inputs"], now["index"]]));
+}
+
+fn extended() -> Value {
+    let mut data = basis();
+    let extra: Value = serde_json::from_str(include_str!("../plan76.json")).unwrap();
+    let inputs = &mut data["inputs"];
+    inputs["tests"]
+        .as_object_mut()
+        .unwrap()
+        .extend(extra["reviewed"].as_object().unwrap().clone());
+    inputs["policy"] = json!(Selection::extended().unwrap().policy_id());
+    for (name, _) in meros_audit::COMPONENTS {
+        inputs["components"][name] = json!(digest(name.as_bytes()));
+    }
+    data
+}
+
+fn selected(now: &Value, label: &str, ids: Option<&str>, changes: &[(&str, &str)]) -> Value {
+    let mut input = now.clone();
+    let plan = Selection::extended().unwrap();
+    input["inputs"]["requested"] = json!(plan.requested(label == "base73", ids).unwrap());
+    capture_for(&input, label, changes)
+}
+
+fn combine_runs(now: &Value, name: &str, base: &Value, repair: Option<&Value>) -> Output {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_meros-audit"));
+    cmd.current_dir(dir.path()).env("PATH", dir.path());
+    fs::write(dir.path().join("current"), current_bytes(now)).unwrap();
+    fs::write(dir.path().join("base"), current_bytes(base)).unwrap();
+    cmd.args(["combine", "current", name, "base"]);
+    if let Some(value) = repair {
+        fs::write(dir.path().join("repair"), current_bytes(value)).unwrap();
+        cmd.args(["new", "repair"]);
+    }
+    cmd.output().unwrap()
+}
+fn current_bytes(value: &Value) -> Vec<u8> {
+    serde_json::to_vec(value).unwrap()
+}
+
+fn accepted(result: Output) -> Value {
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+fn refused(result: Output) {
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    assert!(!result.stderr.is_empty());
+}
+
+#[test]
+fn extending_the_plan_requires_all_three_new_observations() {
+    let now = extended();
+    let base = selected(&now, "base73", None, &[]);
+    let read = |repair: Option<&Value>| accepted(combine_runs(&now, "base73", &base, repair));
+    let initial = read(None);
+    assert_eq!(initial["refresh"], json!(["c074", "c075", "c076"]));
+    assert_eq!(initial["summary"]["supported"], 43);
+    let partial = read(Some(&selected(&now, "new", Some("c074,c075"), &[])));
+    assert_eq!(partial["refresh"], json!(["c076"]));
+    assert_eq!(partial["summary"]["supported"], 44);
+    assert_eq!(
+        partial["obligations"]["transaction-cache"]["valid_passes"],
+        json!(["c075"])
+    );
+    let merged = read(Some(&selected(&now, "new", Some("c076,c074,c075"), &[])));
+    let full = accepted(combine_runs(
+        &now,
+        "full",
+        &selected(&now, "full", None, &[]),
+        None,
+    ));
+    assert_eq!(merged["summary"]["valid_passes"], 76);
+    assert_eq!(merged["summary"]["supported"], 45);
+    for key in ["summary", "obligations", "observed", "refresh", "review"] {
+        assert_eq!(merged[key], full[key], "{key}");
+    }
+}
+
+#[test]
+fn new_failures_ignored_and_missing_displace_stale_success() {
+    let mut now = extended();
+    let base = selected(&now, "old", None, &[]);
+    now["inputs"]["components"]["meros-codec-csr"] = json!(digest(b"other"));
+    for status in ["missing", "fail", "ignored"] {
+        let delta = selected(&now, "new", Some("c074"), &[("c074", status)]);
+        let answer = accepted(combine_runs(&now, "old", &base, Some(&delta)));
+        assert_eq!(answer["observed"]["c074"], status);
+        assert_eq!(answer["refresh"], json!(["c074"]));
+        assert_eq!(answer["summary"]["valid_passes"], 75);
+        assert_eq!(answer["replacements"]["c074"], "new");
+    }
+}
+
+#[test]
+fn no_relabelled_stale_or_out_of_scope_repairs() {
+    let now = extended();
+    let base = selected(&now, "base73", None, &[]);
+    let reject = |r: &Value| refused(combine_runs(&now, "base73", &base, Some(r)));
+    reject(&selected(&now, "other", Some("c074"), &[]));
+    reject(&selected(&now, "new", Some("c073"), &[]));
+    let mut patch = selected(&now, "new", Some("c074"), &[]);
+    patch["basis"]["inputs"]["requested"] = json!(["c075"]);
+    reject(&patch);
+    let mut stale = now.clone();
+    stale["inputs"]["metadata"] = json!(digest(b"earlier"));
+    reject(&selected(&stale, "new", Some("c074"), &[]));
+    let legacy = capture(&basis(), &[]);
+    refused(combine_runs(&now, RUN, &legacy, None));
+    let mut incomplete = now.clone();
+    incomplete["inputs"]["components"]
+        .as_object_mut()
+        .unwrap()
+        .remove("xtask");
+    refused(combine_runs(&incomplete, "base73", &base, None));
+    let mut foreign = selected(&now, "new", Some("c075"), &[]);
+    foreign["receipt"]["graph"] =
+        selected(&now, "new", Some("c074"), &[])["receipt"]["graph"].take();
+    reject(&foreign);
+}
+
+#[test]
+fn a_reviewed_transition_is_directional_and_applies_only_to_listed_rules() {
+    let now = extended();
+    let mut previous = now.clone();
+    let key = "specs/snapshot-semantics.md";
+    let policy: Value = serde_json::from_str(include_str!("../plan76.json")).unwrap();
+    previous["inputs"]["documents"][key] = policy["revisions"][0]["from"].clone();
+    let old = selected(&previous, "old", None, &[]);
+    let a = accepted(combine_runs(&now, "old", &old, None));
+    assert_eq!(a["refresh"], json!(["c068", "c069", "c072"]));
+    let b = accepted(combine_runs(&previous, "old", &old, None));
+    assert_eq!(b["review"].as_array().unwrap().len(), 8);
+    assert_eq!(b["refresh"], json!([]));
+    refused(combine_runs(
+        &previous,
+        "old",
+        &old,
+        Some(&selected(&previous, "new", Some("c070"), &[])),
+    ));
+}
+
+#[test]
+fn shared_changes_and_module_changes_have_different_scopes() {
+    let now = extended();
+    let base = selected(&now, "old", None, &[]);
+    for (component, count) in [
+        ("meros-derivation-transitive", 35),
+        ("meros-store-memory", 75),
+        ("meros-query-indexed", 0),
+        ("xtask", 1),
+        ("meros-codec-csr", 1),
+    ] {
+        let mut current = now.clone();
+        current["inputs"]["components"][component] = json!(digest(b"changed"));
+        let report = accepted(combine_runs(&current, "old", &base, None));
+        assert_eq!(report["refresh"].as_array().unwrap().len(), count);
+        assert_eq!(
+            report["uncovered_components"],
+            json!(["meros-query-indexed"])
+        );
+    }
+    let mut shared = now.clone();
+    shared["inputs"]["implementation"] = json!(digest(b"global"));
+    let report = accepted(combine_runs(&shared, "old", &base, None));
+    assert_eq!(report["summary"]["valid_passes"], 0);
+}
+
+#[test]
+fn restored_inventory_has_no_leftover_historical_absence() {
+    let now = extended();
+    let mut missing = now.clone();
+    let key = "specs/codec-and-identity.md";
+    missing["inputs"]["documents"]
+        .as_object_mut()
+        .unwrap()
+        .remove(key);
+    records(&mut missing["index"]["graph"]).retain(|r| r["name"] != key);
+    missing["index"]["documents"] = json!(missing["index"]["documents"].as_u64().unwrap() - 1);
+    let base = selected(&missing, "old", None, &[]);
+    let patch = selected(&now, "new", Some("c073,c074"), &[]);
+    let answer = accepted(combine_runs(&now, "old", &base, Some(&patch)));
+    assert_eq!(answer["summary"]["valid_passes"], 76);
+    assert_eq!(
+        answer["obligations"]["spec-inventory"]["absent_paths"],
+        json!([])
+    );
 }

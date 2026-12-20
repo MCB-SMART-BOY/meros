@@ -18,15 +18,15 @@ Meros 是一个可嵌入 Rust 应用的关系计算库。你定义数据类型�
 - [找出缺结果的测试](docs/engineering/test-result-gaps.md#replay)。Meros 的 73 项测试中，故意少跑一项，命令仍然成功。两个离线程序都根据清单找到了缺口。
 - [重试成功后，迟到的失败还算数吗？](docs/engineering/batch-replay.md#try) 把这 73 项拆成六批。首次失败最后才送到，Rust 和 SQLite 读者仍能还原两次尝试，确认本轮全部通过。[用一份真实记录复算](docs/proposals/examples/retry-release.json)。
 - [73 项都通过了，计划一定是最新的吗？](docs/engineering/plan-replay.md#try) 同一份离线记录既可能完整，也可能刚好少了最后一条通知。[用 jq 核对计划版本](docs/proposals/examples/plan-head.json)。
-- [规范改了，哪些通过结果仍能用？](docs/engineering/obligation-audit.md#versions) 把旧版快照规范下的 73 项通过记录拿到今天复核，65 项仍可用。读者还能列出受影响的文档和需要重新检查的六组规则。
+- [补跑三项够不够？](docs/engineering/store-refresh.md#plans) 原计划的 73 项全部通过，仍有两条规则缺少证据。加入三个已有测试，离线复核得到的 45 条判断与完整重跑 76 项一致。[故意让索引查询漏掉一条入边](docs/engineering/store-refresh.md#changes)，这 76 项仍然全过，独立的 Store 检查抓到了它。
 
-**在开发版中试用。** [十二个底层库](docs/engineering/obligation-audit.md#portable)已通过 `no_std + alloc` 交叉编译。四个默认实现和完整 `meros` 仍需 `std`。下面三个工具共用本地 [`meros-proto`](tools/meros-proto/README.md) 参考库。
+**在开发版中试用。** [十六个库](docs/engineering/store-refresh.md#portable)已通过 `no_std + alloc` 交叉编译，包括内存 Store、索引查询、传递推导和 CSR 编解码。`meros-core` 与完整 `meros` 仍需 `std`。以下工具共用本地 [`meros-proto`](tools/meros-proto/README.md) 参考库。
 
 - [文档索引](tools/evidence-index/README.md#handoff)可以先导出路径图，稍后离线查询任意页面的反向链接。
-- [`meros-evidence`](tools/meros-evidence/README.md) 会重新执行六个测试目标，逐项核对预先确定的 73 项清单。在仓库根目录运行 `cargo xtask run verify-evidence`。这项检查已经纳入 `cargo xtask verify`。
-- [`meros-audit`](tools/meros-audit/README.md) 把文档索引、测试结果和对应的规范版本放在一起复核。73 项全部通过时，45 条登记的验证义务有 43 条得到支持。另外两条的测试在这份选集之外。
+- [`meros-evidence`](tools/meros-evidence/README.md) 保留原 73 项计划，扩展计划可从 76 项中按编号精确执行。两份计划都纳入 `cargo xtask verify`。
+- [`meros-audit`](tools/meros-audit/README.md) 组合索引和测试回执，列出哪些旧结果仍可用、哪些要补跑、哪些依据需要人工复核。
 
-[第三批验收](docs/engineering/obligation-audit.md) · [编解码注册表的速度与内存](docs/engineering/obligation-audit.md#registry) · [下一步](docs/roadmap.md#refactor) · 参考工具尚未发布。
+在源码仓库运行 `cargo xtask smoke audit-refresh` 可重做局部补跑与全量执行的对照。`cargo xtask smoke store-workload-check` 单独验证四个默认实现。详见[第四批验收与 Store 实测](docs/engineering/store-refresh.md)和[下一步](docs/roadmap.md#refactor)。
 
 ## 快速开始
 

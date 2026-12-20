@@ -4,6 +4,8 @@ Meros 的首个 `std` 只读交付参考库。它是仓库内的独立 Cargo 工
 
 [`meros-audit`](../meros-audit/README.md) 同时读取这两种记录图。它分别校验各图的 `contract`、种类和角色，在图内解析局部编号，再按应用维护的清单关联规范路径与测试身份。两份图里恰好同名的局部编号不能直接匹配。见[第三批组合验收](../../docs/engineering/obligation-audit.md#live)。
 
+[第四批局部补跑](../../docs/engineering/store-refresh.md#plans)保留相同的记录图。可继承的版本、需要的测试编号以及哪次补跑可以替换旧观察，都由消费这些图的应用指定。
+
 ## 试一次筛选
 
 在仓库根目录使用 Bash。每一步成功后再交给下一步。最后的查询列出两条评审，它们都指向 `r2`。

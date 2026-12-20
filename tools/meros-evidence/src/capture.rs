@@ -1,8 +1,14 @@
 //! Trusted local Cargo/libtest adapter. Keep this separate from offline readers.
 use crate::{Result, gaps::Case, receipt::Receipt};
-use std::{collections::BTreeSet, path::Path, process::Command};
+use std::{collections::BTreeMap, path::Path, process::Command};
 
-fn parse(text: &str, exit: Option<i32>) -> Result<Vec<(String, String)>> {
+#[derive(Clone, Copy, PartialEq)]
+pub enum Scope {
+    WholeTargets,
+    Exact,
+}
+
+fn parse(text: &str, exit: Option<i32>, scope: Scope) -> Result<Vec<(String, String)>> {
     let mut lines = text.lines().filter(|l| !l.is_empty());
     let header = lines.next().ok_or("missing libtest header")?;
     let count: usize = header
@@ -56,14 +62,17 @@ fn parse(text: &str, exit: Option<i32>) -> Result<Vec<(String, String)>> {
     }
     .ok_or("missing libtest summary")?;
     let prefix = format!(
-        "test result: {verdict}. {pass} passed; {fail} failed; {ignored} ignored; 0 measured; 0 filtered out; finished in "
+        "test result: {verdict}. {pass} passed; {fail} failed; {ignored} ignored; 0 measured; "
     );
-    let duration = summary
+    let (filtered, duration) = summary
         .strip_prefix(&prefix)
-        .and_then(|s| s.strip_suffix('s'))
-        .and_then(|s| s.split_once('.'));
+        .and_then(|s| s.split_once(" filtered out; finished in "))
+        .ok_or("invalid libtest counts")?;
+    let duration = duration.strip_suffix('s').and_then(|s| s.split_once('.'));
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
-    if !duration.is_some_and(|(a, b)| digits(a) && digits(b))
+    if filtered.parse::<usize>()?.to_string() != filtered
+        || (scope == Scope::WholeTargets && filtered != "0")
+        || !duration.is_some_and(|(a, b)| digits(a) && digits(b))
         || exit != Some(if fail == 0 { 0 } else { 101 })
     {
         return Err("libtest summary, named rows or Cargo exit status disagree".into());
@@ -71,7 +80,7 @@ fn parse(text: &str, exit: Option<i32>) -> Result<Vec<(String, String)>> {
     Ok(rows)
 }
 
-pub fn capture(run: &str, plan: &[Case]) -> Result<Receipt> {
+pub fn capture(run: &str, plan: &[Case], scope: Scope) -> Result<Receipt> {
     let root = std::env::current_dir()?;
     let metadata = Command::new("cargo")
         .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
@@ -87,9 +96,15 @@ pub fn capture(run: &str, plan: &[Case]) -> Result<Receipt> {
     if meta["workspace_root"].as_str().map(Path::new) != Some(root.as_path()) {
         return Err("start at the Meros workspace root".into());
     }
-    let targets: BTreeSet<_> = plan.iter().map(|[p, t, path, _]| (p, t, path)).collect();
+    let mut targets = BTreeMap::new();
+    for [p, t, path, test] in plan {
+        targets
+            .entry((p, t, path))
+            .or_insert_with(Vec::new)
+            .push(test);
+    }
     let mut rows = Vec::new();
-    for (package, target, path) in targets {
+    for ((package, target, path), tests) in targets {
         let declared = meta["packages"]
             .as_array()
             .ok_or("missing Cargo packages")?
@@ -110,29 +125,31 @@ pub fn capture(run: &str, plan: &[Case]) -> Result<Receipt> {
             )
             .into());
         }
-        // Keep the six targets together in this checkout. Preserve libtest's
+        // Keep all selected targets together in this checkout. Preserve libtest's
         // named output even when the caller usually disables capture.
-        let output = Command::new("cargo")
-            .env_remove("RUST_TEST_NOCAPTURE")
-            .args([
-                "test",
-                "--locked",
-                "--quiet",
-                "--target-dir",
-                "target/meros-evidence",
-                "-p",
-                package,
-                "--test",
-                target,
-                "--",
-                "--format",
-                "pretty",
-                "--color",
-                "never",
-                "--test-threads",
-                "1",
-            ])
-            .output()?;
+        let mut command = Command::new("cargo");
+        command.env_remove("RUST_TEST_NOCAPTURE").args([
+            "test",
+            "--locked",
+            "--quiet",
+            "--target-dir",
+            "target/meros-evidence",
+            "-p",
+            package,
+            "--test",
+            target,
+            "--",
+            "--format",
+            "pretty",
+            "--color",
+            "never",
+            "--test-threads",
+            "1",
+        ]);
+        if scope == Scope::Exact {
+            command.arg("--exact").args(tests);
+        }
+        let output = command.output()?;
         let text = std::str::from_utf8(&output.stdout)?;
         if !output.status.success() {
             eprintln!(
@@ -140,8 +157,8 @@ pub fn capture(run: &str, plan: &[Case]) -> Result<Receipt> {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        let results =
-            parse(text, output.status.code()).map_err(|e| format!("{package}/{target}: {e}"))?;
+        let results = parse(text, output.status.code(), scope)
+            .map_err(|e| format!("{package}/{target}: {e}"))?;
         for (name, status) in results {
             rows.push((
                 [package.clone(), target.clone(), path.clone(), name],
@@ -159,7 +176,10 @@ mod tests {
     #[test]
     fn require_the_whole_output_and_successful_exit() {
         let good = "running 1 test\ntest a ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
-        assert_eq!(parse(good, Some(0)).unwrap()[0].1, "pass");
+        assert_eq!(
+            parse(good, Some(0), Scope::WholeTargets).unwrap()[0].1,
+            "pass"
+        );
         for bad in [
             good.replace("test a ... ok\n", ""),
             good.replace("1 passed", "2 passed"),
@@ -167,21 +187,34 @@ mod tests {
             good.replace("0.01s", ""),
             good.repeat(2),
         ] {
-            assert!(parse(&bad, Some(0)).is_err());
+            assert!(parse(&bad, Some(0), Scope::WholeTargets).is_err());
         }
         for exit in [None, Some(1), Some(101)] {
-            assert!(parse(good, exit).is_err());
+            assert!(parse(good, exit, Scope::WholeTargets).is_err());
         }
     }
 
     #[test]
     fn named_failure_does_not_promote_output_inside_panic_to_rows() {
         let text = "running 2 tests\ntest a ... FAILED\ntest b ... ignored, reason\nfailures:\ntest fake ... ok\ntest result: FAILED. 0 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s";
-        let rows = parse(text, Some(101)).unwrap();
+        let rows = parse(text, Some(101), Scope::WholeTargets).unwrap();
         assert_eq!(
             rows,
             [("a".into(), "fail".into()), ("b".into(), "ignored".into())]
         );
-        assert!(parse(text, Some(0)).is_err());
+        assert!(parse(text, Some(0), Scope::WholeTargets).is_err());
+    }
+
+    #[test]
+    fn exact_filter_may_find_no_matching_test_but_never_invents_one() {
+        let none = "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.00s";
+        assert!(parse(none, Some(0), Scope::WholeTargets).is_err());
+        assert!(parse(none, Some(0), Scope::Exact).unwrap().is_empty());
+        for invalid in ["-1", "1.2", "", "025", "+25"] {
+            assert!(parse(&none.replace("25", invalid), Some(0), Scope::Exact).is_err());
+        }
+        let failed = "running 1 test\ntest a ... FAILED\nfailures:\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s";
+        assert_eq!(parse(failed, Some(101), Scope::Exact).unwrap()[0].1, "fail");
+        assert!(parse(failed, Some(0), Scope::Exact).is_err());
     }
 }

@@ -14,7 +14,7 @@ fn generated_evidence(manifest: &Manifest, crates: &[Member]) -> Result<String, 
         # Verification plan and crate inventory\n\n\
         This lists the selected checks, not results. Use [the verification guide](verification.md) to run them.\n\n",
     );
-    for profile in ["quick", "ci", "performance", "release"] {
+    for profile in ["quick", "ci", "portable", "performance", "release"] {
         let tasks = manifest.resolve_profile(profile)?;
         let ids = tasks
             .iter()

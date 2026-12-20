@@ -1,5 +1,9 @@
 # Changelog — meros-codec-csr
 
+## Unreleased
+
+- Build the CSR v1 encoder and decoder with `core` and `alloc`. Keep the wire format, validation order and resource limits.
+
 ## 0.2.0
 
 - Check stream, string, payload and sequence limits before allocating during recovery.
