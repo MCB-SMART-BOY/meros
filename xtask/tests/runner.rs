@@ -272,6 +272,7 @@ fn repository_manifest_validates() {
         "lint-firmware-allocation",
         "lint-firmware-planned",
         "lint-firmware-recovery",
+        "lint-firmware-joint",
         "check-fallible-store",
         "check-proto-graph",
         "check-proto-serde",
@@ -326,6 +327,10 @@ fn repository_manifest_validates() {
                 | "audit-guard"
                 | "audit-history"
                 | "audit-reuse"
+                | "audit-evolution"
+                | "graph-impact"
+                | "firmware-joint"
+                | "lint-firmware-joint"
                 | "firmware-planned"
                 | "firmware-recovery"
                 | "lint-firmware-planned"
@@ -363,6 +368,9 @@ fn case_routes_reject_wrong_kind_or_missing_id_before_launch() {
         ("smoke", "audit-guard", true),
         ("smoke", "audit-history", true),
         ("smoke", "audit-reuse", true),
+        ("smoke", "audit-evolution", true),
+        ("smoke", "graph-impact", true),
+        ("smoke", "firmware-joint", true),
         ("smoke", "firmware-planned", true),
         ("smoke", "firmware-recovery", true),
         ("smoke", "firmware-allocation", true),
