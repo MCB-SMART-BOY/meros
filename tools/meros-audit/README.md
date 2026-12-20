@@ -175,3 +175,30 @@ cmp "$out/clean.json" "$out/replayed.json"
 [读取器](src/history.rs)要求基线所选用例全部通过，普通和覆盖图都绑定到该次运行，两个组件的观察格都完整。同版本同一批重复送达只算一次，冲突拒收。输出的 `accepted`、`stale`、`missing` 分别记录当前批、其他材料版本的批和空缺。`choices` 按组件列出三种候选集合。只按声明和只按最后一次观察均是试验对照。并集保留声明与各次命中，缺批时扩大到该批所有用例。新输入、未知组件和未执行的分支不能从未命中推出无依赖。
 
 `old.json` 与 `clean.json` 分别只看一版。`merged.json` 加入倒序、重复和旧版迟到。`gap.json` 故意缺少新版的一个批次。`measurements.json` 对照独立全跑和各策略的实际补跑结果。该命令只比较选例策略，不会改动 `combine` 的证据有效性判断，也不会自动批准改过的测试断言。
+
+<a id="reuse"></a>
+
+## 未参与采集的输入会漏掉哪些失败？
+
+用 `cargo xtask smoke audit-reuse` 实测[第九批对照](../../docs/engineering/reservations-reuse.md#holdout)。需要 `llvm-tools`。为保留回执，在仓库根目录使用一个新的外部目录。以下命令用 Bash 和 jq 离线复算两个选择。第二次判定只接收 `source.json`，可以移走所有覆盖文件。
+
+```bash
+out="$(mktemp -d)/reuse"
+manifest=tools/meros-audit/Cargo.toml
+cargo run -q --locked --manifest-path "$manifest" --example refresh -- --reuse --out "$out"
+audit=(cargo run -q --locked --manifest-path "$manifest" --bin meros-audit --)
+pairs=()
+for batch in "$out"/warm-history.*.json; do
+  name=${batch##*/warm-}
+  pairs+=("${name%.json}" "$batch")
+done
+"${audit[@]}" holdout "$out/warm.json" "$out/plan.json" "$out/unseen.json" \
+  "${pairs[@]}" > "$out/replayed.json"
+diff -u <(jq -S . "$out/warm-selection.json") <(jq -S . "$out/replayed.json")
+"${audit[@]}" source-only "$out/source.json" > "$out/control.json"
+diff -u <(jq -S . "$out/source-selection.json") <(jq -S . "$out/control.json")
+```
+
+`holdout CURRENT PLAN UNSEEN LABEL CAPTURE ...` 沿用 `history` 的校验。`UNSEEN` 是预留输入名称的 JSON 数组，须非空、不重复且与采集计划不相交。缺当前批次会拒绝比较。`target` 按包名和测试目标扩大历史并集。`review` 向并集加入待复核测试文件的全部用例。`source-only CURRENT` 只把这些用例加到声明上，当前材料由 `meros-materials current-guard` 生成。两条命令都仅读取文件，调用方仍需保证输入名与实际执行匹配。
+
+每次重跑用同一输入的普通回执作基线。`training.json` 保留每种准备方式的耗时，`measurements.json` 记录逐次选择数量、顺序、漏选编号与结果差异。`checkpoints.json` 和 `totals.json` 只累计执行与合并。计算[净节省](../../docs/engineering/reservations-reuse.md#cost)时，从完整重跑的 `elapsed_us` 减去策略的 `elapsed_us`、一次 `capture_us` 和一次 `selection_us`。冷、热分别结算。未指定 `--out` 时可直接读取日志中的 `training` 和各轮累计行。固定样本检查具体用例编号，防止两种扩大策略同时退化成完整重跑。

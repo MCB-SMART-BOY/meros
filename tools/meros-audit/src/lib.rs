@@ -9,7 +9,7 @@ mod wire;
 
 pub use audit::{assess_current, combine, compare};
 pub use guard::{Guard, trace_receipt};
-pub use history::{HistoryPlan, history, history_label};
+pub use history::{HistoryPlan, history, history_label, holdout, source_only};
 use meros_proto::read_json;
 pub use plan::COMPONENTS;
 pub use routes::{Route, RouteReceipt, Routes, SESSION, read_routes, route_component};

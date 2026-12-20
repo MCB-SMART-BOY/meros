@@ -7,11 +7,15 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
 
 const INDEXED: &str = "meros-query-indexed";
-type Batch = (String, PathBuf);
+pub(super) type Batch = (String, PathBuf);
 type Outcomes = BTreeMap<String, String>;
 
 fn gather(lab: &Lab, version: &str, plan: &HistoryPlan) -> Result<Vec<Batch>> {
     probes::install(lab, version)?;
+    capture(lab, version, plan)
+}
+
+pub(super) fn capture(lab: &Lab, version: &str, plan: &HistoryPlan) -> Result<Vec<Batch>> {
     fs::write(
         lab.out.join(format!("{version}.json")),
         lab.collect(&["current-guard"])?,
@@ -74,7 +78,7 @@ fn decide(lab: &Lab, version: &str, report: &str, batches: &[Batch]) -> Result<V
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-fn rerun(
+pub(super) fn rerun(
     lab: &Lab,
     component: &str,
     input: &str,
@@ -99,7 +103,7 @@ fn rerun(
             "capture76",
             &run,
         ]);
-    if policy != "full" {
+    if tests.len() != 76 {
         cmd.arg(tests.join(","));
     }
     let bytes = execute(&mut cmd)?;

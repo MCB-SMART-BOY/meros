@@ -13,8 +13,12 @@ use walkdir::WalkDir;
 mod guard;
 #[path = "refresh/history.rs"]
 mod history;
+#[path = "refresh/holdout.rs"]
+mod holdout;
 #[path = "refresh/probes.rs"]
 mod probes;
+#[path = "refresh/reuse.rs"]
+mod reuse;
 #[path = "refresh/routes.rs"]
 mod routes;
 
@@ -359,7 +363,12 @@ fn main() -> Result<()> {
     let mut routes = false;
     let mut guarded = false;
     let mut history = false;
+    let mut reuse = false;
     while let Some(flag) = args.next() {
+        if flag == "--reuse" && !reuse {
+            reuse = true;
+            continue;
+        }
         if flag == "--history" && !history {
             history = true;
             continue;
@@ -379,13 +388,13 @@ fn main() -> Result<()> {
             }
             _ => {
                 return Err(
-                    "usage: refresh [--out NEW] [--history | --guard | --routes | --historical FILE]".into(),
+                    "usage: refresh [--out NEW] [--reuse | --history | --guard | --routes | --historical FILE]".into(),
                 );
             }
         }
     }
     let repo = env::current_dir()?;
-    if [routes, guarded, history, historical.is_some()]
+    if [routes, guarded, history, reuse, historical.is_some()]
         .into_iter()
         .filter(|v| *v)
         .count()
@@ -425,7 +434,9 @@ fn main() -> Result<()> {
             ])
             .arg(&lab.target),
     )?;
-    if history {
+    if reuse {
+        reuse::run(&lab)
+    } else if history {
         history::run(&lab)
     } else if guarded {
         guard::run(&lab)

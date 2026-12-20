@@ -174,6 +174,87 @@ pub fn history(
     )
 }
 
+/// A control that can be computed without a single coverage receipt.
+pub fn source_only(now: &Basis) -> Result<Value> {
+    let selection = Selection::guarded()?;
+    now.check(&selection)?;
+    if !now.inputs.requested.is_empty() {
+        return Err("expected an unscoped baseline".into());
+    }
+    let guard = now
+        .inputs
+        .guard
+        .as_ref()
+        .ok_or("expected guarded declarations")?;
+    let unreviewed: Cases = selection
+        .cases
+        .iter()
+        .filter(|(_, [_, _, file, _])| {
+            selection.policy.reviewed.get(file) != now.inputs.tests.get(file)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    let mut choices = BTreeMap::new();
+    for component in WATCH {
+        let declared: Cases = guard.declared(component).iter().cloned().collect();
+        choices.insert(
+            component,
+            json!({"declared":declared,"source": &declared | &unreviewed}),
+        );
+    }
+    Ok(json!({"version":now.run("history")?,"choices":choices,"unreviewed":unreviewed}))
+}
+
+/// Freeze choices before running a held-out input. This is a comparison of
+/// diagnostic reruns. It never grants review to an edited test.
+pub fn holdout(
+    now: &Basis,
+    plan: &HistoryPlan,
+    unseen: &[String],
+    deliveries: impl IntoIterator<Item = Result<(String, Capture)>>,
+) -> Result<Value> {
+    separate_inputs(plan, unseen)?;
+    let mut report = history(now, plan, deliveries)?;
+    if report["missing"] != json!([]) {
+        return Err("holdout comparison requires complete training observations".into());
+    }
+    let selection = Selection::guarded()?;
+    let control = source_only(now)?;
+    let unreviewed: Cases = serde_json::from_value(control["unreviewed"].clone())?;
+    for component in WATCH {
+        let policies = &mut report["choices"][component];
+        let union: Cases = serde_json::from_value(policies["union"].clone())?;
+        // A Cargo test target is local to a package.
+        let targets: BTreeSet<_> = union.iter().map(|id| &selection.cases[id][..2]).collect();
+        let siblings: Cases = selection
+            .cases
+            .iter()
+            .filter(|(_, case)| targets.contains(&case[..2]))
+            .map(|(id, _)| id.clone())
+            .collect();
+        policies["target"] = json!(siblings);
+        policies["review"] = json!(&union | &unreviewed);
+        // Control without LLVM. Do not consult hits for this selection.
+        policies["source"] = control["choices"][component]["source"].clone();
+        policies["full"] = json!(selection.cases.keys().collect::<Vec<_>>());
+    }
+    report["unreviewed"] = json!(unreviewed);
+    report["unseen"] = json!(unseen);
+    Ok(report)
+}
+
+fn separate_inputs(plan: &HistoryPlan, unseen: &[String]) -> Result<()> {
+    let mut known: BTreeSet<_> = plan.inputs.iter().collect();
+    if unseen.is_empty()
+        || unseen
+            .iter()
+            .any(|name| history_label(1, name, 1).is_err() || !known.insert(name))
+    {
+        return Err("expected distinct held-out inputs disjoint from training".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,6 +293,10 @@ mod tests {
             batches: vec![selection.cases.keys().cloned().collect()],
         };
         assert_eq!(plan.scopes(&selection)?.len(), 1);
+        assert!(separate_inputs(&plan, &[]).is_err());
+        assert!(separate_inputs(&plan, &["one".into()]).is_err());
+        assert!(separate_inputs(&plan, &["two".into(), "two".into()]).is_err());
+        separate_inputs(&plan, &["two".into()])?;
         plan.inputs.push("one".into());
         assert!(plan.scopes(&selection).is_err());
         plan.inputs.pop();

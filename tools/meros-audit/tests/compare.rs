@@ -953,6 +953,36 @@ fn coverage_labels_cannot_bypass_the_runtime_input_check() {
 }
 
 #[test]
+fn source_control_keeps_declarations_and_every_case_in_an_edited_file() {
+    use meros_audit::{SESSION, source_only};
+    let mut current = guarded();
+    current["inputs"]["requested"] = json!([]);
+    let check = |value: &Value| source_only(&serde_json::from_value(value.clone()).unwrap());
+    let clean = check(&current).unwrap();
+    assert_eq!(clean["unreviewed"], json!([]));
+    assert_eq!(
+        clean["choices"][SESSION]["source"],
+        json!(["c035", "c036", "c037", "c038"])
+    );
+    current["inputs"]["tests"]["crates/meros-core/tests/derivation_reference.rs"] =
+        json!(digest(b"unseen path"));
+    let report = check(&current).unwrap();
+    let edited: Vec<_> = (51..=58).map(|n| format!("c{n:03}")).collect();
+    assert_eq!(report["unreviewed"], json!(edited));
+    assert_eq!(
+        report["choices"]["meros-query-indexed"]["source"],
+        json!(edited)
+    );
+    let both: Vec<_> = (35..=38)
+        .chain(51..=58)
+        .map(|n| format!("c{n:03}"))
+        .collect();
+    assert_eq!(report["choices"][SESSION]["source"], json!(both));
+    current["inputs"]["requested"] = json!(["c053"]);
+    assert!(check(&current).is_err());
+}
+
+#[test]
 fn history_binds_each_slot_before_deduplicating_or_expiring_it() {
     use meros_audit::{HistoryPlan, history, history_label, read_capture, trace_receipt};
     let mut current = guarded();
@@ -999,6 +1029,21 @@ fn history_binds_each_slot_before_deduplicating_or_expiring_it() {
         )
     };
     let first = make(&label, true, false);
+    let incomplete = meros_audit::holdout(
+        &now,
+        &plan,
+        &["unseen".into()],
+        [Ok((
+            label.clone(),
+            read_capture(&current_bytes(&first.1)[..]).unwrap(),
+        ))],
+    );
+    assert!(
+        incomplete
+            .unwrap_err()
+            .to_string()
+            .contains("complete training")
+    );
     let last = make(&later, false, false);
     let stale = make(&label, true, true);
     let valid = check(vec![
