@@ -1,6 +1,7 @@
 //! Application-owned policy over independent meros-proto deliveries.
 mod audit;
 mod guard;
+mod history;
 mod plan;
 mod routes;
 mod store;
@@ -8,6 +9,7 @@ mod wire;
 
 pub use audit::{assess_current, combine, compare};
 pub use guard::{Guard, trace_receipt};
+pub use history::{HistoryPlan, history, history_label};
 use meros_proto::read_json;
 pub use plan::COMPONENTS;
 pub use routes::{Route, RouteReceipt, Routes, SESSION, read_routes, route_component};

@@ -272,6 +272,10 @@ fn invoke(tool: &str, args: &[&str]) -> Result<Vec<u8>> {
 }
 
 fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<()> {
+    // Only the input-aware collector can issue observations for these slots.
+    if label.is_some_and(|name| name.starts_with("history.")) && command != "capture-history" {
+        return Err("history.* labels are reserved for capture-history".into());
+    }
     if !Path::new("xtask/tasks.toml").is_file() {
         return Err("start at the Meros repository root".into());
     }
@@ -279,7 +283,9 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
         "capture" | "current" => Selection::load()?,
         "current-store" | "capture-store" | "verify-store" => Selection::integrated()?,
         "current-routes" | "capture-routes" | "verify-routes" => Selection::routed()?,
-        "current-guard" | "capture-guard" | "verify-guard" => Selection::guarded()?,
+        "current-guard" | "capture-guard" | "verify-guard" | "capture-history" => {
+            Selection::guarded()?
+        }
         _ => Selection::extended()?,
     };
     let base = command == "capture73" || subset == Some("73") && selection.includes_store();
@@ -338,10 +344,23 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
             if mode == "capture76" && subset.is_some() {
                 args.push(&ids);
             }
+            let start = std::time::Instant::now();
             let bytes = invoke("meros-evidence", &args)?;
+            let ordinary = start.elapsed();
             receipt = Some(read_object(&bytes[..], 4 * 1024 * 1024)?);
             if selection.includes_guard() {
+                let start = std::time::Instant::now();
                 trace = Some(trace_receipt(&run, &invoke("meros-trace", &[&ids])?)?);
+                if command == "capture-history" {
+                    let trace_time = start.elapsed();
+                    eprintln!(
+                        "{}",
+                        serde_json::json!({"label":label,"tests":tests.len(),
+                        "ordinary_us":ordinary.as_micros(),"trace_us":trace_time.as_micros(),
+                        "ordinary_bytes":serde_json::to_vec(&receipt)?.len(),
+                        "trace_bytes":serde_json::to_vec(&trace)?.len()})
+                    );
+                }
             }
         }
         if scope.iter().any(|id| id == STORE) {
@@ -421,13 +440,20 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
+        [cmd, slot, input, batch, ids] if cmd == "capture-history" => (|| -> Result<()> {
+            let label = meros_audit::history_label(slot.parse()?, input, batch.parse()?)?;
+            if std::env::var("MEROS_TRIAL_INPUT").as_deref() != Ok(input.as_str()) {
+                return Err("MEROS_TRIAL_INPUT must match the history slot".into());
+            }
+            collect(cmd, Some(&label), Some(ids))
+        })(),
         [cmd] if matches!(cmd.as_str(), "current" | "current76" | "current-store" | "current-routes" | "current-guard") => collect(cmd, None, None),
         [cmd] if matches!(cmd.as_str(), "verify-store" | "verify-routes" | "verify-guard") => collect(cmd, Some("verify"), None),
         [cmd, label] if matches!(cmd.as_str(), "capture" | "capture73" | "capture76" | "capture-store" | "capture-routes" | "capture-guard") => {
             collect(cmd, Some(label), None)
         }
         [cmd, label, ids] if matches!(cmd.as_str(), "capture76" | "capture-store" | "capture-routes" | "capture-guard") => collect(cmd, Some(label), Some(ids)),
-        _ => Err("usage: meros-materials capture|capture73|capture76 RUN [IDS for capture76] | capture-store|capture-routes|capture-guard RUN [73|76|IDS] | current|current76|current-store|current-routes|current-guard|verify-store|verify-routes|verify-guard".into()),
+        _ => Err("usage: meros-materials capture-history SLOT INPUT BATCH IDS | capture|capture73|capture76 RUN [IDS for capture76] | capture-store|capture-routes|capture-guard RUN [73|76|IDS] | current|current76|current-store|current-routes|current-guard|verify-store|verify-routes|verify-guard".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

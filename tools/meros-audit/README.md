@@ -146,3 +146,32 @@ jq '{complete,undeclared:.guard.undeclared,failures:(.observed | with_entries(se
 扫描跳过 `.git`、`target`、指定构建目录和 `.agents/state`，不接收符号链接。两次扫描无法排除中途修改又还原。指纹用于发现误配，不认证提供者，也不封存工具链、环境或外部依赖内容。调用者仍需信任采集者并确认当前材料的时点。
 
 [离线 CLI 测试](tests/compare.rs) · [隔离复跑程序](examples/refresh.rs) · [验证指南](../../docs/engineering/verification.md)
+
+<a id="history"></a>
+
+## 组合多次覆盖观察
+
+`cargo xtask smoke audit-history` 运行[第八批对照](../../docs/engineering/allocation-history.md#history)。需要当前 Rust 的 `llvm-tools`。要保留每批输入、选择、计时和真实测试回执，在仓库根目录运行下列命令。请使用尚不存在的仓库外目录。
+
+```sh
+out="$(mktemp -d)/coverage"
+cargo run -q --locked --manifest-path tools/meros-audit/Cargo.toml \
+  --example refresh -- --history --out "$out"
+cargo run -q --locked --manifest-path tools/meros-audit/Cargo.toml \
+  --bin meros-audit -- history "$out/v2.json" "$out/plan.json" \
+  history.3.indexed.2 "$out/v2-history.3.indexed.2.json" \
+  history.3.indexed.1 "$out/v2-history.3.indexed.1.json" \
+  history.2.session.2 "$out/v2-history.2.session.2.json" \
+  history.2.session.1 "$out/v2-history.2.session.1.json" \
+  history.1.idle.2 "$out/v2-history.1.idle.2.json" \
+  history.1.idle.1 "$out/v2-history.1.idle.1.json" > "$out/replayed.json"
+cmp "$out/clean.json" "$out/replayed.json"
+```
+
+离线端只需 `meros-audit history CURRENT PLAN LABEL CAPTURE ...`。调用方提供受信任的当前基线和计划，至少提供一份回执。计划的 `inputs` 按观察顺序排列，输入名唯一，`batches` 对 76 项测试做无遗漏、无重叠的划分。每个输入走完各批。编号从 1 开始，标签为 `history.输入序号.输入名.批号`。生产端使用 `meros-materials capture-history SLOT INPUT BATCH IDS`，环境变量 `MEROS_TRIAL_INPUT` 必须与输入名相符，`IDS` 为逗号分隔的用例编号。普通和插桩子进程继承该输入。标准输出为材料，标准错误另记各阶段微秒数与紧凑回执字节数。
+
+`history.` 前缀保留给 `capture-history`，其他采集模式不能借用它。冲突检查同时覆盖旧版本，避免把同一旧批次的两种观察静默折叠。输入标签和材料指纹用于发现误配，无法证明不受信任的采集者确实运行了指定输入。
+
+[读取器](src/history.rs)要求基线所选用例全部通过，普通和覆盖图都绑定到该次运行，两个组件的观察格都完整。同版本同一批重复送达只算一次，冲突拒收。输出的 `accepted`、`stale`、`missing` 分别记录当前批、其他材料版本的批和空缺。`choices` 按组件列出三种候选集合。只按声明和只按最后一次观察均是试验对照。并集保留声明与各次命中，缺批时扩大到该批所有用例。新输入、未知组件和未执行的分支不能从未命中推出无依赖。
+
+`old.json` 与 `clean.json` 分别只看一版。`merged.json` 加入倒序、重复和旧版迟到。`gap.json` 故意缺少新版的一个批次。`measurements.json` 对照独立全跑和各策略的实际补跑结果。该命令只比较选例策略，不会改动 `combine` 的证据有效性判断，也不会自动批准改过的测试断言。

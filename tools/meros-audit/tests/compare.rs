@@ -927,3 +927,105 @@ fn missing_coverage_is_never_a_miss_and_ids_remain_local() {
     bad["inputs"]["guard"]["inventory"]["chain"]["degree"] = json!(0);
     refused(combine_runs(&bad, RUN, &base, None));
 }
+
+#[test]
+fn coverage_labels_cannot_bypass_the_runtime_input_check() {
+    for (args, expected) in [
+        (
+            vec!["capture-guard", "history.2.session.2", "c039"],
+            "reserved",
+        ),
+        (
+            vec!["capture-history", "2", "session", "2", "c039"],
+            "MEROS_TRIAL_INPUT",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_meros-materials"))
+            .env("MEROS_TRIAL_INPUT", "idle")
+            .env("PATH", "")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8(output.stderr).unwrap().contains(expected));
+    }
+}
+
+#[test]
+fn history_binds_each_slot_before_deduplicating_or_expiring_it() {
+    use meros_audit::{HistoryPlan, history, history_label, read_capture, trace_receipt};
+    let mut current = guarded();
+    current["inputs"]["requested"] = json!([]);
+    let now: Basis = serde_json::from_value(current.clone()).unwrap();
+    let plan = HistoryPlan {
+        inputs: vec!["on".into(), "off".into()],
+        batches: vec![
+            vec!["c001".into()],
+            (2..=76).map(|n| format!("c{n:03}")).collect(),
+        ],
+    };
+    let label = history_label(1, "on", 1).unwrap();
+    let later = history_label(2, "off", 1).unwrap();
+    let make = |label: &str, hit: bool, stale: bool| {
+        let mut scoped = current.clone();
+        scoped["inputs"]["requested"] = json!(["c001"]);
+        if stale {
+            scoped["inputs"]["implementation"] = json!(digest(b"previous"));
+        }
+        let mut data = capture_for(&scoped, label, &[]);
+        let hit = if hit {
+            vec!["meros-query-indexed"]
+        } else {
+            vec![]
+        };
+        let probes = json!({"c001":{"hit":hit,"status":"pass"}});
+        data["trace"] = json!(
+            trace_receipt(
+                data["receipt"]["run"].as_str().unwrap(),
+                &current_bytes(&probes)
+            )
+            .unwrap()
+        );
+        (label.to_string(), data)
+    };
+    let check = |items: Vec<(String, Value)>| {
+        history(
+            &now,
+            &plan,
+            items
+                .into_iter()
+                .map(|(name, data)| Ok((name, read_capture(&current_bytes(&data)[..])?))),
+        )
+    };
+    let first = make(&label, true, false);
+    let last = make(&later, false, false);
+    let stale = make(&label, true, true);
+    let valid = check(vec![
+        last.clone(),
+        first.clone(),
+        first.clone(),
+        stale.clone(),
+    ])
+    .unwrap();
+    assert_eq!(valid["accepted"], json!([label, later]));
+    assert_eq!(valid["stale"].as_array().unwrap().len(), 1);
+    assert_eq!(valid["choices"]["meros-query-indexed"]["latest"], json!([]));
+    assert_eq!(
+        valid["choices"]["meros-query-indexed"]["union"]
+            .as_array()
+            .unwrap()
+            .len(),
+        76
+    );
+    let gap = check(vec![last, stale]).unwrap();
+    assert_eq!(gap["missing"].as_array().unwrap().len(), 3);
+    assert_eq!(gap["accepted"], json!([later]));
+    assert!(check(vec![first.clone(), make(&label, false, false)]).is_err());
+    assert!(check(vec![make(&label, true, true), make(&label, false, true)]).is_err());
+    assert!(check(vec![(later, first.1.clone())]).is_err());
+    assert!(check(vec![make("history.1.on.2", true, false)]).is_err());
+    let mut invalid = first;
+    records(&mut invalid.1["trace"]["graph"]).pop();
+    assert!(check(vec![invalid]).is_err());
+}

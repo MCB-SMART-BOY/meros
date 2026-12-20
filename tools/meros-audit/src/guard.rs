@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const CONTRACT: &str = "urn:example:meros:case-coverage:1";
 const INDEXED: &str = "meros-query-indexed";
-const WATCH: [&str; 2] = [INDEXED, SESSION];
+pub(crate) const WATCH: [&str; 2] = [INDEXED, SESSION];
 const PAIR: &[(&str, &str)] = &[("case", "case"), ("component", "component")];
 const COVERAGE: Profile = Profile {
     contract: CONTRACT,

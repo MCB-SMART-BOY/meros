@@ -1,5 +1,5 @@
 //! Offline only. The caller supplies the expected labels and material files.
-use meros_audit::{LIMIT, Result, combine, compare, read_capture, read_current};
+use meros_audit::{LIMIT, Result, combine, compare, history, read_capture, read_current};
 use std::{ffi::OsStr, fs::File, io, process::ExitCode};
 
 fn label(name: &OsStr) -> Result<&str> {
@@ -10,6 +10,17 @@ fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let report =
         match args.as_slice() {
+            [cmd, current, plan, pairs @ ..] if cmd == "history" && !pairs.is_empty() => {
+                let (pairs, rest) = pairs.as_chunks::<2>();
+                if !rest.is_empty() {
+                    return Err("history expects label and capture pairs".into());
+                }
+                history(&read_current(File::open(current)?)?,
+                    &meros_proto::read_object(File::open(plan)?, 65536)?,
+                    pairs.iter().map(|pair| {
+                        Ok((label(&pair[0])?.to_owned(), read_capture(File::open(&pair[1])?)?))
+                    }))?
+            }
             [name, capture, current] => compare(
                 label(name)?,
                 &read_capture(File::open(capture)?)?,
@@ -31,7 +42,7 @@ fn run() -> Result<()> {
                 )?
             }
             _ => return Err(
-                "usage: meros-audit RUN CAPTURE CURRENT | combine CURRENT RUN BASE [RUN REPAIR]"
+                "usage: meros-audit RUN CAPTURE CURRENT | combine CURRENT RUN BASE [RUN REPAIR] | history CURRENT PLAN LABEL CAPTURE ..."
                     .into(),
             ),
         };

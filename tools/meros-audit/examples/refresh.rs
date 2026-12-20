@@ -11,6 +11,10 @@ use walkdir::WalkDir;
 
 #[path = "refresh/guard.rs"]
 mod guard;
+#[path = "refresh/history.rs"]
+mod history;
+#[path = "refresh/probes.rs"]
+mod probes;
 #[path = "refresh/routes.rs"]
 mod routes;
 
@@ -354,7 +358,12 @@ fn main() -> Result<()> {
     let (mut out, mut historical) = (None, None);
     let mut routes = false;
     let mut guarded = false;
+    let mut history = false;
     while let Some(flag) = args.next() {
+        if flag == "--history" && !history {
+            history = true;
+            continue;
+        }
         if flag == "--guard" && !guarded {
             guarded = true;
             continue;
@@ -370,13 +379,18 @@ fn main() -> Result<()> {
             }
             _ => {
                 return Err(
-                    "usage: refresh [--out NEW] [--guard | --routes | --historical FILE]".into(),
+                    "usage: refresh [--out NEW] [--history | --guard | --routes | --historical FILE]".into(),
                 );
             }
         }
     }
     let repo = env::current_dir()?;
-    if (routes || guarded) && historical.is_some() || routes && guarded {
+    if [routes, guarded, history, historical.is_some()]
+        .into_iter()
+        .filter(|v| *v)
+        .count()
+        > 1
+    {
         return Err("choose one comparison mode".into());
     }
     if !repo.join("xtask/tasks.toml").is_file() {
@@ -411,7 +425,9 @@ fn main() -> Result<()> {
             ])
             .arg(&lab.target),
     )?;
-    if guarded {
+    if history {
+        history::run(&lab)
+    } else if guarded {
         guard::run(&lab)
     } else if routes {
         routes::run(&lab)
