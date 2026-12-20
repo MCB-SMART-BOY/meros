@@ -20,6 +20,10 @@ pub(super) fn capture(lab: &Lab, version: &str, plan: &HistoryPlan) -> Result<Ve
         lab.out.join(format!("{version}.json")),
         lab.collect(&["current-guard"])?,
     )?;
+    capture_batches(lab, version, plan)
+}
+
+pub(super) fn capture_batches(lab: &Lab, version: &str, plan: &HistoryPlan) -> Result<Vec<Batch>> {
     let mut batches = Vec::new();
     let mut costs = Vec::new();
     for (i, input) in plan.inputs.iter().enumerate() {
@@ -85,10 +89,20 @@ pub(super) fn rerun(
     policy: &str,
     tests: &[String],
 ) -> Result<Outcomes> {
+    let run = format!("{component}.{input}.{policy}");
+    execute_cases(lab, input, &run, &run, tests)
+}
+
+pub(super) fn execute_cases(
+    lab: &Lab,
+    input: &str,
+    stem: &str,
+    run: &str,
+    tests: &[String],
+) -> Result<Outcomes> {
     if tests.is_empty() {
         return Ok(Outcomes::new());
     }
-    let run = format!("{component}.{input}.{policy}");
     let mut cmd = Command::new("cargo");
     cmd.current_dir(&lab.source)
         .env("CARGO_TARGET_DIR", &lab.target)
@@ -101,14 +115,14 @@ pub(super) fn rerun(
             "tools/meros-evidence/Cargo.toml",
             "--",
             "capture76",
-            &run,
+            run,
         ]);
     if tests.len() != 76 {
         cmd.arg(tests.join(","));
     }
     let bytes = execute(&mut cmd)?;
-    fs::write(lab.out.join(format!("{run}.json")), &bytes)?;
-    Selection::extended()?.outcomes(&read_object(&bytes[..], 4 * 1024 * 1024)?, &run, tests)
+    fs::write(lab.out.join(format!("{stem}.json")), &bytes)?;
+    Selection::extended()?.outcomes(&read_object(&bytes[..], 4 * 1024 * 1024)?, run, tests)
 }
 
 fn compare(lab: &Lab, plan: &HistoryPlan, choices: &Value) -> Result<()> {

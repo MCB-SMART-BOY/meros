@@ -983,6 +983,40 @@ fn source_control_keeps_declarations_and_every_case_in_an_edited_file() {
 }
 
 #[test]
+fn consecutive_versions_invalidate_the_dispatcher_but_keep_the_reviewed_cases() {
+    let mut old = guarded();
+    old["inputs"]["requested"] = json!([]);
+    let check = |v: &Value| {
+        meros_audit::evolution(
+            &serde_json::from_value(old.clone()).unwrap(),
+            &serde_json::from_value(v.clone()).unwrap(),
+            vec![],
+        )
+    };
+    let unchanged = check(&old).unwrap();
+    assert_eq!(unchanged["choices"]["plain"]["domain"], json!([]));
+    let mut new = old.clone();
+    new["inputs"]["components"]["meros-query-indexed"] = json!(digest(b"empty scan"));
+    let callee = check(&new).unwrap();
+    assert_eq!(callee["global"], false);
+    assert_eq!(callee["choices"]["indexed"]["source"], json!([]));
+    let range: Vec<_> = (24..=58).map(|i| format!("c{i:03}")).collect();
+    assert_eq!(callee["choices"]["indexed"]["domain"], json!(range));
+    new["inputs"]["implementation"] = json!(digest(b"new dispatch"));
+    let caller = check(&new).unwrap();
+    assert_eq!(caller["global"], true);
+    assert_eq!(
+        caller["choices"]["auto"]["source"]
+            .as_array()
+            .unwrap()
+            .len(),
+        76
+    );
+    new["inputs"]["tests"][CONTRACTS] = json!(digest(b"unreviewed"));
+    assert!(check(&new).is_err());
+}
+
+#[test]
 fn history_binds_each_slot_before_deduplicating_or_expiring_it() {
     use meros_audit::{HistoryPlan, history, history_label, read_capture, trace_receipt};
     let mut current = guarded();

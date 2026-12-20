@@ -3,7 +3,8 @@ use meros_audit::{LIMIT, Result, combine, compare, history, holdout, read_captur
 use std::{ffi::OsStr, fs::File, io, process::ExitCode};
 
 const USAGE: &str = "usage: meros-audit RUN CAPTURE CURRENT | combine CURRENT RUN BASE [RUN REPAIR] | \
-    source-only CURRENT | history CURRENT PLAN LABEL CAPTURE ... | holdout CURRENT PLAN UNSEEN LABEL CAPTURE ...";
+    source-only CURRENT | history CURRENT PLAN LABEL CAPTURE ... | holdout CURRENT PLAN UNSEEN LABEL CAPTURE ... | \
+    evolution PREVIOUS CURRENT [PLAIN SESSION INDEXED AUTO] | file-delta PREVIOUS CURRENT";
 
 fn label(name: &OsStr) -> Result<&str> {
     name.to_str().ok_or_else(|| "expected UTF-8 label".into())
@@ -12,6 +13,23 @@ fn label(name: &OsStr) -> Result<&str> {
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let report = match args.as_slice() {
+        [cmd, previous, current] if cmd == "file-delta" => meros_audit::file_delta(
+            &meros_proto::read_object(File::open(previous)?, LIMIT)?,
+            &meros_proto::read_object(File::open(current)?, LIMIT)?,
+        )?,
+        [cmd, previous, current, samples @ ..] if cmd == "evolution" => {
+            if !matches!(samples.len(), 0 | 4) {
+                return Err(USAGE.into());
+            }
+            meros_audit::evolution(
+                &read_current(File::open(previous)?)?,
+                &read_current(File::open(current)?)?,
+                samples
+                    .iter()
+                    .map(|path| read_capture(File::open(path)?))
+                    .collect::<Result<_>>()?,
+            )?
+        }
         [cmd, current] if cmd == "source-only" => {
             meros_audit::source_only(&read_current(File::open(current)?)?)?
         }

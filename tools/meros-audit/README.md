@@ -202,3 +202,44 @@ diff -u <(jq -S . "$out/source-selection.json") <(jq -S . "$out/control.json")
 `holdout CURRENT PLAN UNSEEN LABEL CAPTURE ...` 沿用 `history` 的校验。`UNSEEN` 是预留输入名称的 JSON 数组，须非空、不重复且与采集计划不相交。缺当前批次会拒绝比较。`target` 按包名和测试目标扩大历史并集。`review` 向并集加入待复核测试文件的全部用例。`source-only CURRENT` 只把这些用例加到声明上，当前材料由 `meros-materials current-guard` 生成。两条命令都仅读取文件，调用方仍需保证输入名与实际执行匹配。
 
 每次重跑用同一输入的普通回执作基线。`training.json` 保留每种准备方式的耗时，`measurements.json` 记录逐次选择数量、顺序、漏选编号与结果差异。`checkpoints.json` 和 `totals.json` 只累计执行与合并。计算[净节省](../../docs/engineering/reservations-reuse.md#cost)时，从完整重跑的 `elapsed_us` 减去策略的 `elapsed_us`、一次 `capture_us` 和一次 `selection_us`。冷、热分别结算。未指定 `--out` 时可直接读取日志中的 `training` 和各轮累计行。固定样本检查具体用例编号，防止两种扩大策略同时退化成完整重跑。
+
+<a id="evolution"></a>
+
+## 连续改实现时，哪些错误会留在缓存里？
+
+`cargo xtask smoke audit-evolution` 在仓库外的临时副本里替换推导入口，切换会话和索引路径。它检查八个测试文件与仓库及审查摘要逐字节一致，保持原 73 项与扩展 76 项计划。先取得四份初始全量回执，再比较 16 次版本转换。需要 Rust 的 `llvm-tools`。要保存回执，使用仓库外尚不存在的目录。
+
+```bash
+out="$(mktemp -d)/evolution"
+cargo run -q --locked --manifest-path tools/meros-audit/Cargo.toml \
+  --example refresh -- --evolution --out "$out"
+```
+
+比较 `v07` 切换自动分派后第一次修改会话的三份报告。以下 Bash 命令在仓库根目录执行。离线判定只需要 `meros-audit` 和列出的材料。
+
+```bash
+set -eo pipefail
+manifest=tools/meros-audit/Cargo.toml
+audit=(cargo run -q --locked --manifest-path "$manifest" --bin meros-audit --)
+"${audit[@]}" file-delta "$out/v07-files.json" "$out/v08-files.json" > "$out/files.json"
+cmp "$out/files.json" "$out/v08-delta.json"
+for seed in v00 v07; do
+  mode=frozen
+  if [[ "$seed" == v07 ]]; then mode=renew; fi
+  "${audit[@]}" evolution "$out/v07.json" "$out/v08.json" \
+    "$out/$seed-history.1.plain.1.json" "$out/$seed-history.2.session.1.json" \
+    "$out/$seed-history.3.indexed.1.json" "$out/$seed-history.4.auto.1.json" \
+    > "$out/replay-$mode.json"
+  cmp "$out/replay-$mode.json" "$out/v08-$mode.json"
+done
+"${audit[@]}" evolution "$out/v07.json" "$out/v08.json" > "$out/replay-source.json"
+cmp "$out/replay-source.json" "$out/v08-source.json"
+```
+
+- `evolution PREVIOUS CURRENT` 只看当前和上版材料。声明策略 `source` 根据变化组件取声明集合。领域策略 `domain` 还包括计划中依赖传递推导的两个目标。在本次受控实验里，新增调用都从这两个目标的推导入口进入。若分派器或两个组件以外的材料变更，两种策略都扩大为完整计划。
+- 附加的四份校准必须是同一版的完整通过回执，按 `plain`、`session`、`indexed`、`auto` 交付，名次与输入标签绑定。读者先检查每个普通回执和 LLVM 观察的范围与运行身份，再计算 `prediction`。实验故意保留不合时宜的旧预测作反例。`calibrated` 表示排除两个受测组件后其余材料一致，无法保证组件内部没有新路径。
+- `file-delta PREVIOUS CURRENT` 仅接受两份受信任的完整仓库文件清单。收集器忽略构建目录，逐文件计算内容指纹。只有受测的两个文件发生变化才选择相应领域的 35 项，其他路径的变化扩大至 76 项。测试文件偏离审查摘要、缺少关键输入或指纹无效则拒绝。本对照假设文件清单、输入配置和调用范围可信，不能判断其他可执行环境的变化，也不替代正式审查。
+- 普通回执的运行标识由版本、配置、策略和完整材料指纹组成。`missed` 比较相邻两次完整结果与本轮选择，`stale` 比较本策略更新后的缓存与本版完整结果。漏选一个修复可能使旧的通过重新碰巧答对，两列须分别核对。
+- `costs.json` 按版本记录测试预构建、材料、采集与选例。每版先确定选择，执行各策略，最后才在指定的健康版本重新采集。因为 `file-delta` 在全部输入上与 `domain` 的具体选择相同，单独测量清单获取与判定费用，复用同一组重跑时间。详见[累计计费](../../docs/engineering/rollback-evolution.md#cost)。
+
+[离线选择](src/evolution.rs) · [版本序列与计时](examples/refresh/evolution.rs) · [实验结果](../../docs/engineering/rollback-evolution.md#versions)

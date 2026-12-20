@@ -12,7 +12,7 @@ const POLICIES: [&str; 7] = [
 type Outcomes = BTreeMap<String, String>;
 type Choices = BTreeMap<String, BTreeMap<String, Vec<String>>>;
 
-fn save(lab: &Lab, name: &str, value: &impl Serialize) -> Result<()> {
+pub(super) fn save(lab: &Lab, name: &str, value: &impl Serialize) -> Result<()> {
     fs::write(
         lab.out.join(format!("{name}.json")),
         serde_json::to_vec_pretty(value)?,

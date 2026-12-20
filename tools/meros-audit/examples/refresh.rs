@@ -9,6 +9,8 @@ use std::{
 };
 use walkdir::WalkDir;
 
+#[path = "refresh/evolution.rs"]
+mod evolution;
 #[path = "refresh/guard.rs"]
 mod guard;
 #[path = "refresh/history.rs"]
@@ -364,7 +366,12 @@ fn main() -> Result<()> {
     let mut guarded = false;
     let mut history = false;
     let mut reuse = false;
+    let mut evolution = false;
     while let Some(flag) = args.next() {
+        if flag == "--evolution" && !evolution {
+            evolution = true;
+            continue;
+        }
         if flag == "--reuse" && !reuse {
             reuse = true;
             continue;
@@ -388,16 +395,23 @@ fn main() -> Result<()> {
             }
             _ => {
                 return Err(
-                    "usage: refresh [--out NEW] [--reuse | --history | --guard | --routes | --historical FILE]".into(),
+                    "usage: refresh [--out NEW] [--evolution | --reuse | --history | --guard | --routes | --historical FILE]".into(),
                 );
             }
         }
     }
     let repo = env::current_dir()?;
-    if [routes, guarded, history, reuse, historical.is_some()]
-        .into_iter()
-        .filter(|v| *v)
-        .count()
+    if [
+        routes,
+        guarded,
+        history,
+        reuse,
+        evolution,
+        historical.is_some(),
+    ]
+    .into_iter()
+    .filter(|v| *v)
+    .count()
         > 1
     {
         return Err("choose one comparison mode".into());
@@ -434,7 +448,9 @@ fn main() -> Result<()> {
             ])
             .arg(&lab.target),
     )?;
-    if reuse {
+    if evolution {
+        evolution::run(&lab)
+    } else if reuse {
         reuse::run(&lab)
     } else if history {
         history::run(&lab)
