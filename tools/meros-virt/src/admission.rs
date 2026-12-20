@@ -58,6 +58,43 @@ struct Case {
 }
 
 impl Case {
+    fn setup(nodes: u64, width: usize, batch: u64) -> Result<(Self, DefaultMerosCore), MerosError> {
+        let (mut core, source, target, edge) = fixture()?;
+        let store = core.store_mut();
+        store.register_type::<Vec<u8>>("blob")?;
+        for raw in 4..nodes + 2 {
+            store.insert(raw, Provenance::Declared)?;
+        }
+        Ok((
+            Self {
+                nodes,
+                width,
+                batch,
+                source,
+                target,
+                edge,
+            },
+            core,
+        ))
+    }
+
+    fn plan(&self, core: &DefaultMerosCore, layout: Layout) -> Result<usize, MerosError> {
+        self.check(core, State::Initial)?;
+        let (free, largest) = HEAP.space();
+        // Fixture policy: a base allowance plus payload and bookkeeping per
+        // insertion. Calibrated for this workload, not a general Store bound.
+        let budget = 2 * KIB + self.batch as usize * (self.width + 512);
+        let _ = writeln!(
+            Serial,
+            "PLAN nodes={} width={} batch={} layout={layout:?} free={free} largest={largest} budget={budget} revision={}",
+            self.nodes,
+            self.width,
+            self.batch,
+            core.store().revision().as_u64()
+        );
+        Ok(budget)
+    }
+
     fn check(&self, core: &DefaultMerosCore, state: State) -> Result<(), MerosError> {
         let store = core.store();
         let first = self.nodes + 2;
@@ -151,43 +188,43 @@ impl Case {
         Ok(())
     }
 
-    fn retry(&self, core: &mut DefaultMerosCore) -> Result<(), MerosError> {
+    fn recover(
+        &self,
+        core: &mut DefaultMerosCore,
+        pages: [Vec<u8>; 64],
+        issued: u64,
+    ) -> Result<ObjectId, MerosError> {
+        self.check(core, State::Initial)?;
+        let first = self.nodes + 2;
+        for raw in first..first + issued {
+            assert!(!core.store().exists(ObjectId::from_raw(raw).unwrap()));
+        }
         let window = HEAP.reserve(KIB).unwrap();
         let mut tx = core.store_mut().begin_transaction();
         tx.update_payload(self.source, 44_u64, Provenance::Observed)?;
         tx.commit()?;
         drop(window);
-        self.check(core, State::Retry)
+        self.check(core, State::Retry)?;
+        // Drop pressure only after the smaller commit. The ID probe can
+        // itself split the object map. Rolled-back IDs must not be reused.
+        assert!(pages.iter().flatten().all(|&v| v == 0x7b));
+        drop(pages);
+        let mut probe = core.store_mut().begin_transaction();
+        let id = probe.insert(first, Provenance::Declared)?;
+        assert_eq!(id.as_raw(), first + issued);
+        drop(probe);
+        assert!(!core.store().exists(id));
+        self.check(core, State::Retry)?;
+        Ok(id)
     }
 }
 
+#[cfg(not(feature = "allocation"))]
 fn measure(nodes: u64, width: usize, batch: u64, layout: Layout) -> Result<(), MerosError> {
-    let (mut core, source, target, edge) = fixture()?;
-    let store = core.store_mut();
-    store.register_type::<Vec<u8>>("blob")?;
-    for raw in 4..nodes + 2 {
-        store.insert(raw, Provenance::Declared)?;
-    }
-    let case = Case {
-        nodes,
-        width,
-        batch,
-        source,
-        target,
-        edge,
-    };
+    let (case, mut core) = Case::setup(nodes, width, batch)?;
     let pages = pressure(layout);
-    case.check(&core, State::Initial)?;
+    let budget = case.plan(&core, layout)?;
     let before = HEAP.usage();
-    let (free, largest) = HEAP.space();
-    // Fixture policy: a base allowance plus payload and bookkeeping per
-    // insertion. Calibrated for this workload, not a general Store bound.
-    let budget = 2 * KIB + batch as usize * (width + 512);
-    let original = core.store().revision().as_u64();
-    let _ = writeln!(
-        Serial,
-        "PLAN nodes={nodes} width={width} batch={batch} layout={layout:?} free={free} largest={largest} budget={budget} revision={original}"
-    );
     match HEAP.reserve(budget) {
         Ok(window) => {
             case.write(&mut core)?;
@@ -202,20 +239,8 @@ fn measure(nodes: u64, width: usize, batch: u64, layout: Layout) -> Result<(), M
         }
         Err(reason) => {
             assert_eq!(HEAP.usage(), before);
-            case.check(&core, State::Initial)?;
             let after = core.store().revision().as_u64();
-            case.retry(&mut core)?;
-            // The retry has already committed under the same pressure.
-            // Remove pressure only for a fresh ID probe, which may itself
-            // split the object map, then undo it and read back the retry.
-            assert!(pages.iter().flatten().all(|&v| v == 0x7b));
-            drop(pages);
-            let mut probe = core.store_mut().begin_transaction();
-            let id = probe.insert(nodes + 2, Provenance::Declared)?;
-            assert_eq!(id.as_raw(), nodes + 2);
-            drop(probe);
-            assert!(!core.store().exists(id));
-            case.check(&core, State::Retry)?;
+            let id = case.recover(&mut core, pages, 0)?;
             let _ = writeln!(
                 Serial,
                 "REJECT reason={reason:?} revision={after} retry={} next={id}",
@@ -228,6 +253,12 @@ fn measure(nodes: u64, width: usize, batch: u64, layout: Layout) -> Result<(), M
     Ok(())
 }
 
+#[cfg(feature = "allocation")]
+mod allocation;
+#[cfg(feature = "allocation")]
+pub use allocation::run;
+
+#[cfg(not(feature = "allocation"))]
 pub fn run() -> Result<(), MerosError> {
     for nodes in [2, 10, 18] {
         for width in [64, 512] {

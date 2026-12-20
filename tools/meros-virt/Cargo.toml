@@ -21,6 +21,10 @@ test = true
 name = "admission"
 test = true
 
+[[example]]
+name = "allocation"
+test = true
+
 [dependencies]
 meros = { path = "../../crates/meros" }
 
@@ -28,6 +32,7 @@ meros = { path = "../../crates/meros" }
 stress = []
 exhaust = ["stress"]
 admission = []
+allocation = ["admission"]
 
 [profile.release]
 panic = "abort"

@@ -2,22 +2,24 @@
 
 这个独立程序只依赖 [`meros` 默认入口](../../crates/meros/Cargo.toml)。`firmware-virt` 保留[第五批的查询检查](../../docs/engineering/facade-store.md#firmware)。写入对象 1、2 和关系 3，再比较 `Query` 与 `IndexedQuery` 查到的入边。两条路径必须都找到关系 3，载荷也必须匹配。`firmware-budgets` 在同一检查上增加持续读写和资源耗尽实验。
 
-`firmware-admission` 在[打开事务之前预留写入空间](#admission)。若总量不够或空闲空间过于分散，检查未改变的状态，并在相同内存压力下提交一笔更小的事务。
+`firmware-admission` 在[打开事务之前预留写入空间](#admission)。若总量不够或空闲空间过于分散，检查未改变的状态，并在相同内存压力下提交一笔更小的事务。`firmware-allocation` 复用这些负载，[比较三种分配策略，并逐次注入分配失败](#allocation)。
 
 ## 从仓库根目录复现
 
 ```sh
-cargo xtask run firmware-heap-tests firmware-admission-tests lint-budget-runner lint-admission-runner
+cargo xtask run firmware-heap-tests firmware-admission-tests firmware-allocation-tests
+cargo xtask run lint-budget-runner lint-admission-runner lint-allocation-runner
 rustup target add riscv64gc-unknown-none-elf
 cargo xtask profile portable
 cargo xtask smoke firmware-virt
 cargo xtask smoke firmware-budgets
 cargo xtask smoke firmware-admission
+cargo xtask smoke firmware-allocation
 ```
 
-- 第一行只用主机工具链，检查对齐、释放复用、相邻空闲块合并、扩容失败后的内容、预留区边界与拒绝后的提交记录。
+- 前两行只用主机工具链，检查对齐、释放复用、相邻空闲块合并、扩容失败后的内容、预留区边界、单次故障注入与拒绝后的提交记录。
 - `portable` 构建并检查十八个库，检查固件并链接默认的 release ELF。若只需链接，用 `cargo xtask smoke firmware-link`。
-- 最后三行要求 `timeout` 和 `qemu-system-riscv64` 可执行。[启动配置](qemu.toml)只使用一个 hart，每次启动最多 15 秒。默认 ELF 在 `tools/meros-virt/target/riscv64gc-unknown-none-elf/release/meros-virt`，设置 `CARGO_TARGET_DIR` 会改变路径。[驱动公共部分](examples/runner/mod.rs)将两组压力固件分别构建在 `target/budgets` 和 `target/admission` 下。
+- 最后四行要求 `timeout` 和 `qemu-system-riscv64` 可执行。[启动配置](qemu.toml)只使用一个 hart，每次启动最多 15 秒。默认 ELF 在 `tools/meros-virt/target/riscv64gc-unknown-none-elf/release/meros-virt`，设置 `CARGO_TARGET_DIR` 会改变路径。[主机构建器](examples/runner/build.rs)分别使用 `target/budgets`、`target/admission` 和 `target/allocation/<堆字节数>`。
 - [主机驱动](examples/budgets.rs)按档位分别构建和启动。它核对串口阶段、分配失败记录和退出码。默认的读取错误、意外 panic、编译错误和超时都会使验证失败。预期耗尽的三次启动应退出 1。
 
 ## 固件怎样观测内存和状态
@@ -90,3 +92,45 @@ MEROS_HEAP_BYTES=12288 cargo run --locked --release --target riscv64gc-unknown-n
 - 24 KiB、18 个节点、16 × 512 B。策略请求 18,432 B，超过剩余 17,072 B。改为预留全部剩余连续空间，实测用到 16,384 B，仍能完成提交。
 
 这些结果同时暴露了连续预留和估计偏大的保守性。保持拒绝前后状态完整，仅适用于在写入前就拒绝的这些请求。
+
+<a id="allocation"></a>
+
+## 三种分配策略的取舍
+
+[主机驱动](examples/allocation.rs)在每档堆上构建一个 ELF。对上述 216 组负载各运行三种策略，每次单独启动 QEMU。固件通过 `0x80100000` 的一个 32 位字读取用例编号、策略和故障位置。该地址紧接在链接脚本使用的 1 MiB 区域之后。一次终止不会跳过后续用例。下一次启动从新 Store 开始，不能据此判断上次事务是否回滚。
+
+三种策略使用同一套[初始化、写入、核对和重试代码](src/admission.rs)。主机逐例核对写入前的总空闲量和最长连续空间，在预留时按同一公式计算预算。
+
+- 直接分配在打开事务后按需申请，无预留限制。
+- 连续预留要求一整段能放下预算。这次 216 次独立启动与第七批基线逐例对照，决定、提交跨度和拒绝后的小提交一致。
+- 分段预留从低地址开始选取空闲的 16 B 块，凑足预算即停。一个请求仍须放在一段内。额外的位图快照固定预留时的空洞，即使旧对象被释放也不能穿过空洞。16、24、32 KiB 堆的快照分别占 128、192、256 B，另计边界、计数器等元数据。分段的 `span` 含段间空洞，可能大于预算。
+
+| 策略 | 原批提交，按 16 / 24 / 32 KiB | 原批提交合计 | 写前拒绝 | 拒绝后的小提交 | 写中终止 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 直接分配 | 46 / 54 / 57 | 157 | 0 | 0 | 59 |
+| 连续预留 | 27 / 38 / 45 | 110 | 106 | 106 | 0 |
+| 分段预留 | 33 / 47 / 54 | 134 | 61 | 61 | 21 |
+
+连续预留的 110 次成功，在另两种策略下也都成功。两种预留都因总量不足而拒绝的 61 例中，直接分配有 14 例成功、47 例终止，反映了估算的余量。
+
+**连续预留因碎片拒绝的 45 例最能区分策略。** 分段预留多提交 24 例。其余 21 例都在 `Striped` 下终止，其中 12 例需要 1,920 B，直接分配也失败。另 9 例在直接分配时成功，但分段窗口内找不到足够长的连续区间。以 16 KiB、10 个常驻节点、1 × 64 B 为例，初始空闲 6,032 B，最长 1,024 B。按预算从三段选取 2,624 B，后来申请 728 B 时窗口内还剩 1,360 B，最长仅 576 B。
+
+终止时 `LIMIT` 记录当前可用的总字节数和最长连续区间。直接分配的 59 次终止中，12 次剩余总量不足，另 47 次总量够但连续区间太短。分段的 21 次终止都属于后者。**若要求在开写前拒绝危险批次，这批数据仍支持保留连续预留作为对照。** 要扩大接纳范围，还需检验每次申请的尺寸、顺序和寿命对碎片的影响。
+
+### 哪些失败还能继续提交？
+
+[故障实验](src/admission/allocation.rs)固定 16 KiB、2 个常驻节点和 4 × 64 B。选取 `Compact` 下的三种策略、`Striped` 下的直接分配和分段预留。交替碎片下连续预留在写前就拒绝，没有事务内位置可注入。五组各先跑一笔成功对照，把四个载荷改用 `Vec::try_reserve_exact` 申请，并在临时关系写入后、提交前加一次同样的缓冲申请。每组都实际观察到 14 次分配。
+
+每次重新启动只拒绝其中一个位置。主机将拒绝前的阶段与分配计数和同组对照逐一匹配。超时、非预期 panic、错误的分配位置、缺失的重试或核对期间终止均使检查失败。
+
+| 从 1 开始的分配序号 | 调用阶段 | 五组实测 |
+| --- | --- | ---: |
+| 3、5、7、9 | 应用申请四个载荷 | 20 次回滚并提交小事务 |
+| 14 | 应用申请提交前缓冲 | 5 次回滚并提交小事务 |
+| 1、2 | 更新对象 | 10 次终止 |
+| 4、6、8、10、11 | 插入对象 | 25 次终止 |
+| 12、13 | 插入关系 | 10 次终止 |
+
+25 次应用申请返回错误时，丢弃未提交的事务。仍在同一次启动、同一内存压力下，核对修订号 6、节点和数据对象清单、载荷、来源、关系绑定、直接与索引查询，再提交小事务至修订号 7。已发出的临时编号均不存在且没有复用。第 14 次失败时已产生四个对象和一条关系，回滚后试插所得下一编号为 9。
+
+另外 45 次内部普通申请失败都以退出码 1 终止，无法再读取原 Store。此次共启动 723 次，含 648 次策略对照、5 次无故障探测和 70 次注入。结果限定于该工具链、固件和负载，分配序号随实现和优化可能变化。没有验证任意内部耗尽后的回滚或重启后的状态恢复。

@@ -90,6 +90,11 @@ fn report(label: &str) {
 fn panic(info: &PanicInfo<'_>) -> ! {
     // Keep diagnostics allocation-free, including at allocator exhaustion.
     let _ = writeln!(Serial, "PANIC {}", info.message());
+    #[cfg(feature = "allocation")]
+    {
+        let (free, largest) = HEAP.space();
+        let _ = writeln!(Serial, "LIMIT free={free} largest={largest}");
+    }
     report("ABORT");
     finish(false)
 }

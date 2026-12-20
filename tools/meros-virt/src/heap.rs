@@ -32,17 +32,28 @@ struct Map {
     usage: Usage,
     #[cfg(any(test, feature = "admission"))]
     window: Option<Window>,
+    #[cfg(any(test, feature = "allocation"))]
+    countdown: usize,
 }
 
 impl Map {
-    fn find(&self, base: *mut u8, blocks: usize, align: usize) -> Option<usize> {
+    fn free(&self, i: usize) -> bool {
+        let bits = self.bits[i / WORD];
+        #[cfg(any(test, feature = "allocation"))]
+        let bits = bits | self.window.as_ref().map_or(0, |w| w.excluded[i / WORD]);
+        bits & (1 << (i % WORD)) == 0
+    }
+
+    fn limits(&self) -> (usize, usize) {
         #[cfg(any(test, feature = "admission"))]
-        let (mut start, limit) = self
-            .window
-            .as_ref()
-            .map_or((0, BLOCKS), |w| (w.start, w.end));
-        #[cfg(not(any(test, feature = "admission")))]
-        let (mut start, limit) = (0, BLOCKS);
+        if let Some(w) = &self.window {
+            return (w.start, w.end);
+        }
+        (0, BLOCKS)
+    }
+
+    fn find(&self, base: *mut u8, blocks: usize, align: usize) -> Option<usize> {
+        let (mut start, limit) = self.limits();
         let last = limit.checked_sub(blocks)?;
         while start <= last {
             let pad = base.wrapping_add(start * UNIT).align_offset(align);
@@ -52,9 +63,7 @@ impl Map {
                 return None;
             }
             start += pad / UNIT;
-            if let Some(taken) =
-                (start..start + blocks).find(|i| self.bits[i / WORD] & (1 << (i % WORD)) != 0)
-            {
+            if let Some(taken) = (start..start + blocks).find(|&i| !self.free(i)) {
                 start = taken + 1;
             } else {
                 return Some(start);
@@ -96,6 +105,8 @@ impl Heap {
                 bits: [0; BLOCKS / WORD],
                 #[cfg(any(test, feature = "admission"))]
                 window: None,
+                #[cfg(any(test, feature = "allocation"))]
+                countdown: 0,
                 usage: Usage {
                     live: 0,
                     occupied: 0,
@@ -127,6 +138,12 @@ impl Heap {
         value
     }
 
+    // One-shot refusal, counted from this point only. Zero cancels it.
+    #[cfg(any(test, feature = "allocation"))]
+    pub fn deny_nth(&self, n: usize) {
+        self.with_map(|map| map.countdown = n);
+    }
+
     pub fn usage(&self) -> Usage {
         self.with_map(|map| map.usage)
     }
@@ -140,7 +157,18 @@ unsafe impl GlobalAlloc for Heap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let blocks = layout.size().div_ceil(UNIT);
         self.with_map(|map| {
-            let Some(start) = map.find(self.base(), blocks, layout.align()) else {
+            #[cfg(any(test, feature = "allocation"))]
+            let inject = {
+                let refuse = map.countdown == 1;
+                map.countdown = map.countdown.saturating_sub(1);
+                refuse
+            };
+            #[cfg(not(any(test, feature = "allocation")))]
+            let inject = false;
+            let Some(start) = map
+                .find(self.base(), blocks, layout.align())
+                .filter(|_| !inject)
+            else {
                 map.usage.denied = map.usage.denied.saturating_add(1);
                 map.usage.last_denied = layout.size();
                 return ptr::null_mut();
@@ -174,7 +202,7 @@ unsafe impl GlobalAlloc for Heap {
 
 // Only the admission experiment and the host tests use a bounded write window.
 // Single hart, no interrupts. While the guard lives, *all* new allocations
-// by this hart are restricted to a previously free contiguous interval.
+// by this hart are restricted to one or more previously free intervals.
 // Deallocation still works across the whole arena (e.g. on commit).
 #[cfg(any(test, feature = "admission"))]
 mod reservation {
@@ -184,6 +212,10 @@ mod reservation {
         pub start: usize,
         pub end: usize,
         pub span: usize,
+        #[cfg(any(test, feature = "allocation"))]
+        pub excluded: [usize; BLOCKS / WORD],
+        #[cfg(any(test, feature = "allocation"))]
+        pub segments: usize,
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -196,6 +228,11 @@ mod reservation {
     pub struct Reservation<'a>(&'a Heap);
 
     impl Reservation<'_> {
+        #[cfg(any(test, feature = "allocation"))]
+        pub fn segments(&self) -> usize {
+            self.0.with_map(|map| map.window.as_ref().unwrap().segments)
+        }
+
         // Highest end offset reached during this reservation, in bytes.
         pub fn span(&self) -> usize {
             self.0.with_map(|map| map.window.as_ref().unwrap().span)
@@ -209,24 +246,37 @@ mod reservation {
     }
 
     impl Heap {
-        // Physical free bytes and the largest contiguous run for align <= UNIT.
+        // Available bytes and largest run for align <= UNIT. During a
+        // reservation only the blocks usable by this write are counted.
         pub fn space(&self) -> (usize, usize) {
             self.with_map(|map| {
                 let mut run = 0;
                 let mut largest = 0;
-                for i in 0..BLOCKS {
-                    if map.bits[i / WORD] & (1 << (i % WORD)) == 0 {
+                let mut free = 0;
+                let (start, end) = map.limits();
+                for i in start..end {
+                    if map.free(i) {
+                        free += UNIT;
                         run += UNIT;
                         largest = largest.max(run);
                     } else {
                         run = 0;
                     }
                 }
-                (BYTES - map.usage.occupied, largest)
+                (free, largest)
             })
         }
 
         pub fn reserve(&self, bytes: usize) -> Result<Reservation<'_>, Refusal> {
+            self.open_window(bytes, false)
+        }
+
+        #[cfg(any(test, feature = "allocation"))]
+        pub fn segmented(&self, bytes: usize) -> Result<Reservation<'_>, Refusal> {
+            self.open_window(bytes, true)
+        }
+
+        fn open_window(&self, bytes: usize, segmented: bool) -> Result<Reservation<'_>, Refusal> {
             self.with_map(|map| {
                 if map.window.is_some() {
                     return Err(Refusal::Busy);
@@ -235,6 +285,38 @@ mod reservation {
                     return Err(Refusal::Total);
                 }
                 let blocks = bytes.div_ceil(UNIT);
+                #[cfg(any(test, feature = "allocation"))]
+                if segmented {
+                    // Admit the first "blocks" free slots. The snapshot excludes
+                    // pre-existing objects even if the transaction frees them.
+                    let mut remaining = blocks;
+                    let mut start = BLOCKS;
+                    let mut end = 0;
+                    let mut segments = 0;
+                    for i in 0..BLOCKS {
+                        if map.bits[i / WORD] & (1 << (i % WORD)) == 0 {
+                            if i != end || remaining == blocks {
+                                segments += 1;
+                            }
+                            start = start.min(i);
+                            end = i + 1;
+                            remaining -= 1;
+                            if remaining == 0 {
+                                break;
+                            }
+                        }
+                    }
+                    map.window = Some(Window {
+                        start,
+                        end,
+                        span: 0,
+                        excluded: map.bits,
+                        segments,
+                    });
+                    return Ok(Reservation(self));
+                }
+                #[cfg(not(any(test, feature = "allocation")))]
+                let _ = segmented;
                 let start = map
                     .find(self.base(), blocks, UNIT)
                     .ok_or(Refusal::Fragmented)?;
@@ -242,6 +324,10 @@ mod reservation {
                     start,
                     end: start + blocks,
                     span: 0,
+                    #[cfg(any(test, feature = "allocation"))]
+                    excluded: [0; BLOCKS / WORD],
+                    #[cfg(any(test, feature = "allocation"))]
+                    segments: 1,
                 });
                 Ok(Reservation(self))
             })
@@ -254,6 +340,59 @@ use reservation::Window;
 #[cfg(test)]
 mod window_tests {
     use super::{reservation::Refusal, *};
+
+    #[test]
+    fn segments_do_not_join_through_a_freed_gap_or_spill_past_the_budget() {
+        let heap = Heap::new();
+        let q = BYTES / 4;
+        let quarter = Layout::from_size_align(q, UNIT).unwrap();
+        let big = Layout::from_size_align(q + UNIT, UNIT).unwrap();
+        // SAFETY: Each returned region is disjoint and freed with its original layout.
+        unsafe {
+            let first = heap.alloc(quarter);
+            let gap = heap.alloc(quarter);
+            assert!(!first.is_null() && !gap.is_null());
+            heap.dealloc(first, quarter);
+            let reservation = heap.segmented(2 * q).unwrap();
+            assert_eq!(reservation.segments(), 2);
+            heap.dealloc(gap, quarter);
+            assert_eq!(heap.space(), (2 * q, q));
+            assert!(heap.alloc(big).is_null());
+            let a = heap.alloc(quarter);
+            let b = heap.alloc(quarter);
+            assert_eq!(a, first);
+            assert_eq!(b, first.wrapping_add(2 * q));
+            assert!(heap.alloc(quarter).is_null());
+            assert_eq!(reservation.span(), 3 * q);
+            drop(reservation);
+            heap.dealloc(a, quarter);
+            heap.dealloc(b, quarter);
+            assert_eq!(heap.space(), (BYTES, BYTES));
+        }
+    }
+
+    #[test]
+    fn fault_is_one_shot_and_can_be_cancelled() {
+        let heap = Heap::new();
+        let layout = Layout::from_size_align(UNIT, UNIT).unwrap();
+        heap.deny_nth(2);
+        for i in 1..=4 {
+            if i == 4 {
+                heap.deny_nth(1);
+                heap.deny_nth(0);
+            }
+            // SAFETY: Every successful allocation is released immediately.
+            unsafe {
+                let p = heap.alloc(layout);
+                assert_eq!(p.is_null(), i == 2);
+                if !p.is_null() {
+                    heap.dealloc(p, layout);
+                }
+            }
+        }
+        assert_eq!(heap.usage().denied, 1);
+        assert_eq!(heap.space(), (BYTES, BYTES));
+    }
 
     #[test]
     fn reservation_only_admits_contiguous_free_blocks_and_never_spills() {
