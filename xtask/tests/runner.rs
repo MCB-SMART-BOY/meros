@@ -246,6 +246,8 @@ fn repository_manifest_validates() {
         "firmware-heap-tests",
         "lint-admission-runner",
         "firmware-admission-tests",
+        "lint-allocation-runner",
+        "firmware-allocation-tests",
         "store-workload-check",
         "fmt-audit",
         "lint-audit",
@@ -264,6 +266,9 @@ fn repository_manifest_validates() {
         "lint-firmware",
         "lint-firmware-stress",
         "lint-firmware-admission",
+        "lint-firmware-allocation",
+        "check-proto-graph",
+        "check-proto-serde",
         "firmware-link",
     ];
     assert_eq!(manifest.profiles["portable"].tasks, portable);
@@ -313,6 +318,11 @@ fn repository_manifest_validates() {
                 | "firmware-admission"
                 | "verify-guard"
                 | "audit-guard"
+                | "audit-history"
+                | "firmware-allocation"
+                | "lint-firmware-allocation"
+                | "check-proto-graph"
+                | "check-proto-serde"
         )));
         assert!(
             steps
@@ -339,6 +349,8 @@ fn case_routes_reject_wrong_kind_or_missing_id_before_launch() {
         ("smoke", "verify-route-evidence", true),
         ("smoke", "audit-routes", true),
         ("smoke", "audit-guard", true),
+        ("smoke", "audit-history", true),
+        ("smoke", "firmware-allocation", true),
         ("smoke", "verify-guard", true),
         ("smoke", "firmware-admission", true),
         ("smoke", "firmware-budgets", true),
@@ -361,5 +373,23 @@ fn case_routes_reject_wrong_kind_or_missing_id_before_launch() {
             String::from_utf8_lossy(&output.stdout).contains("dry-run"),
             ok
         );
+    }
+}
+
+#[test]
+fn portable_tools_are_source_previews_outside_the_release_inventory() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    for path in [
+        "tools/meros-proto",
+        "tools/meros-proto/graph",
+        "tools/meros-virt",
+    ] {
+        let manifest: toml::Table = fs::read_to_string(root.join(path).join("Cargo.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let package = &manifest["package"];
+        assert_eq!(package["publish"].as_bool(), Some(false), "{path}");
+        assert!(package.get("rust-version").is_none(), "{path}");
     }
 }

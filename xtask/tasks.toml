@@ -17,7 +17,7 @@ effect = "read-only"
 
 [tasks.fmt-proto]
 description = "Check formatting of the Meros Proto reference library"
-argv = ["cargo", "fmt", "--manifest-path", "tools/meros-proto/Cargo.toml", "--", "--check"]
+argv = ["cargo", "fmt", "--manifest-path", "tools/meros-proto/Cargo.toml", "--all", "--", "--check"]
 effect = "read-only"
 
 [tasks.fmt-evidence]
@@ -52,7 +52,7 @@ effect = "read-only"
 
 [tasks.lint-proto]
 description = "Lint the Meros Proto reference library, tests and examples"
-argv = ["cargo", "clippy", "--locked", "--manifest-path", "tools/meros-proto/Cargo.toml", "--all-targets", "--", "-D", "warnings"]
+argv = ["cargo", "clippy", "--locked", "--manifest-path", "tools/meros-proto/Cargo.toml", "--workspace", "--all-targets", "--", "-D", "warnings"]
 effect = "read-only"
 
 [tasks.lint-evidence]
@@ -82,7 +82,7 @@ effect = "read-only"
 
 [tasks.proto-tests]
 description = "Test the Meros Proto reference library and examples"
-argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-proto/Cargo.toml", "--all-targets"]
+argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-proto/Cargo.toml", "--workspace", "--all-targets"]
 effect = "read-only"
 
 [tasks.evidence-tests]
@@ -197,6 +197,12 @@ description = "Compare widened reruns with complete captures after caller and de
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--guard"]
 effect = "read-only"
 
+[tasks.audit-history]
+kind = "smoke"
+description = "Measure three coverage policies across inputs, batches and revisions against complete reruns"
+argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--history"]
+effect = "read-only"
+
 [tasks.audit-routes]
 kind = "smoke"
 description = "Compare partial and full runs after changing engines, callers, dispatch and derivation sessions"
@@ -289,6 +295,37 @@ effect = "read-only"
 [tasks.lint-firmware-admission]
 description = "Lint the single-hart reservation and fragmentation experiment"
 argv = ["cargo", "clippy", "--locked", "--release", "--target", "riscv64gc-unknown-none-elf", "--manifest-path", "tools/meros-virt/Cargo.toml", "--bin", "meros-virt", "--features", "admission", "--", "-D", "warnings"]
+effect = "read-only"
+
+[tasks.firmware-allocation-tests]
+description = "Check allocation controls, classification and failure injection on the host"
+argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-virt/Cargo.toml", "--example", "allocation"]
+effect = "read-only"
+
+[tasks.lint-allocation-runner]
+description = "Lint the allocation matrix driver"
+argv = ["cargo", "clippy", "--locked", "--manifest-path", "tools/meros-virt/Cargo.toml", "--example", "allocation", "--", "-D", "warnings"]
+effect = "read-only"
+
+[tasks.firmware-allocation]
+kind = "smoke"
+description = "Compare direct, contiguous and segmented writes and inject allocation failures in QEMU"
+argv = ["cargo", "run", "--locked", "--manifest-path", "tools/meros-virt/Cargo.toml", "--example", "allocation"]
+effect = "read-only"
+
+[tasks.lint-firmware-allocation]
+description = "Lint the single-hart allocation and recovery experiment"
+argv = ["cargo", "clippy", "--locked", "--release", "--target", "riscv64gc-unknown-none-elf", "--manifest-path", "tools/meros-virt/Cargo.toml", "--bin", "meros-virt", "--features", "allocation", "--", "-D", "warnings"]
+effect = "read-only"
+
+[tasks.check-proto-graph]
+description = "Cross-check the standalone record graph with core and alloc"
+argv = ["cargo", "check", "--locked", "--manifest-path", "tools/meros-proto/graph/Cargo.toml", "--target", "riscv64gc-unknown-none-elf"]
+effect = "read-only"
+
+[tasks.check-proto-serde]
+description = "Cross-check optional graph serialization without std"
+argv = ["cargo", "check", "--locked", "--manifest-path", "tools/meros-proto/graph/Cargo.toml", "--features", "serde", "--target", "riscv64gc-unknown-none-elf"]
 effect = "read-only"
 
 [tasks.firmware-budgets]
@@ -419,7 +456,7 @@ effect = "artifact"
 
 [profiles.portable]
 description = "Cross-compile and lint eighteen no_std libraries and link a RISC-V firmware image"
-tasks = ["build-no-std", "lint-no-std", "fmt-firmware", "lint-firmware", "lint-firmware-stress", "lint-firmware-admission", "firmware-link"]
+tasks = ["build-no-std", "lint-no-std", "fmt-firmware", "lint-firmware", "lint-firmware-stress", "lint-firmware-admission", "lint-firmware-allocation", "check-proto-graph", "check-proto-serde", "firmware-link"]
 
 [profiles.quick]
 description = "Fast feedback on contracts, dependency boundaries and the live consumer"
@@ -447,6 +484,8 @@ tasks = [
     "firmware-heap-tests",
     "lint-admission-runner",
     "firmware-admission-tests",
+    "lint-allocation-runner",
+    "firmware-allocation-tests",
     "facade-default",
     "verify-evidence",
     "verify-evidence-76",
