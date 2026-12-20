@@ -1,8 +1,8 @@
 # Meros 在不同堆预算下的读写与回滚
 
-这个独立程序只依赖 [`meros` 默认入口](../../crates/meros/Cargo.toml)。`firmware-virt` 保留[第五批的查询检查](../../docs/engineering/facade-store.md#firmware)。写入对象 1、2 和关系 3，再比较 `Query` 与 `IndexedQuery` 查到的入边。两条路径必须都找到关系 3，载荷也必须匹配。`firmware-budgets` 在同一检查上增加持续读写和资源耗尽实验。
+默认固件只依赖 [`meros` 默认入口](../../crates/meros/Cargo.toml)。`firmware-virt` 保留[第五批的查询检查](../../docs/engineering/facade-store.md#firmware)。写入对象 1、2 和关系 3，再比较 `Query` 与 `IndexedQuery` 查到的入边。两条路径必须都找到关系 3，载荷也必须匹配。`firmware-budgets` 在同一检查上增加持续读写和资源耗尽实验。
 
-`firmware-admission` 在[打开事务之前预留写入空间](#admission)。若总量不够或空闲空间过于分散，检查未改变的状态，并在相同内存压力下提交一笔更小的事务。`firmware-allocation` 复用这些负载，[比较三种分配策略，并逐次注入分配失败](#allocation)。
+`firmware-admission` 在[打开事务之前预留写入空间](#admission)。若总量不够或空闲空间过于分散，检查未改变的状态，并在相同内存压力下提交一笔更小的事务。`firmware-allocation` 复用这些负载，[比较三种分配策略，并逐次注入分配失败](#allocation)。第九批在此基础上验证[按分配轨迹预留](#planned)和 [Store 内部申请失败后的恢复](#recovery)。
 
 ## 从仓库根目录复现
 
@@ -15,11 +15,13 @@ cargo xtask smoke firmware-virt
 cargo xtask smoke firmware-budgets
 cargo xtask smoke firmware-admission
 cargo xtask smoke firmware-allocation
+cargo xtask smoke firmware-planned
+cargo xtask smoke firmware-recovery
 ```
 
 - 前两行只用主机工具链，检查对齐、释放复用、相邻空闲块合并、扩容失败后的内容、预留区边界、单次故障注入与拒绝后的提交记录。
 - `portable` 构建并检查十八个库，检查固件并链接默认的 release ELF。若只需链接，用 `cargo xtask smoke firmware-link`。
-- 最后四行要求 `timeout` 和 `qemu-system-riscv64` 可执行。[启动配置](qemu.toml)只使用一个 hart，每次启动最多 15 秒。默认 ELF 在 `tools/meros-virt/target/riscv64gc-unknown-none-elf/release/meros-virt`，设置 `CARGO_TARGET_DIR` 会改变路径。[主机构建器](examples/runner/build.rs)分别使用 `target/budgets`、`target/admission` 和 `target/allocation/<堆字节数>`。
+- 最后六行要求 `timeout` 和 `qemu-system-riscv64` 可执行。[启动配置](qemu.toml)只使用一个 hart，每次启动最多 15 秒。默认 ELF 在 `tools/meros-virt/target/riscv64gc-unknown-none-elf/release/meros-virt`，设置 `CARGO_TARGET_DIR` 会改变路径。[主机构建器](examples/runner/build.rs)分别使用 `target/budgets`、`target/admission`、`target/allocation/<堆字节数>`、`target/planned/<堆字节数>` 和 `target/recovery`。
 - [主机驱动](examples/budgets.rs)按档位分别构建和启动。它核对串口阶段、分配失败记录和退出码。默认的读取错误、意外 panic、编译错误和超时都会使验证失败。预期耗尽的三次启动应退出 1。
 
 ## 固件怎样观测内存和状态
@@ -134,3 +136,47 @@ MEROS_HEAP_BYTES=12288 cargo run --locked --release --target riscv64gc-unknown-n
 25 次应用申请返回错误时，丢弃未提交的事务。仍在同一次启动、同一内存压力下，核对修订号 6、节点和数据对象清单、载荷、来源、关系绑定、直接与索引查询，再提交小事务至修订号 7。已发出的临时编号均不存在且没有复用。第 14 次失败时已产生四个对象和一条关系，回滚后试插所得下一编号为 9。
 
 另外 45 次内部普通申请失败都以退出码 1 终止，无法再读取原 Store。此次共启动 723 次，含 648 次策略对照、5 次无故障探测和 70 次注入。结果限定于该工具链、固件和负载，分配序号随实现和优化可能变化。没有验证任意内部耗尽后的回滚或重启后的状态恢复。
+
+<a id="planned"></a>
+
+## 按申请尺寸和释放顺序预留
+
+`firmware-planned` 使用[同一套事务](src/admission.rs)和新的[预留算法](src/heap/planner.rs)。先在 64 KiB、无额外压力的堆上采集 3 种节点数、2 种载荷宽度和 4 种批量下的 24 条成功轨迹。每条记录 6 至 43 次申请，合计 518 次。随后才在 16、24、32 KiB 三档堆上运行 216 组对照。这些写入的节点数、载荷宽度和批量已经校准，堆大小和碎片分布留给后续验证。
+
+1. [采集端](src/admission/planned.rs)从打开事务到提交，记录申请字节数、对齐和释放时已发生的申请次数。提交后仍存活的分配保留到轨迹末尾。只传递申请顺序和生命周期，不传递地址。
+2. 固件用当前位图模拟首次适配，按记录的时点释放可复用的块。原 Store 占用的块在整个模拟期间都不可用。模拟完恢复原位图。若排不下，在开事务前拒绝，核对状态并提交小事务。若排得下，把新分配限制在模拟曾用过的块中，执行原写入。
+3. 每次成功写入都再次采集，核对申请尺寸、对齐和释放位置与所用轨迹一致。[主机驱动](examples/allocation/planned.rs)独立按 16 B 槽位计算每个区间何时空闲，核对预留区段数、总字节数、最长连续区间、拒绝原因以及状态检查结果。
+
+| 堆预算 | 原批提交 | 写前总量不足 | 写前碎片拒绝 | 小提交成功 | 写中终止 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 16 KiB | 46 | 7 | 19 | 26 | 0 |
+| 24 KiB | 54 | 2 | 16 | 18 | 0 |
+| 32 KiB | 57 | 3 | 12 | 15 | 0 |
+| 合计 | 157 | 12 | 47 | 59 | 0 |
+
+**这 157 例与直接分配能提交的样本逐一相同。** 原分段预留的 134 例成功全部保留。另 14 例曾因预算偏大被拒绝，9 例曾在分段窗口中耗尽。上述 16 KiB、10 个常驻节点、1 × 64 B 的交替碎片反例，原先凑足 2,624 B 就停止选块。回放轨迹后只选 2,512 B，分布在四段，最长 736 B，原先失败的 728 B 申请成功。主机还用同一份采集数据模拟了将所有申请保留到提交的做法，只排得下 146 例。提前复用释放的空间让另外 11 例也能执行。
+驱动按三档堆和样本编号保护第八批能直接提交的每一笔写入，特别是每档的 26、29、38 号。若以后仍能提交同样多的样本，却丢掉其中一笔，检查也会失败。
+
+在 16 KiB 堆中加入未校准的 11 个常驻节点、4 × 64 B。未提供轨迹时返回 `Unknown`，提供 10 节点的轨迹时返回 `Mismatch`。这两次额外检查均在修订号 15 拒绝，随后小提交至 16，试插编号 13。**输入检查只比较节点数、宽度和批量。** 相同三项参数下，换实现、改变插入历史或工具链也可能改变申请序列。写后的轨迹核对只能发现成功写入中的偏差，无法防止错误预测造成的写中终止。
+
+### 规划开销
+
+每条轨迹最多容纳 64 次申请。记录本身每项 6 B，另有位置、长度等信息。对本批 `allocation` 和 `planned` 两种 release ELF 运行 `llvm-size`，三档堆的 `.bss` 各增加 528 B，`text` 分别增加 5,744、5,854、5,964 B。规划还会用到局部的位图副本、地址表和输入轨迹缓冲。链接脚本仍预留 64 KiB 栈，未测实际栈峰值。24 次校准、216 次对照和两次失配检查共 242 次独立启动，未将校准和模拟开销折算成生产吞吐。
+
+<a id="recovery"></a>
+
+## Store 内部哪些申请可以返回错误？
+
+`firmware-recovery` 通过[可选依赖](Cargo.toml)开启内存 Store 的 `fallible-writes`。原有 `firmware-allocation` 和按轨迹预留的实验都使用默认写入路径。原始 723 次启动的记录在改动前后逐字节相同。开启可选功能后单独重复 5 次探测和 70 次单点注入。五组均观察到原来 14 个申请位置。
+
+| 申请序号 | 实测用途 | 每组已发出的临时编号数 | 回滚后试插编号 | 五组返回错误次数 |
+| --- | --- | ---: | ---: | ---: |
+| 2 | 更新时为撤销日志申请 480 B | 0 | 4 | 5 |
+| 11 | 第四次插入时为撤销日志申请 960 B | 3 | 7 | 5 |
+| 12 | 为关系绑定申请 48 B | 4 | 8 | 5 |
+
+这 15 次均得到 `MerosError::AllocationFailed`。[探测程序](src/admission/allocation.rs)再次写入并显式提交，两次都必须返回同一个错误。随后在同一 Store 检查原载荷、来源、对象、关系、正反索引和修订号 6，确认临时编号不再存在，再于相同压力下完成小提交至修订号 7。失败的那一步没有发出新编号，已回滚的编号没有复用。见[事务预留边界](../../docs/architecture/fallible-reservations.md)。
+
+加上原有 25 次应用缓冲失败，70 次注入中共有 **40 次回滚后可继续提交**。其余 30 次仍以退出码 1 终止，对应每组的第 1 次申请 24 B，第 4、6、8、10 次各 40 B，第 13 次 456 B。只有这次指定的申请会被故意拒绝，未覆盖持续耗尽、回滚过程中再次失败或持久恢复。16 KiB 档的 `recovery` ELF 相对本批 `allocation` 增加 20,350 B 的 `text`，静态可写区大小不变。此差值包含探测和错误检查代码。
+
+更多对照见[第九批实验记录](../../docs/engineering/reservations-reuse.md#heap)。

@@ -207,4 +207,5 @@ name = "meros-virt"
 version = "0.1.0"
 dependencies = [
  "meros",
+ "meros-store-memory",
 ]

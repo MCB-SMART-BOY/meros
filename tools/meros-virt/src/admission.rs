@@ -255,6 +255,8 @@ fn measure(nodes: u64, width: usize, batch: u64, layout: Layout) -> Result<(), M
 
 #[cfg(feature = "allocation")]
 mod allocation;
+#[cfg(feature = "planned")]
+mod planned;
 #[cfg(feature = "allocation")]
 pub use allocation::run;
 

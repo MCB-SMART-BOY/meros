@@ -3,6 +3,8 @@
 //! successful probe's actual sequence of allocator calls.
 #[path = "runner/build.rs"]
 mod build;
+#[path = "allocation/planned.rs"]
+mod planned;
 
 use std::{path::Path, process::Command};
 
@@ -15,6 +17,7 @@ struct Trial {
     index: usize,
     policy: usize,
     fault: usize,
+    recovery: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -45,6 +48,11 @@ fn field(line: &str, key: &str) -> usize {
 
 impl Trial {
     fn launch(self, elf: &Path, control: Option<&Observation>) -> Observation {
+        let (code, log) = self.boot(elf, &[]);
+        self.check(code, &log, control)
+    }
+
+    fn boot(self, elf: &Path, data: &[u64]) -> (i32, String) {
         let word = self.index | (self.policy << 8) | (self.fault << 16);
         let output = Command::new("timeout")
             .args([
@@ -72,6 +80,15 @@ impl Trial {
             .arg(elf)
             .arg("-device")
             .arg(format!("loader,addr=0x80100000,data={word},data-len=4"))
+            .args(data.iter().enumerate().flat_map(|(i, value)| {
+                [
+                    "-device".to_owned(),
+                    format!(
+                        "loader,addr={},data={value},data-len=8",
+                        0x8010_0008_u64 + 8 * i as u64
+                    ),
+                ]
+            }))
             .output()
             .expect("start QEMU");
         let log = String::from_utf8(output.stdout).expect("UART");
@@ -81,7 +98,7 @@ impl Trial {
         }
         let code = output.status.code().expect("QEMU exit code");
         println!("EXIT code={code}");
-        self.check(code, &log, control)
+        (code, log)
     }
 
     fn check(self, code: i32, log: &str, control: Option<&Observation>) -> Observation {
@@ -90,6 +107,7 @@ impl Trial {
             index,
             policy,
             fault,
+            recovery,
         } = self;
         let mut lines = log.lines().peekable();
         assert_eq!(lines.next().unwrap(), format!("INIT budget={bytes}"));
@@ -174,17 +192,39 @@ impl Trial {
                 assert_eq!(seen.stages, reference.stages[..prefix]);
             }
             let stage = seen.stages.last().map(|(name, _)| name.as_str());
+            let store_site = if recovery && injected {
+                match (stage, fault - seen.stages.last().unwrap().1) {
+                    (Some("update" | "insert"), 2) => Some("undo log"),
+                    (Some("relation"), 1) => Some("relation bindings"),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(site) = store_site {
+                let marker = lines.next().unwrap();
+                denied_size = field(marker, "size");
+                assert!(denied_size > 0);
+                assert_eq!(
+                    marker,
+                    format!(
+                        "STORE site={site} allocated={} size={denied_size} write=rejected commit=rejected",
+                        start + fault - 1
+                    )
+                );
+            }
             let result = lines.next().unwrap();
-            if injected && matches!(stage, Some("payload" | "scratch")) {
-                assert_eq!(seen.stages.last().unwrap().1 + 1, fault);
-                let issued = if stage == Some("scratch") {
-                    batch + 1
-                } else {
-                    seen.stages
-                        .iter()
-                        .filter(|(name, _)| name == "insert")
-                        .count()
-                };
+            if store_site.is_some() || (injected && matches!(stage, Some("payload" | "scratch"))) {
+                if store_site.is_none() {
+                    assert_eq!(seen.stages.last().unwrap().1 + 1, fault);
+                    denied_size = width;
+                }
+                let issued = seen
+                    .stages
+                    .iter()
+                    .filter(|(name, _)| name == "insert" || name == "relation")
+                    .count()
+                    - usize::from(matches!(stage, Some("insert" | "relation")));
                 assert_eq!(
                     result,
                     format!(
@@ -193,7 +233,6 @@ impl Trial {
                         nodes + 2 + issued
                     )
                 );
-                denied_size = width;
                 seen.outcome = Rollback;
             } else if let Some(panic) = result.strip_prefix("PANIC memory allocation of ") {
                 assert!(injected || (fault == 0 && segments != 1));
@@ -300,6 +339,7 @@ fn matrix(bytes: usize, elf: &Path) {
                 index,
                 policy,
                 fault: 0,
+                recovery: false,
             }
             .launch(elf, None);
             assert_eq!(*reference.get_or_insert(seen.space), seen.space);
@@ -330,7 +370,7 @@ fn matrix(bytes: usize, elf: &Path) {
     }
 }
 
-fn faults(bytes: usize, elf: &Path) {
+fn faults(bytes: usize, elf: &Path, recovery: bool) {
     // 2 nodes, 4 x 64 B. The contiguous policy refuses Striped before
     // there is any in-transaction allocation to inject into.
     for (index, policy) in [(4, 0), (4, 1), (4, 2), (5, 0), (5, 2)] {
@@ -339,14 +379,19 @@ fn faults(bytes: usize, elf: &Path) {
             index,
             policy,
             fault: CONTROL,
+            recovery,
         };
         let reference = trial.launch(elf, None);
+        assert_eq!(reference.attempts, 14, "recheck the wave 8 injection sites");
         let mut recovered = 0;
         for fault in 1..=reference.attempts {
             let seen = Trial { fault, ..trial }.launch(elf, Some(&reference));
+            let expected =
+                matches!(fault, 3 | 5 | 7 | 9 | 14) || (recovery && matches!(fault, 2 | 11 | 12));
+            assert_eq!(seen.outcome == Rollback, expected, "allocation {fault}");
             recovered += usize::from(seen.outcome == Rollback);
         }
-        assert_eq!(recovered, 5);
+        assert_eq!(recovered, if recovery { 8 } else { 5 });
         assert!(reference.attempts > recovered);
         println!(
             "INJECTED heap={bytes} index={index} policy={} positions={} recovered={recovered} aborts={}",
@@ -358,13 +403,23 @@ fn faults(bytes: usize, elf: &Path) {
 }
 
 fn main() {
+    match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => (),
+        [mode] if mode == "planned" => return planned::main(),
+        [mode] if mode == "recovery" => {
+            let (mut command, elf) = build::cargo(16384, "recovery", "build", "recovery");
+            assert!(command.status().expect("build recovery firmware").success());
+            return faults(16384, &elf, true);
+        }
+        _ => panic!("expected no argument, planned or recovery"),
+    }
     for bytes in [16384, 24576, 32768] {
         let (mut command, elf) =
             build::cargo(bytes, &format!("allocation/{bytes}"), "build", "allocation");
         assert!(command.status().expect("build firmware").success());
         matrix(bytes, &elf);
         if bytes == 16384 {
-            faults(bytes, &elf);
+            faults(bytes, &elf, false);
         }
     }
 }
@@ -384,6 +439,7 @@ mod tests {
             index: 26,
             policy: 2,
             fault: 0,
+            recovery: false,
         };
         let log = format!("{HEADER}CASE index=26 policy=2 fault=0
 PLAN nodes=10 width=64 batch=1 layout=Striped free=6032 largest=1024 budget=2624 revision=14
@@ -414,6 +470,7 @@ ABORT budget=16384 live=11420 occupied=11616 peak=15300 peak_occupied=15472 allo
             index: 4,
             policy: 0,
             fault: 3,
+            recovery: false,
         };
         let control = Observation {
             space: (5264, 5264),
@@ -443,6 +500,46 @@ ROLLBACK issued=0 revision=6 retry=7 next=4
             log.replace("next=4", "next=5"),
             log.replace("ROLLBACK", &format!("{HEADER}ROLLBACK")),
             log.replace("live=0", "live=64"),
+        ] {
+            assert!(catch_unwind(|| trial.check(0, &bad, Some(&control))).is_err());
+        }
+    }
+
+    #[test]
+    fn store_refusal_requires_rejected_write_and_commit_at_the_exact_site() {
+        let trial = Trial {
+            bytes: 16384,
+            index: 4,
+            policy: 0,
+            fault: 2,
+            recovery: true,
+        };
+        let control = Observation {
+            space: (5264, 5264),
+            outcome: Commit,
+            attempts: 14,
+            stages: vec![
+                ("begin".into(), 0),
+                ("update".into(), 0),
+                ("payload".into(), 2),
+            ],
+        };
+        let log = format!("{HEADER}CASE index=4 policy=0 fault=2
+PLAN nodes=2 width=64 batch=4 layout=Compact free=5264 largest=5264 budget=4352 revision=6
+BEGIN segments=0 allocated=52
+STAGE name=begin allocated=52
+STAGE name=update allocated=52
+STORE site=undo log allocated=53 size=480 write=rejected commit=rejected
+ROLLBACK issued=0 revision=6 retry=7 next=4
+PASS budget=16384 live=0 occupied=0 peak=16132 peak_occupied=16240 allocated=60 freed=60 denied=1 last_denied=480
+");
+        assert_eq!(trial.check(0, &log, Some(&control)).outcome, Rollback);
+        for bad in [
+            log.replace("undo log", "relation bindings"),
+            log.replace("allocated=53", "allocated=54"),
+            log.replace("write=rejected", "write=ok"),
+            log.replace("commit=rejected", "commit=ok"),
+            log.replace("size=480", "size=48"),
         ] {
             assert!(catch_unwind(|| trial.check(0, &bad, Some(&control))).is_err());
         }

@@ -27,7 +27,13 @@ pub struct Usage {
     pub last_denied: usize,
 }
 
+#[cfg(any(test, feature = "planned"))]
+#[path = "heap/planner.rs"]
+pub mod planner;
+
 struct Map {
+    #[cfg(any(test, feature = "planned"))]
+    trace: planner::Trace,
     bits: [usize; BLOCKS / WORD],
     usage: Usage,
     #[cfg(any(test, feature = "admission"))]
@@ -103,6 +109,8 @@ impl Heap {
             busy: AtomicBool::new(false),
             map: UnsafeCell::new(Map {
                 bits: [0; BLOCKS / WORD],
+                #[cfg(any(test, feature = "planned"))]
+                trace: planner::Trace::new(),
                 #[cfg(any(test, feature = "admission"))]
                 window: None,
                 #[cfg(any(test, feature = "allocation"))]
@@ -173,6 +181,8 @@ unsafe impl GlobalAlloc for Heap {
                 map.usage.last_denied = layout.size();
                 return ptr::null_mut();
             };
+            #[cfg(any(test, feature = "planned"))]
+            map.trace.record(start, layout);
             map.mark(start, blocks, true);
             #[cfg(any(test, feature = "admission"))]
             if let Some(w) = &mut map.window {
@@ -192,6 +202,8 @@ unsafe impl GlobalAlloc for Heap {
         let start = (pointer.addr() - self.base().addr()) / UNIT;
         let blocks = layout.size().div_ceil(UNIT);
         self.with_map(|map| {
+            #[cfg(any(test, feature = "planned"))]
+            map.trace.release(start);
             map.mark(start, blocks, false);
             map.usage.live -= layout.size();
             map.usage.occupied -= blocks * UNIT;
@@ -223,9 +235,15 @@ mod reservation {
         Total,
         Fragmented,
         Busy,
+        #[cfg(any(test, feature = "planned"))]
+        Invalid,
+        #[cfg(all(feature = "planned", not(test)))]
+        Unknown,
+        #[cfg(all(feature = "planned", not(test)))]
+        Mismatch,
     }
 
-    pub struct Reservation<'a>(&'a Heap);
+    pub struct Reservation<'a>(pub(super) &'a Heap);
 
     impl Reservation<'_> {
         #[cfg(any(test, feature = "allocation"))]
@@ -334,6 +352,8 @@ mod reservation {
         }
     }
 }
+#[cfg(all(feature = "planned", not(test)))]
+pub use reservation::Refusal;
 #[cfg(any(test, feature = "admission"))]
 use reservation::Window;
 

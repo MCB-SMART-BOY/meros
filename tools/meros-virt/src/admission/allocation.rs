@@ -17,8 +17,37 @@ impl Case {
     fn probe(&self, core: &mut DefaultMerosCore) -> Result<Option<u64>, MerosError> {
         stage("begin");
         let mut tx = core.store_mut().begin_transaction();
+        // On Store failure even an explicit commit must return the same
+        // error. Keep track of IDs from successful insertions only.
+        macro_rules! checked {
+            ($call:expr, $issued:expr) => {
+                match $call {
+                    Ok(value) => value,
+                    #[cfg(feature = "recovery")]
+                    Err(error @ MerosError::AllocationFailed(site)) => {
+                        let stats = HEAP.usage();
+                        assert_eq!(
+                            tx.update_payload(self.source, 99_u64, Provenance::Observed)
+                                .as_ref(),
+                            Err(&error)
+                        );
+                        assert_eq!(tx.commit(), Err(error));
+                        let _ = writeln!(
+                            Serial,
+                            "STORE site={site} allocated={} size={} write=rejected commit=rejected",
+                            stats.allocated, stats.last_denied
+                        );
+                        return Ok(Some($issued));
+                    }
+                    Err(error) => return Err(error),
+                }
+            };
+        }
         stage("update");
-        tx.update_payload(self.source, 33_u64, Provenance::Observed)?;
+        checked!(
+            tx.update_payload(self.source, 33_u64, Provenance::Observed),
+            0
+        );
         let mut first = None;
         for i in 0..self.batch {
             stage("payload");
@@ -28,14 +57,17 @@ impl Case {
             }
             bytes.resize(self.width, i as u8);
             stage("insert");
-            first.get_or_insert(tx.insert(bytes, Provenance::Declared)?);
+            first.get_or_insert(checked!(tx.insert(bytes, Provenance::Declared), i));
         }
         stage("relation");
-        tx.insert_relation(
-            "path",
-            &[("from", first.unwrap()), ("to", self.target)],
-            Provenance::Observed,
-        )?;
+        checked!(
+            tx.insert_relation(
+                "path",
+                &[("from", first.unwrap()), ("to", self.target)],
+                Provenance::Observed,
+            ),
+            self.batch
+        );
         stage("scratch");
         let mut scratch = Vec::<u8>::new();
         if scratch.try_reserve_exact(self.width).is_err() {
@@ -49,6 +81,14 @@ impl Case {
     }
 }
 
+pub(super) fn workload(index: usize) -> (u64, usize, u64, Layout) {
+    let nodes = [2, 10, 18][index / 24];
+    let width = [64, 512][index / 12 % 2];
+    let batch = [1, 4, 8, 16][index / 3 % 4];
+    let layout = [Layout::Open, Layout::Compact, Layout::Striped][index % 3];
+    (nodes, width, batch, layout)
+}
+
 pub fn run() -> Result<(), MerosError> {
     // SAFETY: QEMU's loader places one aligned word just above the 1 MiB
     // firmware region in virt.x, in the 128 MiB DRAM of this machine.
@@ -57,10 +97,12 @@ pub fn run() -> Result<(), MerosError> {
     let policy = (word >> 8) & 255;
     let fault = (word >> 16) as usize;
     let _ = writeln!(Serial, "CASE index={index} policy={policy} fault={fault}");
-    let nodes = [2, 10, 18][index / 24];
-    let width = [64, 512][index / 12 % 2];
-    let batch = [1, 4, 8, 16][index / 3 % 4];
-    let layout = [Layout::Open, Layout::Compact, Layout::Striped][index % 3];
+    #[cfg(feature = "planned")]
+    if matches!(policy, 3 | 4) {
+        assert_eq!(fault, 0);
+        return super::planned::measure(index, policy == 3);
+    }
+    let (nodes, width, batch, layout) = workload(index);
     let (case, mut core) = Case::setup(nodes, width, batch)?;
     let pages = pressure(layout);
     let budget = case.plan(&core, layout)?;
@@ -110,7 +152,7 @@ pub fn run() -> Result<(), MerosError> {
     let attempts = after.allocated - before.allocated + after.denied;
     if let Some(issued) = rolled_back {
         assert_eq!(after.denied, 1);
-        assert_eq!(after.last_denied, width);
+        assert!(after.last_denied > 0);
         let revision = core.store().revision().as_u64();
         let id = case.recover(&mut core, pages, issued)?;
         let _ = writeln!(
