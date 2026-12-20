@@ -97,7 +97,15 @@ fn verify(
     Ok(())
 }
 
+#[path = "impact/diff.rs"]
+mod diff;
 fn main() -> Result<()> {
+    match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => (),
+        [flag] if flag == "--diff" => return diff::check(),
+        _ => return Err("usage: impact [--diff]".into()),
+    }
+
     let output = Command::new("cargo")
         .args([
             "metadata",
@@ -112,11 +120,6 @@ fn main() -> Result<()> {
         return Err(String::from_utf8_lossy(&output.stderr).into());
     }
     let resolution: Resolution = serde_json::from_slice(&output.stdout)?;
-    let names: BTreeMap<_, _> = resolution
-        .packages
-        .iter()
-        .map(|p| (&p.id, format!("{}@{}", p.name, p.version)))
-        .collect();
     let snapshot = invoke(&["export"], &output.stdout)?;
     for (mode, contract) in [
         ("deps", "cargo-impact-map/deps/1"),
@@ -127,29 +130,8 @@ fn main() -> Result<()> {
             .iter()
             .find(|p| p.name == "meros-graph")
             .ok_or("missing graph dependency")?;
-        let mut reachable = BTreeSet::from([&root.id]);
-        // Fixed point over Cargo's own package IDs, independent of the
-        // exported local IDs and the consumer's traversal.
-        loop {
-            let previous = reachable.len();
-            for node in &resolution.resolve.nodes {
-                for dependency in &node.dependencies {
-                    let (from, to) = if mode == "deps" {
-                        (&node.id, dependency)
-                    } else {
-                        (dependency, &node.id)
-                    };
-                    if reachable.contains(from) {
-                        reachable.insert(to);
-                    }
-                }
-            }
-            if previous == reachable.len() {
-                break;
-            }
-        }
-        let expected = reachable.iter().map(|id| names[id].clone()).collect();
-        let label = &names[&root.id];
+        let expected = closure(&resolution, root, mode)?;
+        let label = &format!("{}@{}", root.name, root.version);
         verify(
             &invoke(&[mode, label], &snapshot)?,
             contract,
@@ -158,4 +140,42 @@ fn main() -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+fn closure(resolution: &Resolution, root: &Package, mode: &str) -> Result<BTreeSet<String>> {
+    let names: BTreeMap<_, _> = resolution
+        .packages
+        .iter()
+        .map(|p| (&p.id, format!("{}@{}", p.name, p.version)))
+        .collect();
+    let mut reachable = BTreeSet::from([&root.id]);
+    // Fixed point over Cargo's own package IDs, independent of the
+    // exported local IDs and the consumer's traversal.
+    loop {
+        let previous = reachable.len();
+        for node in &resolution.resolve.nodes {
+            for dependency in &node.dependencies {
+                let (from, to) = if mode == "deps" {
+                    (&node.id, dependency)
+                } else {
+                    (dependency, &node.id)
+                };
+                if reachable.contains(from) {
+                    reachable.insert(to);
+                }
+            }
+        }
+        if previous == reachable.len() {
+            break;
+        }
+    }
+    reachable
+        .iter()
+        .map(|id| {
+            names
+                .get(id)
+                .cloned()
+                .ok_or_else(|| "unresolved dependency".into())
+        })
+        .collect()
 }

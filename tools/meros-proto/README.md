@@ -99,3 +99,26 @@ cargo-impact-map impact meros-graph < "$tools/deps.json" | cargo-impact-map list
 ```
 
 这份锁文件的反向结果含 `meros-graph`、`meros-proto` 和 `meros-audit`。正向结果含起点共 8 个包，主机启用了图包的序列化特性。默认图包依然没有外部依赖。查询范围只涉及本次 Cargo 解析。平台过滤、开发依赖和构建依赖的处理见[外部应用验收](../../docs/engineering/rollback-evolution.md#consumer)。
+
+<a id="diff"></a>
+
+## 比较两个 Cargo 快照
+
+下载[独立源码包 0.2.0](https://github.com/MCB-SMART-BOY/meros/releases/download/meros-preview-wave11/cargo-impact-map-0.2.0.zip)，解压到仓库外。令 `app` 为其根目录，在 Meros 仓库执行以下 Bash 命令。第十批应用仍支持上面的单快照查询。
+
+```bash
+set -eo pipefail
+export CARGO_IMPACT_MAP_DIR="$app"
+tools="$(mktemp -d)"
+cargo build --release --locked --manifest-path "$app/Cargo.toml" --target-dir "$tools"
+export PATH="$tools/release:$PATH"
+cargo xtask smoke graph-impact
+cargo xtask smoke graph-diff
+for version in 0.22.2 0.22.3; do
+  cargo-impact-map export < "$app/examples/cargo-deny-$version.metadata.json"
+done | cargo-impact-map diff windows-sys@0.61.2 > "$tools/windows.json"
+```
+
+`diff` 接收先旧后新两份完整快照，输出一次整体比较。指定包时还会按这个包在两个版本中各自的反向可达范围比较留存。重名有多个版本时请明确指定版本。快照中的局部编号不用于跨版配对。旧格式没有来源标识，比较前应确认仓库、依赖来源、特性与平台范围。
+
+[验收程序](examples/impact/diff.rs)调用外部工具重建四份报告，再从两版 Cargo 原始包编号独立复算两个 Windows 依赖的反向范围。对照数据和额外的 SQLite 检查随应用交付。详见[跨版本实验](../../docs/engineering/unknown-runtime.md#diff)。
