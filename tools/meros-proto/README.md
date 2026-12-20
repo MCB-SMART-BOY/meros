@@ -78,3 +78,24 @@ cargo xtask run fmt-proto lint-proto proto-tests evidence-index evidence-tests v
 [单值和预算测试](tests/json.rs) · [记录图与选择测试](tests/graph.rs) · [四轮回放结果](../../docs/engineering/reference-handoff.md) · [设计提案](../../docs/proposals/meros-proto.md)
 
 这份实现只支持上述本地交付场景。它不认证来源，不为业务对象发跨系统编号，也不决定何时采纳旧结果。公共协议、跨机写入与发布兼容性仍需分别评议。
+
+<a id="impact"></a>
+
+## 使用仓库外的 Cargo 依赖工具
+
+[第十批的独立应用](https://github.com/MCB-SMART-BOY/meros/releases/download/meros-preview-wave10/cargo-impact-map-0.1.0.zip)只从注册表取得 `meros-graph 0.1.0`。它读取 Cargo 的解析结果，把包、依赖实例、别名和平台条件交给离线进程。仓库内的[核对程序](examples/impact.rs)用主机库检查独立应用返回的局部编号、具名角色、起点与子图类型，并用 Cargo 原始编号在本地重复计算两个方向的可达包。
+
+将下载的应用源码压缩包解到仓库外。在 Meros 根目录用 Bash 执行，先将 `app` 设为解压后含 Cargo.toml 的目录。
+
+```bash
+set -eo pipefail
+tools="$(mktemp -d)"
+cargo build --release --locked --manifest-path "$app/Cargo.toml" --target-dir "$tools"
+export PATH="$tools/release:$PATH"
+cargo xtask smoke graph-impact
+cargo metadata --locked --format-version 1 --manifest-path tools/meros-audit/Cargo.toml \
+  | cargo-impact-map export > "$tools/deps.json"
+cargo-impact-map impact meros-graph < "$tools/deps.json" | cargo-impact-map list
+```
+
+这份锁文件的反向结果含 `meros-graph`、`meros-proto` 和 `meros-audit`。正向结果含起点共 8 个包，主机启用了图包的序列化特性。默认图包依然没有外部依赖。查询范围只涉及本次 Cargo 解析。平台过滤、开发依赖和构建依赖的处理见[外部应用验收](../../docs/engineering/rollback-evolution.md#consumer)。
