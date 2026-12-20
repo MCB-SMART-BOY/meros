@@ -23,9 +23,14 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 [写入预留试验](admission-coverage.md#verify)沿用同一个固件工作区。`cargo xtask smoke firmware-admission` 需要裸机目标、`qemu-system-riscv64` 和 `timeout`。预算估计和空间预留都在固件中，计算库无需依赖具体分配器。
 
+`cargo xtask run firmware-allocation-tests` 在主机检查实验驱动。`cargo xtask smoke firmware-allocation` 沿用上述环境，在模拟器中逐项比较[三种分配策略](allocation-history.md#heap)，再[逐个拒绝申请](allocation-history.md#recovery)核对能否继续提交。
+
 在 [libmeros 的候选设计](../proposals/libmeros.md#host)中，借用式操作先检查能否只用 Rust `core`，需要动态内存的实现再使用 `alloc`。带 `std` 的宿主按需接入工作线程、文件、管道和其他系统能力。先分别编译和测试这些组合，避免宿主或测试依赖掩盖计算库对 `std` 的需求。
 
-[`meros-proto`](../../tools/meros-proto/Cargo.toml) 是使用 `std`、`serde` 和 `serde_json` 的本地参考库，拥有独立工作区及锁文件。它不依赖计算库，计算库也不引入参考库。应用可以同时调用两端。[最早的联合试验](joint-trial.md)中的 Store 导出器继续只加载可信样本，新参考库另验[重复键、预算和跨程序失败](reference-handoff.md)。根工作区的可发布包和 Core 依赖限制不变。
+[交付参考实现](allocation-history.md#split)的两个包共用[独立工作区](../../tools/meros-proto/Cargo.toml)与锁文件，都设置了 `publish = false`。两包都不依赖计算库，计算库也不引入这两个包。应用可以同时调用两端。
+
+- [`meros-proto-graph`](../../tools/meros-proto/graph/Cargo.toml) 默认使用 `no_std + alloc`，没有第三方依赖。可选的 `serde` 功能支持序列化和反序列化，仍可脱离 `std` 编译。`cargo xtask profile portable` 单独检查这两种目标构建。
+- [`meros-proto`](../../tools/meros-proto/README.md) 启用图包的 `std` 和 `serde` 功能，使用 `serde` 与 `serde_json` 处理主机输入输出。`cargo xtask run proto-tests` 检查工作区的主机组合。[早期联合试验](joint-trial.md)只加载可信样本，参考库另验[重复键、预算和跨程序失败](reference-handoff.md)。
 
 [对照基准](../../benchmarks/meros-equivalent-control/Cargo.toml)的主程序直接依赖 `meros-core`。示例另用开发依赖。关系传播示例使用本地 `meros`，[Store 消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)和[查询路径示例](../../benchmarks/meros-equivalent-control/examples/route_evidence.rs)用 `serde` 定义回执，通过本地 `meros-proto` 输出查询结果。示例测试用本地 `meros-conformance` 检查 `ScanQuery` 与两种存储的组合。
 
@@ -34,6 +39,8 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 [`meros-audit` 工作区](../../tools/meros-audit/Cargo.toml)复用这三个依赖，并用 `sha2` 计算输入摘要。`meros-materials` 用 `walkdir` 枚举本地文件，用 `tempfile` 隔离索引状态，通过 Cargo 按需调用文档索引、测试采集器和查询示例。离线的 `meros-audit` 按运行标签和内置清单核对执行材料与当前材料。[第五批补跑](facade-store.md#refresh)可以只调用 Store 消费者，保留仍有效的 76 项结果。[第六批补跑](budgets-routes.md#refresh)进一步区分调用方、实际读取入口和用到的实现。上述工具依赖均留在各自工作区。
 
 [第七批采集](admission-coverage.md#discovery)另用 [`meros-trace`](../../tools/meros-audit/src/bin/meros-trace.rs) 以 `-C instrument-coverage` 构建测试，逐项执行，从当前 Rust 工具链调用 `llvm-profdata` 和 `llvm-cov`。先用 `rustup component add llvm-tools` 安装工具，再单独运行 `cargo xtask smoke verify-guard` 和 `cargo xtask smoke audit-guard`。前者检查当前材料，后者[对照局部与完整重跑](admission-coverage.md#refresh)。常规 CI 与离线读者均不要求安装 LLVM 工具。
+
+`cargo xtask smoke audit-history` 使用同一套工具采集[跨输入、批次和版本的覆盖记录](allocation-history.md#history)。[比较采集成本](allocation-history.md#cost)时分别记录普通执行和额外的插桩执行。事后的局部补跑与完整重跑另计。离线读者只使用保存的材料。
 
 ## 检查一次变更
 

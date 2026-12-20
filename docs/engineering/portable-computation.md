@@ -12,6 +12,12 @@
 
 `cargo xtask smoke firmware-admission` 在 QEMU 中逐组重建初始状态。216 组中，110 组提交原批次，61 组因总量不足被拒，45 组因碎片被拒。[106 次拒绝](admission-coverage.md#refusal)都能回读旧状态，并在保留压力缓冲区的情况下提交一次较小的载荷更新。这一结果只适用于所测写入序列与预算估计。
 
+[第八批](allocation-history.md#heap)复用这 216 组负载。直接分配有 157 组提交原批次、59 组在写入中终止。连续预留仍能在事务开始前拒绝 106 组。若改为分段预留，原先因碎片拒绝的 45 组中，24 组可以提交，另 21 组在写入中终止。用 `cargo xtask smoke firmware-allocation` 复现时要同时看申请尺寸和可用的连续区间。
+
+[逐次注入失败](allocation-history.md#recovery)时，25 次应用申请返回错误，能在原 Store 上核对回滚并继续提交。45 次内部普通申请失败导致终止。每次重新启动都会重建初始状态，无法从下一次成功推断上次已经回滚。
+
+[记录图的交叉编译](allocation-history.md#split)另查 `meros-proto-graph`。这个包独立于应用入口的十八个库，默认和启用 `serde` 两种配置都可用 `no_std + alloc`。固件实验只依赖默认 `meros`，没有在模拟器里运行记录图。
+
 两种注册表分别测量。[类型注册表](evidence-verification.md#cost)有两种普通查询变慢，部分规模的内存占用增加。[编解码注册表](obligation-audit.md#registry)在 512 种类型、无捕获闭包时，建表峰值从 166,792 降到 110,752 字节。同一负载下，整份快照的恢复时间在首次测量中略增，在复测中略降。
 
 <a id="portability"></a>

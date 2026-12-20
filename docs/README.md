@@ -11,8 +11,10 @@
 | 规范或实现变了，要补跑哪些测试 | [采集与离线复核](../tools/meros-audit/README.md) → [73 项的缺口](engineering/obligation-audit.md#live) → [扩到 76 项](engineering/store-refresh.md#plans) → [独立查询与精确补跑](engineering/facade-store.md#refresh) | 哪些旧结果仍可用，为什么 76 项全过仍会漏掉入边 |
 | 替换查询引擎或新增调用方 | [核对读取入口](engineering/budgets-routes.md#routes) → [13 组补跑对照](engineering/budgets-routes.md#refresh) | 答案一样时如何发现绕行，哪些查询和会话测试要补跑 |
 | 调用方或依赖漏登记 | [实际调度表与覆盖记录](engineering/admission-coverage.md#discovery) → [14 组对照](engineering/admission-coverage.md#refresh) | 何时扩大补跑，哪些情况即使答案全对仍需复核 |
+| 怎么组合不同时间的覆盖记录 | [两版、三种输入和两批执行](engineering/allocation-history.md#history) → [离线重放](../tools/meros-audit/README.md#history) | 实际漏掉哪些失败，额外跑了几项，采集覆盖本身花了多久 |
+| 在固件中校验交付图 | [图库和主机库的边界](engineering/allocation-history.md#split) → [独立图包](../tools/meros-proto/graph/README.md) | 何处需要分配器、序列化或主机 I/O |
 | 评估裸机编译和内存代价 | [应用入口和固件](engineering/facade-store.md#portable) → [Store 实测](engineering/store-refresh.md#cost) → [编解码注册表](engineering/obligation-audit.md#registry) → [类型注册表](engineering/evidence-verification.md#cost) | 哪些入口需要标准库，模拟器里跑了什么，建图、推导和快照各付出多少代价 |
-| 有限堆上能否持续提交和回滚 | [持续读写](engineering/budgets-routes.md#heap) → [写入预留与碎片](engineering/admission-coverage.md#heap) → [运行固件](../tools/meros-virt/README.md) | 分清写前拒绝、事务内回滚、分配耗尽和后续提交 |
+| 有限堆上能否持续提交和回滚 | [持续读写](engineering/budgets-routes.md#heap) → [写前预留](engineering/admission-coverage.md#heap) → [分段与定点故障](engineering/allocation-history.md#recovery) → [运行固件](../tools/meros-virt/README.md#allocation) | 区分写前拒绝、事务内回滚、分配耗尽和后续提交 |
 | 替换库内实现 | [工程架构](engineering/architecture.md) → [组合矩阵](architecture/compatibility.md) → [规范](../specs/README.md) | 什么必须相同，哪些行为留给应用 |
 | 在不同环境复用关系计算 | [libmeros 提案](proposals/libmeros.md) → [可移植性实验](engineering/portable-computation.md#portability) → [不同数据源的对照](engineering/portable-computation.md#views) | 哪些操作需要分配内存，哪些只需读到关系，何时需要完整存储 |
 | 研究陌生程序如何组合 | [Unix 与 Meros](philosophy.md#unix) → [Meros Proto 提案](proposals/meros-proto.md) → [真实工具对照](engineering/read-only-composition.md) | 如何判断可以直连、需要映射还是应该拒绝 |

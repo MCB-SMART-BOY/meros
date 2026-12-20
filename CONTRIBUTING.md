@@ -56,6 +56,8 @@ cargo run --locked -q -p meros --example readme_demo
 - **可移植性与主机线程**　修改[默认入口或其普通依赖](docs/engineering/facade-store.md#portable)时，安装 `riscv64gc-unknown-none-elf` 并运行 `cargo xtask profile portable`。它还会链接最小固件。有模拟器时用 `cargo xtask smoke firmware-virt` 启动。主机线程用 `cargo xtask smoke runtime` 核对。四个默认实现的综合检查和计时分别用 `cargo xtask smoke store-workload-check` 与 `cargo xtask bench store-workload`。
 - **固件堆与回滚**　先用 `cargo xtask run firmware-heap-tests lint-budget-runner`。再用 `cargo xtask smoke firmware-budgets` 验证[连续读写和失败处理](docs/engineering/budgets-routes.md#failures)，核对每次终止前最后可读的状态。
 - **写前预算**　运行 `cargo xtask run firmware-admission-tests lint-admission-runner` 和 `cargo xtask smoke firmware-admission`，检查[空闲总量、最大连续空间、拒绝后的状态及小提交](docs/engineering/admission-coverage.md#heap)。
+- **定点失败**　运行 `cargo xtask run firmware-allocation-tests lint-allocation-runner` 和 `cargo xtask smoke firmware-allocation`。逐例核对[恢复条件](docs/engineering/allocation-history.md#recovery)，保留退出码，切勿用重启后的空库判断上次已经回滚。
+- **跨输入覆盖**　使用 `cargo xtask smoke audit-history` 对照[真实补跑和完整重跑](docs/engineering/allocation-history.md#history)。变更图库时另跑 `cargo xtask run check-proto-graph check-proto-serde proto-tests`。
 - **准备交付**：`cargo xtask verify` 与 `cargo xtask ci` 运行同一套完整检查，包括独立工具。如果改动了任务组合或包版本，先运行 `cargo xtask evidence --write`，复查生成差异。
 
 命令没跑起来或测试失败时，按[验证指南](docs/engineering/verification.md)找出失败的具体任务并单独重跑。提交修改时说明原问题、改后的可见结果、实际命令与结果、未跑的检查和原因。每个 Git 提交都要用 `git commit -s` 签署贡献者证明，含义见[许可条款](#licensing-and-contributions)。与代码助手协作时另见 [AGENTS.md](AGENTS.md)。
@@ -65,6 +67,8 @@ cargo run --locked -q -p meros --example readme_demo
 主线允许破坏性变更。切换接口时同步迁移调用方、测试和示例，删除旧实现、别名和双写路径。在[变更记录](docs/releases/changelog.md)写明替换方式。历史复现实验标明依赖来源。需要保留用户数据时由应用提供可核验的一次性转换，运行路径只维护当前格式。
 
 Rust 把独立编译的库或程序叫作 crate。本仓库每个正式发布的库包各有版本，分别维护 README、CHANGELOG 和标准元数据。`cargo xtask release-check` 运行完整检查并验证打包结果。打标签、上传 crate 和创建 GitHub Release 由维护者分别执行。
+
+[图包与主机库](docs/engineering/allocation-history.md#split)在独立工具工作区，均为 `publish = false`。根工作区的打包检查只验证现有 19 个包。使用预览源码时固定同一个标签或提交，分别验证裸机图包和主机读写。
 
 ## Licensing and contributions
 

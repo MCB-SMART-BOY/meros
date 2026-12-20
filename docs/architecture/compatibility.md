@@ -121,6 +121,8 @@ cargo test --locked -p meros-conformance --test composition
 
 **确认检查范围。** 对照[可执行程序的调用方清单](../engineering/admission-coverage.md#discovery)和[登记的路径](../../tools/meros-audit/routes.json)。临时加进分派表的星形图调用方即使读对了全部入边，也要补登记才能通过。另一个调用方按输入条件分流时，逐入口计数能发现只有部分读取经过了指定实现。[扩大补跑](../engineering/admission-coverage.md#refresh)用于查明受影响的范围，已有模块的一致性检查仍需保留。
 
+**换输入时复核依赖。** [第八批对照](../engineering/allocation-history.md#history)让同一测试随输入选择不同组件。合并观察前先核对版本与计划中的批次。最后一次没有用到推导会话，不能取消此前在另一种输入下观察到的依赖。
+
 <a id="standard-versions"></a>
 ## 怎样从标准查到具体规则？
 
@@ -184,6 +186,7 @@ cargo test --locked -p meros-conformance --test composition
 
 | 独立工程 | 使用的 Meros 代码 |
 | --- | --- |
+| [tools/meros-proto](../../tools/meros-proto/Cargo.toml) | 主机包 `meros-proto` 启用同一工作区内 [`meros-proto-graph`](../../tools/meros-proto/graph/Cargo.toml) 的 `serde` 和 `std`。图包可单独使用 `no_std + alloc`。两包均为[未发布的源码预览](../engineering/allocation-history.md#split) |
 | [tools/evidence-index](../../tools/evidence-index/Cargo.toml) | 使用本地 `meros` 构建文档索引，用本地 `meros-proto` 交付引用关系 |
 | [tools/meros-evidence](../../tools/meros-evidence/Cargo.toml) 和 [tools/meros-audit](../../tools/meros-audit/Cargo.toml) | 使用本地 `meros-proto`。采集时按需调用仓库中的测试或独立程序，离线复核无需链接 Store |
 | [tools/projection-prototype](../../tools/projection-prototype/Cargo.toml) | 历史原型，锁文件选用 crates.io 的 `meros-core 0.3.0` |

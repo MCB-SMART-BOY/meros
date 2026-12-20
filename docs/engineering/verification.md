@@ -47,6 +47,7 @@ cargo test --locked -p meros-core --test transaction explicit_rollback_restores_
 | 替换实现、改调用方或推导会话 | `cargo xtask smoke audit-routes` | 在临时副本执行[13 组对照](budgets-routes.md#refresh)，逐组比较局部和完整重跑。指定故障必须被找出，失败结果不能退回旧通过记录 |
 | 怀疑调用方或测试依赖漏登记 | `cargo xtask smoke verify-guard` | 需要 `rustup component add llvm-tools`。比较实际可执行清单、每项测试的两份文件命中记录与声明。查看 `guard.unregistered`、`guard.undeclared`、`review` 和 `complete` |
 | 判断扩大补跑是否足够 | `cargo xtask smoke audit-guard` | [14 组隔离对照](admission-coverage.md#refresh)，对照执行增加的测试、覆盖进程和读取。新登记、未登记、条件绕行以及变更后的断言需要分别核对 |
+| 换输入或分批次会漏选吗 | `cargo xtask smoke audit-history` | 需要 `llvm-tools`。先按两版测试的覆盖图选择，再跑[六组真实故障](allocation-history.md#history)，核对各项漏选、额外补跑、回执大小与采集用时。用[保存命令](../../tools/meros-audit/README.md#history)做离线复查 |
 | 计划通过但怀疑漏掉某个实现 | `cargo xtask smoke store-workload-check` | 直接调用四个默认实现，核对入边编号、推导、事务、缓存及快照。用 `cargo xtask bench store-workload` 对同一负载计时 |
 | 文件改名后，更新旧索引和从头建索引的结果不同 | `cargo xtask smoke evidence-index` | 在[真实文档副本](../../tools/evidence-index/tests/evidence.rs)上移动目标、修复断链、重复更新。每次保存后重新加载，对比完整导入结果及未变关系的编号 |
 | 更新和重建共用同一个解析错误 | `cargo xtask smoke evidence-reference` | 用[独立解析器与关系模型](../../tools/evidence-index/examples/plain_equivalence.rs)扫描当前 `docs/`、`specs/`，检查文档、链接、反向引用、增删改和恢复 |
@@ -64,6 +65,8 @@ cargo test --locked -p meros-core --test transaction explicit_rollback_restores_
 主机检查 `cargo xtask run firmware-heap-tests lint-budget-runner` 覆盖分配器和驱动。安装模拟器后另跑 `cargo xtask smoke firmware-budgets`。它检查[九档预算和一次追加增长](budgets-routes.md#heap)，成功运行须释放全部活跃分配，预期终止须在对应阶段报告同一申请失败并退出 1。三次终止均不能证明事后状态。`portable` 单独检查默认固件和压力固件的 Clippy。
 
 写入预算用 `cargo xtask run firmware-admission-tests lint-admission-runner` 做主机检查，`portable` 还检查启用 `admission` 的目标固件。`cargo xtask smoke firmware-admission` 在模拟器中核对[216 组有限堆事务](admission-coverage.md#heap)。拒绝时的原状态和后续小事务是两个独立的断言。模拟器和 LLVM 覆盖任务都在普通主机 CI 之外。
+
+`cargo xtask run firmware-allocation-tests lint-allocation-runner` 检查主机端能否识别错误退出或漏掉的恢复步骤。`cargo xtask smoke firmware-allocation` 针对[三种分配策略](allocation-history.md#heap)逐例启动模拟器。注入失败后，必须在原来那次启动中查到旧状态并成功提交，才记录为恢复。`portable` 还会检查启用 `allocation` 的固件，以及[独立图包](allocation-history.md#split)的默认构建和只启用 `serde` 的构建。单独检查图包运行 `cargo xtask run check-proto-graph check-proto-serde`。
 
 ```sh
 cargo xtask profile portable

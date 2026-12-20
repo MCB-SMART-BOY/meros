@@ -22,16 +22,26 @@ Meros 是一个可嵌入 Rust 应用的关系计算库。你定义数据类型�
 - [76 项全过，为什么入边还会丢？](docs/engineering/facade-store.md#consumer) 这组测试直接读 Store。让默认查询引擎漏掉每次查询的第一条入边，独立读者在 576 个目标中找出 192 处差异。只重跑消费者就能复现完整重跑的判断。
 - [答案全部正确，为什么还得补跑？](docs/engineering/budgets-routes.md#routes) 链上 32 次读取都绕过了指定的扫描引擎。入边列表看不出差别，按读取入口统计的次数能指出缺口。新增这个调用方时，只需补它自己的 32 次读取。
 - [清单本身漏了一项，谁能发现？](docs/engineering/admission-coverage.md#discovery) 声明只列出三个会话测试，实际覆盖记录还指向 `c038`。读者将补跑扩大到整个 27 项的测试目标，找到了第四个失败。另一次只从清单删除链式调用方，程序仍能从实际调度表中找到它。
+- [换个输入，会漏掉上次用过的实现吗？](docs/engineering/allocation-history.md#history) 同一个用例有时建会话，有时查索引。六组故障下，只看声明漏选了两次，只看最近一次观察漏选了一次。保留声明并合并同版本命中后，六组都与完整重跑一致，代价是多跑四项结果未变的测试。
 
-**在源码工作区试用。** 默认 `meros` 及其普通依赖共[十八个库](docs/engineering/facade-store.md#portable)，均使用 `no_std + alloc`。最终程序提供分配器。QEMU RISC-V 已完成[持续读写与回滚](docs/engineering/budgets-routes.md#heap)。在[216 组写入预算实验](docs/engineering/admission-coverage.md#heap)中，110 组按原批量提交，106 组写前拒绝，均保持原状态并能继续提交较小的事务。预算低估时仍可能在写入中耗尽并终止。主机应用可启用 `runtime` 使用 `std` 线程。下方快速开始仍使用已发布的 0.3.1。
+**源码预览**　默认 `meros` 及其普通依赖共[十八个库](docs/engineering/facade-store.md#portable)，均使用 `no_std + alloc`。最终程序提供分配器，主机应用可启用 `runtime` 使用线程。下方快速开始仍使用已发布的 0.3.1。
 
-**把结果交给另一个程序。** 以下工具共用本地 [`meros-proto`](tools/meros-proto/README.md) 参考库。
+**堆不够时还能继续写吗？** 在 QEMU RISC-V 上把[同样的 216 组事务](docs/engineering/allocation-history.md#heap)分别交给三种策略。直接分配提交 157 组，连续预留提交 110 组，分段预留提交 134 组。连续预留写前拒绝的 106 组都能继续提交小事务。分段预留有 21 组在写入中终止。[70 次定点注入](docs/engineering/allocation-history.md#recovery)进一步区分了可回滚的应用申请与会导致终止的内部普通分配。
+
+**把结果交给另一个程序。** [`meros-proto-graph`](tools/meros-proto/graph/README.md) 已拆成可独立使用的 `no_std + alloc` 库，默认无第三方依赖。以下工具通过主机库 [`meros-proto`](tools/meros-proto/README.md) 复用它，另由主机处理有界 JSON 读写。两个包都可从[预览源码](docs/engineering/allocation-history.md#split)使用，尚未上传 crates.io。
 
 - [文档索引](tools/evidence-index/README.md#handoff)可以先导出路径图，稍后离线查询任意页面的反向链接。
 - [`meros-evidence`](tools/meros-evidence/README.md) 保留原 73 项计划，扩展计划可从 76 项中按编号精确执行。两份计划都纳入 `cargo xtask verify`。
 - [`meros-audit`](tools/meros-audit/README.md) 组合文档索引、测试回执与 [Store 查询结果](benchmarks/meros-equivalent-control/examples/store_evidence.rs)，列出可沿用、需补跑和待复核的证据。
 
-在仓库根目录运行 `cargo xtask smoke verify-route-evidence`，核对 76 项测试、45 组义务和 672 次读取。安装 Rust 的 `llvm-tools` 后，`cargo xtask smoke verify-guard` 还能核对实际入口与测试覆盖，`cargo xtask smoke audit-guard` 复现[14 组扩大补跑与完整重跑对照](docs/engineering/admission-coverage.md#refresh)。交叉编译和固件链接用 `cargo xtask profile portable`，有模拟器时再用 `cargo xtask smoke firmware-admission`。见[验证指南](docs/engineering/verification.md#portable)和[下一步](docs/roadmap.md#refactor)。
+| 在仓库根目录复现 | 命令 |
+| --- | --- |
+| 76 项测试、45 组义务和 672 次读取 | `cargo xtask smoke verify-route-evidence` |
+| 交叉检查图包和默认计算库，链接固件 | `cargo xtask profile portable` |
+| 对照三种分配策略和定点失败 | `cargo xtask smoke firmware-allocation` |
+| 实测三种补跑策略与覆盖采集开销 | `cargo xtask smoke audit-history` |
+
+安装条件和历次实验命令见[验证指南](docs/engineering/verification.md#portable)。后续取舍见[路线图](docs/roadmap.md#refactor)。
 
 ## 快速开始
 

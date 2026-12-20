@@ -2,6 +2,10 @@
 
 ## 开发中
 
+- [`meros-proto-graph`](../../tools/meros-proto/graph/README.md) 从 `meros-proto` 拆出，默认只用 `core + alloc`。主机入口保留原 JSON 和图校验接口。两包以源码预览交付，现有发布版本不变。
+- [分配策略对照](../engineering/allocation-history.md#heap)新增 `cargo xtask smoke firmware-allocation`，保留 216 组基线并检查 70 个故障样本。25 次应用层分配错误在回滚后能继续提交，45 次内部普通分配失败终止。
+- [覆盖记录组合](../engineering/allocation-history.md#history)新增 `cargo xtask smoke audit-history`。离线读者按输入和版本核对分批记录，保留同版本命中和声明后六组结果均与完整重跑一致。
+
 - [写入预算实验](../engineering/admission-coverage.md#heap)新增 `cargo xtask smoke firmware-admission`。216 组中 110 组按原批量提交，106 组写前拒绝且成功完成另一笔小事务。连续预留有保守拒绝，低估预算仍可能耗尽。
 - [依赖核对](../engineering/admission-coverage.md#discovery)保留两份测试计划，增加独立调度表和按测试隔离的 LLVM 观察。`cargo xtask smoke verify-guard` 检查当前清单，`cargo xtask smoke audit-guard` 在临时副本中验证 14 组补跑。
 
