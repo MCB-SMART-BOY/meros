@@ -17,6 +17,8 @@ const USAGE: &str = "usage:
   evidence-index update --state <dir> --root <repo>
   evidence-index recover --state <dir>
   evidence-index query --state <dir> [--root <repo>] [--backlinks <path>]
+  evidence-index export --state <dir> [--root <repo>]
+  evidence-index read --backlinks <path> < snapshot.json
   evidence-index help";
 
 enum Command {
@@ -35,6 +37,13 @@ enum Command {
         root: Option<PathBuf>,
         backlinks: Option<String>,
     },
+    Export {
+        state: PathBuf,
+        root: Option<PathBuf>,
+    },
+    Read {
+        path: String,
+    },
     Help,
 }
 
@@ -47,10 +56,12 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let delivery = matches!(command, Command::Export { .. } | Command::Read { .. });
     match run(command) {
-        Ok(output) => {
-            println!("{output}");
-            ExitCode::SUCCESS
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) if delivery => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
         }
         Err(error) => {
             println!(
@@ -97,6 +108,19 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
                 backlinks: opts.get("--backlinks").cloned(),
             })
         }
+        "export" => {
+            let opts = parse_options(rest, &["--state", "--root"])?;
+            Ok(Command::Export {
+                state: required_path(&opts, "--state")?,
+                root: opts.get("--root").map(PathBuf::from),
+            })
+        }
+        "read" => {
+            let mut opts = parse_options(rest, &["--backlinks"])?;
+            Ok(Command::Read {
+                path: opts.remove("--backlinks").ok_or("missing --backlinks")?,
+            })
+        }
         other => Err(format!("unknown command {other:?}")),
     }
 }
@@ -126,17 +150,36 @@ fn required_path(opts: &BTreeMap<String, String>, key: &str) -> Result<PathBuf, 
         .ok_or_else(|| format!("missing required option {key}"))
 }
 
-fn run(command: Command) -> evidence_index::Result<String> {
-    match command {
-        Command::Scan { root } => scan_report(&root),
+fn run(command: Command) -> evidence_index::Result<()> {
+    let output = match command {
+        Command::Export { state, root } => {
+            let index = recover_state_dir(&state)?;
+            return evidence_index::handoff::export(
+                &index,
+                root.as_deref(),
+                std::io::stdout().lock(),
+            )
+            .map_err(handoff_error);
+        }
+        Command::Read { path } => {
+            let report = evidence_index::handoff::read_backlinks(std::io::stdin().lock(), &path)
+                .map_err(handoff_error)?;
+            return meros_proto::write_json(
+                std::io::stdout().lock(),
+                &report,
+                evidence_index::handoff::LIMIT,
+            )
+            .map_err(handoff_error);
+        }
+        Command::Scan { root } => scan_report(&root)?,
         Command::Update { state, root } => {
             let report = update_state_dir(&state, &root)?;
-            Ok(update_json(&report))
+            update_json(&report)
         }
         Command::Recover { state } => {
             let index = recover_state_dir(&state)?;
             let query = index.query(None)?;
-            Ok(format!(
+            format!(
                 "{{\"outcome\":\"recovered\",\"generation\":{},\"documents\":{},\"relations\":{},\"revision\":{},\"broken_link_count\":{},\"broken_links\":{},\"status_counts\":{}}}",
                 query.generation,
                 query.documents,
@@ -145,7 +188,7 @@ fn run(command: Command) -> evidence_index::Result<String> {
                 query.broken_links.len(),
                 broken_json(&query.broken_links),
                 status_json(&query.status_counts),
-            ))
+            )
         }
         Command::Query {
             state,
@@ -158,10 +201,16 @@ fn run(command: Command) -> evidence_index::Result<String> {
                 Some(root) => Some(index.detect_drift(&root)?),
                 None => None,
             };
-            Ok(query_json(&query, drift.as_ref(), index.revision()))
+            query_json(&query, drift.as_ref(), index.revision())
         }
-        Command::Help => Ok(USAGE.to_owned()),
-    }
+        Command::Help => USAGE.to_owned(),
+    };
+    println!("{output}");
+    Ok(())
+}
+
+fn handoff_error(error: std::io::Error) -> evidence_index::Error {
+    evidence_index::Error::new("handoff_error", error.to_string())
 }
 
 fn scan_report(root: &Path) -> evidence_index::Result<String> {

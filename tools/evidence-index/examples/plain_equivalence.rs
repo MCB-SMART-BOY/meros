@@ -4,7 +4,9 @@
 //! The plain implementation below independently scans Markdown files, parses
 //! title/status/links, resolves links, computes FNV-1a digests, reconciles
 //! added/updated/removed documents, and reports relation, broken-link,
-//! backlink and status counts. It does not call adapter model helpers.
+//! backlink and status counts. Only the comparison harness calls adapter APIs.
+
+mod fixture;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -19,6 +21,7 @@ use evidence_index::{
 };
 
 const SELF_SOURCE: &str = include_str!("plain_equivalence.rs");
+const FIXTURE_SOURCE: &str = include_str!("fixture/mod.rs");
 const ADAPTER_LIB: &str = include_str!("../src/lib.rs");
 const ADAPTER_MODEL: &str = include_str!("../src/model.rs");
 const ADAPTER_STATE: &str = include_str!("../src/state.rs");
@@ -97,6 +100,10 @@ fn main() -> ExitCode {
         "evidence-index-plain-{}-{nanos}",
         std::process::id()
     ));
+    if let Err(error) = fs::create_dir(&work_dir) {
+        eprintln!("error: cannot create {}: {error}", work_dir.display());
+        return ExitCode::FAILURE;
+    }
     let result = execute(&root, &work_dir);
     let _ = fs::remove_dir_all(&work_dir);
     match result {
@@ -130,13 +137,9 @@ fn parse_root() -> Result<PathBuf, String> {
 }
 
 fn execute(source_root: &Path, work_dir: &Path) -> Result<String, String> {
-    if work_dir.exists() {
-        fs::remove_dir_all(work_dir)
-            .map_err(|e| format!("remove work dir {}: {e}", work_dir.display()))?;
-    }
     let root = work_dir.join("repo");
     let state = work_dir.join("state");
-    let copied = copy_markdown_scopes(source_root, &root)?;
+    let copied = fixture::copy_markdown_scopes(source_root, &root)?;
     if copied < 2 {
         return Err(format!(
             "need at least 2 Markdown files under docs/ or specs/ in {}, found {copied}",
@@ -144,6 +147,16 @@ fn execute(source_root: &Path, work_dir: &Path) -> Result<String, String> {
         ));
     }
     let mut checks = Checks::new();
+
+    // Both parsers could agree on the wrong target. The space belongs to the
+    // filename; the query, fragment and optional title do not.
+    let source = "docs/guides/index.md";
+    let text = r#"[notes](<../../specs/Review notes.md?view=print#intro> "Review")"#;
+    let expected = vec!["specs/Review notes.md".to_owned()];
+    let plain = plain_extract_links(source, text);
+    let adapter = evidence_index::extract_links(source, text);
+    checks.eq("plain angle-delimited target", &plain, &expected);
+    checks.eq("adapter angle-delimited target", &adapter, &expected);
 
     let adapter_scan = scan_repo(&root).map_err(|e| e.to_string())?;
     let adapter_docs: BTreeMap<String, PlainDoc> = adapter_scan
@@ -155,18 +168,19 @@ fn execute(source_root: &Path, work_dir: &Path) -> Result<String, String> {
     let documents = plain_scan.len();
 
     let mut plain_index = PlainIndex::default();
-    let plain_fresh = plain_apply(&mut plain_index, plain_scan.clone());
+    let plain_fresh = plain_apply(&mut plain_index, plain_scan);
     let adapter_fresh = update_state_dir(&state, &root).map_err(|e| e.to_string())?;
     checks.eq("fresh mode", &adapter_fresh.mode, &UpdateMode::Fresh);
     compare_reports(&mut checks, "fresh", &plain_fresh, &adapter_fresh);
     let initial_relations = plain_fresh.relations;
 
-    let mut adapter_index = recover_state_dir(&state).map_err(|e| e.to_string())?;
-    compare_index(&mut checks, "initial", &plain_index, &mut adapter_index)?;
+    compare_recovered_index(&mut checks, "initial", &plain_index, &state, &[])?;
 
-    let paths: Vec<String> = plain_index.docs.keys().cloned().collect();
-    let modified_path = paths[0].clone();
-    let removed_path = paths[paths.len() - 1].clone();
+    let mut paths = plain_index.docs.keys().cloned();
+    let modified_path = paths.next().ok_or("plain scan found no documents")?;
+    let removed_path = paths
+        .next_back()
+        .ok_or("plain scan found only one document")?;
     let added_path = "docs/plain-equivalence-added.md".to_owned();
     let modified_file = root.join(&modified_path);
     fs::write(
@@ -184,8 +198,7 @@ fn execute(source_root: &Path, work_dir: &Path) -> Result<String, String> {
     .map_err(|e| format!("write {}: {e}", added_file.display()))?;
     fs::remove_file(root.join(&removed_path)).map_err(|e| format!("remove {removed_path}: {e}"))?;
 
-    let plain_scan2 = plain_scan_repo(&root)?;
-    let plain_incremental = plain_apply(&mut plain_index, plain_scan2.clone());
+    let plain_incremental = plain_apply(&mut plain_index, plain_scan_repo(&root)?);
     let adapter_incremental = update_state_dir(&state, &root).map_err(|e| e.to_string())?;
     checks.eq(
         "incremental mode",
@@ -210,25 +223,15 @@ fn execute(source_root: &Path, work_dir: &Path) -> Result<String, String> {
         &adapter_incremental_docs,
     );
 
-    let mut adapter_index2 = recover_state_dir(&state).map_err(|e| e.to_string())?;
-    compare_index(
+    compare_recovered_index(
         &mut checks,
         "incremental",
         &plain_index,
-        &mut adapter_index2,
-    )?;
-    compare_backlinks(
-        &mut checks,
-        "incremental",
-        &plain_index,
-        &adapter_index2,
-        &[removed_path.as_str()],
+        &state,
+        &[removed_path],
     )?;
 
-    let plain_noop = {
-        let rescan = plain_scan_repo(&root)?;
-        plain_apply(&mut plain_index, rescan)
-    };
+    let plain_noop = plain_apply(&mut plain_index, plain_scan_repo(&root)?);
     let adapter_noop = update_state_dir(&state, &root).map_err(|e| e.to_string())?;
     checks.eq("noop mode", &adapter_noop.mode, &UpdateMode::Noop);
     compare_reports(&mut checks, "noop", &plain_noop, &adapter_noop);
@@ -240,7 +243,8 @@ fn execute(source_root: &Path, work_dir: &Path) -> Result<String, String> {
             checks.failures.join(" | ")
         ));
     }
-    let plain_loc = SELF_SOURCE.lines().count();
+    // As before, count the comparison harness and its fixture setup.
+    let plain_loc = SELF_SOURCE.lines().count() + FIXTURE_SOURCE.lines().count();
     let adapter_src_loc = ADAPTER_LIB.lines().count()
         + ADAPTER_MODEL.lines().count()
         + ADAPTER_STATE.lines().count()
@@ -328,12 +332,14 @@ fn compare_reports(
     );
 }
 
-fn compare_index(
+fn compare_recovered_index(
     checks: &mut Checks,
     phase: &str,
     plain: &PlainIndex,
-    adapter: &mut evidence_index::EvidenceIndex,
+    state: &Path,
+    removed: &[String],
 ) -> Result<(), String> {
+    let adapter = recover_state_dir(state).map_err(|e| e.to_string())?;
     let adapter_query = adapter.query(None).map_err(|e| e.to_string())?;
     let plain_pairs = plain_relation_pairs(plain);
     let plain_broken = plain_broken_links(plain);
@@ -383,23 +389,8 @@ fn compare_index(
         &plain.docs,
         &adapter_map,
     );
-    compare_backlinks(checks, phase, plain, adapter, &[])?;
-    Ok(())
-}
-
-fn compare_backlinks(
-    checks: &mut Checks,
-    phase: &str,
-    plain: &PlainIndex,
-    adapter: &evidence_index::EvidenceIndex,
-    extra_paths: &[&str],
-) -> Result<(), String> {
-    for path in plain
-        .docs
-        .keys()
-        .map(String::as_str)
-        .chain(extra_paths.iter().copied())
-    {
+    // Removed targets no longer appear in docs, even if a broken link names them.
+    for path in plain.docs.keys().chain(removed) {
         let plain_back = plain_backlinks(plain, path);
         let adapter_back = adapter.backlinks(path).map_err(|e| e.to_string())?;
         checks.eq(
@@ -748,41 +739,4 @@ fn plain_clean_link_target(raw: &str) -> Option<&str> {
     } else {
         Some(target)
     }
-}
-
-fn copy_markdown_scopes(source_root: &Path, dest_root: &Path) -> Result<usize, String> {
-    let mut count = 0;
-    for scope in ["docs", "specs"] {
-        let source = source_root.join(scope);
-        if !source.is_dir() {
-            continue;
-        }
-        copy_markdown_dir(&source, &dest_root.join(scope), &mut count)?;
-    }
-    Ok(count)
-}
-
-fn copy_markdown_dir(source: &Path, dest: &Path, count: &mut usize) -> Result<(), String> {
-    fs::create_dir_all(dest).map_err(|e| format!("create {}: {e}", dest.display()))?;
-    let entries = fs::read_dir(source).map_err(|e| format!("read {}: {e}", source.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("read dir {}: {e}", source.display()))?;
-        let name = entry.file_name();
-        if name.to_string_lossy().starts_with('.') {
-            continue;
-        }
-        let path = entry.path();
-        let file_type = entry
-            .file_type()
-            .map_err(|e| format!("stat {}: {e}", path.display()))?;
-        if file_type.is_dir() {
-            copy_markdown_dir(&path, &dest.join(&name), count)?;
-        } else if file_type.is_file() && path.extension().is_some_and(|ext| ext == "md") {
-            let target = dest.join(&name);
-            fs::copy(&path, &target)
-                .map_err(|e| format!("copy {} to {}: {e}", path.display(), target.display()))?;
-            *count += 1;
-        }
-    }
-    Ok(())
 }

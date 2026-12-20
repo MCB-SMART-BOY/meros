@@ -1,8 +1,10 @@
 //! Stable object identity and the typed identity handles above it.
 
-use std::fmt;
-use std::num::NonZeroU64;
-use std::sync::Arc;
+use alloc::{
+    string::{String, ToString},
+    sync::Arc,
+};
+use core::{fmt, num::NonZeroU64};
 
 /// An opaque, stable identifier for an object within a single `Store`.
 ///

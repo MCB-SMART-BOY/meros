@@ -29,7 +29,16 @@ const QUERY_ROUNDS: usize = 7;
 const SAMPLE_COUNT: usize = 64;
 const ROUND_COUNT: usize = 15;
 const EXPORT_ROUNDS: usize = 3;
-const STREAM_LIMIT_PLUS_ONE: usize = 16 * 1024 * 1024 + 1;
+// CSR v1 budgets checked through the public BoundStore API.
+const STREAM_BYTES: usize = 16 * 1024 * 1024;
+const STREAM_LIMIT: CodecError = CodecError::ResourceLimit {
+    kind: "stream",
+    limit: STREAM_BYTES as u64,
+};
+const TYPE_KEYS_LIMIT: CodecError = CodecError::ResourceLimit {
+    kind: "type_keys",
+    limit: 1_000_000,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -56,13 +65,20 @@ impl Mode {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Scenario {
     name: &'static str,
     scale: usize,
     density: &'static str,
     mode: Mode,
 }
+
+const LARGE_FOREST: Scenario = Scenario {
+    name: "100k-multi-forest",
+    scale: 100_000,
+    density: "bounded-forest",
+    mode: Mode::Multi,
+};
 
 const SCENARIOS: [Scenario; 8] = [
     Scenario {
@@ -107,12 +123,7 @@ const SCENARIOS: [Scenario; 8] = [
         density: "bounded-forest",
         mode: Mode::Single,
     },
-    Scenario {
-        name: "100k-multi-forest",
-        scale: 100_000,
-        density: "bounded-forest",
-        mode: Mode::Multi,
-    },
+    LARGE_FOREST,
 ];
 
 impl Scenario {
@@ -163,7 +174,7 @@ impl Scenario {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Stat {
     median_us: f64,
     avg_us: f64,
@@ -209,10 +220,76 @@ fn codec_registry() -> CodecRegistry {
     registry
 }
 
-fn codec_error_label(error: &CodecError) -> String {
-    match error {
-        CodecError::ResourceLimit { kind, .. } => format!("ResourceLimit:{kind}"),
-        other => other.to_string(),
+#[derive(Debug)]
+struct SnapshotStats {
+    export: Stat,
+    // Only a first-export stream rejection has neither bytes nor recovery samples.
+    completed: Option<(usize, Stat)>,
+}
+
+fn measure_snapshots(
+    scenario: Scenario,
+    store: &BoundStore,
+    registry: &CodecRegistry,
+    schemas: &[String],
+    relations: usize,
+) -> Result<SnapshotStats, String> {
+    let mut exports = Vec::with_capacity(EXPORT_ROUNDS);
+    let mut recoveries = Vec::with_capacity(EXPORT_ROUNDS);
+    let mut export_bytes = None;
+    let revision = store.revision();
+    for round in 1..=EXPORT_ROUNDS {
+        let started = Instant::now();
+        let result = store.export(registry);
+        exports.push(started.elapsed());
+        let bytes = match result {
+            Ok(bytes) => bytes,
+            Err(STREAM_LIMIT) if scenario == LARGE_FOREST && round == 1 => break,
+            Err(error) => return Err(format!("CSR export round {round}: {error:?}")),
+        };
+        export_bytes = Some(bytes.len());
+        let started = Instant::now();
+        let recovered = BoundStore::recover(&bytes, store.store_id(), registry)
+            .map_err(|error| format!("CSR recover round {round}: {error:?}"))?;
+        recoveries.push(started.elapsed());
+        let mut count = 0;
+        for schema in schemas {
+            count += recovered
+                .store()
+                .relations_of(schema)
+                .map_err(|error| format!("CSR recover round {round}, schema {schema}: {error:?}"))?
+                .count();
+        }
+        if recovered.revision() != revision || count != relations {
+            return Err(format!(
+                "CSR recover round {round}: expected revision {revision:?}, {relations} relations; got {:?}, {count}",
+                recovered.revision()
+            ));
+        }
+        black_box(recovered.revision());
+    }
+    Ok(SnapshotStats {
+        export: stat(&exports),
+        completed: export_bytes.map(|bytes| (bytes, stat(&recoveries))),
+    })
+}
+
+fn measure_rejection(
+    bytes: &[u8],
+    store_id: &StoreId,
+    registry: &CodecRegistry,
+    expected: CodecError,
+) -> Result<(&'static str, Duration), String> {
+    let started = Instant::now();
+    let result = BoundStore::recover(bytes, store_id, registry);
+    let elapsed = started.elapsed();
+    match result {
+        Err(error @ CodecError::ResourceLimit { kind, .. }) if error == expected => {
+            Ok((kind, elapsed))
+        }
+        other => Err(format!(
+            "CSR recover probe expected {expected:?}, got {other:?}"
+        )),
     }
 }
 
@@ -275,6 +352,38 @@ fn json_number(value: f64) -> String {
     format!("{value:.4}")
 }
 
+impl SnapshotStats {
+    fn fields(self) -> [(&'static str, String); 9] {
+        let (bytes, recovery) = self.completed.unzip();
+        let error = if bytes.is_none() {
+            "ResourceLimit:stream"
+        } else {
+            ""
+        };
+        let optional = |value: Option<String>| value.unwrap_or_else(|| "null".to_owned());
+        [
+            ("export_ok", bytes.is_some().to_string()),
+            ("export_error", json_string(error)),
+            (
+                "export_median_ms",
+                json_number(self.export.median_us / 1000.0),
+            ),
+            ("export_avg_ms", json_number(self.export.avg_us / 1000.0)),
+            ("export_bytes", optional(bytes.map(|size| size.to_string()))),
+            ("recover_ok", recovery.is_some().to_string()),
+            ("recover_error", json_string("")),
+            (
+                "recover_median_ms",
+                optional(recovery.map(|sample| json_number(sample.median_us / 1000.0))),
+            ),
+            (
+                "recover_avg_ms",
+                optional(recovery.map(|sample| json_number(sample.avg_us / 1000.0))),
+            ),
+        ]
+    }
+}
+
 fn json_object(entries: &[(&str, String)]) -> String {
     let body = entries
         .iter()
@@ -284,7 +393,7 @@ fn json_object(entries: &[(&str, String)]) -> String {
     format!("{{{body}}}")
 }
 
-fn run_scenario(scenario: Scenario) -> String {
+fn run_scenario(scenario: Scenario) -> Result<String, String> {
     let scenario_started = Instant::now();
     let store_id = StoreId::new(b"perf-matrix").expect("valid store id");
     let schema_names = scenario.schema_names();
@@ -504,60 +613,7 @@ fn run_scenario(scenario: Scenario) -> String {
 
     // CSR export and recovery.
     let registry = codec_registry();
-    let mut export_durations = Vec::with_capacity(EXPORT_ROUNDS);
-    let mut recover_durations = Vec::with_capacity(EXPORT_ROUNDS);
-    let mut export_ok = true;
-    let mut export_error = String::new();
-    let mut export_bytes = 0usize;
-    let mut recover_ok = true;
-    let mut recover_error = String::new();
-    let store_revision = store.revision();
-    for _ in 0..EXPORT_ROUNDS {
-        let export_started = Instant::now();
-        match store.export(&registry) {
-            Ok(bytes) => {
-                export_durations.push(export_started.elapsed());
-                export_bytes = bytes.len();
-                let recover_started = Instant::now();
-                match BoundStore::recover(&bytes, &store_id, &registry) {
-                    Ok(recovered) => {
-                        recover_durations.push(recover_started.elapsed());
-                        assert_eq!(recovered.revision(), store_revision);
-                        let recovered_relations: usize = schema_names
-                            .iter()
-                            .map(|schema| {
-                                recovered
-                                    .store()
-                                    .relations_of(schema)
-                                    .expect("recovered relations_of")
-                                    .count()
-                            })
-                            .sum();
-                        assert_eq!(recovered_relations, relations_after);
-                        black_box(recovered.revision());
-                    }
-                    Err(error) => {
-                        recover_ok = false;
-                        recover_error = codec_error_label(&error);
-                        break;
-                    }
-                }
-            }
-            Err(error) => {
-                export_durations.push(export_started.elapsed());
-                export_ok = false;
-                export_error = codec_error_label(&error);
-                recover_ok = false;
-                break;
-            }
-        }
-    }
-    let export_stat = stat(&export_durations);
-    let recover_stat = if recover_durations.is_empty() {
-        None
-    } else {
-        Some(stat(&recover_durations))
-    };
+    let snapshots = measure_snapshots(scenario, &store, &registry, &schema_names, relations_after)?;
 
     // Transaction costs: commit, explicit rollback, failed-mid-transaction.
     let binding_refs: Vec<(&str, ObjectId)> = target_bindings
@@ -705,28 +761,22 @@ fn run_scenario(scenario: Scenario) -> String {
     let (vm_hwm_kb, vm_rss_kb) = read_proc_status();
 
     // CSR resource budget rejection via public BoundStore::recover + CodecError.
-    let oversized = vec![0u8; STREAM_LIMIT_PLUS_ONE];
-    let started = Instant::now();
-    let oversized_result = BoundStore::recover(&oversized, &store_id, &registry);
-    let budget_stream_duration = started.elapsed();
-    let budget_stream_kind = match oversized_result {
-        Err(CodecError::ResourceLimit { kind, .. }) => kind.to_owned(),
-        other => panic!("oversized stream must be ResourceLimit, got {other:?}"),
-    };
-    drop(oversized);
-
-    let malformed = malformed_huge_count_stream(&store_id);
-    let started = Instant::now();
-    let malformed_result = BoundStore::recover(&malformed, &store_id, &registry);
-    let budget_count_duration = started.elapsed();
-    let budget_count_kind = match malformed_result {
-        Err(CodecError::ResourceLimit { kind, .. }) => kind.to_owned(),
-        other => panic!("malformed huge count must be ResourceLimit, got {other:?}"),
-    };
+    let (budget_stream_kind, budget_stream_duration) = measure_rejection(
+        &vec![0; STREAM_BYTES + 1],
+        &store_id,
+        &registry,
+        STREAM_LIMIT,
+    )?;
+    let (budget_count_kind, budget_count_duration) = measure_rejection(
+        &malformed_huge_count_stream(&store_id),
+        &store_id,
+        &registry,
+        TYPE_KEYS_LIMIT,
+    )?;
 
     let total_ms = ms(scenario_started.elapsed());
 
-    let entries = vec![
+    let mut entries = vec![
         ("scenario", json_string(scenario.name)),
         ("scale", scenario.scale.to_string()),
         ("density", json_string(scenario.density)),
@@ -744,24 +794,9 @@ fn run_scenario(scenario: Scenario) -> String {
         ("q_involving_avg_us", json_number(q_involving.avg_us)),
         ("q_bindings_median_us", json_number(q_bindings.median_us)),
         ("q_bindings_avg_us", json_number(q_bindings.avg_us)),
-        ("export_ok", export_ok.to_string()),
-        ("export_error", json_string(&export_error)),
-        (
-            "export_median_ms",
-            json_number(export_stat.median_us / 1000.0),
-        ),
-        ("export_avg_ms", json_number(export_stat.avg_us / 1000.0)),
-        ("export_bytes", export_bytes.to_string()),
-        ("recover_ok", recover_ok.to_string()),
-        ("recover_error", json_string(&recover_error)),
-        (
-            "recover_median_ms",
-            json_number(recover_stat.map_or(0.0, |sample| sample.median_us / 1000.0)),
-        ),
-        (
-            "recover_avg_ms",
-            json_number(recover_stat.map_or(0.0, |sample| sample.avg_us / 1000.0)),
-        ),
+    ];
+    entries.extend(snapshots.fields());
+    entries.extend([
         ("vm_hwm_kb", vm_hwm_kb.to_string()),
         ("vm_rss_kb", vm_rss_kb.to_string()),
         ("txn_commit_median_us", json_number(txn_commit.median_us)),
@@ -780,13 +815,13 @@ fn run_scenario(scenario: Scenario) -> String {
             json_number(cancel_tx_drop.median_us),
         ),
         ("cancel_tx_drop_avg_us", json_number(cancel_tx_drop.avg_us)),
-        ("budget_stream_kind", json_string(&budget_stream_kind)),
+        ("budget_stream_kind", json_string(budget_stream_kind)),
         ("budget_stream_us", json_number(us(budget_stream_duration))),
-        ("budget_count_kind", json_string(&budget_count_kind)),
+        ("budget_count_kind", json_string(budget_count_kind)),
         ("budget_count_us", json_number(us(budget_count_duration))),
         ("total_ms", json_number(total_ms)),
-    ];
-    json_object(&entries)
+    ]);
+    Ok(json_object(&entries))
 }
 
 fn parse_flat_json(line: &str) -> Result<BTreeMap<String, String>, String> {
@@ -990,15 +1025,27 @@ fn print_summary(reports: &[BTreeMap<String, String>], wall_ms: f64) {
         } else {
             report_text(reports, index, "recover_error").to_owned()
         };
+        let bytes = if export_ok {
+            report_text(reports, index, "export_bytes")
+        } else {
+            "-"
+        };
+        let recovery_ms = |key| {
+            if recover_ok {
+                format!("{:.3}", report_f64(reports, index, key))
+            } else {
+                "-".to_owned()
+            }
+        };
         println!(
-            "{:<22} {:>11.3} {:>11.3} {:>11} {:>18} {:>11.3} {:>11.3} {:>15} {:>10} {:>10}",
+            "{:<22} {:>11.3} {:>11.3} {:>11} {:>18} {:>11} {:>11} {:>15} {:>10} {:>10}",
             report_text(reports, index, "scenario"),
             report_f64(reports, index, "export_median_ms"),
             report_f64(reports, index, "export_avg_ms"),
-            report_u64(reports, index, "export_bytes"),
+            bytes,
             export_status,
-            report_f64(reports, index, "recover_median_ms"),
-            report_f64(reports, index, "recover_avg_ms"),
+            recovery_ms("recover_median_ms"),
+            recovery_ms("recover_avg_ms"),
             recover_status,
             report_u64(reports, index, "vm_hwm_kb"),
             report_u64(reports, index, "vm_rss_kb")
@@ -1065,8 +1112,16 @@ fn child_main(scenario_name: &str) -> ExitCode {
         eprintln!("unknown scenario: {scenario_name}");
         return ExitCode::from(2);
     };
-    println!("{}", run_scenario(scenario));
-    ExitCode::SUCCESS
+    match run_scenario(scenario) {
+        Ok(report) => {
+            println!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("scenario {scenario_name}: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn parent_main() -> ExitCode {
@@ -1135,5 +1190,104 @@ fn main() -> ExitCode {
             eprintln!("usage: performance_matrix [--one <scenario>]");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn one_node() -> BoundStore {
+        let mut store = BoundStore::new(StoreId::new("test").unwrap());
+        store.register_type::<u32>(TYPE_KEY).unwrap();
+        store.insert(7u32, Provenance::Declared).unwrap();
+        store
+    }
+
+    #[test]
+    fn small_snapshot_round_trips_and_probes_require_the_right_rejection() {
+        let store = one_node();
+        let registry = codec_registry();
+        let bytes = store.export(&registry).unwrap();
+        let stats = measure_snapshots(LARGE_FOREST, &store, &registry, &[], 0).unwrap();
+        let report = parse_flat_json(&json_object(&stats.fields())).unwrap();
+        assert_eq!(report["export_bytes"], bytes.len().to_string());
+        assert_eq!(report["recover_ok"], "true");
+        assert!(report["recover_median_ms"].parse::<f64>().is_ok());
+
+        let id = store.store_id();
+        let probe = |data: &[u8], expected| measure_rejection(data, id, &registry, expected);
+        let count = malformed_huge_count_stream(id);
+        let stream = vec![0; STREAM_BYTES + 1];
+        assert_eq!(probe(&stream, STREAM_LIMIT).unwrap().0, "stream");
+        assert_eq!(probe(&count, TYPE_KEYS_LIMIT).unwrap().0, "type_keys");
+        assert!(probe(&count, STREAM_LIMIT).is_err());
+        assert!(probe(&bytes, STREAM_LIMIT).is_err());
+    }
+
+    #[test]
+    fn rejected_export_has_a_timing_but_no_bytes_or_recovery() {
+        let mut store = one_node();
+        store.insert(8u32, Provenance::Declared).unwrap();
+        // Two individually valid payloads plus framing exceed the actual stream cap.
+        let mut registry = CodecRegistry::new();
+        registry
+            .register_payload_codec(TYPE_KEY, 1, |_| Ok(vec![0; STREAM_BYTES / 2]), decode_u32)
+            .unwrap();
+        let stats = measure_snapshots(LARGE_FOREST, &store, &registry, &[], 0).unwrap();
+        let report = parse_flat_json(&json_object(&stats.fields())).unwrap();
+        assert_eq!(report["export_error"], "ResourceLimit:stream");
+        assert!(report["export_median_ms"].parse::<f64>().is_ok());
+        assert_eq!(report["recover_ok"], "false");
+        for key in ["export_bytes", "recover_median_ms", "recover_avg_ms"] {
+            assert_eq!(report[key], "null");
+        }
+    }
+
+    #[test]
+    fn only_the_first_large_forest_export_can_hit_the_stream_limit() {
+        let store = one_node();
+        let wrong_limit = CodecError::ResourceLimit {
+            kind: "stream",
+            limit: 1,
+        };
+        for (scenario, round, error) in [
+            (SCENARIOS[0], 1, STREAM_LIMIT),
+            (LARGE_FOREST, 1, TYPE_KEYS_LIMIT),
+            (LARGE_FOREST, 1, wrong_limit),
+            (LARGE_FOREST, 1, CodecError::Truncated),
+            (LARGE_FOREST, 2, STREAM_LIMIT),
+        ] {
+            let calls = AtomicUsize::new(0);
+            let mut registry = CodecRegistry::new();
+            let encode = move |value: &u32| {
+                if calls.fetch_add(1, Ordering::Relaxed) + 1 == round {
+                    Err(error.clone())
+                } else {
+                    encode_u32(value)
+                }
+            };
+            registry
+                .register_payload_codec(TYPE_KEY, 1, encode, decode_u32)
+                .unwrap();
+            let failure = measure_snapshots(scenario, &store, &registry, &[], 0).unwrap_err();
+            assert!(failure.contains(&format!("export round {round}")));
+        }
+
+        let calls = AtomicUsize::new(0);
+        let mut registry = CodecRegistry::new();
+        let decode = move |bytes: &[u8]| {
+            if calls.fetch_add(1, Ordering::Relaxed) + 1 == EXPORT_ROUNDS {
+                Err(STREAM_LIMIT)
+            } else {
+                decode_u32(bytes)
+            }
+        };
+        registry
+            .register_payload_codec(TYPE_KEY, 1, encode_u32, decode)
+            .unwrap();
+        let failure = measure_snapshots(LARGE_FOREST, &store, &registry, &[], 0).unwrap_err();
+        assert!(failure.contains(&format!("recover round {EXPORT_ROUNDS}")));
     }
 }

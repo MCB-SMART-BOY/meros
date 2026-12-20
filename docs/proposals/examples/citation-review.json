@@ -1,0 +1,14 @@
+{
+  "wire": "meros-trial/1",
+  "contract": "urn:example:meros:citation-review:1",
+  "records": [
+    {"id":"v2","kind":"review","roles":{"subject":"r2","report":"E","reviewer":"P"}},
+    {"id":"r1","kind":"citation","roles":{"source":"A","target":"B"}},
+    {"id":"P","kind":"person","name":"张三"},
+    {"id":"B","kind":"document","name":"压测记录"},
+    {"id":"v1","kind":"review","roles":{"reviewer":"P","subject":"r2","report":"E"}},
+    {"id":"E","kind":"document","name":"评审报告"},
+    {"id":"A","kind":"document","name":"缓存设计"},
+    {"id":"r2","kind":"citation","roles":{"target":"B","source":"A"}}
+  ]
+}

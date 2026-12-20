@@ -1,5 +1,11 @@
 //! Shared Meros identity, reference, type-key, revision and error contracts.
+//!
+//! Uses `no_std` with `alloc`. Shared keys use `Arc<str>`, which requires
+//! pointer-width atomics on the target.
 #![forbid(unsafe_code)]
+#![no_std]
+
+extern crate alloc;
 
 mod codec_error;
 mod error;

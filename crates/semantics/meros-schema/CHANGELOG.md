@@ -1,5 +1,9 @@
 # Changelog — meros-schema
 
+## Unreleased
+
+- Use `no_std` and `alloc`, retaining shared names and the order of binding checks.
+
 ## 0.2.1
 
 - Add `SchemaDef::shared_key` and `resolve_bindings` to reuse registered names in storage. Binary inputs check for duplicate bindings without allocating a set.

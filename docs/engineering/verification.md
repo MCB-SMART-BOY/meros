@@ -1,40 +1,126 @@
 # 怎样验证一次修改
 
-使用最新 stable Rust，从仓库根目录运行。工程驱动只需 Cargo、rustfmt、Clippy 和项目自身的 Rust 代码。`cargo xtask list` 显示[任务清单](../../xtask/tasks.toml)里的完整参数、影响范围和执行顺序。给下列入口加 `--dry-run` 可查看展开后的计划，不启动子任务。
+如果改的是链接，就检查读者能不能打开它；如果改的是事务，就要检查写到一半出错后还能查到什么。先挑一项能暴露这次错误的检查，确认它实际跑到了，再决定还要覆盖哪些调用方。
 
-| 目的 | 命令 | 验收范围 |
-| --- | --- | --- |
-| 快速回归 | `cargo xtask quick` | 格式、Core 依赖边界、模块 DAG、关系身份、传递推导参考模型和文档消费者 |
-| 提交前检查 | `cargo xtask verify` 或 `cargo xtask ci` | 两者等价。全特性工作区测试含默认模块、一致性、文档链接和发布元数据。另验不启用 Runtime 的 facade、严格 rustdoc、独立 Harness、示例、消费者、等价对照和 10,000 步逐项检查 |
-| 验证特定行为 | `cargo xtask smoke --list` | 从下表按风险选取。必须看到实际运行的用例与断言 |
-| 比较成本 | `cargo xtask bench --list` | 每次选一项 release 实验，`cargo xtask profile performance` 跑常用组合。时间不影响常规 CI |
-| 复核打包 | `cargo xtask release-check` | 完整 CI 只跑一次，然后 `cargo package` 构建并编译验证 19 个公开归档。允许未提交改动以便预演，结果只代表本次源码。不会打标签或发布 |
+## 第一次运行
 
-如在同一未发布版本上反复验证归档，Cargo 的临时注册表可能复用之前解开的同名依赖。若工作区编译通过而解包后缺少新接口，给这一轮 `cargo xtask release-check` 设置空的 `CARGO_TARGET_DIR`，同时核对归档中的锁文件和依赖版本。
+按[贡献指南](../../CONTRIBUTING.md)准备最新稳定版 Rust。打开同时包含 `Cargo.toml` 和 `xtask/tasks.toml` 的仓库根目录。Cargo 是 Rust 的构建和测试工具；`cargo xtask` 是仓库[预设的简写](../../.cargo/config.toml)，用来运行项目自己的检查。
+
+```sh
+cargo xtask doctor
+```
+
+它会核对仓库文件、编译器、Cargo、格式工具 rustfmt 和代码检查工具 Clippy。若找不到 `xtask`，先确认所在目录和 `.cargo/config.toml`；若缺少 rustfmt 或 Clippy，可用 `rustup component add rustfmt clippy` 补齐。环境检查通过后，按改动选择下面一条路径。
+
+**改了文档或示例。** 运行 `cargo xtask docs`。它检查仓库 Markdown 中能识别的行内链接，看目标文件或目录是否存在、是否越出仓库；跳过围栏代码块、网页地址和 `#` 后的章节名。若提示目标缺失，按报告中的**来源文件和行号**打开链接，从该文件所在目录计算相对路径。改过标题还要手动点开指向该节的链接。
+
+文档检查不会运行示例。比如改了[任务示例](../../crates/meros/examples/readme_demo.rs)，再运行 `cargo run --locked -q -p meros --example readme_demo`，逐字核对引用的输出。要核对 Rust 源码注释生成的接口文档，运行 `cargo xtask run docs-build`，警告也会导致失败。
+
+**改了写入行为。** 例如，任务创建了，分配给不存在的负责人却失败了。把两步放在同一笔事务里，失败后应撤销这笔修改。要查撤销（回滚）连同查询索引、修订号是否一起恢复，可以单跑[这项测试](../../crates/meros-core/tests/transaction.rs)：
+
+```sh
+cargo test --locked -p meros-core --test transaction explicit_rollback_restores_objects_indexes_and_revision -- --exact
+```
+
+`-p` 选包，`--test transaction` 选该包的 `tests/transaction.rs`，后面是测试名。`--` 把余下选项传给测试程序，`--exact` 要求名字完全匹配。这个测试主动要求撤销，检查数据、索引、修订号和已发编号；要覆盖写入出错后的自动撤销，去掉测试名和 `-- --exact`，运行整个文件。
+
+## 怎样读结果和重跑失败项
+
+- **找实际运行的测试名。** 上面的单项命令应有 `test explicit_rollback_restores_objects_indexes_and_revision ... ok`。`filtered out` 是被筛掉的测试，`ignored` 是本次跳过的测试。命令成功但没有运行目标测试，只能说明构建通过。检查名字、选中的包和需要开启的功能。
+- **找第一个失败的任务。** `xtask` 在每项开始前打印任务名和底层命令，失败时停止。向上找首条编译错误或失败测试的文件、行号与断言；核对测试源码里哪边是预期值。后续任务还没运行。修好后先用 `cargo xtask run` 加任务名重跑，例如 `cargo xtask run dependency-graph`，再补完原来的检查。
+- **区分计划与结果。** 例如 `cargo xtask quick --dry-run` 只展开任务。`cargo xtask list` 列出[任务清单](../../xtask/tasks.toml)里的参数、影响范围和顺序。交付时写明实际命令、结果、未执行的检查与原因，保留对应日志。
+- **找出缺少结果的用例。** 先用同一构建配置保存预计运行的完整名字。把通过、失败和明确忽略的名字都与清单核对。若只有成功列表、汇总与具名行不符或上游未正常结束，将没有记录的项标为未知。[八项测试的小例子](test-result-gaps.md#replay)演示命令成功后怎样发现缺口。
+- **核对重试。** 保留每次发起的运行、批次、尝试序号、构建和结束状态。先按约定找出哪次尝试支撑当前结论，再检查它的结果是否收齐。首次失败不能被重试抹掉。同一消息送到两次也不能算执行两次。[六批回放](batch-replay.md#validity)分别核对了计划完成、全部通过和历史完整。
+- **跨副本运行时核对实际读取路径。** [发布信息测试](../../xtask/tests/release_metadata.rs#L152-L164)现在从 Cargo 运行时的包目录定位仓库。旧实现曾在 B 读取 A 的文档。新检查用[连同构建目录复制、只破坏 B 的许可证](evidence-verification.md#roots)验证了修复。涉及其他测试时仍需核对它们各自的路径来源。
 
 ## 先固定可观察行为
 
-| 风险 | 行为回归 | 能抓住的错误 |
-| --- | --- | --- |
-| 修改后顺序漂移或出现环 | `cargo xtask smoke dag-edits` | [独立最小就绪算法](../../crates/mechanisms/meros-dag/tests/order.rs)核对每步顺序、环、位置和旧计划拒绝 |
-| 换一条边伤及另一条 | `cargo xtask smoke relation-identity` | [被引用的边](../../crates/meros/tests/relation_identity.rs)必须保持身份。整组替换遭拒后完全回滚，精确修改成功，空提交不增版本 |
-| 删除一条支持导致错误撤回 | `cargo xtask smoke derivation-reference` | [独立 Warshall 对照](../../crates/meros-core/tests/derivation_reference.rs)逐次删除菱形图两条支持。重建图只在最后一条消失后失去可达性，历史 Store 仍保有原产品与谱系 |
-| 长序列状态漂移 | `cargo xtask smoke state-machine-long` | [状态机](../../crates/meros-core/tests/state_machine.rs)使用固定种子，将每一步与独立参考模型比对，按操作和错误类型确认覆盖。普通测试跳过的长回放在完整检查中以 release 模式执行 |
-| 排队与交付 | `cargo xtask smoke runtime` | [Runtime](../../crates/meros/tests/runtime.rs)检查队满、重入、放弃接收结果、分区互不阻塞和所有者异常退出 |
-| 增量工作区与重建结果分叉 | `cargo xtask smoke evidence-index` | [真实规范文档的私有副本](../../tools/evidence-index/tests/evidence.rs)移动目标、修复断链、无变化重放。每次保存后重新加载并与完整导入比较，未变关系保留身份 |
-| 批内抵消、最后一个支持和过期订阅 | `cargo xtask smoke relation-identity` | 两个后端逐步比较重建结果、保留 ID、直接支持和版本。还检查引用保护、联合删除与订阅缺口 |
-| 拓扑改变成本结论 | `cargo xtask bench relation-propagation` | 每次编辑和逆向恢复都核对身份、目标与直接支持数。分开记录计数写入、存在性翻转、回执容量和版本查找 |
-| 两条实现共享同一错误 | `cargo xtask smoke evidence-reference` | [独立解析器与关系模型](../../tools/evidence-index/examples/plain_equivalence.rs)扫描当前 docs、specs，检查文档、连边、反链、增删改和恢复 |
+项目把一组围绕同一操作的检查叫作 `smoke` 场景。`cargo xtask smoke --list` 列出可选项。下面按出错时能看到的现象查找。
 
-`cargo xtask run dependency-graph conformance` 可单独核对替换边界。[验证清单](verification.generated.md)记录各任务组合和 crate 版本，不记录通过数。`cargo xtask evidence --check` 只检查清单与[兼容矩阵](../architecture/compatibility.md)，不重跑测试。改动组合或版本后用 `cargo xtask evidence --write` 更新清单，检查差异。发布时点的包版本始终由发布记录保存。
+| 要防止的问题 | 单独运行 | 怎样核对 |
+| --- | --- | --- |
+| 改了一个链接，别的链接也换了编号 | `cargo xtask smoke relation-identity` | [被引用的关系](../../crates/meros/tests/relation_identity.rs)必须保留编号。检查整组替换遭拒后完全回滚、精确修改成功、空提交不增版本。两个存储实现还对照重建结果，核对同批增减抵消、最后一条直接引用、联合删除和漏收的更新 |
+| 测试命令成功却没有覆盖计划 | `cargo xtask run verify-evidence` | [独立测试清单](../../tools/meros-evidence/cases.json)覆盖六个集成目标共 73 项。查 `failed`、`ignored`、`missing`，按[工具说明](../../tools/meros-evidence/README.md)保存和重放回执 |
+| 文件改名后，更新旧索引和从头建索引的结果不同 | `cargo xtask smoke evidence-index` | 在[真实文档副本](../../tools/evidence-index/tests/evidence.rs)上移动目标、修复断链、重复更新。每次保存后重新加载，对比完整导入结果及未变关系的编号 |
+| 更新和重建共用同一个解析错误 | `cargo xtask smoke evidence-reference` | 用[独立解析器与关系模型](../../tools/evidence-index/examples/plain_equivalence.rs)扫描当前 `docs/`、`specs/`，检查文档、链接、反向引用、增删改和恢复 |
+| 工作依赖成环、顺序改变或旧计划被误用 | `cargo xtask smoke dag-edits` | [独立排序算法](../../crates/mechanisms/meros-dag/tests/order.rs)每次从已就绪的项里取最小者，核对每步顺序、位置、环和旧计划拒绝 |
+| 删掉一条路径就误判终点不可达 | `cargo xtask smoke derivation-reference` | [独立算法（Warshall）](../../crates/meros-core/tests/derivation_reference.rs)核对两条路径先后中断的结果。重新计算时最后一条路径消失才不可达；原库仍保留曾经推导出的关系和依据 |
+| 跨线程写入后收不到答复 | `cargo xtask smoke runtime` | [排队执行测试](../../crates/meros/tests/runtime.rs)检查队满、同线程重复进入、放弃接收结果、独立队列互不阻塞和工作线程异常退出 |
+| 很多次操作后结果才出错 | `cargo xtask smoke state-machine-long` | [重复同一组随机操作](../../crates/meros-core/tests/state_machine.rs)，每步与独立参考模型比对，按操作和错误类型确认覆盖。普通测试跳过的长回放在完整检查中以优化构建（release）运行 |
+
+<a id="portable"></a>
+
+## 换环境或数据来源时，分别验证什么？
+
+在已安装 `riscv64gc-unknown-none-elf` 的稳定 Rust 工具链上验证[七个包](evidence-verification.md#portable)。交叉编译与目标 Clippy 单独运行。主机 `cargo xtask verify` 包括参考库及两个工具的格式、Clippy 和测试。`verify-evidence` 在全特性工作区测试前另跑六个普通配置的目标，核对当前工作树。离线文件不能替代本次运行。两组都不运行设备固件或外部实验包。
+
+```sh
+cargo xtask run build-no-std lint-no-std
+cargo xtask run fmt-proto lint-proto proto-tests evidence-index evidence-tests verify-evidence
+```
+
+[首批验收](reference-handoff.md)记录四轮回放和逐页对照。修改 [Store 试验工具](../../tools/composition-trial/src/main.rs)时另跑以下命令，再用[独立 jq 查询](joint-trial.md#replay)复算。
+
+```sh
+manifest=tools/composition-trial/Cargo.toml
+cargo fmt --manifest-path "$manifest" -- --check
+cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
+cargo test --locked --manifest-path "$manifest"
+```
+
+| 要支持的判断 | 至少要留下的证据 | 容易漏掉的对照 |
+| --- | --- | --- |
+| 计算库可以脱离 `std` 编译 | 提交与补丁、编译器、目标、所选包和特性、普通依赖、实际构建结果 | 先用同一个目标构建原始代码。再构建调用方，避免宿主测试或额外特性引入 `std`。另在主机复查默认行为和可选线程入口 |
+| 可以在指定设备运行 | 最终链接、分配器和原子操作要求、目标执行记录、体积与内存峰值 | 对照实际容量，检查资源不足时是否会截断、返回错误或终止。单看库构建无法判断 |
+| 改用另一份只读视图仍能正确计算 | 明确输入版本、读取范围、身份对应和可跟随的角色，对每种来源单独核对预期 | 保留平行实例、多值角色、空集和环，加入记录消失与版本中途变化。集合、计数和有序连接分别比较 |
+| 接收方可以独立重算 | 保存同一原始输入在[两条路径](joint-trial.md#results)的输出和预期，分别比较全量记录、筛选结果和最终报表 | [故意删掉零次的引用](joint-trial.md#coverage)，确认即使筛选结果不变，全量对照仍能发现缺失 |
+
+[可移植性与只读视图试验](portable-computation.md)分别记录了已跑过的步骤及缺口。测成本时把初始化、转码、往返次数、临时分配与重复调用分开计量，见[直接读取与建库对照](api-friction.md#view-cost)。
+
+<a id="interop"></a>
+
+## 如何验证两个程序不需要为对方写代码
+
+[对接试验](../proposals/proto-trial.md#task)是提案验证，尚无对应的 xtask 任务。先保存双方共同读到的约定。分别实现，固定源码和样本，再允许互读。把**连接时额外加入的每一段转换**记下来。直接相连、应用自有投影、针对某个程序的翻译是三种不同证据。
+
+- 更换一个角色时，保持另两端不变。对照文件交付和直接管道。检查成功状态、结果、全部保留的实例和未选记录。仅看最终查询可能漏掉错误回显。
+- 加入独立编写的预期值和负例。记录错误能否被识别、标准输出是否残留、任何业务状态是否变化。涉及写入时加测上游先输出再失败、旧输入重放和结果丢失。
+- 交付记录写清语言、版本、数据范围、谁先看到什么、替换矩阵、对照算法、仍需映射的内容和未验证项。只有独立实现没有真实应用，仍不能通过[新增抽象的准入条件](../philosophy.md#3-三条补充原则)。
+
+维护指南时，实跑 [Compose 示例](../guides/compose.md)并核对输出。题面里的参考数据只验证一组已知答案。文档检查通过不代表有了产品级协议。
+
+[第一阶段的实测](read-only-composition.md)记录了一次从反向链接追到具体断言的过程。保留目标入口、完整用例名、运行选择和逐例结果。遇到零匹配、忽略、静默输出、旧输入或缺少对应依据，就只报告已经取得的证据。
+
+维护分批试验时先用[单批样本](batch-replay.md#try)核对输出。完整复跑需要[外部实验包](batch-replay.md#replay)。对照时既要改变到达顺序，也要保持事件完全相同、只更换调度清单。前者检查重复和迟到是否影响答案，后者检查读者能否察觉已发出但尚无结果的重试。
+
+维护[计划回放](plan-replay.md#evidence)时，先运行[仓库内的 jq 对照](plan-replay.md#try)。构造本地输入逐字节相同、调度方实际要求不同的两次查询。核对读者报告的时点、缺失版本和各用例采纳的尝试。补取后与完整重建对照。窗口能否补取、快照可否恢复、答复是否来自本次查询分别检查。
+
+## 什么时候跑整套检查
+
+Cargo 把一起构建和测试的一组包叫作工作区。[根工作区](../../Cargo.toml)之外的工具与基准各有自己的依赖版本记录（`Cargo.lock`），只测根工作区会漏掉它们。
+
+| 目的 | 命令 | 范围 |
+| --- | --- | --- |
+| 改代码时快速检查相关行为 | `cargo xtask quick` | 格式、核心依赖限制、模块间依赖、关系编号、依赖排序、传递推导和文档索引。文档链接要另跑 `cargo xtask docs` |
+| 替换模块 | `cargo xtask run dependency-graph conformance` | 核对依赖方向，用[一致性测试](../../crates/meros-conformance/README.md)比较不同实现对同样操作的结果。留意跳过的可选能力 |
+| 交付前完整检查 | `cargo xtask verify` 或 `cargo xtask ci` | 两者等价。格式、代码检查、开启所有可选功能的工作区测试（含文档链接和发布信息）；另检查 73 项计划、不开启跨线程功能的应用入口、严格接口文档、[协作配置工具](../../tools/meros-uah/README.md)、选定示例、文档索引、等价对照和 10,000 步回放 |
+| 复核发布包 | `cargo xtask release-check` | [仓库的自动检查](../../.github/workflows/ci.yml)使用此入口。运行一次完整检查，再用 `cargo package` 打包并编译验证 19 个公开包。允许带未提交的修改预演，不打标签或发布 |
+
+[生成清单](verification.generated.md)列出本次源码的任务组合与库包版本，不记录测试通过数。`cargo xtask evidence --check` 只检查清单与[兼容矩阵](../architecture/compatibility.md)，不重跑测试。改动组合或版本后用 `cargo xtask evidence --write` 更新清单，检查差异。已发布的版本查[变更记录](../releases/changelog.md)。
 
 ## 基准、历史复现和日志
 
-纯算法采用明确的 Rust bench 目标，跨工具测量由 Rust 独立工程承担。`cargo xtask bench relation-updates` 检查身份与修订，`cargo xtask bench runtime-cost` 比较交付成本，`cargo xtask bench evidence-update` 在私有副本上比较正文、链接和无变化更新。更多决策依据与测量边界见[性能矩阵](performance-matrix.md)。记录实际命令、编译器、来源提交、未提交状态、机器和样本。计时用例输出到标准输出，xtask 运行信息写入标准错误。构建目录由 Cargo 解析。
+只有需要比较开销时才跑计时实验。先用 `cargo xtask bench --list` 选一项，`cargo xtask profile performance` 会运行常用组合。计时结果不决定常规检查是否通过。纯算法使用 Rust 的基准目标，跨工具测量由独立 Rust 工程承担。
+
+`cargo xtask bench relation-updates` 检查关系编号与修订号；`cargo xtask bench relation-propagation` 在不同形状的图上核对每次编辑和逆向恢复，分开记录直接引用计数、是否仍有引用、回执容量和版本查找；`cargo xtask bench runtime-cost` 比较交付成本；`cargo xtask bench evidence-update` 在私有副本上比较正文、链接和无变化更新。详见[性能矩阵](performance-matrix.md)。
+
+记录实际命令、编译器、来源提交、未提交状态、机器和样本。计时用例输出到标准输出，xtask 运行信息写入标准错误。构建目录由 Cargo 解析。
 
 [旧投影原型](../../tools/projection-prototype/docs/l2-validation.md)依赖已发布的 `meros-core 0.3.0`。需要复现时单独执行 `cargo xtask smoke projection-history` 或 `cargo xtask bench dependency-strategies`。两者不参与当前源码的默认验证与计时。
 
 ## 如何解读发布证据
+
+反复验证同一个未发布版本时，Cargo 的临时注册表可能复用之前解开的同名依赖。若工作区编译通过而解包后缺少新接口，给这一轮 `cargo xtask release-check` 设置一个空目录作为 `CARGO_TARGET_DIR`，同时核对归档中的锁文件和依赖版本。
 
 [v0.3.0 的 CI](https://github.com/MCB-SMART-BOY/meros/actions/runs/50301927587)对应发布提交 `96ba0c6`。发布核验中，全特性工作区有 250 项通过、4 项默认忽略，后者另在 release 模式通过。复查时以当前提交、特性和命令为准。
 

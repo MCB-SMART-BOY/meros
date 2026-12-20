@@ -1,6 +1,11 @@
 //! Error type for all fallible core operations.
 
-use std::fmt;
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use core::fmt;
 
 use crate::id::ObjectId;
 
@@ -222,12 +227,13 @@ impl fmt::Display for MerosError {
     }
 }
 
-impl std::error::Error for MerosError {}
+impl core::error::Error for MerosError {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::id::ObjectId;
+    use alloc::vec;
 
     #[test]
     fn display_carries_identity_context() {

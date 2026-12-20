@@ -1,11 +1,10 @@
-use std::fmt;
-use std::sync::Arc;
+use alloc::sync::Arc;
+use core::fmt;
 
 /// A stable, string-typed identifier for a registered object type.
 ///
-/// This — not `std::any::TypeId` — is the identity that persistence and
-/// cross-process protocols must use (Bootstrap 3.1). `TypeId` appears only
-/// inside this crate, for in-process dispatch and error messages.
+/// Use this key for persistence and cross-process protocols (Bootstrap 3.1).
+/// Rust's [`TypeId`](core::any::TypeId) is local to the program.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct TypeKey(Arc<str>);
 
@@ -26,7 +25,7 @@ impl fmt::Display for TypeKey {
     }
 }
 
-impl std::borrow::Borrow<str> for TypeKey {
+impl core::borrow::Borrow<str> for TypeKey {
     fn borrow(&self) -> &str {
         &self.0
     }

@@ -1,0 +1,5 @@
+{"wire":"local","contract":"synthetic-purpose","records":[
+ {"id":"person1","kind":"member","name":"Alex"},{"id":"work1","kind":"work","name":"Inspect"},
+ {"id":"link1","kind":"assigned","roles":{"who":"person1","what":"work1"}},
+ {"id":"note1","kind":"handoff","roles":{"assignment":"link1","from":"person1"}}
+]}

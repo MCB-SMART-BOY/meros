@@ -1,24 +1,22 @@
 # meros-uah
 
-用这个工具检查 Meros 的 Agent 协作配置和交接记录。修改 [`.agents/`](../../.agents/README.md) 后运行 `check`。只想核对一份任务、结果、交接或验证记录时，用 `validate`。
+同事接手工作时，需要知道哪些测试通过了、哪些还没跑。如果一条记录同时写着「没有运行」和「退出码为 0」，就会让人误以为测试已经通过。`meros-uah` 能指出这类矛盾。
+
+仓库把代码助手（Agent）的工作范围、协作规则和交接记录的格式放在 [`.agents/`](../../.agents/README.md)。改过这套配置时用 `check`，只想核对一份记录时用 `validate`。**工具只检查配置和记录，不执行记录里的命令。**
 
 <a id="commands"></a>
 ## 先检查仓库，再校验四份样例
 
-[工具](Cargo.toml)使用独立的 Cargo 工作区和锁文件，跟随最新 stable Rust。**请在 Meros 仓库根目录执行**。工具从当前目录寻找 `.agents/`，仅指定 `--manifest-path` 不会改变这个查找位置。
+按[贡献指南](../../CONTRIBUTING.md)准备最新稳定版 Rust，在 **Meros 仓库根目录**运行。第一条检查仓库配置，第二条单独检查一份[验证记录](../../.agents/protocols/examples/evidence.json)：
 
 ```sh
 cargo xtask run harness
-for kind in task result handoff evidence; do
-  cargo run --locked --quiet --manifest-path tools/meros-uah/Cargo.toml -- \
-    validate "$kind" ".agents/protocols/examples/$kind.json"
-done
-cargo test --locked --manifest-path tools/meros-uah/Cargo.toml
+cargo run --locked --quiet --manifest-path tools/meros-uah/Cargo.toml -- validate evidence .agents/protocols/examples/evidence.json
 ```
 
-第一条命令调用 [xtask 中的 harness 任务](../../xtask/tasks.toml)，等价于 `cargo run --locked --quiet --manifest-path tools/meros-uah/Cargo.toml -- check`。成功时会看到 `check: ok`。循环中每个文件都应得到 `validate ...: ok`。
+第一条调用仓库的 [harness 任务](../../xtask/tasks.toml)，等价于 `cargo run --locked --quiet --manifest-path tools/meros-uah/Cargo.toml -- check`。成功时会看到 `check: ok`。第二条成功时会看到 `validate evidence: ok (.agents/protocols/examples/evidence.json)`。
 
-要校验自己的文件，请按下表选择类型，换掉对应的样例路径。工具离线加载[本地 JSON Schema](../../.agents/schemas/)，按 Draft 2020-12 校验。失败时会把错误写入标准错误并以 1 退出。
+[工具](Cargo.toml)独立管理依赖和锁文件。`--manifest-path` 告诉 Cargo 用哪份配置，单独的 `--` 之后是传给工具的参数。工具仍从当前目录寻找 `.agents/`，找不到规则文件时先确认所在目录。校验自己的记录时，把 `validate` 后的 `evidence` 换成下表相应类型，再换掉文件路径。
 
 | 记录 | 可复制的样例 | 用途 |
 | --- | --- | --- |
@@ -27,9 +25,11 @@ cargo test --locked --manifest-path tools/meros-uah/Cargo.toml
 | `handoff` | [handoff.json](../../.agents/protocols/examples/handoff.json) | 把已有进度和待办交给下一位参与者 |
 | `evidence` | [evidence.json](../../.agents/protocols/examples/evidence.json) | 区分检查通过、失败和未运行 |
 
+一次检查四份样例用 `cargo test --locked --manifest-path tools/meros-uah/Cargo.toml --test protocol`。这项[测试](tests/protocol.rs)还故意给出一份[标记通过却填了退出码 101 的记录](../../.agents/protocols/examples/invalid-evidence.json)，确认工具会拒绝它。中途出现这条错误是预期结果，请核对最后的测试结果。运行工具的全部测试用 `cargo test --locked --manifest-path tools/meros-uah/Cargo.toml`。
+
 ## 怎样排查一次拒绝
 
-以下命令**预期失败**。它读取一条标记为 `not-run` 却写入 `exit_code: 0` 的记录。
+以下命令**预期失败**。它读取一条标记为 `not-run` 却写入 `exit_code: 0` 的记录。工具离线读取[本地格式规则（JSON Schema）](../../.agents/schemas/)，按 Draft 2020-12 校验。失败时把错误写入标准错误并以 1 退出。
 
 ```sh
 cargo run --locked --quiet --manifest-path tools/meros-uah/Cargo.toml -- \

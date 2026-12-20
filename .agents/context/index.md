@@ -5,7 +5,7 @@
 | 任务 | 证据入口 | 流程或规则 |
 | --- | --- | --- |
 | 确认现状、未来方向或文档归属 | [文档门户](../../docs/README.md)、[路线图](../../docs/roadmap.md)、[设计哲学](../../docs/philosophy.md) | [研究](../workflows/research.md) |
-| 评审模块、应用与跨仓职责 | [架构导航](architecture.md)、[工作区案例](../../docs/engineering/architecture.md#用工作区检验边界) | [评审](../workflows/review.md) |
+| 设计、开发和评审时判断抽象准入、模块与跨仓职责 | [设计决策指引](architecture.md)、[工作区案例](../../docs/engineering/architecture.md#用工作区检验边界) | [Core 变更](../workflows/core-change.md)、[评审](../workflows/review.md) |
 | 修改 Core、契约、查询或错误语义 | [领域与不变量](domain.md)、[开发导航](development.md) | [Core](../rules/core.md)、[Core 变更](../workflows/core-change.md) |
 | 评审进程内 Runtime 或可选耐久执行提案 | [运行机制](../../docs/engineering/runtime.md)、[操作边界](../../docs/guides/operating-boundaries.md) | [Runtime](../rules/runtime.md) |
 | 改计算、迁移消费者或复测开销 | [API 取舍](../../docs/engineering/api-friction.md)、[性能矩阵](../../docs/engineering/performance-matrix.md) | [计算变更](../workflows/computation-change.md)、[基准方法](../skills/meros-benchmark/SKILL.md) |

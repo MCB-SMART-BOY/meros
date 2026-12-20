@@ -15,6 +15,16 @@ description = "Check formatting of the live consumer"
 argv = ["cargo", "fmt", "--manifest-path", "tools/evidence-index/Cargo.toml", "--", "--check"]
 effect = "read-only"
 
+[tasks.fmt-proto]
+description = "Check formatting of the Meros Proto reference library"
+argv = ["cargo", "fmt", "--manifest-path", "tools/meros-proto/Cargo.toml", "--", "--check"]
+effect = "read-only"
+
+[tasks.fmt-evidence]
+description = "Check formatting of the test evidence tool"
+argv = ["cargo", "fmt", "--manifest-path", "tools/meros-evidence/Cargo.toml", "--", "--check"]
+effect = "read-only"
+
 [tasks.fmt-control]
 description = "Check formatting of the independent reference implementation"
 argv = ["cargo", "fmt", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--", "--check"]
@@ -35,6 +45,16 @@ description = "Lint the live consumer and its probes"
 argv = ["cargo", "clippy", "--locked", "--manifest-path", "tools/evidence-index/Cargo.toml", "--all-targets", "--", "-D", "warnings"]
 effect = "read-only"
 
+[tasks.lint-proto]
+description = "Lint the Meros Proto reference library, tests and examples"
+argv = ["cargo", "clippy", "--locked", "--manifest-path", "tools/meros-proto/Cargo.toml", "--all-targets", "--", "-D", "warnings"]
+effect = "read-only"
+
+[tasks.lint-evidence]
+description = "Lint the test evidence tool"
+argv = ["cargo", "clippy", "--locked", "--manifest-path", "tools/meros-evidence/Cargo.toml", "--all-targets", "--", "-D", "warnings"]
+effect = "read-only"
+
 [tasks.lint-control]
 description = "Lint the reference implementation and experiment drivers"
 argv = ["cargo", "clippy", "--locked", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--all-targets", "--", "-D", "warnings"]
@@ -48,6 +68,16 @@ effect = "read-only"
 [tasks.harness-tests]
 description = "Run independent UAH workspace tests"
 argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-uah/Cargo.toml"]
+effect = "read-only"
+
+[tasks.proto-tests]
+description = "Test the Meros Proto reference library and examples"
+argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-proto/Cargo.toml", "--all-targets"]
+effect = "read-only"
+
+[tasks.evidence-tests]
+description = "Test the test evidence tool"
+argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-evidence/Cargo.toml", "--all-targets"]
 effect = "read-only"
 
 [tasks.core-dependency-boundary]
@@ -116,6 +146,12 @@ description = "Compare with independent closure including deletion of both paths
 argv = ["cargo", "test", "--locked", "-p", "meros-core", "--test", "derivation_reference"]
 effect = "read-only"
 
+[tasks.verify-evidence]
+kind = "smoke"
+description = "Execute the six integration targets and verify every planned result via meros-proto"
+argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-evidence/Cargo.toml", "--", "verify"]
+effect = "read-only"
+
 [tasks.evidence-index]
 kind = "smoke"
 description = "Replay real documents, compare with a fresh build and recover persisted snapshots"
@@ -148,6 +184,16 @@ effect = "read-only"
 [tasks.facade-default]
 description = "Check that the default facade can be consumed without Runtime"
 argv = ["cargo", "check", "--locked", "-p", "meros", "--no-default-features", "--examples"]
+effect = "read-only"
+
+[tasks.build-no-std]
+description = "Cross-compile the seven portable crates for bare-metal RISC-V"
+argv = ["cargo", "build", "--locked", "--lib", "-p", "meros-types", "-p", "meros-dag", "-p", "meros-provenance", "-p", "meros-object", "-p", "meros-schema", "-p", "meros-relation", "-p", "meros-scope", "--no-default-features", "--target", "riscv64gc-unknown-none-elf"]
+effect = "read-only"
+
+[tasks.lint-no-std]
+description = "Lint the seven portable crates for bare-metal RISC-V"
+argv = ["cargo", "clippy", "--locked", "--lib", "-p", "meros-types", "-p", "meros-dag", "-p", "meros-provenance", "-p", "meros-object", "-p", "meros-schema", "-p", "meros-relation", "-p", "meros-scope", "--no-default-features", "--target", "riscv64gc-unknown-none-elf", "--", "-D", "warnings"]
 effect = "read-only"
 
 [tasks.scaling-bench]
@@ -248,15 +294,22 @@ tasks = [
     "format",
     "fmt-harness",
     "fmt-consumer",
+    "fmt-proto",
+    "fmt-evidence",
     "fmt-control",
     "lint-workspace",
     "lint-harness",
     "lint-consumer",
+    "lint-proto",
+    "lint-evidence",
     "lint-control",
     "facade-default",
+    "verify-evidence",
     "test-workspace",
     "harness-tests",
     "harness",
+    "proto-tests",
+    "evidence-tests",
     "evidence-index",
     "evidence-reference",
     "state-machine-long",

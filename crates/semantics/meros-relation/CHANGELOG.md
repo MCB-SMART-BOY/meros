@@ -1,5 +1,9 @@
 # Changelog — meros-relation
 
+## Unreleased
+
+- Use `no_std` and `alloc`, preserving validation, binding order and set comparison.
+
 ## 0.3.1
 
 - Add `RelationRead::bindings_with_provenance` with a default implementation for existing backends.

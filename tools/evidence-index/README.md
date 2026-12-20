@@ -1,48 +1,114 @@
 # evidence-index
 
-查出仓库里谁引用了某份文档、哪些相对链接已失效，以及索引和工作目录是否一致。工具只读取仓库下 `docs/` 和 `specs/` 中的 Markdown。索引单独保存，原文档保持不变。
+准备给 `docs/README.md` 改名，哪些页面要跟着改？**改名前，查谁链接它；改名后，找还在指向旧路径的断链。** 这两个问题用的命令不同。
+
+`evidence-index` 读取仓库 `docs/`、`specs/` 下的 Markdown，把文档与链接整理成便于查询的记录（索引）。它只在指定目录保存索引，不改原文。仓库首页、程序包的 README 等不在扫描范围内，检查整个仓库另见[验证指南](../../docs/engineering/verification.md)。
+
+只想把现有输出交给另一个程序？[用 jq 读一份结果](../../docs/guides/compose.md)演示如何检查索引是否落后。工具按路径给出链接名单，同一来源中的重复链接不会生成多次引用的实例。需要评审某一次出现时，应先在采集时保留这个区别。
 
 ## 从扫描到反查
 
-在 **Meros 仓库根目录**用最新 stable Rust 依次执行以下命令。状态目录由 `mktemp` 新建，避免覆盖旧数据。
+只需会在终端运行命令。按[贡献指南](../../CONTRIBUTING.md)准备最新稳定版 Rust，在 **Meros 仓库根目录**操作。下面用 Cargo 运行当前源码，`--manifest-path` 指向这个工具的配置，`--` 后面是工具收到的参数。`--root .` 表示检查当前目录里的文档。
+
+### 改名前：找出需要检查的页面
+
+先用 `update` 保存一份索引，再用 `query` 查询。`--state` 指定索引放在哪。这里用 `target/evidence-index-demo` 做练习，工具会自动创建目录。若该路径已有其他用途，请把下面所有命令中的路径换成同一个新目录。要长期保留索引，请选在构建目录 `target/` 之外。
 
 ```sh
-manifest=tools/evidence-index/Cargo.toml
-state=$(mktemp -d)
-cargo run --locked --quiet --manifest-path "$manifest" -- scan --root .
-cargo run --locked --quiet --manifest-path "$manifest" -- update --root . --state "$state"
-cargo run --locked --quiet --manifest-path "$manifest" -- recover --state "$state"
-cargo run --locked --quiet --manifest-path "$manifest" -- query --state "$state" --root . --backlinks docs/README.md
-cargo run --locked --quiet --manifest-path "$manifest" -- update --root . --state "$state"
+cargo run --locked --quiet --manifest-path tools/evidence-index/Cargo.toml -- update --root . --state target/evidence-index-demo
+cargo run --locked --quiet --manifest-path tools/evidence-index/Cargo.toml -- query --state target/evidence-index-demo --root . --backlinks docs/README.md
 ```
 
-| 命令 | 怎样看结果 |
-| --- | --- |
-| `scan` | 直接读文件。先看 `broken_link_count`，再按 `broken_links` 中的 `source` 与 `target` 查原文 |
-| `update` | 空目录首次返回 `fresh`。文件有变化时返回 `incremental`，列出新增、更新、删除的路径和关系变更数 |
-| `recover` | 从主文件或有效备份恢复。可在新进程重新读取已保存状态 |
-| `query` | `--backlinks` 接受相对于仓库根目录的路径。加 `--root` 会扫描源文件并返回漂移报告，列出缺失、改动和新增路径 |
-| 再次 `update` | 源文件不变时返回 `noop`，不重写状态文件 |
+每条命令返回一行 JSON（用字段名标明每项结果的文本）。在新目录里第一次 `update` 的 `mode` 为 `fresh`。`query` 的输出可能很长，先在末尾找这两处：
 
-在 Arch Linux 上，AUR 软件包 `meros-evidence-index` 安装的命令名是 `evidence-index`。安装后可直接执行 `evidence-index --help`。例如 `evidence-index scan --root .` 等价于第一条扫描命令。要持续更新，选定一个专用状态目录并在后续调用中复用 `--state`。
+- `backlinks` 列出直接链接到目标的来源页，按路径排序。例如打开结果里的[工程架构](../../docs/engineering/architecture.md)，页尾的「文档目录」就指向 `docs/README.md`。换目标时，`--backlinks` 后填写相对于仓库根目录的路径，不带 `./` 或章节名。
+- `drift` 比较**已保存的索引**和**现在的文件**。`clean` 为 `true` 表示此次扫描未发现差异。若为 `false`，看 `missing`、`changed`、`added`，分别是消失、内容有变和新增的路径。**加 `--root` 只是比较，`backlinks` 仍来自旧索引。** 要看新结果，先重跑 `update`，再查一次。省略 `--root` 时不做比较，`drift` 为 `null`。
+
+### 改名后：找还没改的链接
+
+只查当前文件里的断链，直接运行 `scan`，无需先建索引：
+
+```sh
+cargo run --locked --quiet --manifest-path tools/evidence-index/Cargo.toml -- scan --root .
+```
+
+`scan` 直接读当前文件。看 `broken_link_count` 和 `broken_links`：`target` 是找不到的路径，`source` 是还写着这个链接的文档。打开来源页修正路径，再运行 `scan`。扫描成功不代表断链数为零。
+
+为什么不能只反查旧路径？索引把改名视为旧文件消失、新文件出现。更新后，旧文件已经不在索引中，查旧路径会得到空列表，即使某些页面还写着旧链接。断链报告会保留这些引用。
+
+### 确认更新已保存
+
+编辑文件后，用同一个目录再次更新并读回：
+
+```sh
+cargo run --locked --quiet --manifest-path tools/evidence-index/Cargo.toml -- update --root . --state target/evidence-index-demo
+cargo run --locked --quiet --manifest-path tools/evidence-index/Cargo.toml -- recover --state target/evidence-index-demo
+```
+
+文件有变化时，`update` 会在旧索引上修改有差异的部分，这叫**增量更新**（`incremental`）。它仍会扫描全部文档。`added`、`updated`、`removed` 列出变化的路径，`relations_added` 和 `relations_removed` 统计实际增删的链接。没有变化时返回 `noop`，不重写索引。
+
+`recover` 在新的进程中从主文件或有效备份读取索引。对照上次成功更新的 `generation`（索引版本）、`documents`（文档数）和 `relations`（有效链接数）。若回退到备份，可重跑[前面的查询](#从扫描到反查)，查看 `drift`。遇到错误先查[诊断码](#排查失败)。
+
+想观察改名的全过程又不想移动自己的文件？从仓库根目录运行 `cargo xtask smoke evidence-index`。[测试中的 `contract_pages_replay_like_a_fresh_build_across_target_moves_and_restart`](tests/evidence.rs) 只在副本上移动页面、修复断链，每次都把重新加载的索引与从头导入的结果比较。
+
+Arch Linux 的 AUR 软件包 `meros-evidence-index` 安装的命令名是 `evidence-index`。已有此命令时可用 `evidence-index --help` 查看用法，`evidence-index scan --root .` 对应上面的扫描操作。要验证本次下载的源码，请用前面的 Cargo 命令。
+
+<a id="handoff"></a>
+
+## 先导出，稍后任选一页反查
+
+已知道要查哪一页时，直接用 `query`。要把整份路径图交给另一个进程，使用开发版的 `export`。下例在仓库根目录用 Bash 运行。最后一条命令只读导出文件，可以换成其他路径反复查询。
+
+```sh
+(
+  set -eu
+  tmp=$(mktemp -d)
+  index_cli() {
+    cargo run --locked -q --manifest-path tools/evidence-index/Cargo.toml -- "$@"
+  }
+  index_cli update --state "$tmp/state" --root . > "$tmp/update.json"
+  index_cli export --state "$tmp/state" --root . > "$tmp/links.json"
+  index_cli read --backlinks docs/README.md < "$tmp/links.json"
+)
+```
+
+`indexed` 告诉读者目标是否在这份索引中。`backlinks` 是指向已收录文档的来源。若目标已不存在，`backlinks` 为空，`broken_from` 列出仍指向该路径的来源。未收录且没有断链指向时，两份名单都为空。
+
+`source_check` 只描述导出时的检查。不传 `--root` 得到 `unchecked`。提供原根目录时，比较结果为 `matched` 或 `drifted`。后者仍导出原索引，直到再次执行 `update`。把文件带到另一台机器上，昨天的 `matched` 不能证明今天的原件没有变化。`generation` 和 `revision` 也不能跨根目录或重建后的历史比较。
+
+### 独立程序需要知道什么
+
+[导出与离线读取实现](src/handoff.rs)在 [`meros-proto`](../meros-proto/README.md) 的局部记录图外保留索引代次、库修订号、来源检查和三项数量。`graph.wire` 为 `meros-trial/1`，`graph.contract` 为 `urn:example:meros:evidence-links:1`。只消费完整的一份 JSON。文件上限为 16 MiB，图最多 100,000 条记录。
+
+| `graph.records` 中的种类 | 内容 |
+| --- | --- |
+| `document` | `name` 是已收录的根相对 Markdown 路径。包括无人引用的文档 |
+| `missing` | `name` 是未收录且被引用的路径。两类路径合计无重复 |
+| `link` | `roles.source` 和 `roles.target` 分别引用两篇文档的局部 `id` |
+| `broken` | 来源指向文档，目标指向 `missing`。每个缺失路径至少有一个来源 |
+
+按局部编号先关联两端，同一有序路径对只计一次。核对 `documents`、`relations` 和 `broken_links` 分别等于 `document`、`link` 和 `broken` 的数量。这些检查能发现部分损坏，无法认证来源。文件不含绝对根目录、内部对象编号、正文或删除历史。它只保留索引已识别的路径对，同一篇原文内的多次引用无法还原。交付前确认接收者有权看到这些路径。
+
 
 ## 哪些链接会被报告
 
-只处理范围内的 Markdown 行内相对链接。工具按词法规范化路径，忽略外部 URL、纯锚点、图片、非 Markdown 目标、反斜杠路径以及越出根目录或扫描范围的目标。它检验文档是否存在，不验证标题锚点。因而 `broken_link_count` 为零只说明范围内的目标文件都存在。
+工具识别 Markdown 行内链接，按来源文件所在目录解析相对路径，`..` 代表上一级目录，开头的 `/` 从仓库根目录算起。只看 `docs/`、`specs/` 里的 `.md` 目标，忽略外部地址、纯章节链接、图片、反斜杠路径和越界目标。它去掉目标后的章节名和查询参数，不检查标题是否存在。工具按文本提取链接，代码示例中形如链接的文字也可能被计入。
 
-每篇文档保存去重排序后的全部目标路径，包括尚不存在的目标。只有两端都存在时，才写入 `evidence.links_to` 关系。若链接目标缺失，反查该目标会得到空列表，断链报告仍会保留这条引用。
+每篇文档保存去重排序后的全部目标路径，包括尚不存在的目标。只有两端都存在时，才单独记录一条「来源页链接到目标页」的关系（`evidence.links_to`）。同一页三次链接到同一目标，也只记一条。
 
 <a id="architecture"></a>
 ## 一次编辑会改动什么
 
-假设 A 同时引用 B 和 C。把 C 改成 D 后，索引保留 A → B 的关系身份，删除 A → C，若 D 存在则新增 A → D。只改正文会保留全部关系 ID。稍后新建 D 时，即便 A 没有再次编辑，索引也会补上关系。
+假设 A 同时引用 B 和 C。把指向 C 的链接改成指向 D 后，索引保留 A → B 这条记录的编号，删除 A → C；若 D 存在则新增 A → D。只改正文会保留全部链接编号。稍后新建 D 时，即便 A 没有再次编辑，索引也会补上关系。
 
-1. **扫描。** 每次完整读取和解析文档，按路径排序。即使大小和修改时间都没变，也会比较载荷和内容指纹。`fnv1a64` 用于检测变化，不能证明数据来源可信。
-2. **核对。** `apply_scan` 要求完整扫描结果。按路径排序后与目录归并，同时验证变更载荷。文档增删、路径解析和断链修复由索引负责。关系总数从恢复校验得出，常驻时按增删维护。
-3. **提交。** 文档和关系在同一笔事务内更新。先删除消失文档的关联边，后续操作可见前面的删除。仅链接列表变化的已有来源用 Meros 的 `BinaryRelation::diff` 比较仍存在的目标。新增文档时检查所有文档对它的引用。提交成功后再更新目录、计数和删除记录。写入标记为 `Observed`。
-4. **反查。** 库方法 `backlinks(path)` 用 `Query::involving_role` 找目标，再用 `binding_pair` 提取来源并排序。`links()` 会收集全部关系对。命令行 `query` 还要恢复快照、统计状态和断链，加 `--root` 还会重读文件。测热点反查时请单独计时。
+如果你想把这种查询用在自己的 Rust 程序里，可以从[数据模型](src/model.rs)和[更新与查询](src/state.rs)看起。每份文档在内存存储（Store）中是一个有编号的对象。每条链接也是独立的对象，`source` 和 `target` 是它的两个角色，分别表示来源和目标。`SchemaBuilder` 注册的关系规则（Schema）要求每个角色恰好指向一份文档。
 
-[数据模型](src/model.rs)用 `evidence.document/v1` 注册 `EvidenceDocument`。它保存路径、标题、状态、字节数、行数、指纹和引用目标。标题取首个 ATX 标题，缺失时用文件主名。状态从 `Status:` 或 `状态：` 行提取，缺失时为 `unspecified`。`SchemaBuilder` 将 `source` 和 `target` 都限定为一个文档。
+1. **扫描。** 每次完整读取和解析文档，按路径排序。即使大小和修改时间都没变，也会比较文档记录和内容指纹。`fnv1a64` 用于检测变化，不能证明数据来源可信。
+2. **核对。** `apply_scan` 要求完整扫描结果，缺失的路径会被当成删除。按路径排序后与已有目录逐项对照，验证变更的记录。文档增删、路径解析和断链修复由索引负责。关系总数从恢复校验得出，常驻时按增删维护。
+3. **提交。** 文档和链接要一起成功或一起撤销，因此放在同一笔事务中。先移除消失文档的关联链接，后续操作能看到前面的删除。已有来源的链接列表变化时，`BinaryRelation::diff` 比较仍存在的目标。新增文档时检查所有文档对它的引用。写入标记为 `Observed`，表示从文件观察到的记录。事务成功后才更新目录、计数和删除记录；`apply_scan` 只修改内存，命令行 `update` 还会保存到文件。
+4. **反查。** `backlinks(path)` 从路径找到目标编号，用 `Query::involving_role` 找出以它为 `target` 的关系，再用 `binding_pair` 提取来源，最后按路径排序。`links()` 会收集全部关系对。命令行 `query` 还要恢复已保存的索引、统计状态和断链，加 `--root` 还会重读文件。测单次内存反查时请单独计时。
+
+`EvidenceDocument` 的注册名为 `evidence.document/v1`。它保存路径、标题、状态、字节数、行数、指纹和引用目标。标题取首个以 `#` 标记的 Markdown 标题，缺失时用不带扩展名的文件名。状态从 `Status:` 或 `状态：` 行提取，缺失时为 `unspecified`。
 
 ### 在进程内跟踪反向引用
 
@@ -50,7 +116,7 @@ cargo run --locked --quiet --manifest-path "$manifest" -- update --root . --stat
 
 | 读取目标 | 成功提交后看 `UpdateReport` 的哪些内容 |
 | --- | --- |
-| 具体增删了哪些关系 | `links.added` 和 `links.removed` 保留每个关系 ID、来源 ID 和目标 ID。删除端点后也能识别它。Rust 的 `relations_added()` 和 `relations_removed()` 从这里计算，CLI 保留原有数字字段 |
+| 具体增删了哪些关系 | `links.added` 和 `links.removed` 保留关系、来源和目标各自的编号（ID）。删除端点后也能识别它。Rust 的 `relations_added()` 和 `relations_removed()` 从这里计算，命令行只报告数量 |
 | 每个目标还有几个来源 | `backlink_deltas()` 按目标返回非零净变化。将 `after(before)` 应用于同一基线的计数。结果为 `Some(0)` 时最后一个来源已消失，得到 `None` 时须重建。只查询当前列表可直接使用 `backlinks(path)` |
 | 一个读者是否漏掉变化 | 常驻调用方可用 `meros::ChangeWindow` 按 `base_generation` 和 `generation` 发布回执。失败和 `noop` 跳过，正文修改即使无边变化也推进版本。窗口过期或恢复快照后从当前索引重建，并为恢复后的发布流分配新标识 |
 
@@ -59,9 +125,9 @@ cargo run --locked --quiet --manifest-path "$manifest" -- update --root . --stat
 <a id="deployment-model"></a>
 ## 文件发布和中断恢复
 
-**一个状态目录同时交给一个写入方。** 没有跨进程锁。每次更新使用规范化仓库根路径派生的 `StoreId`，移动仓库后请重新建索引。默认 `BoundStore` 为 `!Sync`，进程内也需串行化访问。
+**同一时间，一个状态目录只交给一个写入方。** 工具没有跨进程锁。索引使用规范化的仓库根路径生成存储标识 `StoreId`，移动仓库后请在新目录重建索引。默认 `BoundStore` 不能直接让多个线程共享引用（`!Sync`），进程内也要依次访问。
 
-[状态文件](src/state.rs) `index.bin` 以 `EVINDEX2` 开头，包含代次、规范化根路径、删除记录、完整的 CSR v1 流和校验和。恢复时从类型化文档重建目录，并核对路径唯一性、目标、关系对和删除记录范围。
+[状态文件](src/state.rs) `index.bin` 以 `EVINDEX2` 开头，包含索引版本、规范化根路径、删除记录、完整的 Meros 存储快照（CSR v1）和校验和。恢复时从文档记录重建目录，并核对路径唯一性、目标、关系对和删除记录范围。
 
 - 有修改时，先写入并同步临时文件，把有效的旧主文件提升为 `index.bin.bak`，再替换主文件并同步目录。目录同步报错时新文件可能已经可见，应先恢复核对。
 - 主文件缺失或无效时尝试备份，覆盖两次重命名之间的中断窗口。其他读取错误会停止操作。回退后若没有变化，`noop` 也不会重写主文件。下一次有变化时保留有效备份。
@@ -72,12 +138,12 @@ cargo run --locked --quiet --manifest-path "$manifest" -- update --root . --stat
 
 旧版 `metadata.txt` 和 `store.csr` 及其备份不能作为 v2 状态加载。只有旧文件时会返回 `corrupt_state`，原文件保留。请保留旧目录，在前述命令中为 `update` 换一个空的状态目录，从源文档重新导入。
 
-新导入会重置代次和修订历史，重新分配对象 ID，并丢弃旧删除记录。回退到早期快照后，快照之后分配过的 ID 也可能重新出现。两种情况下都要按路径重新解析身份。
+新导入会重置索引版本和库内修订历史，重新分配对象编号，并丢弃旧删除记录。先用 `recover` 确认能加载，再用[前面的反查命令](#从扫描到反查)核对新索引与源文件，抽查反向引用后再切换。回退到早期快照后，快照之后分配过的编号也可能重新出现。两种情况下都要按路径重新查找编号。
 
 <a id="diagnostics-and-error-locations"></a>
 ## 排查失败
 
-数据命令成功时输出一行 JSON。执行失败时退出码为 1，JSON 中包含 `outcome=error`、`code` 和 `message`。参数错误退出码为 2，用法写到标准错误。
+`scan`、`update`、`recover` 和 `query` 运行失败时退出码为 1，JSON 中包含 `"outcome":"error"`、`code` 和 `message`。先按 `code` 查下表。`export` 和 `read` 把诊断写到标准错误，校验失败时标准输出为空，退出码为 1。写出中途失败可能只留下前缀，调用方应检查退出状态再发布文件。参数错误退出码为 2。
 
 | 诊断码 | 先检查 |
 | --- | --- |
@@ -91,7 +157,7 @@ cargo run --locked --quiet --manifest-path "$manifest" -- update --root . --stat
 <a id="dependency-boundary"></a>
 ## 开发依赖
 
-此工具有独立的 [Cargo 工作区](Cargo.toml)和锁文件，edition 2024，禁止不安全代码。唯一直接依赖为当前仓库的 [meros](../../crates/meros/README.md)。对照[迁移记录](docs/validation.md#facade-migration-record)和使用独立发布版 `meros-core` 的 [Vault 投影原型](../projection-prototype/README.md)，可以比较两种接入方式。
+此工具有独立的 [Cargo 工作区](Cargo.toml)和锁文件，edition 2024，禁止不安全代码。[meros](../../crates/meros/README.md) 负责索引与存储，[meros-proto](../meros-proto/README.md) 负责有界读写与局部图检查，`serde` 派生应用自己的外层字段。旧版依赖成本见[迁移记录](docs/validation.md#facade-migration-record)，本次对照见[首批验收](../../docs/engineering/reference-handoff.md)。
 
 <a id="commands"></a>
 ## 运行测试与测量

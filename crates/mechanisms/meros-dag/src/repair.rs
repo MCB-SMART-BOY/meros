@@ -1,5 +1,8 @@
 use super::{Dag, DagError, Plan};
-use std::collections::{BTreeMap, BTreeSet};
+use alloc::{
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    vec::Vec,
+};
 
 #[derive(Default)]
 struct Pending<K> {
@@ -74,7 +77,7 @@ impl<K: Copy + Ord> Dag<K> {
         let mut first = self.order.len();
         let mut end = 0;
         while let Some(id) = stack.pop() {
-            if let std::collections::btree_map::Entry::Vacant(entry) = affected.entry(id) {
+            if let Entry::Vacant(entry) = affected.entry(id) {
                 let node = &self.nodes[&id];
                 first = first.min(node.rank);
                 end = end.max(node.rank + 1);
@@ -154,7 +157,7 @@ impl<K: Copy + Ord> Dag<K> {
                 ready.pop_first();
                 plan.replacement.push(id);
                 left -= 1;
-                for next in std::mem::take(&mut affected.get_mut(&id).unwrap().successors) {
+                for next in core::mem::take(&mut affected.get_mut(&id).unwrap().successors) {
                     plan.work.traversed += 1;
                     let next_node = affected.get_mut(&next).unwrap();
                     next_node.count -= 1;

@@ -1,5 +1,13 @@
 # Meros 变更记录
 
+## 开发中
+
+- 五个语义包完成 `no_std + alloc` 迁移，连同首批共七包。类型注册表改用共享键的有序表，[反查与有序遍历更快，普通查找和峰值内存存在取舍](../engineering/evidence-verification.md#cost)。
+- 新增 [`meros-evidence`](../../tools/meros-evidence/README.md)，把六个目标中的 73 项具名测试纳入工程验证，支持回执导出、离线核对、批次和计划回放。修复发布信息测试拷贝构建缓存后仍检查原目录的误报。
+
+- `meros-types`、`meros-dag` 在源码工作区使用 `no_std + alloc`，保留现有 API。[交叉编译检查](../engineering/verification.md#portable)不覆盖完整 `meros` 入口或设备运行。
+- [文档索引](../../tools/evidence-index/README.md#handoff)使用本地 [`meros-proto`](../../tools/meros-proto/README.md) 新增 `export` 与 `read`。已有查询和状态文件格式保持不变，参考库未发布。
+
 ## v0.3.1
 
 在应用目录执行 `cargo add meros@0.3.1`，单独使用有序图时执行 `cargo add meros-dag@0.1.0`。需要多线程提交时为 `meros` 启用 `runtime`。从 0.3.0 升级可保持现有调用，选择性地用按来源求差替换整组重建。

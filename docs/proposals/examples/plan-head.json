@@ -1,0 +1,31 @@
+{
+  "epoch": "A-cases",
+  "start": 0,
+  "received": [
+    {
+      "epoch": "A-cases",
+      "rev": 1,
+      "set": {
+        "c073": "r1"
+      }
+    },
+    {
+      "epoch": "A-cases",
+      "rev": 2,
+      "set": {
+        "c073": "r2"
+      }
+    }
+  ],
+  "replies": [
+    null,
+    {
+      "epoch": "A-cases",
+      "rev": 2
+    },
+    {
+      "epoch": "A-cases",
+      "rev": 3
+    }
+  ]
+}

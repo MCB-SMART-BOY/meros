@@ -1088,7 +1088,7 @@ fn profiled_and_normal_updates_produce_identical_snapshots() {
 }
 
 #[test]
-fn only_direct_dependency_is_the_checkout_facade() {
+fn direct_dependencies_stay_on_the_checkout_facade_and_delivery_boundary() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let cargo_toml = fs::read_to_string(manifest_dir.join("Cargo.toml")).unwrap();
     assert!(!cargo_toml.contains("mcbtodo"));
@@ -1097,7 +1097,7 @@ fn only_direct_dependency_is_the_checkout_facade() {
         .split("[dependencies]")
         .nth(1)
         .unwrap()
-        .split('[')
+        .split("\n[")
         .next()
         .unwrap();
     let deps: Vec<&str> = deps_section
@@ -1105,14 +1105,23 @@ fn only_direct_dependency_is_the_checkout_facade() {
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .collect();
-    assert_eq!(deps, vec!["meros = { path = \"../../crates/meros\" }"]);
+    assert_eq!(
+        deps,
+        [
+            r#"meros = { path = "../../crates/meros" }"#,
+            r#"meros-proto = { path = "../meros-proto" }"#,
+            r#"serde = { version = "1", features = ["derive"] }"#,
+        ]
+    );
 
     let lock = fs::read_to_string(manifest_dir.join("Cargo.lock")).unwrap();
-    let facade = lock
-        .split("[[package]]")
-        .find(|package| package.lines().any(|line| line == "name = \"meros\""))
-        .expect("the meros facade must be locked");
-    assert!(!facade.lines().any(|line| line.starts_with("source = ")));
+    for name in ["meros", "meros-proto"] {
+        let package = lock
+            .split("[[package]]")
+            .find(|p| p.lines().any(|line| line == format!("name = {name:?}")))
+            .expect("local dependency must be locked");
+        assert!(!package.lines().any(|line| line.starts_with("source = ")));
+    }
     assert!(!lock.contains("mcbtodo"));
 
     let root_toml = fs::read_to_string(manifest_dir.join("../../Cargo.toml")).unwrap();
@@ -1196,4 +1205,122 @@ fn contract_pages_replay_like_a_fresh_build_across_target_moves_and_restart() {
     assert_eq!(noop.generation, fixed.generation);
     assert_eq!(link_id(&last, source, kept), stable_edge);
     assert_eq!(link_id(&last, source, moved), repaired_edge);
+}
+
+fn offline_query(bytes: &[u8], path: &str) -> std::process::Output {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_evidence-index"))
+        .args(["read", "--backlinks", path])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(bytes).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn handoff_fixes_one_index_and_distinguishes_absent_from_unreferenced() {
+    use evidence_index::handoff::{self, Backlinks, SourceCheck};
+    let root = TempDir::new("export-root");
+    let state = TempDir::new("export-state");
+    base_fixture(root.path());
+    write(root.path(), "docs/孤立.md", "# No incoming links\n");
+    update_state_dir(state.path(), root.path()).unwrap();
+    let index = recover_state_dir(state.path()).unwrap();
+    let export = |check: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_evidence-index"));
+        cmd.arg("export").arg("--state").arg(state.path());
+        if check {
+            cmd.arg("--root").arg(root.path());
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success() && out.stderr.is_empty());
+        out.stdout
+    };
+    let bytes = export(true);
+    let text = std::str::from_utf8(&bytes).unwrap();
+    for private in [
+        root.path().to_str().unwrap(),
+        "object_id",
+        "store_id",
+        "fnv1a64",
+    ] {
+        assert!(!text.contains(private));
+    }
+    for path in index.directory().keys() {
+        let received = handoff::read_backlinks(&bytes[..], path).unwrap();
+        assert!(received.indexed && received.broken_from.is_empty());
+        assert_eq!(received.backlinks, index.backlinks(path).unwrap());
+        assert_eq!(received.source_check, SourceCheck::Matched);
+    }
+    let path = "docs/b.md";
+    let unchecked = handoff::read_backlinks(&export(false)[..], path).unwrap();
+    assert_eq!(unchecked.source_check, SourceCheck::Unchecked);
+    let missing = handoff::read_backlinks(&bytes[..], "docs/missing.md").unwrap();
+    assert!(!missing.indexed && missing.backlinks.is_empty());
+    assert_eq!(missing.broken_from, ["docs/a.md"]);
+
+    write(root.path(), "docs/a.md", "# Edited\n");
+    let drift = handoff::read_backlinks(&export(true)[..], path).unwrap();
+    assert_eq!(drift.source_check, SourceCheck::Drifted);
+    assert_eq!(drift.backlinks, ["docs/a.md"]);
+    update_state_dir(state.path(), root.path()).unwrap();
+    let updated = handoff::read_backlinks(&export(true)[..], path).unwrap();
+    assert!(updated.backlinks.is_empty());
+    assert!(updated.generation > drift.generation);
+
+    drop(root);
+    drop(state);
+    let result = offline_query(&bytes, path);
+    assert!(result.status.success() && result.stderr.is_empty());
+    let old: Backlinks = meros_proto::read_object(&result.stdout[..], handoff::LIMIT).unwrap();
+    assert_eq!(old.source_check, SourceCheck::Matched);
+    assert_eq!(old.generation, drift.generation);
+    assert_eq!(old.backlinks, ["docs/a.md"]);
+}
+
+#[test]
+fn invalid_handoffs_publish_no_result_even_for_unrelated_queries() {
+    let root = TempDir::new("rejected-root");
+    let state = TempDir::new("rejected-state");
+    let export = || {
+        Command::new(env!("CARGO_BIN_EXE_evidence-index"))
+            .arg("export")
+            .arg("--state")
+            .arg(state.path())
+            .output()
+            .unwrap()
+    };
+    let absent = export();
+    assert_eq!(absent.status.code(), Some(1));
+    assert!(absent.stdout.is_empty() && !absent.stderr.is_empty());
+    base_fixture(root.path());
+    update_state_dir(state.path(), root.path()).unwrap();
+    let good = String::from_utf8(export().stdout).unwrap();
+    for (before, after) in [
+        (r#""unchecked""#, r#"{"matched":null}"#),
+        (r#""generation":1"#, r#""generation":0"#),
+        (r#""relations":3"#, r#""relations":2"#),
+        ("evidence-links:1", "evidence-links:2"),
+        ("docs/missing.md", "docs/b.md"),
+        ("docs/missing.md", "docs/../secret.md"),
+        (r#""kind":"broken""#, r#""kind":"link""#),
+        (r#""source":"p0""#, r#""source":"absent""#),
+        (
+            r#""kind":"missing""#,
+            r#""kind":"missing","kind":"missing""#,
+        ),
+    ] {
+        let bad = good.replacen(before, after, 1);
+        assert_ne!(bad, good);
+        let rejected = offline_query(bad.as_bytes(), "specs/spec.md");
+        assert_eq!(rejected.status.code(), Some(1), "{after}");
+        assert!(
+            rejected.stdout.is_empty() && !rejected.stderr.is_empty(),
+            "{after}"
+        );
+    }
 }

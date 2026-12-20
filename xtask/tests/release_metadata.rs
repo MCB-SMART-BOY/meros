@@ -151,9 +151,14 @@ fn assert_docs_layout(root: &Path) {
 
 #[test]
 fn release_metadata_and_documentation_are_consistent() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("xtask lives inside repository root");
+    // A copied Cargo target can still embed the original package path.
+    // Cargo runs integration tests in the package being checked.
+    let cwd = std::env::current_dir().expect("read xtask working directory");
+    assert!(
+        cwd.ends_with("xtask"),
+        "run this test from the xtask package"
+    );
+    let root = cwd.parent().expect("xtask lives inside repository root");
     let license_mit =
         fs::read_to_string(root.join("LICENSE-MIT")).expect("LICENSE-MIT must be readable");
     assert!(license_mit.contains("MIT License"));
@@ -222,6 +227,9 @@ fn release_metadata_and_documentation_are_consistent() {
         "tools/meros-uah/Cargo.toml",
         "tools/projection-prototype/Cargo.toml",
         "tools/evidence-index/Cargo.toml",
+        "tools/meros-proto/Cargo.toml",
+        "tools/meros-evidence/Cargo.toml",
+        "tools/composition-trial/Cargo.toml",
         "benchmarks/meros-equivalent-control/Cargo.toml",
     ] {
         let manifest = parse(&root.join(extra));

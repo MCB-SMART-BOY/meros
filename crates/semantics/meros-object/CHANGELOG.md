@@ -1,5 +1,9 @@
 # Changelog — meros-object
 
+## Unreleased
+
+- Use `no_std` and `alloc`. Look up the process-local type ID by key directly and enumerate keys in sorted order without building a temporary list.
+
 ## 0.2.0
 
 - Add `ObjectRead`, `ObjectMeta` and object capability contracts.

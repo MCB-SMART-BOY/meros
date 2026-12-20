@@ -1,0 +1,57 @@
+# meros-proto
+
+Meros 的首个 `std` 只读交付参考库。它是仓库内的独立 Cargo 工作区，`publish = false`。[引用与评审示例](examples/citation.rs)在局部记录图上筛选，[文档索引](../evidence-index/README.md#handoff)导出可离线反查的路径图，[测试证据工具](../meros-evidence/README.md)按包、目标、路径和用例名交付运行结果。库本身不依赖 Store。
+
+## 试一次筛选
+
+在仓库根目录使用 Bash。每一步成功后再交给下一步。最后的查询列出两条评审，它们都指向 `r2`。
+
+```sh
+(
+  set -eu
+  tmp=$(mktemp -d)
+  citation() {
+    cargo run --locked -q --manifest-path tools/meros-proto/Cargo.toml --example citation -- "$@"
+  }
+  citation filter < docs/proposals/examples/citation-review.json > "$tmp/selected.json"
+  citation read < "$tmp/selected.json"
+)
+```
+
+```json
+[["v1","r2","A","B","P","E"],["v2","r2","A","B","P","E"]]
+```
+
+[题面](../../docs/proposals/proto-trial.md#task)规定这六列和四种记录的含义。筛选器从全部评审出发沿角色引用查找。原始 `r1` 与 `r2` 起点终点相同，只有 `r2` 被保留。先检查全量输入，悬空的 `r1` 也会使筛选失败。输入最多 65,536 字节、128 条记录。
+
+## 在另一个程序中使用
+
+Cargo 依赖指向本目录的 [Cargo.toml](Cargo.toml)。以下片段演示调用次序。应用在调用之前选定 `Profile`，不根据不受信任的输入下载约定。完整实现见[示例](examples/citation.rs)。
+
+```rust
+use meros_proto::{Delivery, Profile, read_json, write_json};
+use std::io::{self, Read, Write};
+
+fn filter(input: impl Read, out: impl Write, profile: &Profile) -> io::Result<()> {
+    let delivery: Delivery = read_json(input, 65_536)?;
+    let view = delivery.validate(profile)?;
+    let selected = view.select(|record| record.kind() == "review");
+    selected.validate(profile)?;
+    write_json(out, &selected, 65_536)
+}
+```
+
+- [读写](src/json.rs) 接受标准 `Read` 和 `Write`。`read_json` 按调用方的字节预算读到 EOF，超限至多多读一个字节。只接受一个 UTF-8 JSON 值，逐层拒绝解码后的重名键、尾随值和非法字符串。数字只接受 `i64` 或 `u64` 范围的整数字面量，拒绝 `-0`、小数与指数。`read_object` 还要求顶层为对象，避免 Rust 结构体从位置数组解码。二者返回调用方选择的类型，领域校验另行执行。
+- [记录图](src/graph.rs) 使用实验封装 `meros-trial/1` 和应用指定的 `contract`。`Delivery::validate` 先建局部编号表，再核对种类、非空名字、角色数及指向的种类。所有角色恰好一个目标。编号限 1 至 32 个 ASCII 字母、数字、下划线或连字符。允许前向引用、相同端点的不同实例以及约定允许的环。
+- `View` 在不可变借用期间有效。`records` 按局部编号排序，`get` 查找一条记录，`select` 以应用指定的记录为起点沿全部角色取闭包。筛选结果保留局部名字，不自动保留原始集合的完整覆盖。若应用另有计数、范围或版本声明，重新核对后再交付。
+- `write_json` 先在预算内编码并复核整份字节，再写入和刷新。预算包括空白，不限制程序的全部堆内存。使用整数类型。`serde_json` 会将非有限浮点值编码为 `null`，编码后的检查无法还原原始 Rust 值。写入中途失败可能已写出前缀，调用者须检查所有上游退出状态并负责最终发布。
+
+## 检查边界
+
+```sh
+cargo xtask run fmt-proto lint-proto proto-tests evidence-index evidence-tests verify-evidence
+```
+
+[单值和预算测试](tests/json.rs) · [记录图与选择测试](tests/graph.rs) · [四轮回放结果](../../docs/engineering/reference-handoff.md) · [设计提案](../../docs/proposals/meros-proto.md)
+
+这份实现只支持上述本地交付场景。它不认证来源，不为业务对象发跨系统编号，也不决定何时采纳旧结果。公共协议、跨机写入与发布兼容性仍需分别评议。

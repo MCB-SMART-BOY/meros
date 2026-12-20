@@ -1,5 +1,6 @@
 use crate::CodecError;
 use crate::id::ObjectId;
+use alloc::vec::Vec;
 
 /// Opaque persisted Store namespace identifier: non-empty and byte-exact.
 /// Generated/supplied by the authoritative host; Core never fabricates random

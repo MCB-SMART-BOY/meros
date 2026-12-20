@@ -234,14 +234,43 @@ fn repository_manifest_validates() {
     assert!(release.iter().any(|t| t.id == "package-check"));
     for id in [
         "test-workspace",
+        "fmt-proto",
+        "lint-proto",
+        "proto-tests",
+        "fmt-evidence",
+        "lint-evidence",
+        "evidence-tests",
+        "verify-evidence",
         "harness",
         "evidence-index",
         "control-tests",
     ] {
         assert_eq!(ci.iter().filter(|step| step.id == id).count(), 1, "{id}");
     }
+    let cross = ["build-no-std", "lint-no-std"];
+    for id in cross {
+        let steps = manifest.resolve_task(id).unwrap();
+        for package in [
+            "meros-types",
+            "meros-dag",
+            "meros-provenance",
+            "meros-object",
+            "meros-schema",
+            "meros-scope",
+            "meros-relation",
+        ] {
+            assert!(
+                steps[0].task.argv.windows(2).any(|a| a == ["-p", package]),
+                "{id}: {package}"
+            );
+        }
+    }
     for profile in ["quick", "ci", "release", "performance"] {
         let steps = manifest.resolve_profile(profile).unwrap();
+        // A host-only checkout need not have the bare-metal target installed.
+        for id in cross {
+            assert!(!steps.iter().any(|step| step.id == id), "{profile}: {id}");
+        }
         assert!(
             steps
                 .iter()

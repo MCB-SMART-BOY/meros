@@ -1,32 +1,57 @@
 # Meros Core 性能与复现实验
 
+「实现核心」依赖「写设计文档」，「发布 v0.1」又依赖「实现核心」。如果每天都要查改设计可能影响哪些工作，是每次沿着依赖查两步，还是提前算出发布也依赖设计，把结果存起来？
+
+在[任务示例](../../crates/meros/examples/readme_demo.rs)里，任务是点，直接依赖是有方向的边，合起来就是一张图。示例只查直接记录。为了比较不同规模与形状，后面的推导实验另用程序生成图，明确声明哪些关系可以传递，再让 Meros 算出间接关系（**推导**）。把计算结果也存为关系，叫作**物化**。这样做可能让查询更快，也要多付出首次计算、写入和保存的成本。
+
+**还要问：删除直接依赖后，旧结果能继续用吗？** Meros 会保留已经写入的推导结果和首次推导的依据（谱系）。如果要回答「现在还受影响吗」，应沿仍有效的直接依赖查询，或从它们重新构建结果。比较快慢前先确认两种做法回答的是同一个问题。
+
+看一个[实测例子](#when-to-materialize)：在一条有 96 个点的长链上，每批从 8 个起点分别查出所有能到达的点。提前存下结果后，每批用时从 17.20 降到 13.06 微秒。按当时的测量，约需 401 批查询才能抵消首次推导的时间，还没算额外的存储和更新成本。只查一次，沿链查更划算。
+
+## 第一次跑对照实验
+
+按[贡献指南](../../CONTRIBUTING.md)准备最新稳定版 Rust，在 **Meros 仓库根目录**依次运行。`xtask` 是仓库的任务工具。先检查行为，再查看将要执行的计时命令，最后才运行实验。
+
+```sh
+cargo xtask smoke derivation-reference
+cargo xtask bench equivalent-control-bench --dry-run
+cargo xtask bench equivalent-control-bench
+```
+
+第一条用[独立算法](../../crates/meros-core/tests/derivation_reference.rs)核对哪些点之间有路径。第二条只显示计划。第三条把同样的图和操作交给两份实现：只用 Rust 标准库写的对照组 `plain` 和使用本仓库核心库的 `meros`。
+
+先看两种规模下两边是否都显示 `PASS`，再找末尾的 `equivalent_control: all checks passed`。如果检查失败，先查[哪条断言没有满足](../../benchmarks/meros-equivalent-control/src/shared.rs)。通过后，在同一规模的 `build+derive` 行横向比较两边的 `us`（每轮耗时的中位数，单位为微秒）。读其他列见[小图对照说明](../../benchmarks/meros-equivalent-control/README.md)。
+
 <a id="relation-updates"></a>
 ## 当前基准怎么选
 
-| 问题 | `cargo xtask bench` 后的用例 | 比较边界与放弃条件 |
+基准是用固定输入和操作来测量开销的程序。用 `cargo xtask bench --list` 查看清单，把上面最后一条命令中的 `equivalent-control-bench` 换成下表中的用例名。
+
+| 想知道什么 | 用例名 | 比较时看什么 |
 | --- | --- | --- |
-| 什么时候值得保留拓扑顺序 | [`topology`](#dag-topology) | 对照完整 Kahn、Meros 重建、改动行声明与精确边更新。保持同一个最小就绪顺序和同一个环诊断 |
-| 只改一条关系时是否值得求差 | `relation-updates` | [基准](../../crates/meros/benches/relation_updates.rs)限定唯一二元边，比较整组替换、读取完整目标求差和已知关系 ID 增删。逐轮核对目标、保留身份数和版本。需要保留身份时先淘汰整组替换。如果维护外部映射的代价抵消收益，不要求上游构建新索引 |
-| 多个来源共同支持一个结果时，删除要改多少行 | [`relation-propagation`](../../benchmarks/meros-equivalent-control/examples/relation_propagation.rs) | 对比按源集合与逐边计数、通用差分与净支持。每轮比较重建结果、实际身份与版本 |
-| 线程所有权与批次如何取舍 | `runtime-cost` | 同样的 16 个计数器，直接写、同步执行、异步等待、最多 8 笔在途。核对每笔回执与所有最终值。吞吐提高但交付延迟不能满足调用方时不采用该队列参数 |
-| 真实更新要先优化哪一层 | `evidence-update` | 对当前 docs 和 specs 私有副本各跑十轮，分开正文、连边与空操作。只有同样持久化保证下的总耗时改善才能支持用户路径提速 |
-| 规模是否令索引或缓存退化 | `scaling-bench`、`scaling-mechanisms` | 保留独立真值、回滚无残留、恢复对象数等检查。先复核影响范围，再判断跨轮波动与内存是否可接受 |
-| 构建与重复推导如何分解 | `equivalent-control-bench`、`derive-stages`、`incremental-derive`、`performance-matrix` | 大图前先做小规模等价对照。输出、谱系、恢复保证不同的场景分开报告。只降低规划成本却拖慢整批时，放弃默认启用 |
+| 初次计算慢在什么地方 | [`derive-stages`](#build-and-derivation) | 同样的对象、关系、结果和谱系。分别看建图、算出待写结果和实际写入。计算加快而整批变慢时，不能据此换默认实现 |
+| 改一条依赖要重算多少 | [`incremental-derive`](#repeated-derivation) | 看新增关系数和受影响的范围。只连一条边，把两条各有 48 个点的链首尾接起来，就多出 2,303 条间接关系 |
+| 提前存下结果值不值 | [`incremental-derive`](#when-to-materialize) | 对照每批读取节省的时间与首次推导成本，另计更新后第一次查询、内存和保存成本。只问一对点是否相通时应单测，因为查到就能停 |
+| 数据多了还能导出和恢复吗 | [`performance-matrix`](#actual-measured-results) | 比较 1 万、10 万个点的不同图形。历史实验里，10 万个点组成的多组短链能算完，但导出整份存储的快照时超出默认格式 CSR v1 的 16 MiB 上限。恢复未运行，不能按零耗时解读 |
+| 改一项依赖后要把所有任务重新排序吗 | [`topology`](#dag-topology) | 对照每次重新排序与只修受影响的部分。顺序和成环时的诊断都要一致 |
+| 只改一个链接，其他链接的编号能保留吗 | [`relation-updates`](../../crates/meros/benches/relation_updates.rs) | 比较整组替换、对照新旧目标列表只改不同项、已知关系编号后直接增删。逐轮核对目标、保留的编号和版本 |
+| 两页都引用某页，撤回一条后要改哪些计数 | [`relation-propagation`](#relation-propagation) | 逐条修改与合并增减后再写。用完整重建核对计数，同时核对关系编号和版本 |
+| 跨线程处理时，攒一批再提交能省多少 | [`runtime-cost`](runtime.md#实测的调度成本) | 用 16 个计数器比较直接写、同步等待、异步等待、最多同时发出 8 笔。核对每笔成功记录和最终值。每秒完成更多，单次等待却可能更久 |
+| 从编辑到保存，用户真的少等了吗 | [`evidence-update`](../../tools/evidence-index/docs/validation.md#full-update-stages) | 在 `docs/` 和 `specs/` 的私有副本上，改正文、改链接、不做修改各跑十轮。在同样的保存保证下比较总耗时 |
+| 数据量上升后，索引或缓存会变慢吗 | `scaling-bench`、`scaling-mechanisms` | 用独立结果核对查询、撤销后有无残留、恢复后的对象数。再看受影响的范围、各轮波动与内存 |
 
-关系更新每个进程对 8、128、2,048 条边分别替换零条、一条、一半和全部。每组预热一次，轮换三种方法顺序后各采集 21 个样本。计时从调用事务或 helper 开始，到返回结果为止，含 Store 内部索引维护，排除输入准备、外部查找与核对。重复独立进程，保存每个进程的原始行和中位数范围。最短样本可能接近时钟分辨率。
+`cargo xtask profile performance` 运行[常用组合](verification.generated.md)。分阶段推导、重复推导和大图矩阵需单独选。旧投影的 [`dependency-strategies`](../../tools/projection-prototype/docs/dependency-strategies.md) 只用来复现当时的应用实验。怎样保存命令和日志见[验证指南](verification.md)。
 
-`cargo xtask profile performance` 运行[常用组合](verification.generated.md)，单项实验用 `cargo xtask bench --list` 发现。旧投影的 `dependency-strategies` 仅供历史复现。以下历史运行保留当时的命令、机器与结果，新入口以[验证指南](verification.md)为准。
-| 要做的决定 | 从哪组实验读起 | 比较时保持一致 |
-| --- | --- | --- |
-| 首次构图慢在哪里 | [构建与推导](#build-and-derivation) | 相同的对象、关系、推导产品和谱系。分开计时构造、规划和写入 |
-| 已闭合的图又插入一条边 | [重复推导](#repeated-derivation) | 同时报新增产品数量和触及的连通分量。连通两条链可能引入平方量级的关系 |
-| 该不该存下所有推导结果 | [物化取舍](#when-to-materialize)与[消费者负载](../../tools/projection-prototype/docs/dependency-strategies.md) | 初建成本、读写比、更新后的第一次查询和峰值内存 |
-| 大图能否保存和恢复 | [原始结果](#actual-measured-results) | 检查成功与预算拒绝。10 万节点多层森林触及 CSR v1 的 16 MiB 限制 |
+### 读一次关系更新的计时
 
-原始数据保留各轮的机器、命令和计量单位。先运行 `cargo xtask bench performance-matrix`，再用 `cargo xtask bench derive-stages` 和 `cargo xtask bench incremental-derive` 拆分成本。跨线程等待另见 [Runtime 实测](runtime.md#实测的调度成本)。
+`relation-updates` 假定同一来源到同一目标只有一条关系。若未改动的关系编号（ID）必须保留，整组替换就不合要求。按编号直接增删则要求调用前已经知道改哪条；若为了找编号还要另建索引，应把维护索引的代价算回去。
+
+每个进程对 8、128、2,048 条边分别替换零条、一条、一半和全部。每组预热一次，轮换三种方法的顺序后各采集 21 个样本。计时从调用事务或辅助函数开始，到返回结果为止，包含存储（Store）内部索引维护，排除输入准备、外部查找与核对。复测时多次运行，保留每个进程的原始行和中位数范围。最短样本可能接近时钟分辨率。
 
 <a id="dag-topology"></a>
 ## 确定性 DAG 的局部修复
+
+任务按依赖方向连线，沿线不能绕回原处，这样的图叫作有向无环图（DAG）。把前置任务排在依赖它的任务之前，得到拓扑顺序。为了每次都排出同样的顺序，参照算法（Kahn）每次从已经满足前置条件的任务中选编号最小的一个。表中「完整改动行」给出被修改任务的全部前置项，「已知边」直接给出要增删的依赖。「宽扇入」指同一个任务有很多前置项。
 
 `cargo xtask bench topology` 运行[纯 Rust 对照](../../crates/mechanisms/meros-dag/benches/topology.rs)。以旧 mcbtodo 排序算法为参考，逐轮核对顺序、位置、邻接、增删和拒绝后原状态。输入为 128、4,096 个 u128 节点，22 种形状与操作组合，每进程热身 4 轮，轮换方法顺序后记录 21 轮。下表为 2026-12-19 Linux AArch64，Rust 1.100.1，固定一个 CPU，5 个进程中位数的中位数，单位微秒。只列 4,096 节点。计时涵盖规划和安装，完整替换含释放旧图。输入准备、检查、反向复原、业务层、磁盘与结果传输均在计时外。
 
@@ -49,7 +74,9 @@
 <a id="relation-propagation"></a>
 ## 直接支持的变化传播
 
-`cargo xtask bench relation-propagation` 在相同的内存 Store 上比较两条路径。参照按源用 BTreeSet 求差，逐边修改计数，合并存在性翻转。通用实现核对角色和来源标记，对目标排序后合并，对直接支持按键求净变化。两边都保留边 ID，都从完整声明开始。每次正向与反向操作用全图重建核对。输入生成、核对、快照与发布另计。
+用[文档索引](../../tools/evidence-index/README.md)理解下面的计数：有两个来源页引用同一目标，就有两份直接支持。撤掉一个，目标仍有人引用；撤掉最后一个，「有人引用」才变成「无人引用」。表中把有和无之间的切换叫作「存在性翻转」。这项实验只数直接链接，不追踪间接路径。
+
+`cargo xtask bench relation-propagation` 在相同的内存存储上[比较两种做法](../../benchmarks/meros-equivalent-control/examples/relation_propagation.rs)。参照实现按来源用 `BTreeSet` 比较新旧列表，逐边修改计数，合并存在性翻转。通用实现核对角色和来源标记，对目标排序后合并，按键计算直接支持数的净变化。两边都从完整声明开始，保留未变的边 ID。每次正向与反向操作用全图重建核对。输入生成、核对、快照与发布另计。
 
 本机 Linux aarch64，Rust 1.100.1，release，固定单核，128 和 4,096 节点，11 种操作，各 5 个进程，每组预热 4 轮，交替先后顺序测 21 轮。表中为 4,096 节点时事务与支持更新之和，先取各进程中位数再取中位数，单位微秒。宽扇出指同一源指向大量目标。
 
@@ -66,7 +93,13 @@
 
 移交来源时全部关系换了 ID，支持阶段从 521.285 降至 93.809 微秒。反过来，撤掉指向同一目标的全部支持时，写一次计数仍要归并 4,095 个输入，单看支持阶段从 7.184 升至 12.512 微秒。小批次和全清空都没有稳定优势。空变更避免写入与版本推进，仍需比较最终声明。
 
-8 批回放窗口按结构体和实际向量容量计，链单删为 752 B，移交来源为 1,573,040 B，后者的图快照为 376,830 B。两者的编码和用途不同。窗口只借用回执头的查找成本不能代表遍历与传输。按输出大小控制保留量，缺口取当前快照。应用无需为全部关系默认物化支持表。
+为了让读者补上漏收的变化，实验在内存里保留最近 8 批更新（回放窗口）。按结构体和实际向量容量计，链单删为 752 B，移交来源为 1,573,040 B，后者的图快照为 376,830 B。两者的编码和用途不同。只读每批回执头的查找成本不能代表遍历与传输。可按输出大小控制保留量，漏收的批次已过期时取当前快照。应用无需为全部关系默认保存支持计数表。
+
+## 怎样查阅原始测量
+
+以下保留 2026-12-17 的英文记录，`Current Meros` 指当轮改动后的实现，末尾 [Verification](#verification) 中的旧命令只记录当时的操作。复测当前代码请用[上面的任务名](#当前基准怎么选)。
+
+查某个数字时，先看[输入规模和形状](#workload-definitions)、[计时范围与单位](#measurement-definitions)，再读[最初一次运行](#actual-measured-results)或[同机成对复测](#scale-check)。两组样本条件不同，不宜直接相除来估算加速倍数。
 
 ## Purpose
 

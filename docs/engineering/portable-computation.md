@@ -1,0 +1,80 @@
+# 关系计算能离开标准库和默认存储吗？
+
+**当前源码已有七个包完成移植。** [首批](#pilot)的两个基础库和[第二批](evidence-verification.md#portable)的五个语义包使用 `no_std + alloc`，完整 `meros` 入口仍需要 `std`。类型注册表的[两种普通查询和部分规模的内存占用](evidence-verification.md#cost)有回退。下文另记早期隔离实验，其中 18 个库的完整补丁只用于检验可行性。
+
+<a id="portability"></a>
+
+## 不启用线程运行时，库还需要什么？
+
+从提交 `080ef70ca083aeee1ded6f1ed90af9eaf4a96b2f` 导出 Cargo 清单、锁文件、`crates/` 和 `xtask/`，不带本地修改。主机为 `aarch64-unknown-linux-gnu`，rustc 与 Cargo 均为 1.100.1。对照组和实验组都在副本根目录执行下列命令。
+
+```sh
+cargo build --locked --lib -p meros --no-default-features --target riscv64gc-unknown-none-elf
+```
+
+**原始提交报 E0463，找不到 `std`。** 关闭默认特性本身无法移除源码对标准库的依赖。[应用入口](../../crates/meros/Cargo.toml)的 `runtime` 特性只控制[线程运行时](runtime.md)。
+
+实验补丁改动 44 个源文件，增加 199 行，删除 106 行，没有新增产品依赖。库在非测试构建中使用 `no_std`，入口启用 `runtime` 时仍用标准库。除从 `core` 和 `alloc` 显式导入类型与宏外，还把[类型注册表](../../crates/semantics/meros-object/src/types.rs)和[编解码注册表](../../crates/mechanisms/meros-codec/src/lib.rs)里的 `HashMap` 换成了 `BTreeMap`。前者为名称另存一份字符串，枚举时可以直接按键序读取，省去收集再排序的步骤。两项变化对内存与速度的净影响尚未测量。
+
+| 应用补丁后检查了什么 | 结果 |
+| --- | --- |
+| 裸机目标编译与 Clippy | `meros` 连同依赖共 18 个库编译通过，Clippy 将警告视为错误也通过 |
+| 主机工作区测试，排除 `xtask` | 245 项通过，默认忽略 1 项 |
+| 单独以 release 模式运行[被忽略的状态机测试](../../crates/meros-core/tests/state_machine.rs#L1856) | 10,000 步逐步对照通过 |
+| 主机上为 `meros` 启用 `runtime` | 19 项通过，与默认测试有重叠 |
+
+本次只生成库，未链接固件或在设备上执行。`no_std + alloc` 仍使用[堆分配](https://doc.rust-lang.org/alloc/)，最终程序须提供分配器。[类型键](../../crates/foundation/meros-types/src/type_key.rs)等处保留了 [`Arc`](https://doc.rust-lang.org/alloc/sync/struct.Arc.html)，还要求目标支持指针宽度的原子操作。确认设备支持前，需在目标上核对链接、体积、峰值内存及分配失败时的行为。完全无堆的实现另需验证容量上限与临时空间。
+
+<a id="pilot"></a>
+
+## 首批迁移与早期试改的区别
+
+[第四轮](plan-replay.md#evidence)另取含当时本地修改的副本，只应用前述补丁中 [`meros-types`](../../crates/foundation/meros-types/Cargo.toml) 和 [`meros-dag`](../../crates/mechanisms/meros-dag/Cargo.toml) 的八个源文件改动。二者都没有普通依赖。这一步不换注册表、不改包名，也不引入新依赖。
+
+两个库的 `riscv64gc-unknown-none-elf` 构建和 Clippy 均通过。主机两包 11 项测试、启用 `runtime` 的 19 项、六批 73 项及 `cargo xtask verify` 的 20 项检查分别通过，覆盖范围有重叠。再次编译整个 `meros` 入口，当时的下一处 E0463 出现在 `meros-provenance`，已在[第二批](evidence-verification.md#portable)移除。此前的 18 库实验使用完整补丁，这次只验证第一步能否独立交付。
+
+先前外部 `meros-plan-lab` 的 `readiness/leaf.patch` 只用于还原当时的隔离试改。当前源码已经正式移植 [`meros-types`](../../crates/foundation/meros-types/src/lib.rs) 和 [`meros-dag`](../../crates/mechanisms/meros-dag/src/lib.rs)。两包都无条件启用 `#![no_std]`，测试中需要的宏也从 `alloc` 引用。运行 `cargo xtask run build-no-std lint-no-std` 核对当前源码，勿叠加旧补丁。仍需宿主分配器和指针宽度原子操作。见[后续顺序](../roadmap.md#refactor)。
+
+<a id="views"></a>
+
+## 不先导入 Store，能选中同一批材料吗？
+
+[评审样本](../proposals/examples/citation-review.json)里，A 两次引用 B。两份评审 `v1`、`v2` 都指向第二次引用 `r2`。从所有评审出发，沿角色引用取到全部材料，叫作本次计算的**引用闭包**。能否正确排除 `r1` 且同时保留两份评审，比只核对总数更能检验实例身份。
+
+实验函数只接收起点和一个按编号查找目标的操作。它用集合记录已见的编号，用栈保存待访问项。每个编号最多入栈一次，遇环能终止，查找失败则返回错误。返回的集合保留可达实例，不能据此恢复每个角色上的引用次数。
+
+| 固定视图 | 起点和可跟随的引用 | 实际核对 |
+| --- | --- | --- |
+| 内存 Store | 用 [`relations_of`](../../crates/implementations/meros-store-memory/src/relation.rs#L80) 取评审，用 [`bindings_of`](../../crates/implementations/meros-store-memory/src/relation.rs#L262) 读角色。非关系对象到此为止，找不到对象仍报错 | 按本库 `ObjectId` 核对七个对象，排除 `r1`，保留 `r2`、`v1`、`v2` |
+| 文件中的评审 | 用本份局部名建索引，从 `review` 跟随 `roles` | 恰好选出 A、B、E、P、r2、v1、v2 |
+| [分工与交接](../proposals/examples/work-handoff.json) | 单独识别这份样本的约定，起点换为 `handoff` | 选出 link1、note1、person1、work1 |
+
+另建允许多人的 `team_review`，同一 `reviewer` 角色绑定的两人都被保留。[评审试题](../proposals/proto-trial.md#task)规定每个角色恰好一个目标，无法无损表达这个实例。若要求保留全部参与者，就应拒绝这种导出或另选双方支持的约定。
+
+含 Store 适配的实验库通过了同一裸机目标的编译，主机上四项测试通过，含二元环和悬空引用。文件测试关闭 Store 适配，计算库没有普通依赖，测试端用 `serde_json` 读取已知样本。它检查局部名唯一和引用完整，未覆盖重复键、资源上限或完整领域约束。本轮分别构造 Store 和文件，验证同一段代码可以读取两种视图。后续[联合试验](joint-trial.md#replay)改用同一份源数据，验证不同程序能否得到同一答案。
+
+## 如何复查
+
+仓库根目录下可用 Bash 和 jq 独立复算两个文件的预期集合。下列查询只适用于这两份已核过的无环样本，递归本身不检测环，也不做输入校验。
+
+```sh
+meros_trial_closure() {
+  jq -c --arg root "$1" '
+    INDEX(.records[]; .id) as $by_id
+    | [.records[] | select(.kind == $root)
+       | recurse((.roles // {})[] | $by_id[.]) | .id]
+    | unique
+  ' "$2"
+}
+meros_trial_closure review docs/proposals/examples/citation-review.json
+meros_trial_closure handoff docs/proposals/examples/work-handoff.json
+```
+
+```text
+["A","B","E","P","r2","v1","v2"]
+["link1","note1","person1","work1"]
+```
+
+原始补丁、实验源码和日志保存在仓库外的 `meros-nostd-lab` 实验包中。持有该包时，在包目录运行 `./replay.sh`，把 Meros 仓库路径作为第一个参数，即可从指定提交复跑两组对照。需要安装上述 Rust 目标和 Clippy。补丁 `nostd.patch` 的 SHA-256 为 `acefc1b4f7db72acf090fb6ab6131e99b66fe8b15a95604497461fbd5f8c90be`。仓库的常规验证不自动重做这两项试验。
+
+后续试验用当前依赖 `std` 的 Store 实际导出，提供者退出后由封存的 Python 和 Rust 程序重算。两者都拒绝了未入选记录中的悬空引用。多人绑定无法用单值表示时，[发送端在交付前拒绝](joint-trial.md#failures)。这组主机结果不能外推为裸机运行证据。

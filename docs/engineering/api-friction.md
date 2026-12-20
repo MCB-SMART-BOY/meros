@@ -1,18 +1,47 @@
 # API 设计与应用分工
 
-维护者可以先问，另一个消费者能否在完全不了解当前业务的情况下使用同一接口。
+想给 Meros 加一个「列出所有链接到这页的文件」的函数？先把它和[任务示例](../../crates/meros/examples/readme_demo.rs)里的问题放在一起看：
 
-| 需要 | 当前落点 | 例子 |
+- 改了「写设计文档」，谁直接依赖它？找前置任务是设计的依赖记录，读出对应任务，得到「实现核心」。
+- 一页文档要改名，谁直接链接它？找目标是这页的链接记录，读出来源，得到要检查的文档。
+
+两者都要先按一个位置找记录，再读另一个位置。这些有名字的位置叫**角色**。Meros 已提供按角色找关系的 `involving_role` 和读取两个角色的 `binding_pair`。把文档路径换成库内编号、把结果转回路径并排序，才是[文档索引](../../tools/evidence-index/README.md)特有的工作。
+
+## 想加的功能该放在哪
+
+应用可以直接调用的函数和类型合称接口（API）。判断一段代码能否共用时，问问另一个应用是否必须先理解你的业务才能正确使用它。
+
+| 问题 | 放在哪里 | 例子 |
 | --- | --- | --- |
-| 所有实现必须一致的可观察行为 | Core 契约 | 身份、引用完整性、事务可见性 |
-| 跨应用的调用便利 | `meros` facade | 注册、批量读取、错误上下文、关系替换和[进程内提交](runtime.md) |
-| 必须知道具体数据与产品规则才能决定的行为 | 应用或适配器 | 路径、UUID 映射、是否允许环、热度、查询合并、持久化顺序 |
+| 必须了解具体数据或业务规则吗？ | 应用，或负责把业务数据转换成 Meros 记录的适配器 | 文件路径、外部编号映射、哪些依赖不能成环、哪些结果值得缓存、如何合并查询、先保存哪些文件 |
+| 不同应用都在重复同一组调用吗？ | `meros` 把常用操作组合成更短的调用，这一层也叫 facade | 注册、批量读取、给错误补充上下文、替换关系、[跨线程提交](runtime.md) |
+| 换任何实现都必须得到同样的结果吗？ | Meros 核心（Core）的[行为规范](../../specs/README.md) | 对象如何编号、能否引用不存在的对象、一组写入失败后还能查到什么 |
 
-[设计哲学](../philosophy.md)中的 **Evidence before generality** 给出判断依据。至少两个独立的真实消费者都遇到同一问题，且应用侧组合无法更便宜地解决时，再考虑新的 Core 抽象、crate、DSL 或协议。涉及 Core 语义时先走 Stage A 裁决。这里的判断来自[投影原型](../../tools/projection-prototype/docs/l2-validation.md#api-friction-points-observed)、[文档索引](../../tools/evidence-index/README.md)与[常驻图服务](runtime.md#真实消费者的边界)。
+要找现成的写法，先看[接口速查](#已经可以直接用的接口)和[关系建模](../guides/relation-modeling.md)。下面的源码和测量细节面向熟悉 Rust 借用、迭代器和错误处理的维护者。
+
+<a id="第一优先级-helper-落地状态"></a>
+
+## 已经可以直接用的接口
+
+以文档链接为例，`source` 和 `target` 分别是来源和目标角色。两者各填一个文档的限制写在关系规则（Schema）中。一个来源可以链接很多目标；文档索引额外约定，同一对来源和目标只记一条关系。能不能做这项约定，决定了更新时该选哪个接口。
+
+| 需要 | 调用方式 | 代价与限制 |
+| --- | --- | --- |
+| 从目标查来源 | [`Query`](../../crates/meros/src/query.rs) 的 `involving_role`、`binding_pair` | 前者列出关系编号；后者要求这条记录恰好有两个不同角色、各填一个对象，并按指定角色顺序返回两个编号。形状或名称不符时返回 `Ok(None)`，读取失败另报错。多个值或更多角色用 `bindings_of` |
+| 按类型枚举和批量读取 | `bound.objects_of_type(...)`、`Query` 的 `get_many` 和 `get_many_each` | `BoundStore` 可解引用到内部存储。批量读取可选遇错即停或逐项报告结果。[早期报告](../../tools/projection-prototype/docs/l2-validation.md#api-friction-points-observed)中关于接口缺失的说法已更正 |
+| 注册类型与 Schema | [`SchemaBuilder`、`Registry`](../../crates/meros/src/registry.rs) | 存储实现负责校验、处理重复注册和报告错误。要保存业务数据，还得提供带版本的编解码器（Codec），说明如何把数据转为字节并读回来 |
+| 在错误中指出文档位置 | [`ResultContext`](../../crates/meros/src/error.rs) 的 `context` 与 `with_context` | 保留原始 `MerosError` 或 `CodecError` 及来源链。路径、行号与业务诊断码由调用方提供 |
+| 允许整组关系换编号 | [`replace_relations_involving`](../../crates/meros/src/relations.rs) | 在一笔事务中删除再插入，失败时全部撤销。若原关系仍被引用，删除可能遭拒 |
+| 保留没改动的关系编号 | [`BinaryRelation`](../../crates/meros/src/relations/reconcile.rs) | 要求调用方独占管理这些来源发出的关系，每对端点唯一，来源标记一致。已知完整目标列表时，`diff` 先算增删项，`reconcile_batch` 可在事务内批量更新，每个来源只比较最后一次完整声明。只知道一对端点的变化时，内存实现可用 `insert_edge` 或 `remove_edge` |
+| 两页都指向某目标，撤掉一条后还有没有引用 | [`support_deltas`](../../crates/meros/src/relations/support.rs) | 按调用方选的键合并直接引用数的增减。应用决定起始计数、过滤和是否保存结果。关系以外的业务状态改变时还需应用更新 |
+| 读者漏收了几批更新 | [`ChangeWindow`](../../crates/meros/src/window.rs) | 在内存中保留最近几批已提交的结果。调用方维护版本唯一性，重启或回退时换一套版本标识。漏掉的批次已过期时取完整快照 |
+| 多个线程分享一次提交 | [`submit_commit`](runtime.md) | 同一份状态由一条工作线程依次处理，调用方共享成功回执。独立分区可并行 |
+
+两次独立评审即使关联相同的人和任务，也可能需要分开保留。这时要按每条关系的编号增删，不能用文档索引的去重约定。
 
 ## 从 evidence-index 的调用路径看分工
 
-[更新和查询实现](../../tools/evidence-index/src/state.rs)与[测量记录](../../tools/evidence-index/docs/validation.md#relation-queries-and-incremental-updates)覆盖了以下取舍。
+为什么有些优化进了库，另一些留在应用？对照使用当前源码的[更新和查询实现](../../tools/evidence-index/src/state.rs)与[测量记录](../../tools/evidence-index/docs/validation.md#relation-queries-and-incremental-updates)。下表中「绑定」指某个角色实际填入的对象编号，ID 就是编号。
 
 | 调用方原先承担的工作 | 归属与处理 |
 | --- | --- |
@@ -21,34 +50,64 @@
 | 查询某篇文档的来源时重建全图路径对 | **应用查询**。已有 `involving_role` 可以查目标的入边。应用负责从路径找到对象、把来源转回路径并排序。默认内存索引检查该对象的参与记录，成本随参与数和返回量变化。完整报告仍遍历文档，恢复时才核对整张关系图。 |
 | 任意正文变更都删除并重建全部出边 | **应用选键，facade 求差**。索引把有向路径对视为唯一，在文档事务中用 `BinaryRelation::diff` 保留交集。底层允许平行实例。应用处理断链和删除顺序，提交后发布变更。 |
 | 来源未变，目标文件新增或消失 | **应用解析**。删除目标时按角色索引找出已有关系。新增目标时检查文档中保留的未解析引用，关系索引中没有断链。无新增目标时，来源链接列表未变即可跳过逐链接查找。 |
-| 每次在存储和快照之间转换都逐项复制 Schema 键和角色名 | **Meros 编解码**。`CodecObject::Relation` 用 `Arc<str>` 与内存存储共享名称。CSR 解码复用声明，保留校验和绑定顺序。成功的类型读取也无需构造报错字符串。 |
+| 每次在存储和快照之间转换都逐项复制 Schema 键和角色名 | **Meros 编解码**。`CodecObject::Relation` 用 `Arc<str>` 与内存存储共享名称。读取默认格式（CSR）的快照时复用声明，保留校验和绑定顺序。成功的类型读取也无需构造报错字符串。 |
 | 双文件保存重复写路径目录、复制并同步旧状态 | **应用持久化**。[分段测量](../../tools/evidence-index/docs/validation.md#full-update-stages)显示仓库正文更新仅落盘就耗时 42.15 ms。应用改为一个含 CSR 的文件，恢复时重建目录，重命名有效主文件保留备份。落盘降到 15.61 ms。 |
 
 推导器通过 `DerivationRead` 的借用迭代器读取绑定。[分段实测](performance-matrix.md#build-and-derivation)表明旧实现为每个候选重新读取整张关系表。默认引擎现在只读取每条输入一次，复用邻接表判断等价。120 节点样本中，读取和建表约需 23 微秒，暂时保留这个跨后端接口。
-
-<a id="第一优先级-helper-落地状态"></a>
-
-## 已经可以直接用的接口
-
-| 需要 | 调用方式 | 代价与限制 |
-| --- | --- | --- |
-| 按类型枚举和批量读取 | `bound.objects_of_type(...)`、[`Query`](../../crates/meros/src/query.rs) 的 `get_many` 和 `get_many_each` | `BoundStore` 可解引用到内部 Store。[早期报告](../../tools/projection-prototype/docs/l2-validation.md#api-friction-points-observed)中关于接口缺失的说法已更正 |
-| 注册类型与 Schema | [`SchemaBuilder`、`Registry`](../../crates/meros/src/registry.rs) | 后端仍负责校验、幂等和错误。持久化载荷另需版本化的 Codec |
-| 在错误中指出文档位置 | [`ResultContext`](../../crates/meros/src/error.rs) 的 `context` 与 `with_context` | 保留原始 `MerosError` 或 `CodecError` 及来源链。路径、行号与业务诊断码由调用方提供 |
-| 整组替换关系 | [`replace_relations_involving`](../../crates/meros/src/relations.rs) | 事务内删除再插入，会产生新 ID，失败时回滚。保留未变 ID 时用差集 |
-| 保留未变二元边 | [`BinaryRelation`](../../crates/meros/src/relations/reconcile.rs) | 调用方独占一组出边。可先 `diff` 统筹删除，也可在现有事务中 `reconcile_batch`，每个来源只比较最后一次完整声明 |
-| 多条边支持同一结果 | [`support_deltas`](../../crates/meros/src/relations/support.rs) | 合并同一键的直接增减。应用决定键、基数、过滤与结果是否需要维护。状态改变但关系未变时还需业务层更新 |
-| 多读者按版本追赶 | [`ChangeWindow`](../../crates/meros/src/window.rs) | 只发布已提交的结果。调用方维护版本唯一性，重启或回退时更换世代。过期读者取快照 |
-| 多个线程分享一次提交 | [`submit_commit`](runtime.md) | 分区所有者串行执行，调用方复制成功回执的 Arc。不同分区可并行 |
 
 <a id="详细摩擦跟踪"></a>
 
 ## 仍由应用处理的决定
 
-- **持久化身份**。`CodecRegistry` 要覆盖每个持久化类型键。仅用作绑定的键可用 `register_type_key`，数据类型还要注册带版本的载荷 Codec。若另一个消费者重复相同的载荷注册模板，优先考虑非 Core 的 facade 或 L2 工具，保留显式校验。
+以下取舍还参考了[早期投影原型](../../tools/projection-prototype/docs/l2-validation.md#api-friction-points-observed)与[常驻图服务](runtime.md#真实消费者的边界)。前者依赖已发布的 `meros-core 0.3.0`，可用来理解问题；判断当前接口请以本仓库的实现为准。
+
+- **持久化身份**。`CodecRegistry` 要覆盖每个持久化类型键。仅用作绑定的键可用 `register_type_key`，数据类型还要注册带版本的载荷 Codec。若另一个应用重复相同的注册模板，优先考虑应用入口或配套工具，保留显式校验。
 - **唯一性和无环性**。Core 拒绝错误目标类型和破坏引用的删除。应用定义业务唯一键、源级基数、跨对象约束和哪些关系必须无环，按需调用 [meros-dag](../../crates/mechanisms/meros-dag/README.md) 验证拓扑。普通 Scope 成员允许成环，见[工作区案例](architecture.md#用工作区检验边界)。第二个消费者遇到同一限制且现有组合不足时，才考虑语义扩展。
 - **并发后端**。默认内存 Store 是 `!Sync`。外部互斥锁可串行化访问。若单所有者与外部同步仍无法满足真实并发需求，再按[条件路线图](../roadmap.md#conditional)评估并发后端。
 - **恢复修订号**。投影原型能从 JSON 重建逻辑状态，但重新插入会从新修订开始。保留 Store 本地修订需要 CSR。不同 Store 不能把同一个修订数字当成共同游标，暂缓增加独立的修订恢复接口。
-- **原子落盘**。[投影工具](../../tools/projection-prototype/src/atomic.rs)分别保存 JSON 或 CSR。[证据索引](../../tools/evidence-index/docs/validation.md#full-update-stages)用单个文件封装 CSR、代数、根路径和墓碑。两者都用临时文件、同步、替换与备份，但校验、轮换和回退顺序取决于各自的数据布局。目前分别实现。
+- **文件保存**。[投影工具](../../tools/projection-prototype/src/atomic.rs)分别保存 JSON 或 CSR。[文档索引](../../tools/evidence-index/docs/validation.md#full-update-stages)用单个文件封装 CSR、索引版本、根路径和删除记录。两者都用临时文件、同步、替换与备份，但校验、轮换和回退顺序取决于各自的数据布局。目前分别实现。
+
+<a id="view-cost"></a>
+
+## 数据已经在别处，还要先建 Store 吗？
+
+以「一份评审需要带走哪些材料」为例。调用方知道哪些记录是评审，也知道怎样按编号读出目标。先在应用里将这两项读取交给同一个遍历函数，返回要保留的编号。若只需要这项查询，统计实际读了几条记录、发了几次请求、为索引复制了多少数据。若要交付原文，还要算上读取载荷和校验完整性的成本。
+
+和另外两种做法比较。一种直接用数据源已有的查询，例如 SQL。另一种将数据导入 Store 后复用索引，计入首次导入、维持编号映射、每次更新和失败后重建。分别测一次筛选和多次查询，保持输入版本、授权范围与输出保证相同。若逐条访问远端反而更贵，可先让数据源批量读取。若适配器必须编造来源、伪造库内编号或实现用不到的写入口，记录是哪项约束造成了额外工作。
+
+[只读视图实验](portable-computation.md#views)对照了 Store 和文件样本。[后续试验](joint-trial.md#cost)中，SQLite 也能从原始样本选出相同材料。原本就在 Store 里的记录可直接用现有查询导出。若数据还在别处，仅凭答案相同无法决定是否值得搬迁。[libmeros 提案](../proposals/libmeros.md#view)列出不同操作各自需要的输入。
+
+<a id="compose"></a>
+
+## 另一个程序想接手结果，哪一端要改？
+
+先把接收程序的名字从需求里删掉。若还说得清楚「每条评审需要指到某一次引用」，就有了一项可以独立说明的输出要求。若只剩「给某编辑器的第七栏填值」，先在该编辑器的接入处处理。
+
+[联合试验](joint-trial.md#cost)新增了一份面向约定的 Store 导出代码，既有 Python 和 Rust 程序都没改。省掉了两个连接处各写一份翻译的工作。类型与角色的映射、局部名字表、整份校验和失败时暂缓发布仍各有负责人。
+
+[用例结果对照](test-result-gaps.md#cost)换了提供方式。按目标采集六次，要从日志中提取每个名字。逐例调用 73 次，已知每次选的是谁，还要排除零匹配或额外匹配。两种方式都能交给相同读者。评估是否值得提取接口时，要把发送方增加的调用、清单和校验算进去。
+
+[分批重试](batch-replay.md#validity)让这个取舍更具体。一个八项批次只缺一条消息，按整批采纳的约定，八项都得等。若要复用另外七项，先说明它们是否独立、哪些条目被新尝试替代、能否跨输入继续使用。执行更少次可能需要维护更多依据。统一执行顺序或自动选取最后一次成功都无法替应用作出这个决定。
+
+[同输入下实测](plan-replay.md#cost)，三次指定复查共跑 5 项次，按整批则跑 24 项次。前者恢复时多读 1 份回执。计算是否值得复用时，分开统计重跑、增量交付、从头恢复和保存历史。接入方若仍要查原始批次，单看新回执的大小会低估成本。
+
+[首个参考库](../../tools/meros-proto/README.md)把字节限制、重名键拒绝、前向引用和角色检查放在同一处。索引增加了[路径图适配](../../tools/evidence-index/src/handoff.rs)，仍须解释断链、去重和导出时的文件比较。三个历史读者只换了四处读取入口。现有证据支持复用输入校验，尚未证明总维护量下降。见[实际替换范围](reference-handoff.md#replay)。
+
+[第二个工具](../../tools/meros-evidence/README.md)复用记录图的角色和引用校验，但需要自行核对四个测试身份字段、预期清单和上游状态。两个工具共用同一套字节处理和局部引用逻辑。应用保留原有的路径、重试、计划和恢复语义。新工具对三轮历史输入各有一个读者，仍要分别测试这些规则。见[对照范围](evidence-verification.md#replay)。
+
+| 观察 | 先尝试 | 对照 |
+| --- | --- | --- |
+| 结果已包含需要的区别 | 直接读现有输出，或只选所需字段 | 新增一个读者时，原程序能保持不变吗？ |
+| 本地有信息，导出丢掉了 | 在拥有方提供一个有明确语义的投影 | 能否替换读者而不增加面向某个程序的分支？ |
+| 两端使用不同术语 | 明确角色方向、基数、单位与版本，给出保留含义的映射 | 反转方向、两个同名对象、两条同端点关系能否区分？ |
+| 源数据已丢失所需区别 | 缩小承诺，或回到仍持有信息的采集方 | 无法表示时能否明确报告未知？ |
+
+[最小交互提案](../proposals/meros-proto.md#match)研究是否能把映射收敛到共享含义。把各对程序的转换全部搬到一个中央服务，维护量没有因此消失。应统计每新增一个消费者要触碰的程序、规则和测试，分别评估通用约定与本地代码的成本。
+
+## 什么时候值得增加公共接口
+
+先用真实调用点说明能省掉哪段重复逻辑、出错时要保留什么结果。按[设计哲学](../philosophy.md)，考虑新增核心概念、独立库（crate）、专用语言（DSL）或协议时，必须同时满足两个条件：至少两个独立的真实应用遇到相同问题；用现有基本操作、应用入口和业务代码组合，无法以更小代价解决。一个应用的两个页面不算两个独立应用。
+
+若还要改变核心规范已承诺的行为，先就规则本身作出正式决定（Stage A 裁决），再实现和验证。步骤见[贡献指南](../../CONTRIBUTING.md)。
 
 [关系建模](../guides/relation-modeling.md) · [升级说明](../releases/changelog.md) · [文档目录](../README.md)

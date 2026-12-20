@@ -1,8 +1,14 @@
 //! Schema contracts for relation instances.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::sync::Arc;
+use alloc::{
+    borrow::ToOwned,
+    collections::{BTreeMap, BTreeSet},
+    format,
+    string::{String, ToString},
+    sync::Arc,
+    vec::Vec,
+};
+use core::fmt;
 
 use meros_object::{ObjectKind, ObjectLookup};
 use meros_types::{MerosError, ObjectId, SchemaId, TypeKey};
@@ -134,11 +140,7 @@ pub struct RoleSpec {
 
 impl RoleSpec {
     /// Construct a declared role specification.
-    pub fn new(
-        name: impl Into<std::sync::Arc<str>>,
-        target: RoleTarget,
-        multiplicity: Multiplicity,
-    ) -> Self {
+    pub fn new(name: impl Into<Arc<str>>, target: RoleTarget, multiplicity: Multiplicity) -> Self {
         Self {
             name: name.into(),
             target,
@@ -345,7 +347,7 @@ impl SchemaDef {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
+    use alloc::vec;
 
     struct Lookup(BTreeMap<ObjectId, (ObjectKind, Option<TypeKey>, Option<String>)>);
     impl ObjectLookup for Lookup {

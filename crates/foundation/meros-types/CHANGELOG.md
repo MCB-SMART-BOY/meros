@@ -1,5 +1,9 @@
 # Changelog — meros-types
 
+## Unreleased
+
+- Build with `no_std` and `alloc`, preserving the existing IDs, error categories and display text.
+
 ## 0.2.1
 
 - Add `CodecError::ResourceLimit` for oversized streams, fields and collections.

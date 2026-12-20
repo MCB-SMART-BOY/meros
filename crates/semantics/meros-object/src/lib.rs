@@ -1,7 +1,11 @@
 //! Object model types and stable TypeKey registry.
 #![forbid(unsafe_code)]
+#![no_std]
 
-use std::any::Any;
+extern crate alloc;
+
+use alloc::vec::Vec;
+use core::any::Any;
 
 use meros_provenance::Provenance;
 use meros_types::{MerosError, ObjectId, TypeKey};

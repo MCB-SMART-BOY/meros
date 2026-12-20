@@ -1,55 +1,34 @@
 # Meros
 
-**An Open, Modular Framework for Relational Computing —— 开放、模块化的关系计算体系**
+**A Composable Framework for Relational Computing**
 
-Meros 是嵌入 Rust 应用的关系计算内核。你定义任务、笔记或证据的内容，Meros 校验它们之间的关系，支持从任一角色反查，并把一批修改放在同一个事务里。
+Meros 是一个可嵌入 Rust 应用的关系计算库。你定义数据类型和关系规则，Meros 在写入时校验引用，查询时可以从任一端出发。
 
-[快速开始](#快速开始) · [文档门户](docs/README.md) · [设计哲学](docs/philosophy.md) · [路线图](docs/roadmap.md) · [0.3.1 发布说明](docs/releases/changelog.md#v031)
+笔记 A 引用 B，只需记录一次。查 A 的引用或 B 的反向链接，找到的是同一条记录。**每条关系都有自己的编号**，所以一条评审记录可以指明谁依据哪份报告审核了哪一次引用。
 
-## 一个具体场景
+[crates.io](https://crates.io/crates/meros) · [API 文档](https://docs.rs/meros/0.3.1/meros/) · [使用指南](docs/README.md) · [设计哲学](docs/philosophy.md) · [路线图](docs/roadmap.md) · [0.3.1 发布说明](docs/releases/changelog.md#v031)
 
-Lin 负责「写设计文档」和「实现核心」。今天想知道实现工作依赖什么，明天又要找出设计变更会影响哪些工作。只要记录一条带角色的依赖关系，就能从两端查询。把以下代码放进依赖 `meros = "0.3.1"` 的项目，运行后会看到 `实现核心 依赖 写设计文档`。
+**Organize · Relate · Derive · Compose**　组织对象，记录联系，按明确的规则得出结论，让结果继续参与计算。
 
-```rust
-use meros::prelude::*;
+[今天就能试](docs/guides/compose.md)　用一个程序找出谁引用了 B，关掉程序，把结果交给另一个读者。再改一次原文，看看旧答案还能说明什么。
 
-#[derive(Clone)]
-struct Task(&'static str);
+**交付结果后，还能回答哪些问题？**
 
-fn main() -> Result<(), MerosError> {
-    let mut store = Store::new();
-    store.register_type::<Task>("task")?;
-    let task = RoleTarget::Data(TypeKey::from("task"));
-    let depends = SchemaBuilder::new("depends_on")
-        .exactly_one("task", task.clone())
-        .exactly_one("prerequisite", task);
-    register_schema(&mut store, &depends)?;
+- [找对那一次引用](docs/engineering/joint-trial.md#replay)。A 两次引用 B，只有第二次被评审。从同一个 Store 出发，先在库内筛选，或把八条记录交给 Python 和 Rust 分别筛选，得到的七条材料逐字段一致。
+- [找出缺结果的测试](docs/engineering/test-result-gaps.md#replay)。Meros 的 73 项测试中，故意少跑一项，命令仍然成功。两个离线程序都根据清单找到了缺口。
+- [重试成功后，迟到的失败还算数吗？](docs/engineering/batch-replay.md#try) 把这 73 项拆成六批。首次失败最后才送到，Rust 和 SQLite 读者仍能还原两次尝试，确认本轮全部通过。[用一份真实记录复算](docs/proposals/examples/retry-release.json)。
+- [73 项都通过了，计划一定是最新的吗？](docs/engineering/plan-replay.md#try) 同一份离线记录既可能完整，也可能刚好少了最后一条通知。[用 jq 核对计划版本](docs/proposals/examples/plan-head.json)。
 
-    let design = store.insert(Task("写设计文档"), Provenance::Declared)?;
-    let code = store.insert(Task("实现核心"), Provenance::Declared)?;
-    store.insert_relation(
-        "depends_on",
-        &[("task", code), ("prerequisite", design)],
-        Provenance::Declared,
-    )?;
+**在开发版中试用。** [七个底层库](docs/engineering/evidence-verification.md#portable)已经可以用 `no_std + alloc` 构建，完整 `meros` 仍需 `std`。两个工具正在使用本地 [`meros-proto`](tools/meros-proto/README.md) 参考库。
 
-    let query = Query::new(&store);
-    for id in query.involving_role("depends_on", "task", code)? {
-        if let Some((_, before)) = query.binding_pair(id, "task", "prerequisite")? {
-            println!("{} 依赖 {}", query.get::<Task>(code)?.0, query.get::<Task>(before)?.0);
-        }
-    }
-    Ok(())
-}
-```
+- [文档索引](tools/evidence-index/README.md#handoff)可以先导出路径图，稍后离线查询任意页面的反向链接。
+- [`meros-evidence`](tools/meros-evidence/README.md) 会重新执行六个测试目标，逐项核对预先确定的 73 项清单。在仓库根目录运行 `cargo xtask run verify-evidence`。这项检查已经纳入 `cargo xtask verify`。
 
-要反向查受影响的工作，把循环里的筛选条件换成 `"prerequisite", design`，从返回的角色对中取第一个 ID。哪些工作已经就绪、是否通知 Lin，由应用决定。
+[第二批验收与注册表实测](docs/engineering/evidence-verification.md) · [下一步](docs/roadmap.md#refactor) · 参考工具尚未发布。
 
 ## 快速开始
 
-Meros 跟随最新 stable Rust，使用 edition 2024，不固定工具链版本或 MSRV。主线允许破坏性变更，只维护当前接口。已发布的包可用于复现实验，升级前请看[变更记录](docs/releases/changelog.md)。
-
-**新建应用**时，运行以下命令，再将上面的程序保存到 `src/main.rs`，执行 `cargo run`。
+用[最新稳定版 Rust](https://rustup.rs/) 新建项目。已有项目只需在项目目录运行最后一行。
 
 ```sh
 cargo new meros-demo
@@ -57,57 +36,41 @@ cd meros-demo
 cargo add meros@0.3.1
 ```
 
-**已有仓库**时，在根目录运行[完整示例](crates/meros/examples/readme_demo.rs)。它还会查询 Lin 的任务和本周计划，并演示一笔失败的事务。
+将下面的程序保存为新项目的 `src/main.rs`，运行 `cargo run`。程序核对两次查询返回的编号，成功时没有输出。
 
-```sh
-cargo run --locked -p meros --example readme_demo
+```rust
+use meros::{Provenance::Declared, prelude::*};
+
+fn main() -> Result<(), MerosError> {
+    let mut store = Store::new();
+    store.register_type::<&str>("note")?;
+    let note = RoleTarget::Data("note".into());
+    SchemaBuilder::new("cites")
+        .exactly_one("source", note.clone())
+        .exactly_one("target", note)
+        .register(&mut store)?;
+
+    let a = store.insert("缓存设计", Declared)?;
+    let b = store.insert("压测记录", Declared)?;
+    let roles = [("source", a), ("target", b)];
+    let citation = store.insert_relation("cites", &roles, Declared)?;
+
+    let query = Query::new(&store);
+    let id = citation.object_id();
+    assert!(query.involving_role("cites", "source", a)?.eq([id]));
+    assert!(query.involving_role("cites", "target", b)?.eq([id]));
+    Ok(())
+}
 ```
 
-```text
-Lin 负责:
-  - 写设计文档
-  - 实现核心
-「实现核心」的前置任务:
-  - 写设计文档
-本周计划: 3 个任务
-一次失败的事务回滚后，任务数仍是 3
-```
+## 进一步了解
 
-## 项目全貌
-
-领域类型和业务规则完全留在你的代码里：Meros 不定义 Task、Person、Document，也不执行工作流、不调度资源、不调用模型。它提供一套可组合、可校验、可替换的关系底座，适合本地工具、桌面应用、知识/证据索引、Agent 共享结构化状态、依赖/资源关系图等需要复杂关系但不想自己造数据库或图引擎的 Rust 程序。
-
-### 核心模型
-
-| 你的问题 | 建模方式 | 查询结果 |
-| --- | --- | --- |
-| 要做什么？ | `Data` 保存应用注册的 Rust 类型，每个对象有 `ObjectId` | 按 ID 读取原类型的值 |
-| 本周做哪些事？ | `Scope` 收集一组身份，允许嵌套与重叠 | 直接成员、递归可达集、交并差 |
-| 谁负责，依赖谁？ | `Schema` 约定角色、类型和数量，`Relation` 绑定参与者 | 从任一角色找到关系，再取出其他角色 |
-
-集合和关系也有身份。比如「这份报告证明了 A 依赖 B」可以直接引用那条依赖关系。需要把集合运算的结果交给其他关系引用时，再用 `materialize` 给它身份。
-
-### 能力与工程特征
-
-- **单个应用**可以从 `meros::prelude::*` 开始。用 `Query` 读取，用 `meros::commit` 返回提交前后的修订号和自选结果。需要一致的读取视图时借用快照。
-- **常驻服务**可以启用 0.3.1 的可选 `runtime` 特性。每个分区串行处理请求，独立分区可以并行。调用方可以同步等待或异步接收并共享事务回执。详见[执行与事务回执](docs/engineering/runtime.md)。
-- **重复查询**可以用动态 Scope 按修订号计算成员，也可以显式推导声明过传递性的关系，按谱系追查输入。只含可编码状态的 Store 可用 `BoundStore` 和 CSR v1 导出带身份的快照。含动态 Scope 的 Store 无法直接导出闭包。采用前先核对[删除、恢复与资源边界](docs/guides/operating-boundaries.md)。
-
-### 工程结构
-
-应用入口是 [meros](crates/meros/README.md)。[meros-core](crates/meros-core/README.md) 组合存储、查询、推导和编解码组件。要替换其中之一，请从[模块标准](specs/README.md)和[公共符合性测试](crates/meros-conformance/README.md)入手。产品库只依赖标准库与 Meros 内部模块，禁止 `unsafe_code`。
-
-## 文档导航
-
-| 我想做什么 | 从这里开始 |
-| --- | --- |
-| 写第一个程序 | [入门](docs/guides/getting-started.md) → [关系建模](docs/guides/relation-modeling.md) → [六个配方](docs/guides/recipes.md) |
-| 看完整应用如何更新和恢复 | [Markdown 证据索引](tools/evidence-index/README.md) · [mcbtodo Vault 投影原型](tools/projection-prototype/README.md) |
-| 理解取舍或评估规模 | [八条前提](docs/guides/concepts.md) · [性能矩阵](docs/engineering/performance-matrix.md) · [应用反馈](docs/engineering/api-friction.md) |
-| 开发或替换组件 | [工程架构](docs/engineering/architecture.md) · [MMAS-001](docs/architecture/mmas-001-modular-architecture.md) · [验证摘要](docs/engineering/verification.md) · [Agent 指引](AGENTS.md)及[配置](.agents/README.md) |
+- [Markdown 文档索引](tools/evidence-index/README.md)从实际文件中提取链接，找出哪些文章引用了某篇文档。
+- [入门指南](docs/guides/getting-started.md#运行现成的本周计划)介绍如何下载 v0.3.1 源码、运行[仓库示例](crates/meros/examples/readme_demo.rs)并查询任务依赖。为自己的数据设计关系，见[关系建模](docs/guides/relation-modeling.md)。
+- [meros](crates/meros/README.md) 默认把数据保存在内存中。需要在重启后恢复数据，见[保存与恢复](docs/guides/operating-boundaries.md)；要替换存储或查询实现，见 [meros-core](crates/meros-core/README.md)。
 
 ## 许可证与贡献
 
 源代码和示例（`crates/`、`xtask/`、`benchmarks/`、`tools/`）采用 [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE)。标准与文档（`specs/`、`docs/`）采用 [CC-BY-4.0](specs/LICENSE)，署名 “Meros contributors”。名称与官方符合性标识另见[商标政策](docs/legal/trademark.md)。
 
-贡献按所在目录的许可证发布。提交前请阅读[贡献指南](CONTRIBUTING.md)，使用 `git commit -s` 签署 DCO。
+贡献按所在目录的许可证发布。提交前请阅读[贡献指南](CONTRIBUTING.md)，使用 `git commit -s` 签署开发者来源证明（DCO），确认你有权提交相应内容。

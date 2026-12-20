@@ -14,3 +14,11 @@ meros-core = { version = "0.4.0", path = "../../crates/meros-core" }
 
 [dev-dependencies]
 meros = { version = "0.3.1", path = "../../crates/meros" }
+
+[[example]]
+name = "performance_matrix"
+test = true
+
+[[example]]
+name = "relation_propagation"
+test = true

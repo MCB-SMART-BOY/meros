@@ -1,31 +1,31 @@
 # meros-equivalent-control
 
-同样的图和操作交给普通 Rust 实现与仓库内的 `meros-core`，先核对结果，再测量成本。这里可以分别回答三个问题。构建成本花在哪里？只改变一条关系要重算多少？保留推导结果会增加多少存储？
+如果自己用 Rust 标准库管理一组依赖，和使用 Meros 相比，建立同一批记录、撤销一次修改、保存再恢复各要花多久？为让比较有意义，这里给两份实现相同的输入，要求它们通过同样的检查后才开始计时。
 
-这是[独立的研究工作区](Cargo.toml)，使用本地 Core 的公开接口。对照组也实现身份分配、引用校验、事务回滚、持久化、推导和谱系。测量结果取决于图形状、操作序列和实现方式。
+为控制规模，[实验程序](src/shared.rs)生成由点（对象）和有方向的边（关系）组成的图。若 A 指向 B、B 指向 C，按实验中声明的传递规则，就能算出 A 到 C 的关系。这叫推导。`plain` 是独立写的普通 Rust 对照组，`meros` 使用仓库内 `meros-core` 的公开接口。两边都要给记录编号、检查引用、支持整批撤销，并为推导出的关系保留首次推导的依据（谱系）。
 
 <a id="commands"></a>
 ## 选择一组实验
 
-在 **Meros 仓库根目录**用最新 stable Rust 运行。先跑等价性测试和小图对照，两边通过后再拆分成本。
+按[贡献指南](../../CONTRIBUTING.md)准备最新稳定版 Rust，在 **Meros 仓库根目录**运行。第一条在[独立的研究工作区](Cargo.toml)里跑测试，第二条核对并测量两组小图。
 
 ```sh
 cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
 cargo xtask bench equivalent-control-bench
-cargo xtask bench derive-stages
-cargo xtask bench incremental-derive
-cargo xtask bench relation-propagation
 ```
 
-| 命令 | 回答的问题 | 首先核对 |
+1. **核对结果。** `60n/120e` 表示 60 个点、120 条输入边，另一组是 120 个点、240 条输入边。同一规模下，两边都应显示 `PASS`，检查数 `checks`、关系数 `relations`、推导新增数 `products` 和最终修订号 `final_revision` 应分别相同。两种保存格式的字节数 `bytes` 可以不同。
+2. **看计时。** 找到末尾的 `equivalent_control: all checks passed` 后，再读同一规模的 `build+derive`。它做五次完整构建和推导。`us` 给出每轮耗时的中位数（微秒），`ns/op` 是每轮平均耗时（纳秒）。另三行测整批提交、写入失败后的撤销，以及导出为字节再从内存恢复。最后一项不含磁盘读写。
+3. **如果检查失败**，按出错的断言回到[共同检查](src/shared.rs)或[两边的结果比较](src/main.rs)。例如，新增数不同，就先对照从输入边独立计算出的所有可达点对，再看哪一边多算或漏算。
+
+想继续拆分成本，把用例名放在 `cargo xtask bench` 后，例如 `cargo xtask bench derive-stages`。耗时取决于图的形状、操作次序和具体实现。
+
+| 用例名 | 回答的问题 | 首先核对 |
 | --- | --- | --- |
-| `equivalent-control-bench` | 两侧完成同一工作负载的成本各是多少？ | 两个规模的 `PASS`、相同断言数和最后的 `equivalent_control: all checks passed` |
 | `derive-stages` | 构建、规划、写入和提交分别耗时多少？ | 图规模、输入边数和 `products` |
 | `incremental-derive` | 一条编辑能否只影响局部？ | 图形状 `shape`、编辑步骤 `step`、新增结果数 `products` |
-| `relation-propagation` | 按源更新时哪些身份能保留，哪些支持数必须改？ | `removed`、`added`、`count_writes`、`flips` 和窗口大小 `window_bytes` |
-| `cargo xtask bench performance-matrix` | 10k 和 100k 规模下，密度和推导如何影响内存与导出？ | 图规模、是否推导、是否超出编码预算 |
-
-第一组对照在 60 节点 / 120 条边和 120 节点 / 240 条边上运行。`build+derive` 进行五次完整构建，另测提交、回滚和保存恢复。`us` 一列给出每轮耗时的中位数，`ns/op` 用总耗时除以轮数计算均值。两者的统计量不同。两边导出数据的字节数也可以不同。
+| `relation-propagation` | 换一批链接，哪些编号能保留，哪些目标的直接引用数会变？ | `removed`、`added`、`count_writes`、`flips` 和窗口大小 `window_bytes` |
+| `performance-matrix` | 1 万、10 万个点时，边的密度和推导如何影响内存与导出？ | 图规模、是否推导、是否超出编码预算 |
 
 若从仓库外层脚本复用普通对照命令，底层入口为 `cargo run --locked --release --manifest-path benchmarks/meros-equivalent-control/Cargo.toml`。项目性能组合任务为 `cargo xtask profile performance`，实验清单见 [tasks.toml](../../xtask/tasks.toml)。
 

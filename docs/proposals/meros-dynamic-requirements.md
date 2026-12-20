@@ -1,6 +1,7 @@
 # Meros 动态关系计算与协作系统——需求规格说明书
 
 > **Status**: Proposal — 参考应用方向提议稿（待审查），不代表已冻结或已实现；路线上下文见 [Meros Roadmap](../roadmap.md)。
+> **阅读范围**　只研究两个独立程序如何交换结果，请读 [Meros Proto](meros-proto.md)。该试验不要求采用本文的执行模型。阶段次序以[当前路线图](../roadmap.md#next)为准。
 > **提案基线与状态注记**：本文基于固定基线 [`6d36a60`](https://github.com/MCB-SMART-BOY/meros/commit/6d36a60a54eef85217095530c686b1121a2f40b3) 起草，保留原提案正文；文中路径、数量及当时架构事实（例如「`meros-core` 是 workspace 唯一正式成员」）不代表当前仓库状态。当前标准、契约与验证摘要分别见 [`specs/README.md`](../../specs/README.md)、[工程架构](../engineering/architecture.md) 与 [验证摘要](../engineering/verification.md)。
 
 
@@ -359,8 +360,8 @@ CLI 不应将每个内部实体强行暴露为一级命令。底层 SDK 提供�
 
 所有源码与规范链接固定在审查提交，避免将未来变更误认为本次已经核验的事实。
 
-- [README](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/README.md)、[计算思想](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/docs/guides/concepts.md)、[Bootstrap 历史文档](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/docs/archive/history/bootstrap.md)
-- [运行时与编译器演进架构](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/docs/archive/history/runtime-and-compiler.md)，特别是 §2、§6、§12–15、§17
+- [README](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/README.md)、[计算思想](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/docs/guides/concepts.md)、[Bootstrap 历史文档](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/docs/architecture/bootstrap.md)
+- [运行时与编译器演进架构](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/docs/architecture/runtime-and-compiler.md)，特别是 §2、§6、§12–15、§17
 - [Core 源码](https://github.com/MCB-SMART-BOY/meros/tree/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src)、[正式语义契约](https://github.com/MCB-SMART-BOY/meros/tree/6d36a60a54eef85217095530c686b1121a2f40b3/specs)
 - [tour.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/examples/tour.rs)、[poc.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/examples/poc.rs)
 - [Universal Agent Harness](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/.agents/README.md)、[协作协议](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/.agents/protocols/collaboration.md)、[Core 工程规则](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/.agents/rules/core.md)

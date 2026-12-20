@@ -1,7 +1,15 @@
 //! Relation model contracts, binding validation helpers and content equivalence semantics.
 #![forbid(unsafe_code)]
+#![no_std]
 
-use std::collections::{BTreeMap, BTreeSet};
+extern crate alloc;
+
+use alloc::{
+    borrow::ToOwned,
+    collections::{BTreeMap, BTreeSet},
+    string::String,
+    vec::Vec,
+};
 
 use meros_object::{ObjectLookup, ObjectRead};
 use meros_provenance::Provenance;

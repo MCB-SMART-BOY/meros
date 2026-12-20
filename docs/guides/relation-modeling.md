@@ -1,128 +1,257 @@
-# 关系建模教程
+<a id="关系建模教程"></a>
 
-一篇计划原先引用草稿，现在要改成引用定稿。我们要能找出谁引用了草稿，还要保证修改失败时旧引用仍然存在。下面用 `meros 0.3.1` 做一次完整替换。
+# 怎样记录「谁负责」「谁依赖谁」？
 
-## 1. 先决定：什么放进实体，什么放进关系
+Lin 负责「写设计文档」和「实现核心」。实现依赖设计，「发布 v0.1」依赖实现。三项都在本周计划里。
 
-| 信息 | 放在哪里 | 理由 |
+你想让程序回答「Lin 负责什么」「设计变了哪些工作要复查」，还想限制每项任务最多有一位当前负责人。**前两个问题能查同一批记录，第三个要求得在写入时另做检查。** 下面先在纸上设计记录，第 4 节再用 Rust 验证一次修改。想先弄清编号和分组，见[核心概念](concepts.md)。
+
+<a id="1-先决定什么放进实体什么放进关系"></a>
+
+## 1. 哪些信息值得单独记一条？
+
+先想明天会改什么、要从哪一头查。Meros 在内存中的存储（`Store`）里给每个能单独引用的事物一个编号。这样的事物叫**对象**。
+
+| 要做的操作 | 建议怎么记 | 改动时会发生什么 |
 | --- | --- | --- |
-| 标题、正文 | `Note` 的字段 | 读取或更新一篇笔记时一起处理 |
-| 本周选读 | `Scope` 的成员 | 只需要集合、交集、差集 |
-| 哪篇笔记引用了哪篇 | `Relation` 的 `source` 和 `target` 角色 | 两端都需要按身份查询 |
-| 谁核实过这次引用 | 另一条关系，角色指向原关系 | 被核实的对象是本次引用，替换它会影响核实记录 |
+| 给任务改名 | 标题作为任务的一项内容，也叫字段 | 更新原任务，保留编号 |
+| 把实现推迟到下周 | 本周计划是只收成员编号的集合（`Scope`） | 移出本周不会删掉任务或改变分工 |
+| 从人找任务，也从任务找人 | 每次指派单独记一条关系（`Relation`），引用任务和人的编号 | 改派只涉及指派记录，无需改人名或任务标题 |
+| 记录谁质疑「实现依赖设计」 | 给评审意见一个位置，填入这条依赖关系自己的编号 | 可以保留当时质疑的是哪一条，替换前要先处理这份引用 |
 
-## 2. Schema、角色、RoleTarget 与 Multiplicity
+为什么不直接在任务里写名字？如果只要显示一段署名，字段就够了。要区分重名的人，或者 Lin 改名后仍能查到同一批任务，就需要能指向**同一个人**的记录。
 
-先决定**一条实例代表的事实**。若每条链接各自有行号和来源，适合每条存一对 `source` 和 `target`。若一组引用需要一起被核实，可以用一个源和多个目标。本页采用后一种约定。
+<a id="2-schema角色roletarget-与-multiplicity"></a>
 
-| 想约束什么 | `RoleTarget` |
+## 2. 先写一句话，再给每个位置起名
+
+「实现核心、写设计文档」这两个标题放在一起，看不出它们是一起评审，还是一件要等另一件。先给关联取名「依赖」。再把句子写全：「**任务**要等**前置任务**」。这两个位置叫**角色**，把某个对象的编号填进去叫**绑定**。
+
+先把每个位置能填什么、能填几个告诉 Meros，登记成一份**关系规则**（`Schema`）。[本周计划示例](../../crates/meros/examples/readme_demo.rs)用下面两个名字区分规则。写入时，Meros 会核对每个角色的名字、对象是否存在、类型和数量是否正确，全部通过才保存。
+
+| 一条记录的意思 | 规则名 | 角色和要求 |
+| --- | --- | --- |
+| 一项任务指派给一个人 | `demo.assigned_to` | `task` 填一个任务，`owner` 填一个人 |
+| 一项任务要等一项前置任务 | `demo.depends_on` | `task` 和 `prerequisite` 各填一个任务 |
+
+**试改一笔指派。** 假设又登记了一个人 Mei，比较这三种填法：
+
+1. 一条记录填「任务 = 实现，负责人 = Lin、Mei」。拒绝：一条记录的负责人位置填了两个人。
+2. 两条记录分别填「实现，Lin」和「实现，Mei」。两条都合法：**恰好一个**（`ExactlyOne`）只在每条记录内部计数。
+3. 两次写入完全一样的「实现，Lin」。仍是两个编号。它们可能来自两份独立证据，Meros 不替你合并。
+
+若最多只能有一位**当前**负责人，先约定哪些指派算当前的。比如这里只存当前分工：领取任务时，先查这项任务是否已经有人负责，有人就拒绝，否则写入。每次领取都把这次检查和写入放进同一笔[事务](operating-boundaries.md)，免得两个人都拿着「还没人领」的旧答案写入。若以外部数据库为准，就得在那里保证这个条件。
+
+如果要保留历次指派，还得另记哪条当前有效，比如用另一条关系指向现任负责人的那次指派。不能仅凭旧记录还在，就判断两人现在都负责。
+
+<details>
+<summary>写规则时查表：角色类型、数量和注册顺序</summary>
+
+先用 `register_type` 把程序中的类型和一个稳定的名字配对，如任务 `Task` 对应 `demo.task`。再用 `register_schema` 登记关系规则。规则名、角色名不能为空，至少声明一个角色，角色名不能重复。改动既有规则需换新名字，明确哪些旧记录要迁移。
+
+`RoleTarget` 限定角色能指向什么：
+
+| 允许填入 | 写法 |
 | --- | --- |
-| 已注册类型的对象 | `Data(TypeKey)` |
-| 集合或关系 | `AnyScope` 或 `AnyRelation` |
-| 指定 Schema 下的关系 | `RelationOf(SchemaId)`，先注册被引用的 Schema |
+| 指定类型的数据对象 | `Data(TypeKey)`，如 `RoleTarget::Data(TypeKey::from("demo.task"))` |
+| 任意集合或任意关系 | 分别用 `AnyScope`、`AnyRelation` |
+| 只允许某种关系，例如评审只能指向依赖 | `RelationOf(SchemaId)`，先登记被引用的关系规则 |
 | 任意对象 | `Any` |
 
-每种角色的基数按**单条关系**计算。`ExactlyOne` 为 1，`AtMostOne` 为 0 或 1，`OneOrMore` 至少 1，`ZeroOrMore` 可空。同一个角色重复绑定同一对象会报 `DuplicateBinding`。两个不同角色可以指向同一对象，要禁止自引须加业务校验。
+`Multiplicity` 限定每个角色在**一条**记录里出现几次：`ExactlyOne` 恰好一次，`AtMostOne` 零或一次，`OneOrMore` 至少一次，`ZeroOrMore` 不限。角色里填的是对象编号；要记录「用了 8 小时」，可以把时长放在一次使用记录的字段里。
 
-## 3. 建模步骤（推荐顺序）
+同一条记录里，同一个角色重复填**同一个对象**会报 `DuplicateBinding`。不同角色在类型允许时可以填同一对象，因此「实现依赖实现」需要应用自行禁止。调换绑定的书写顺序不改变含义，互换角色所填的编号却会把依赖方向反过来。
 
-1. 先写出要查的问题，根据查询方向命名角色。反查可以直接用同一条关系。
-2. 注册类型和 Schema，按角色插入绑定。要改变已注册的契约，请选新键并明确如何迁移旧实例。
-3. 写两条断言，分别验证反向查询和替换后的身份。另测一笔不满足基数的变更，确认旧关系不会丢失。
+</details>
+
+<a id="3-建模步骤推荐顺序"></a>
+
+## 3. 查到了关系编号，怎么找到另一端？
+
+照着依赖规则填两条。下面用简称代替对象编号。
+
+| 关系 | `task`（要等的工作） | `prerequisite`（得先做的工作） |
+| --- | --- | --- |
+| 甲 | 实现 | 设计 |
+| 乙 | 发布 | 实现 |
+
+1. 问「设计改了，谁直接受影响？」已知的是**前置任务**。在 `prerequisite` 列找设计，用 `involving_role` 得到**关系甲的编号**。
+2. 拿着甲的编号，按 `task`、`prerequisite` 的顺序用 `binding_pair` 取出一对编号，得到（实现，设计）。取第一个。
+3. 用这个**任务编号**调 `get::<Task>`，才读到标题「实现核心」。不能拿甲的编号直接读任务。
+
+要问「实现依赖什么」，在 `task` 列找实现，仍然拿到甲，这次取第二个编号。要追间接影响，用实现继续查 `prerequisite` 列，会找到乙。无需再写一条反方向的关系。[常用写法](recipes.md)提供可以放进示例的反查代码。
+
+**给自己的模型做一次反向检查：** 把甲的两个任务交换，写入时能通过类型检查，但从设计再也查不到直接依赖它的实现。测试应同时检查「从哪里找」和「找到了谁」，只数关系条数发现不了这个错误。
 
 <a id="4-完整建模示例概念-sketch"></a>
+
 ## 4. 完整建模示例
 
-按[入门指南](getting-started.md)新建项目，将下面的程序放入 `src/main.rs`。执行 `cargo run` 应输出 `计划 引用 定稿`。
+前面的每条依赖只连两个任务。换个例子试试：**一篇计划可以引用多篇笔记，换错了能否保留旧引用？** 笔记「计划」原来引用「草稿」，现在要改成引用「定稿」。假设每次要一起核实整组引用，就让一条关系里有一个来源 `source`，至少一个目标 `target`。如果每处引用都要单独记行号和出处，就该给每处引用独立编号。
+
+下面是完整的 Rust 程序。照[入门的新项目步骤](getting-started.md#new-project)准备最新稳定版 Rust。在仓库外用 `cargo new note-links` 新建练习项目，进入 `note-links` 目录后用 `cargo add meros@0.3.1` 添加发布包。用下面整段替换项目的 `src/main.rs`，保存后运行 `cargo run`。
+
+读代码先找三个名字：`old` 记下旧关系的编号，`invalid` 是一次故意漏填目标的尝试，`next` 是补齐目标后的新记录。Rust 用 `Result` 表示成功的值或错误，`?` 把错误交给调用者。`assert!`、`assert_eq!` 和 `assert_ne!` 分别检查条件成立、两者相等和两者不同。检查失败时程序会停下来。
 
 ```rust
 use meros::prelude::*;
 
-#[derive(Clone)]
 struct Note(&'static str);
 
 fn main() -> Result<(), MerosError> {
     let mut store = Store::new();
     store.register_type::<Note>("note")?;
     let note = RoleTarget::Data(TypeKey::from("note"));
-    let schema = SchemaBuilder::new("links")
+    SchemaBuilder::new("links")
         .exactly_one("source", note.clone())
-        .one_or_more("target", note);
-    register_schema(&mut store, &schema)?;
+        .one_or_more("target", note)
+        .register(&mut store)?;
 
-    let a = store.insert(Note("计划"), Provenance::Declared)?;
-    let b = store.insert(Note("草稿"), Provenance::Declared)?;
-    let c = store.insert(Note("定稿"), Provenance::Declared)?;
+    let origin = Provenance::Declared; // 由应用声明这些记录
+    let plan = store.insert(Note("计划"), origin)?;
+    let draft = store.insert(Note("草稿"), origin)?;
+    let final_note = store.insert(Note("定稿"), origin)?;
     let old = store.insert_relation(
-        "links", &[("source", a), ("target", b)], Provenance::Declared,
+        "links", &[("source", plan), ("target", draft)], origin,
     )?;
 
+    // 从草稿反查，先拿关系编号，再取出谁引用了它。
     let q = Query::new(&store);
-    assert!(q.involving_role("links", "target", b)?.eq([old.object_id()]));
-    assert_eq!(q.binding_pair(old.object_id(), "source", "target")?, Some((a, b)));
+    assert!(q.involving_role("links", "target", draft)?.eq([old.object_id()]));
+    assert_eq!(q.binding_pair(old.object_id(), "source", "target")?, Some((plan, draft)));
 
-    let replacements = [vec![("source".into(), a), ("target".into(), c)]];
+    // 试着换成一条没有目标的记录。失败后，旧引用还在。
+    let invalid = [vec![("source".into(), plan)]];
+    assert!(replace_relations_involving(
+        &mut store, "links", "source", plan, &invalid, origin,
+    ).is_err());
+    assert!(store.exists(old.object_id()));
+
+    // 改成合法的记录，再从新关系读回两端。
+    let next = [vec![("source".into(), plan), ("target".into(), final_note)]];
     let ids = replace_relations_involving(
-        &mut store, "links", "source", a, &replacements, Provenance::Declared,
+        &mut store, "links", "source", plan, &next, origin,
     )?;
-    assert_ne!(ids[0], old);
     let q = Query::new(&store);
+    assert_ne!(ids[0], old);
     assert!(!q.exists(old.object_id()));
-    assert_eq!(q.binding_pair(ids[0].object_id(), "source", "target")?, Some((a, c)));
-    println!("{} 引用 {}", q.get::<Note>(a)?.0, q.get::<Note>(c)?.0);
+    let (from, to) = q.binding_pair(ids[0].object_id(), "source", "target")?
+        .expect("本次只写入一个目标");
+    assert_eq!((from, to), (plan, final_note));
+    println!("{} 引用 {}", q.get::<Note>(from)?.0, q.get::<Note>(to)?.0);
     Ok(())
 }
 ```
 
-## 5. Query facade、批量读取、上下文错误与关系替换
+程序打印 `计划 引用 定稿`。第一次替换失败是有意的：旧关系先被移除，新关系缺目标，整笔修改撤销（回滚）。第二次成功，旧关系消失，新关系有新编号，三篇笔记本身都还在。**关系中填好的角色不能原地改写**，所以引用改了，引用记录的编号也变了。
 
-### Query facade 与批量读取
+<a id="关系替换便利-helperfacade-convenience"></a>
 
-`Query::new(&store)` 可以借用 `StoreRead`，包括 `Store` 与 `BoundStore`。把需要保留的 ID 收集好，结束读取借用，再开始更新。
+### 「清空引用」和「写一条空引用」不同
 
-| 情况 | 使用方法 |
+[`replace_relations_involving`](../../crates/meros/src/relations.rs) 自己开启一笔事务，删除符合规则名、指定角色和对象编号的**所有**旧关系，再按传入顺序插入新关系。外层列表里每一项都是一条完整关系。
+
+- 传入 `&[]` 表示一条新关系也不写，旧引用全部清空。
+- 传入 `&invalid` 表示要写一条缺目标的关系，违反数量要求。旧关系仍被评审等其他对象引用时，删除也会失败。两种失败都会回滚。
+- 旧记录的筛选条件**不约束新记录**。如果新引用必须仍然来自「计划」，就得像示例那样在每条新记录里明确填 `("source", plan)`。
+
+**试着清空。** 在上面的程序中删掉 `let next = …` 那行，把第二次调用的 `&next` 改为 `&[]`。把这次调用后从 `let q` 到 `println!` 的几行替换为下面三行，再运行 `cargo run`：
+
+```rust
+assert!(ids.is_empty());
+assert!(!store.exists(old.object_id()));
+assert_eq!(store.get::<Note>(final_note)?.0, "定稿");
+```
+
+程序应当正常结束，不打印内容。三个检查分别说明没有新编号、旧关系已删除、定稿这篇笔记还在。
+
+<a id="5-query-facade批量读取上下文错误与关系替换"></a>
+<a id="query-facade-与批量读取"></a>
+
+## 5. 一条记录有多个目标时怎么读？
+
+把「草稿」和「定稿」同时填进同一条记录的 `target`，规则允许这样写，但 `binding_pair` 不再返回一对编号。这里要用 `bindings_of` 逐项选出角色名为 `target` 的编号。
+
+从第 4 节的**原程序**重新开始。如果试过清空，先恢复原程序。找到 `let next = …`，在 `("target".into(), final_note)` 后面、两个 `]` 之前插入 `, ("target".into(), draft)`。把 `let (from, to)` 到 `println!` 的几行替换为：
+
+```rust
+let relation = ids[0].object_id();
+assert_eq!(q.binding_pair(relation, "source", "target")?, None);
+let targets: Vec<_> = q.bindings_of(relation)?
+    .filter_map(|(role, id)| (role == "target").then_some(id))
+    .collect();
+assert_eq!(targets.len(), 2);
+assert!(targets.contains(&draft) && targets.contains(&final_note));
+for target in targets {
+    println!("{} 引用 {}", q.get::<Note>(plan)?.0, q.get::<Note>(target)?.0);
+}
+```
+
+再次运行 `cargo run`，这次一条关系读出了两个目标：
+
+```text
+计划 引用 定稿
+计划 引用 草稿
+```
+
+<details>
+<summary>查一批、读一批，以及如何在错误里保留文件位置</summary>
+
+[`Query`](../../crates/meros/src/query.rs) 是只读查询入口，能借用实现了 `StoreRead` 的存储，包括 `Store` 和带固定库标识的 `BoundStore`。下一步要修改时，先把要用的编号收集出来，结束读取借用。
+
+| 想要的结果 | 入口与注意事项 |
 | --- | --- |
-| 查一类关系或按角色筛选 | `relations_of` 或 `involving_role`，迭代结果是关系实例的 ID |
-| 只要恰好两个不同角色的实例 | `binding_pair` 按指定顺序返回角色对。额外绑定、重复角色或形状不匹配返回 `Ok(None)`，查找错误仍会返回 `Err` |
-| 需要全部目标 | `bindings_of` 返回角色和值，按角色筛选。上面的 Schema 允许多个目标，一旦增添第二个目标就要改用此方法 |
-| 多项读取要求全部成功 | `get_many::<Note>` 保持传入顺序，遇到错误即返回 |
-| 需要展示部分成功 | `get_many_each::<Note>` 为每个位置保留独立的 `Result` |
+| 一类关系的全部编号，或某对象在指定角色上的关系编号 | `relations_of` 或 `involving_role`，返回可以逐项读取的迭代器 |
+| 恰好一对角色的值 | `binding_pair` 看实际记录，按请求的两个不同角色名返回。缺少、多出或重复角色会得到 `Ok(None)`；查询失败是 `Err` |
+| 全部角色和值 | `bindings_of` 按写入顺序枚举；顺序不代表优先级 |
+| 按传入次序批量读笔记 | `get_many::<Note>` 遇到首个错误就返回；`get_many_each::<Note>` 每个位置独立返回成功或错误 |
 
-### 上下文错误（`ContextualError`）
+若已知整条关系的内容，想查有没有相同的记录，直接在默认内存库 `Store` 上调用 [`store.find_equivalent`](../../crates/implementations/meros-store-memory/src/relation.rs#L173-L198)。它按同一规则下每个角色所填的对象集合比较，忽略书写顺序，只返回首个匹配的关系编号。要找出全部匹配，用 `store.equivalent_instances`。
 
-导入文件时用 `ResultContext` 提供的 `.with_context(|| format!("{path}:{line}"))`，只在失败时构造位置。`MerosContextError` 保留原始 `MerosError`，调用 `into_source()` 后仍可按错误变体处理。
+<a id="上下文错误contextualerror"></a>
 
-### 关系替换便利 helper（facade convenience）
+导入文件时，往往还要指出错误发生在哪一行。已知路径 `path` 和行号 `line` 时，在可能失败的调用后加 `.with_context(|| format!("{path}:{line}"))`，只在失败时构造位置。这个方法来自 [`ResultContext`](../../crates/meros/src/error.rs)。带说明的 `MerosContextError` 仍保留原始 `MerosError`，可用 `into_source()` 取回。
 
-`replace_relations_involving` 在一笔事务里删除**所有**匹配指定 Schema、角色和对象的旧实例，再逐条插入你传入的新实例。每个内部向量代表一条完整关系。外层传空切片会清空匹配项。
-
-**特别注意**，筛选条件只约束要删除的旧实例。新实例由调用方指定，若要求始终引用同一个源，构造参数时就要固定它。任何旧实例仍被其他对象引用，或新绑定不合法，都会让整笔事务回滚。成功会分配新的关系 ID。
+</details>
 
 ### 保留未变的链接
 
-[`BinaryRelation` 示例](../../crates/meros/src/relations/reconcile.rs)适用于独占管理的二元集合。两个角色各绑定一次，来源与目标之间至多一条同类关系，来源标记一致。从 B、C 改为 B、D 时，只删除指向 C 的关系并插入指向 D 的关系。B 的关系 ID 保持不变。重复目标、已有平行边和来源标记不符都会报错。合法的平行证明应各自保留身份，使用普通关系操作。
+假如计划原来引用 B、C，现在引用 B、D，而且有人单独核实过「计划引用 B」。整组替换会尝试连 B 的引用一起删掉重建，若核实记录引用了它，替换就会失败。要保留 B 的引用编号，**先把每一对来源和目标各记一条**，两个角色都要求 `ExactlyOne`。第 4 节允许多个目标的规则不能直接用在这里。
 
-1. 先将业务键映射到同一 Store 中的 ID。调用 `commit(&mut store, |tx| links.reconcile(tx, source, targets))`。传空列表清空。对同一来源有多份声明时，`reconcile_batch` 只处理最后一份。省略的来源不变。将错误传出事务闭包。
-2. 需要同时删除互相引用的对象时，先在同一视图 `diff`，收集完整删除集合，交给支持联合删除的后端。[evidence-index](../../tools/evidence-index/README.md) 还需查找指向被删文档的链接。普通逐条删除仍受引用保护。
-3. 提交后从 `receipt.value.removed` 和 `added` 读取关系 ID 和两端。`support_deltas(|edge| Some(edge.target))` 统计每个目标的净变化。用匹配基线的计数调用 `after`，从正数到零才撤回存在性。返回 `None` 时重建。键的净变化为零也可能有关系身份变化。
-4. 只在成功提交后发布。`ChangeWindow::since` 对当前游标返回空迭代，对过期或未知游标返回 `None`。重启、回退或切换分区要更换版本世代，旧读者重新读取快照。窗口按批次数限制，保留成本随批次大小变化。
+这时可以用 [`BinaryRelation`](../../crates/meros/src/relations/reconcile.rs) 比较新旧目标，只删 C、加 D。前提是你独占管理所选笔记发出的全部这类链接，每对「引用方、被引用方」至多一条关系，且记录来历的标记（如 `Declared`）一致。目标列表重复、现有同一对编号有多条关系，或标记不符，整组比较都会报错。若这些重复关系确实代表独立证据，就按各自编号增删。
 
-## 6. 哪些约束留在 L2，而不是 Schema/Core
+<details>
+<summary>在已有事务中更新链接、统计引用数、通知读者</summary>
 
-全图无环、每篇笔记只有一组当前引用、行号是否仍对应原文、权限和外部文件发布均由应用决定。若一批修改还需更新载荷、移动成员或重建核实记录，可在 `commit` 中组合 `reconcile` 与这些操作。`replace_relations_involving` 自己开启事务。
+1. 先把业务编号映射到同一份 Store 的对象编号。用 `meros::relations::BinaryRelation::new` 指定规则、两个角色和来源标记，记为 `links`。`commit(&mut store, |tx| links.reconcile(tx, source, targets))` 接受**完整**目标列表；空列表清空该来源。`reconcile_batch` 对同一来源只检查最后一份完整声明，没提到的来源保持原样。错误要从事务传出。若已知只改一对，内存事务中可用 `insert_edge` 或 `remove_edge` 核对后修改。
+2. 若还要删掉相互引用的对象，在同一读取状态上用 `diff` 找出差异，收齐待删编号，交给能一起删除的操作，如内存事务的 `delete_batch`。单条删除仍受引用保护。[文档索引](../../tools/evidence-index/src/state.rs)还要检查哪些别的文档指向被删文档。
+3. 成功后从回执的 `value.removed`、`value.added` 取出关系编号和两端。两篇文档都指向 B，删一条还有一条，最后一条消失才撤下「B 有直接引用」。用 [`support_deltas(|edge| Some(edge.target))`](../../crates/meros/src/relations/support.rs) 统计每个目标的净变化，把对应修改前版本的计数传给 `after`；返回 `None` 或基准版本不符就重建。净变化为零的目标不会列出，但引用它的关系可能已经换号。这种计数只说明直接引用，不维护多步推导。
+4. 只发布已提交的结果。[`ChangeWindow`](../../crates/meros/src/window.rs) 让读者从上次读到的版本起补读最近几批变化；它不自动记录原始写入。`since` 对当前版本返回空迭代器，对过期或未知版本返回 `None`，读者须重新取快照。重启、回退或换分区时要给版本换一个新的系列标识，以免旧号碰巧相同。窗口按批次数限制，内存还取决于每批有多大。
 
-| 约束 | Core 的保证 | 应用选择 |
-| --- | --- | --- |
-| 全图无环 | 校验角色绑定与个数 | 通过拓扑排序或反向搜索判断能否插入新依赖，见[投影原型](../../tools/projection-prototype/README.md) |
-| 业务唯一性 | 每个实例有独立身份 | 在事务内核对旧绑定。若缓存了业务键到 ID 的映射，提交后再发布缓存 |
-| **动态计算 / 规则维护** | 仅支持显式 `Transitive` 闭包，无撤回/无 TMS；Dynamic Scope 闭包不可持久化 | 临时计算用只读查询/filter 组合；需要可持久化谓词时按 Roadmap Conditional 走 Stage A，不引入通用 DSL |
+</details>
 
-## 7. 常见陷阱与检查清单
+<a id="6-哪些约束留在-l2而不是-schemacore"></a>
 
-在仓库根目录运行[完整示例](../../crates/meros/examples/facade_helpers.rs)，核对无效绑定回滚、清空、批量读取和 `BoundStore` 的行为。
+## 6. 哪些问题还要应用自己判断？
+
+回到本周计划。如果再加「设计依赖发布」，每个位置都填对了，三项工作却会互相等待。要禁止这种循环，在写入前从拟加入的前置任务「发布」出发，沿已有依赖查：发布要等实现，实现要等设计，已经走回了设计，应该拒绝这次写入。把检查和写入放在同一笔事务里，否则中途增加的依赖可能让检查结果过时。
+
+只有业务上不许绕圈的关系才需要这样检查，也可交给[有向无环图工具](../../crates/mechanisms/meros-dag/README.md)。[旧版投影原型](../../tools/projection-prototype/README.md)展示了应用如何选择要检查的依赖，它使用单独发布的旧版核心库。
+
+「一项任务最多有一位当前负责人」「一篇笔记只有一组当前引用」、行号是否对应原文、谁有权修改和何时发布文件，也都需要应用判断。若要一起改标题、移动集合成员和重建指派，在一笔 `meros::commit` 里组合相应操作。对外公布新编号与更新缓存应等提交成功。
+
+临时筛选用只读查询；需要长期保存筛选条件时，当前快照不能保存动态集合中的程序代码。即便显式打开传递推导（`Transitive`），删除输入也不会自动撤回旧结论。细节见[运行与恢复](operating-boundaries.md)和[路线图](../roadmap.md)。
+
+<a id="7-常见陷阱与检查清单"></a>
+
+## 7. 用仓库示例核对自己的修改
+
+要看更多检查，按[入门](getting-started.md)取得源码，在 **Meros 仓库根目录**运行下面的命令。它运行仓库里的 [facade_helpers.rs](../../crates/meros/examples/facade_helpers.rs)，用 `alpha`、`beta`、`gamma` 三篇笔记演示替换，故意传一个不存在的目标检查回滚，还验证了清空、批量读取和[带固定标识的存储 `BoundStore`](operating-boundaries.md#3-持久化与恢复)。
 
 ```sh
 cargo run --locked -p meros --example facade_helpers
 ```
 
-继续阅读[配方集](recipes.md)、[操作边界](operating-boundaries.md)和[实际应用反馈](../engineering/api-friction.md)。角色、来源与推导的正式约定见[关系语义](../../specs/relation-semantics.md)与[来源和推导](../../specs/provenance-and-derivation.md)。
+成功时最后一行是 `facade_helpers ok: store_objects=3 bound_objects=2`。两个数字分别是两份存储里的笔记数量，不是关系条数。
+
+继续用[常用写法](recipes.md)试着改查找方向，或从[实际应用反馈](../engineering/api-friction.md)看何时需要保留旧编号。严格约定见[关系语义](../../specs/relation-semantics.md)与[来源和推导](../../specs/provenance-and-derivation.md)。

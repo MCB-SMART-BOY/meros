@@ -1,44 +1,136 @@
-# 从一个事务看 Meros 的分层
+# Meros 架构 · 关系计算、状态与交付
 
-调用方通常只依赖 [`meros`](../../crates/meros/README.md)。要替换引擎，再去看[契约和能力表](../architecture/compatibility.md)。要判断错误顺序、状态可见性或身份规则，回到[规范](../../specs/README.md)。
+<a id="overview"></a>
 
-## 一次修改经过哪些层
+## 先看计算发生在哪里，谁持有状态
 
-1. 应用把领域键映射到本地对象，决定本次业务操作的边界。facade 提供注册、查询、错误上下文和关系替换便利接口。
-2. 已持有 Store 的调用方直接执行 `meros::commit`。跨线程时可以把工作交给[进程内 Runtime](runtime.md)。同一分区只有一个所有者，独立分区可并行。
-3. 事务协调器通过 Store 的事务能力修改对象和关系。推导引擎读取视图生成 `DerivationPlan`，应用计划仍走事务。Store 维护数据和索引，QueryEngine 负责查询算法。
-4. 成功后调用方使用返回值和变更信息刷新视图。需要跨进程恢复时，由应用负责保存快照、领域映射和必要日志。无论本地回执还是排队成功，都不能单独证明业务文件已经持久化。
+一个笔记程序可以把关系放在自己的 Meros Store 里，直接查询某次引用的评审。它也可以交给别人一份材料，让对方关掉原程序后再查。前一种用法关心库内的查询和提交，后一种还要说明哪些记录交出去了、编号在哪里有效、读者能作出什么判断。
 
-## 用工作区检验边界
+**现有 Rust 实现。** 下图的箭头表示主要调用路径。完整依赖以 [Cargo 清单](../../Cargo.toml)和[模块矩阵](../architecture/compatibility.md)为准。
 
-当前 mcbtodo 用 [Runtime](runtime.md) 管理进程内图分区，用 [DAG](../../crates/mechanisms/meros-dag/README.md) 验证工作依赖。以下用该应用的 Vault 设计检验两边的职责。具体格式、提交协议和迁移进度由 mcbtodo 的 `docs/vault-standard.md` 与 `docs/vault-architecture.md` 维护。
+```text
+应用 → meros
+        ├── meros-core
+        │     ├── Store（含事务能力）
+        │     ├── Query
+        │     ├── Derivation
+        │     └── Codec
+        ├── meros-dag
+        └── runtime（可选功能）
+```
 
-| 问题 | Meros 提供 | 工作区负责 |
+[`meros`](../../crates/meros/README.md) 给应用提供常用写法，[`meros-core`](../../crates/meros-core/README.md) 负责组合默认实现。模块各自遵守[冻结的语义契约](../../specs/README.md)，契约模块不依赖默认组合。在一个 Store 内，只有该 Store 管理状态与事务。查询索引可以重建，推导计划要通过受控写入才能生效。DAG 可以独立使用，进程内排队也由调用者按需开启。
+
+**目标架构。** 让计算可以靠近已有数据，让独立程序可以接手一份结果。两端可分别采用。下图表示数据如何流动，虚线处按双方约定交付，不要求两端共享依赖。
+
+```mermaid
+flowchart TD
+    A["Store"] --> V["获准读取的固定视图"]
+    B["应用自有数据"] --> V
+    C["校验过的交付"] --> V
+    V --> F["libmeros · 只读计算"]
+    F --> L["本地直接使用结果"]
+    F --> P["应用选择允许交付的记录"]
+    P --> W["编码与写出"]
+    W -. Meros Proto .-> R["另一程序读取并校验"]
+    R --> Q["按接收方的需要继续计算"]
+```
+
+| 名称 | 负责什么 | 可以独立使用到哪一步 |
 | --- | --- | --- |
-| 谁包含谁 | [Scope](../../specs/scope-semantics.md) 允许共享成员、自成员和环。直接成员、递归可达、集合等价各自可查 | 指定根 Scope，维护唯一且无环的管理归属。另行定义成员、引用、导出范围和授权 |
-| 同一个对象如何识别 | 本地 `ObjectId`、[Store 身份和导入映射](../../specs/codec-and-identity.md)、具名关系及其身份 | 分配稳定业务身份，保存映射，决定迁移和复制的差异。跨库引用在应用层解析和授权 |
-| 哪些边要求无环 | [关系差分](../../crates/meros/src/relations.rs)、通用 DAG、可拒绝的变更计划 | 区分硬依赖和参考链接。只有能在同一裁决范围校验的边才参加本地硬约束 |
-| 谁确认提交 | Store 内事务、进程内排队与共享结果、[有界回放](../../crates/meros/src/window.rs) | 持久化业务状态、请求去重、工作区世代与连续提交序号，处理外部编辑、崩溃恢复和迁移 |
+| [libmeros](../proposals/libmeros.md) | 可嵌入关系计算库体系的架构名称。以现有模块为基础，验证 `no_std + alloc` 和更小的只读输入 | 可在进程内直接返回值。只读操作可尝试直接读取原有数据，写入仍走数据拥有方的事务 |
+| [Meros Proto](../proposals/meros-proto.md) | 独立于语言的候选交付约定。说明交付范围、实例与引用、操作保证和失败边界 | 其他语言可以自行实现一端，无须链接 Rust 库或采用 Meros Store |
+| [`meros-proto`](../../tools/meros-proto/README.md) | 独立的 `std` Rust 参考库。实现有界 JSON 读写、局部编号、单值角色校验和引用闭包 | 当前可读取文件、筛选并再交付。是否导入、如何映射业务身份、何时发布由调用者决定 |
 
-例如 A 管理工作 x，B 同时将 x 列为成员。取消 B 的成员关系应保留 x 和它在 A 的归属。导出 B 时若沿所有可达路径递归复制，就会错误带走 x，还可能泄露跨边界内容。应用按管理树选对象，对跨界引用单独裁决。Core 无法仅凭集合决定这一步。
+[七个底层库](evidence-verification.md#portable)已使用 `no_std + alloc`，完整 `meros` 仍依赖 `std`。[文档索引](../../tools/evidence-index/src/handoff.rs)通过 `meros` 查询已保存的关系，再用 `meros-proto` 交付局部路径和链接。[测试证据工具](../../tools/meros-evidence/src/receipt.rs)直接把 Cargo 的具名测试结果编码为四个角色的关系，不用建立 Store。两条路径都在应用层决定观察范围。计算库与交付库之间保持无依赖。
 
-采用持久化权威状态的消费者可以先在目标版本上校验候选变化，再由应用持久化并发布。若持久化后图投影更新失败，消费者从已提交状态追赶或重建，按实际应用到的版本提供查询。`Revision` 可以随恢复重置，`ChangeWindow` 允许不连续的版本值。业务序号的连续性、代际隔离与重试结果都要由持久化一侧核对。禁止把两个独立提交的成功顺序当成跨库原子性。
+[同源交付试验](joint-trial.md#replay)用现有接口走通了其中一条路径。Store 提供已提交的读视图，应用把库内编号换成本批局部名，进程退出后独立程序从文件重算。三处检查分别有自己的依据。发送者看得见一个角色是否绑定了多人，读者看得见引用是否悬空，调用方知道管道里的进程是否全部成功。[实测反例](joint-trial.md#failures)说明为什么三者不能互相代替。
+
+[分批回放](batch-replay.md#rules)又用到了计划方的记录。计划方知道发出了哪些尝试，执行方知道各次尝试实际产生的结果，读者根据两份输入重建某一时点的判断。决定何时重试、哪些旧结论随之失效，仍由应用负责。库内修订号不能替代执行序号，消息到达的先后也不能决定采纳哪次执行。
+
+[读者离线](plan-replay.md#window)时，应用可用已有 `ChangeWindow` 保留最近发布的变化。窗口外的完整快照由应用另行提供。独立读者能重建到哪个版本，取决于它收到的材料。计划方确认了哪个版本，取决于本次查询得到的答复。缺少后者时仍可以交付有明确时点的判断。
+
+<a id="从一个事务看-meros-的分层"></a>
+
+## 从一个事务看现有分层
+
+Lin 负责「写设计文档」和「实现核心」。实现要等设计完成，「发布 v0.1」又要等实现完成。你想加一项查询：**改设计会直接影响哪项工作？** 先找已有的依赖记录。改查询的方向就能找到「实现核心」，不用再存一份反向的记录。
+
+下面沿[任务示例](../../crates/meros/examples/readme_demo.rs)找代码。原程序查的是「实现核心」的前置任务。想让它再打印反查结果，跟着[上手指南](../guides/getting-started.md)在副本中加一段查询。跟进实现时，需要能读 Rust 的函数调用、借用和 `Result`（成功或出错两种返回值）。
+
+### 从一行输出找到查询
+
+1. **看第 4 步写了什么。** 程序为每个人和每项任务各建一条记录，称为对象。内存中的存储（`Store`）给每个对象发一个本库编号。`design` 和 `code` 分别是设计和实现的编号。
+2. **看第 5 步怎样把两个任务连起来。** 依赖记录 `demo.depends_on` 里，`task` 是要做的任务，`prerequisite` 是它的前置任务。这两个位置叫角色。第 3 步注册的关系规则（Schema）要求每个位置各填一个任务。第 5 步实际填的是 `task = code`、`prerequisite = design`，另一条记录把发布连到实现。
+3. **看第 7 步从哪端查。** 示例打印的是「实现核心」的前置任务：`involving_role("demo.depends_on", "task", code)` 找到符合条件的关系编号，`binding_pair` 读出两个角色对应的编号，再按后一个编号读取标题。反过来查时，用 `"prerequisite", design` 找关系，再取 `task` 对应的编号。这样只走一步；找发布还得从实现再查一步。
+
+到这里，改查询只需改调用点。若查到的关系不对，沿 [`Query::involving_role`](../../crates/meros/src/query.rs) 往下看。它把请求交给当前借用的存储；[默认内存实现](../../crates/implementations/meros-store-memory/src/relation.rs)按对象、关系名和角色查索引。`binding_pair` 在 `Query` 里按指定顺序配对。两次读取使用同一份只读数据。
+
+`Query` 属于应用入口 [`meros`](../../crates/meros/README.md)。这个入口也叫 facade，负责把常用操作放到一起。示例用的是 `Query::new(core.store())`；若你在替换查询引擎，应从实际调用所选引擎的 [`core.relations_of(...)`](../../crates/meros-core/src/lib.rs) 等入口验证替换效果。
+
+### 一次修改经过哪些层
+
+示例还留下一个问题：第 8 步已经插入了临时任务，为什么最后仍只有三项任务？这里数的是库里全部任务。第 6 步的「本周计划」只是一个保存成员编号的集合（Scope），只检查它的成员数，发现不了多出来但没加入计划的任务。
+
+| 到哪里查 | 在这一步能看到什么 |
+| --- | --- |
+| [示例第 8 步](../../crates/meros/examples/readme_demo.rs) | 应用决定把「创建临时任务」和「指定负责人」放进同一笔事务，即两步共同成功或一起撤销。前面写好的三项任务在这笔事务之外 |
+| [`core.transaction`](../../crates/meros-core/src/lib.rs) → [事务接口](../../crates/mechanisms/meros-transaction/src/lib.rs) | `coordinate` 把这一组操作交给选中的存储。[默认存储](../../crates/implementations/meros-store-memory/src/contracts.rs)转给 `Store::transaction`。同一笔事务里，后一步已经能引用刚建的任务 |
+| [关系写入](../../crates/implementations/meros-store-memory/src/relation.rs) | `insert_relation_inner` 在发放关系编号之前核对规则和引用。负责人编号 `999` 不存在，拒绝这条关系 |
+| [内存事务](../../crates/implementations/meros-store-memory/src/transaction.rs) | 记录首次写入错误。撤销时，`restore` 按相反顺序还原数据和索引。表示库内已提交变化的修订号（`Revision`）没有推进，临时任务已拿到的编号也不会再发给别人 |
+
+可以用[事务测试](../../crates/meros-core/tests/transaction.rs)里的 `assert_restored` 查看怎样从公开查询逐一核对，或按[验证指南](verification.md)运行其中一个用例。
+
+应用若需要成功前后的修订号，可用 [`meros::commit`](../../crates/meros/src/commit.rs) 取得事务回执。若几个线程要操作同一份状态，再考虑[让一条线程排队处理请求（Runtime）](runtime.md)。内存事务提交后，应用才能据此刷新界面；重启后还要恢复数据，则要另行保存状态、业务编号与本库编号的对应表和必要日志。
 
 ## 改实现时从哪里进入
 
-| 层 | 代码与职责 |
-| --- | --- |
-| 基础与语义 | [基础类型](../../crates/foundation/)和[语义模块](../../crates/semantics/)定义身份、引用、Schema、作用域、关系和来源 |
-| 机制 | [公开契约](../../crates/mechanisms/)约束 Store、查询、事务、推导和 Codec。独立的 [meros-dag](../../crates/mechanisms/meros-dag/README.md) 接收调用方的键，按需使用 |
-| 实现 | [默认实现](../../crates/implementations/)提供内存 Store、索引查询、传递推导与 CSR |
-| 组合 | [`meros-core`](../../crates/meros-core/README.md)连接默认组件并检查能力。应用入口在其上 |
-| 可替换性 | [`meros-conformance`](../../crates/meros-conformance/README.md)向默认和独立实现提供相同的行为测试 |
+Rust 把独立编译的库称为 crate。仓库把「实现必须满足什么」和「默认怎样实现」放在不同的 crate 中，方便用相同的测试检查替换后的行为。
 
-替换 Codec 可选 `BoundStore<S, C>`，其中 `C: StateCodec`。测试替代 Store 可参考 `SnapshotStore`。模块按公开契约协作，避免引用其他实现的内部类型。完整的模块划分与取舍见 [MMAS-001](../architecture/mmas-001-modular-architecture.md)。
+| 要找的代码 | 入口 |
+| --- | --- |
+| 编号、引用、关系规则、集合与数据来源 | [基础类型](../../crates/foundation/)和[语义模块](../../crates/semantics/) |
+| 不同实现共同提供的操作 | [公开接口](../../crates/mechanisms/)约定如何读写、查询、执行事务、推导和编解码快照 |
+| 数据和索引如何维护 | [默认实现](../../crates/implementations/)包含内存存储、索引查询、传递推导和快照编解码器 |
+| 如何选用这些实现 | [`meros-core`](../../crates/meros-core/README.md)组合存储、查询引擎、推导引擎和编解码器，检查它们所需的能力。事务由选中的存储提供 |
+| 替换后怎样核对结果、顺序和错误 | [`meros-conformance`](../../crates/meros-conformance/README.md)向默认和独立实现提供相同的行为测试。测试替代存储可参考 `SnapshotStore` |
+
+例如，需要由已知依赖算出间接依赖时，可以显式声明传递规则并触发[推导](../../specs/provenance-and-derivation.md)。`core.derive()` 先在只读数据上算出待写的关系（`DerivationPlan`），有结果时再在一个事务里写入关系和推导依据。上面的示例只查直接记录。
+
+要换快照格式，`BoundStore<S, C>` 的 `C` 可以是实现 `StateCodec` 接口的另一种编解码器。默认格式叫 CSR。先核对[契约和能力表](../architecture/compatibility.md)，模块间通过公开接口协作，避免引用其他实现的内部类型。具体分工的理由见 [MMAS-001](../architecture/mmas-001-modular-architecture.md)，必须保持一致的行为以[规范](../../specs/README.md)为准。
+
+## 另一个程序拿到什么？
+
+对一次读操作，可以在同一视图内选出需要的对象、关系及其业务身份，复制成应用拥有的结果，再结束借用。若要引用某条关系，出站前保留关系实例和角色。一个只含端点的配对迭代器可能已丢失这个区别。跨库时由接收应用显式映射，不能拿发送方的裸编号改自己的库。
+
+| 接下来打算做什么 | 选择的表示 | 必须另外确认什么 |
+| --- | --- | --- |
+| 在本进程继续查 | [借用的读视图](../../specs/snapshot-semantics.md) | 有效期和可见状态。事务内取得的快照能读到未提交的写入 |
+| 让另一个程序接手某项计算 | 当前可用应用自有投影，按[交付前后的比较方法](../proposals/meros-proto.md#preservation)检查 | 授权、覆盖范围、所需的身份与引用。承诺已提交时须从已提交状态取材 |
+| 退出后恢复整个库 | [绑定 Store 身份的 CSR 快照](../../specs/codec-and-identity.md) | 恢复点是否最新可信、载荷如何编解码、文件是否已可靠保存 |
+
+对一次写操作，先在事务外完成外部计算。返回的候选可能基于已经过时的输入。由持有业务状态的程序在作出提交决定时重查必要前提，允许拒绝。不要在外部程序运行期间占住唯一写入者。参见[现有输出的接手练习](../guides/compose.md)和[应用层前提](../proposals/meros-proto.md#effects)。
+
+## 用工作区检验边界
+
+单看本周计划，容易把「出现在清单里」理解成「归这张清单管理」。换到任务应用 mcbtodo 的工作区（Vault）就能看出区别。假设 A 管理工作 x，B 也把 x 列为成员。从 B 移除 x 应保留 x 和它在 A 的归属。导出 B 时若沿所有链接递归复制，就可能把无权导出的 x 一起带走。
+
+mcbtodo 用 [Runtime](runtime.md) 分开管理进程中的多份关系数据，用[有向无环图工具（DAG）](../../crates/mechanisms/meros-dag/README.md)检查工作依赖会不会首尾相连、彼此等待。下表用该应用的 Vault 设计说明职责。具体格式、提交协议和迁移进度由 mcbtodo 的 `docs/vault-standard.md` 与 `docs/vault-architecture.md` 维护。
+
+| 问题 | Meros 提供 | 工作区负责 |
+| --- | --- | --- |
+| 谁包含谁 | [Scope](../../specs/scope-semantics.md) 允许共享成员、包含自己和成环。分开查询直接成员、层层展开能到达的对象、两个集合的直接成员是否相同 | 指定根集合，维护唯一且无环的管理归属。按管理树选出要导出的对象，对跨界引用单独核对权限 |
+| 同一个对象如何识别 | 库内编号 `ObjectId`、[Store 身份和导入映射](../../specs/codec-and-identity.md)，关系也有自己的编号 | 分配稳定业务编号，保存对应表，决定迁移和复制的差异。跨库引用在应用层解析和授权 |
+| 哪些依赖要求无环 | [找出新增和删除的关系](../../crates/meros/src/relations.rs)，用独立 DAG 检查变更计划 | 区分必须遵守的先后顺序和普通参考链接。只有能一起核验的依赖才参加本地硬约束 |
+| 谁确认提交 | 库内事务、进程内排队与共享结果、[回放最近几批已发布的变化](../../crates/meros/src/window.rs) | 保存业务状态、识别重复请求、区分工作区重建前后并维护连续提交序号，处理外部编辑、崩溃恢复和迁移 |
+
+**如果文件已保存，内存里的关系却更新失败了呢？** 对以文件为准的应用，内存里的图是从业务数据整理出的查询副本（投影）。可以先按目标版本校验修改，再由应用保存并发布。图更新失败后，从已提交的文件补齐变化或重建，查询时标明图实际更新到哪个版本。文件和图先后提交，仍可能只成功一边。
+
+重建后 `Revision` 可能重新计数。`ChangeWindow` 要求每批接上上一批的版本，但允许版本值跳号。判断业务序号是否连续、是否属于同一次工作区重建、重试前一次请求是否已生效，都要查应用保存的记录。
 
 ## 工程任务与验证
 
-Cargo 管理构建图和缓存。[任务目录](../../xtask/tasks.toml)声明命令和副作用，`cargo xtask` 从仓库根目录执行。验证任务与重写文件、对外发布分别运行。先用 `cargo xtask quick` 复查身份、推导和文档回放，交付前按[验证指南](verification.md)运行全特性和独立消费者检查。
+在仓库根目录用 `cargo xtask quick` 复查关系编号、依赖顺序、推导和文档索引更新。`xtask` 是本仓库的 Rust 任务工具，[任务目录](../../xtask/tasks.toml)声明命令和副作用，Cargo 管理构建和缓存。交付前按[验证指南](verification.md)运行完整检查。重写文件和对外发布分别执行。
 
 [生成清单](verification.generated.md)核对任务编排和当前可发布的 crate 版本。每次运行的结果留在对应提交的日志中。早期 E0–E5 见[工程演进记录](../archive/engineering/architecture.md)。
 

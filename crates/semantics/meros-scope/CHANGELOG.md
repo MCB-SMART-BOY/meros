@@ -1,5 +1,9 @@
 # Changelog — meros-scope
 
+## Unreleased
+
+- Use `no_std` and `alloc` for direct membership, set operations and cycle-safe traversal.
+
 ## 0.4.1
 
 - Fix broken rustdoc links in the description of scope views.

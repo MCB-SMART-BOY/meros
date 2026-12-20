@@ -4,13 +4,19 @@
 //! The smallest ready key is chosen at every step, even after a deletion.
 //! Planning borrows a graph without mutating it. Install a successful plan
 //! only on that same graph state, for example after a durable write succeeds.
+//!
+//! Uses `no_std` with `alloc`. Each plan shares its graph's state token
+//! through `Arc`, which requires pointer-width atomics on the target.
+#![no_std]
 
-use std::{
+extern crate alloc;
+
+use alloc::{
     collections::{BTreeMap, BTreeSet},
-    fmt,
-    ops::Range,
     sync::Arc,
+    vec::Vec,
 };
+use core::{fmt, ops::Range};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum DagError<K> {
@@ -38,7 +44,7 @@ impl<K: fmt::Debug> fmt::Display for DagError<K> {
         write!(f, "{self:?}")
     }
 }
-impl<K: fmt::Debug> std::error::Error for DagError<K> {}
+impl<K: fmt::Debug> core::error::Error for DagError<K> {}
 
 /// Algorithmic work excluding map lookups, sorting, and vector shifts.
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
@@ -290,7 +296,7 @@ impl<K: Copy + Ord> Dag<K> {
         let mut additions: Vec<_> = added.into_iter().collect();
         additions.sort_unstable_by_key(key);
         plan.work.inputs += additions.len();
-        let mut retired = std::mem::take(&mut plan.removed).into_iter().peekable();
+        let mut retired = core::mem::take(&mut plan.removed).into_iter().peekable();
         let mut prev = None;
         for (prerequisite, node) in additions {
             let old = self

@@ -1,8 +1,14 @@
 # meros-object
 
-Implement `ObjectRead` for typed reads, object enumeration and metadata. `ObjectLookup` supplies the object checks needed when validating references. Use `ObjectKind` to distinguish data, scopes and relation instances in a shared ID space.
+Rename “Write the design document” and Lin's assignment should still point to the same task. Meros gives the task an ID independent of its title. Updating the value with another `Task` keeps that ID. Inserting a second task with the same title gives it a different ID.
 
-`TypeRegistry` associates one Rust type with one stable key. Repeat registration of the same pair is harmless. Test both conflict directions and preserve the original mapping after an error. Persist the stable key across process restarts.
+In an application use [meros](https://crates.io/crates/meros) to register, insert and read tasks. Use `meros-object` directly when building a store or a validator that needs to inspect records without depending on a particular storage implementation.
+
+`ObjectRead` is the Rust interface for listing IDs, reading values by type and inspecting metadata. All records share one ID space. `ObjectKind` distinguishes application data, a group of records (`Scope`) and a link between records (`Relation`). [Schema validation](../meros-schema/README.md) needs only the smaller `ObjectLookup` interface to check references.
+
+`TypeRegistry` pairs one Rust type with one stable key, such as `Task` with `demo.task`. Save the key across restarts. Registering the same pair again is harmless. Test that assigning the key to a different type or the type to a different key fails without changing the original mapping.
+
+For `no_std` builds, use a path dependency on the workspace version, an allocator and a target with pointer-width atomics. `TypeRegistry` uses two ordered maps sharing each key. `keys()` borrows the registry and yields strings in lexical order. Rust type IDs stay local to the process.
 
 ## Standard and conformance
 

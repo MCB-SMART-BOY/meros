@@ -1,24 +1,44 @@
 # 怎样选择依赖
 
-Meros 跟随最新 stable Rust。仓库使用 rustup 默认工具链，直接运行 Cargo，不固定 MSRV、`rust-version` 或工具链文件。主线允许快速演进，只维护当前接口。遇到破坏性改动，同步改调用方、测试、示例和[迁移说明](../releases/changelog.md)。冻结语义由[规范](../../specs/README.md)单独管理。
+假设要写一个工具，从文件导入任务，能不能引入现成的解析库？先问：只想查 Lin 负责哪些任务的程序，也需要解析这种文件吗？文件格式是导入工具的事，解析库就放在工具里。这样使用 Meros 读写任务的程序不用跟着安装它。
+
+Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，就有了一条依赖。准备修改依赖时，先在[仓库根清单](../../Cargo.toml)里找目标包：`members` 列出一起管理的包（工作区），`exclude` 列出有自己清单和锁文件的独立工程。具体依赖写在使用者的 `Cargo.toml` 里。
 
 ## 先找到依赖的使用者
 
 | 需要解决的问题 | 放在哪里 | 原因 |
 | --- | --- | --- |
-| 关系、事务、推导、快照语义 | 内部契约与默认实现 | `meros-core` 的普通依赖限于 Meros 内部 crate，无外部开发依赖，使用 `std` 并禁止 unsafe |
-| 线程间交接、异步等待 | facade 的可选 [`runtime`](runtime.md) | 使用标准库。调用方继续选择自己的异步执行环境 |
-| JSON、TOML、语法解析 | 独立工具、基准或应用 | 复用成熟解析器。`xtask` 可用 `serde` 和 `toml` |
-| 文件、数据库、远程传输 | 独立后端或消费应用 | 应用选择持久化、故障恢复和外部权限策略。CSR 的格式单独版本化 |
+| 保存关系、让一组写入共同成败、推导关系或导出快照 | [核心模块与默认实现](architecture.md) | 使用 Rust 标准库 `std` 和 Meros 内部库，禁止 `unsafe`。组合默认实现的 `meros-core` 也不声明开发或构建依赖 |
+| 多线程共用一份状态 | 应用入口 `meros` 的可选功能 [`runtime`](runtime.md) | 线程间交接和等待使用标准库，应用可自行选择异步执行环境 |
+| 解析 JSON、TOML 或其他文件语法 | 独立工具、基准或应用 | 可以复用成熟 Rust 库。例如负责运行仓库任务的 [`xtask`](../../xtask/Cargo.toml) 用 `serde` 和 `toml` 读取配置 |
+| 写文件或数据库、远程传输 | 独立存储实现或应用 | 应用决定怎样可靠保存、出错后怎样恢复以及谁能访问。Meros 的快照字节格式（CSR）单独版本化 |
 
-仓库自动化统一使用 Rust 和 `xtask`，任务见[清单](../../xtask/tasks.toml)。早期 [PoC](../archive/pocs/) 中的手写解析器只供追溯。外部 `meros-repo-index`、基准和 UAH 分别维护自己的依赖。
+[文档索引](../../tools/evidence-index/Cargo.toml)直接引用当前源码中的 `meros`、`meros-proto` 及 `serde`。前两项是本地路径依赖，第三项派生索引自己的交付结构。[对应测试](../../tools/evidence-index/tests/evidence.rs)核对直接依赖和锁文件。索引、[对照基准](../../benchmarks/meros-equivalent-control/Cargo.toml)和[协作配置工具](../../tools/meros-uah/Cargo.toml)各自维护依赖。
+
+## 可移植计算与交付分别依赖什么？
+
+上表描述当前源码。[`runtime`](../../crates/meros/Cargo.toml) 控制进程内排队。关闭它后，底层仍有 `std` 用法。只看 Cargo 树里没有第三方库，无法判定能否为缺少标准库的目标构建。见[未改动源码与实验补丁的对照](portable-computation.md#portability)。
+
+在 [libmeros 的候选设计](../proposals/libmeros.md#host)中，借用式操作先检查能否只用 Rust `core`，需要动态内存的实现再使用 `alloc`。带 `std` 的宿主按需接入工作线程、文件、管道和其他系统能力。先分别编译和测试这些组合，避免宿主或测试依赖掩盖计算库对 `std` 的需求。
+
+[`meros-proto`](../../tools/meros-proto/Cargo.toml) 是使用 `std`、`serde` 和 `serde_json` 的本地参考库，拥有独立工作区及锁文件。它不依赖计算库，计算库也不引入参考库。应用可以同时调用两端。[最早的联合试验](joint-trial.md)中的 Store 导出器继续只加载可信样本，新参考库另验[重复键、预算和跨程序失败](reference-handoff.md)。根工作区的可发布包和 Core 依赖限制不变。
+
+[`meros-evidence`](../../tools/meros-evidence/Cargo.toml) 使用本地 `meros-proto`、`serde` 和 `serde_json`。它独立构建，执行时由 Cargo 驱动测试，离线读取不需要 Cargo 或 Store。冻结规范和可发布包的依赖未改变。[七个可移植包](evidence-verification.md#portable)的普通依赖只涉及 Meros 内部库。
 
 ## 检查一次变更
 
+按[贡献指南](../../CONTRIBUTING.md)准备最新稳定版 Rust，在仓库根目录运行。Cargo 的 `tree` 命令显示依赖来自哪个包；`--depth 1` 只看直接依赖，去掉它可追查间接依赖。
+
 ```sh
-cargo tree --locked -p meros-core
-cargo tree --locked -p meros --features runtime
-cargo xtask run dependency-graph
+cargo tree --locked -p meros-core --depth 1
+cargo tree --locked -p meros --features runtime --depth 1
+cargo xtask run core-dependency-boundary dependency-graph
 ```
 
-先确认新依赖落在哪个包，再看有无环和越层引用。工具使用新的解析库时，在该工具自己的工作区运行[对应检查](verification.md)。若接入代码在多个应用中重复，按 [API 分工记录](api-friction.md)区分领域规则、便利接口和需要裁决的新语义。
+第二棵树中 `meros` 的普通依赖是 `meros-core` 和 `meros-dag`。单独列在 `dev-dependencies` 下的 `meros-conformance` 供测试等开发目标使用。开启 `runtime` 不会带入外部运行库。
+
+最后一条命令运行两项检查：[依赖边界](../../xtask/tests/boundaries.rs)检查是否引入了外部库，[模块依赖图](../../xtask/tests/dependencies.rs)检查成员、依赖方向、循环以及开发和构建依赖。若报告一对包名，先读前者的清单，看代码是否可以改用已公开的接口。独立工具还要在它自己的工作区运行[对应检查](verification.md)。多个应用遇到相同难题时，再查[接口分工](api-friction.md)。
+
+## 工具链和接口变化
+
+跟随 rustup 默认的最新稳定版 Rust，直接调用 Cargo。仓库不固定最低支持版本（MSRV），不设 `rust-version` 或固定工具链文件。工程自动化统一使用 Rust 和 `xtask`，任务见[清单](../../xtask/tasks.toml)。主线只维护当前接口；遇到破坏性改动，同步改调用方、测试、示例和[迁移说明](../releases/changelog.md)。所有实现都要遵守的行为由[规范](../../specs/README.md)单独管理。

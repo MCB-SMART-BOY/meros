@@ -1,30 +1,65 @@
 # 参与 Meros 开发
 
-从[第一个可运行示例](docs/guides/getting-started.md)了解调用方，再沿[事务路径](docs/engineering/architecture.md)找到代码。使用最新 stable Rust 与默认 Cargo。工程工具、测试与基准使用 Rust，由 `cargo xtask` 组织。
+在[本周计划示例](crates/meros/examples/readme_demo.rs)的输出里，「写设计文档」为什么会出现两次？一次是因为 Lin 负责它，另一次是因为「实现核心」要等它完成。可以从改这一个标题开始，看看两处结果怎样跟着变，再去找读取它们的代码。
+
+如果只想了解 Meros 能做什么，从[首页](README.md)和[上手指南](docs/guides/getting-started.md)读起。下面用的是你下载的仓库源码；只需会在终端运行命令、用编辑器查找文字，第一次练习用不到 Rust 语法。
+
+## 在本地试一次小改动
+
+用 [rustup](https://rustup.rs/) 安装最新稳定版 Rust，使用默认工具链。随附的 Cargo 负责编译和运行程序。
+
+**只做练习**，用[入门指南](docs/guides/getting-started.md)下载的固定发布版 `v0.3.1` 就够了。**准备贡献改动**，请用当前开发版。已有所需源码，可以跳过下载，直接运行下面的 `cargo run` 命令。
+
+首次下载开发版时，在存放项目的文件夹里打开终端。如果已经有 `meros` 文件夹，就在它的上一级操作。确认这里还没有 `meros-dev` 文件夹，再逐行运行。第一行用 [Git](https://git-scm.com/downloads) 下载默认分支（当前为 `master`）的最新代码，第二行进入新副本：
+
+```sh
+git clone https://github.com/MCB-SMART-BOY/meros.git meros-dev
+cd meros-dev
+```
+
+在仓库根目录（同时能看到 `Cargo.toml` 和 `xtask/tasks.toml` 的那一层）运行示例：
+
+```sh
+cargo run --locked -q -p meros --example readme_demo
+```
+
+`-p meros` 选中应用使用的包，`--example readme_demo` 选中其中的任务示例。`--locked` 使用仓库已记录的依赖版本，`-q` 减少构建日志。首次运行可能需要联网下载依赖。
+
+1. 在输出中找 Lin 负责的两项工作和「实现核心」的前置任务。最后一行是 `一次失败的事务回滚后，任务数仍是 3`。示例故意把临时任务分给不存在的人，整组修改（事务）被撤销了，这就是回滚。
+2. 打开 `crates/meros/examples/readme_demo.rs`，在第 4 步找到 `title: "写设计文档"`。只改引号里的标题，保存后重跑同一命令。检查两处是否都显示新标题、本周计划是否仍为三项。
+3. 到第 7 步找两处 `query.get::<Task>`：两次查询各自找到任务编号，再用编号读同一项任务。想反过来查「改设计直接影响谁」，沿[查询路径](docs/engineering/architecture.md)往下看。
+
+练习结束，用编辑器撤销自己刚才的改动。若正式修改示例，请一并更新引用它的文档，按实际运行结果逐字核对输出。
 
 ## 先决定改哪一层
 
-| 变化 | 先读 | 验证重点 |
+| 你想改什么 | 从哪里开始 | 怎样判断改对了 |
 | --- | --- | --- |
-| 应用调用方式、错误上下文与批量操作 | [API 分工](docs/engineering/api-friction.md) | facade 示例和真实消费者 |
-| 模块实现或替换 | [兼容矩阵](docs/architecture/compatibility.md)与 [MMAS-001](docs/architecture/mmas-001-modular-architecture.md) | 实现公开契约，检查依赖方向并通过[相应一致性套件](crates/meros-conformance/README.md) |
-| 身份、引用、可见性等可观察语义 | [冻结规范](specs/README.md) | 先做 Stage A 裁决，再在 Stage B 实现和登记测试 |
-| 说明或示例 | [文档目录与维护位置](docs/README.md) | 核对版本、可执行示例和链接，保留历史测量条件 |
+| 让同一项计算换环境或换数据来源 | 先看[可嵌入计算的设计范围](docs/proposals/libmeros.md)和[已有对照](docs/engineering/portable-computation.md) | 按[验证方法](docs/engineering/verification.md#portable)分别说明构建、执行、行为和成本。需要新包或新接口时，先比较现有写法 |
+| 让另一个独立程序使用一项输出 | 先试[已有输出](docs/guides/compose.md)，再看[本地参考实现](tools/meros-proto/README.md) | 运行 `cargo xtask run fmt-proto lint-proto proto-tests evidence-index evidence-tests verify-evidence`，按[验证指南](docs/engineering/verification.md#interop)记录拒绝用例和接入成本 |
+| 修改六个具名测试目标或观察格式 | [证据工具与固定清单](tools/meros-evidence/README.md) | `cargo xtask run verify-evidence`。增加、删除或重命名测试时同步审查计划，保留与原清单的差异 |
+| 补说明、修链接 | [文档目录与维护位置](docs/README.md)；改文件名前用[文档索引](tools/evidence-index/README.md)反查 `docs/`、`specs/` 里的引用，其他位置用编辑器搜索 | 从原入口跟着做一遍，核对示例、版本和链接，保留历史测量条件 |
+| 让应用更容易查数据或定位错误 | [`meros`](crates/meros/src/lib.rs) 把常用操作集中在一个入口，项目里也叫 facade。查[接口分工](docs/engineering/api-friction.md) | 运行对应示例和实际使用它的工具，检查返回值和错误信息 |
+| 修复或替换底层实现 | 从[工程架构](docs/engineering/architecture.md)定位模块，对照[兼容矩阵](docs/architecture/compatibility.md)和[架构决策 MMAS-001](docs/architecture/mmas-001-modular-architecture.md) | 用测试先复现问题，再检查依赖方向，用[同一套行为测试](crates/meros-conformance/README.md)核对不同实现 |
+
+**想改变规则本身？** 例如，让上面失败的事务仍然留下临时任务，会改变所有调用者可以依赖的结果。Meros 的核心（Core）把这类共同保证写在[冻结规范](specs/README.md)里。改变保证要先写清新旧行为、反例和受影响的调用方，形成正式决定（Stage A 裁决）；决定后再实现、测试并登记对应条款（Stage B）。修复实现使它符合已有规则时，直接用该规则和能复现的用例说明问题。
 
 ## 在仓库根目录验证
 
-```sh
-cargo xtask quick
-cargo xtask verify
-```
+`cargo xtask` 是仓库[给 Cargo 配好的简写](.cargo/config.toml)，会运行仓库自带的 Rust 工具。[任务清单](xtask/tasks.toml)列出每项检查实际调用的命令。工程工具、测试和基准都用 Rust 编写。
 
-`quick` 覆盖快速回归，`verify` 与 `ci` 运行同一套完整检查。`cargo xtask smoke --list` 列出行为场景，`cargo xtask bench --list` 列出独立基准。改动任务组合或包版本后运行 `cargo xtask evidence --write`，并复查生成差异。
+- **改了文档**：运行 `cargo xtask docs` 检查仓库内的链接目标。另行点开章节链接；有示例就实际运行。
+- **改了代码**：先跑能复现这次问题的测试，再用 `cargo xtask quick` 看关联功能是否仍正常。`cargo xtask smoke --list` 列出可单独运行的行为场景，`cargo xtask bench --list` 列出计时实验。
+- **底层可移植性检查**　修改 [七个可移植库](docs/engineering/evidence-verification.md#portable) 时，在安装了 `riscv64gc-unknown-none-elf` 的环境运行 `cargo xtask run build-no-std lint-no-std`。这两项独立于主机上的常规验证。
+- **准备交付**：`cargo xtask verify` 与 `cargo xtask ci` 运行同一套完整检查，包括独立工具。如果改动了任务组合或包版本，先运行 `cargo xtask evidence --write`，复查生成差异。
 
-`cargo xtask docs` 可快速检查链接。独立消费者与基准各有自己的锁文件。按[验证清单](docs/engineering/verification.md)复查受影响目标，说明未跑的项目与原因。工程任务在 [tasks.toml](xtask/tasks.toml) 声明，协作约定见 [AGENTS.md](AGENTS.md)。
+命令没跑起来或测试失败时，按[验证指南](docs/engineering/verification.md)找出失败的具体任务并单独重跑。提交修改时说明原问题、改后的可见结果、实际命令与结果、未跑的检查和原因。每个 Git 提交都要用 `git commit -s` 签署贡献者证明，含义见[许可条款](#licensing-and-contributions)。与代码助手协作时另见 [AGENTS.md](AGENTS.md)。
 
 ## 发布前
 
-跟随最新 stable Rust。主线允许破坏性变更，切换时同步迁移调用方、测试和示例，删除旧实现、别名和双写路径。历史复现实验标明依赖来源。需要保留用户数据时由应用提供可核验的一次性转换，运行路径只维护当前格式。请在[变更记录](docs/releases/changelog.md)写明替换方式。每个正式 crate 独立版本化，维护各自的 README、CHANGELOG 和标准元数据。`cargo xtask release-check` 只做预检。打标签、上传 crate 和创建 GitHub Release 由维护者分别执行。
+主线允许破坏性变更。切换接口时同步迁移调用方、测试和示例，删除旧实现、别名和双写路径。在[变更记录](docs/releases/changelog.md)写明替换方式。历史复现实验标明依赖来源。需要保留用户数据时由应用提供可核验的一次性转换，运行路径只维护当前格式。
+
+Rust 把独立编译的库或程序叫作 crate。本仓库每个正式发布的库包各有版本，分别维护 README、CHANGELOG 和标准元数据。`cargo xtask release-check` 运行完整检查并验证打包结果。打标签、上传 crate 和创建 GitHub Release 由维护者分别执行。
 
 ## Licensing and contributions
 

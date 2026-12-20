@@ -1,6 +1,7 @@
 # Meros 动态关系计算系统——软件工程与架构设计说明书
 
 > **Status**: Proposal — 参考应用方向提议稿（待审查），不代表已实现或已采纳；路线上下文见 [Meros Roadmap](../roadmap.md)。
+> **阅读范围**　只研究两个独立程序如何交换结果，请读 [Meros Proto](meros-proto.md)。该试验不要求采用本文的执行模型。阶段次序以[当前路线图](../roadmap.md#next)为准。
 > **提案基线与状态注记**：本文基于固定基线 [`6d36a60`](https://github.com/MCB-SMART-BOY/meros/commit/6d36a60a54eef85217095530c686b1121a2f40b3) 起草，保留原提案正文；文中路径、数量及当时事实（例如「7 份语义契约」「未完成项」）属于审查时点记录，当前已有八份冻结契约并完成 M6/M-008/P1-R1 等工作，现状以 [`specs/README.md`](../../specs/README.md)、[工程架构](../engineering/architecture.md) 与 [验证摘要](../engineering/verification.md) 为准。
 
 
@@ -604,7 +605,7 @@ ResourcePermit {
 
 > **状态（2026-12-14 更新）**：**已由 P1-R1 裁决并落地，不再是开放缺陷或待裁决事项。** 契约语义见 [specs/transaction-read-consistency.md](../../specs/transaction-read-consistency.md)（C01–C06 / R01–R06 / B01–B04；统一 RYOW、事务内共享缓存双向绕过、注册表变更扩展 Revision 覆盖），验收测试 `tests/read_consistency.rs`（25 项全绿），裁决过程与证据见 [Stage A 裁决稿](../archive/decisions/stage-a-observable-state-read-consistency.md)。以下段落保留原审查时点的成因、反例与候选修订作为历史记录，不再表示待实施要求。
 
-依据 [`dynamic.rs#L171-L216`](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/implementations/meros-store-memory/src/dynamic.rs#L171-L216) 与 [`transaction.rs#L428-L501`](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/implementations/meros-store-memory/src/transaction.rs#L428-L501)：事务原地应用未提交变更，提交才推进 Revision；动态解析按 Revision 缓存；回滚不推进 Revision，且未见回滚路径清理该缓存。`tests/dynamic_scopes.rs#L113-L159` 和 `snapshot-semantics.md` 裁决 1 已明确记录冷热行为不同。静态推导如下：
+依据 [`dynamic.rs#L171-L216`](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/dynamic.rs#L171-L216) 与 [`transaction.rs#L428-L501`](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/transaction.rs#L428-L501)：事务原地应用未提交变更，提交才推进 Revision；动态解析按 Revision 缓存；回滚不推进 Revision，且未见回滚路径清理该缓存。`tests/dynamic_scopes.rs#L113-L159` 和 `snapshot-semantics.md` 裁决 1 已明确记录冷热行为不同。静态推导如下：
 
 1. 已提交 Revision R，动态集合尚未缓存。
 2. 事务插入符合谓词的 C，Revision 仍为 R。
@@ -826,19 +827,19 @@ A1 与 B1 的非侵入性示例原型可并行探索；A 的 Core 修复需在�
 | 证据 | 关键内容 |
 | --- | --- |
 | [lib.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/lib.rs#L44-L67) | 公开接口与 forbid unsafe |
-| [id.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/foundation/meros-types/src/id.rs#L7-L32) | 单 Store 对象身份 |
-| [object.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/semantics/meros-object/src/lib.rs#L12-L109) | Provenance、Any 载荷、对象种类 |
-| [types.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/foundation/meros-types/src/lib.rs#L10-L103) | TypeKey 与 Rust 类型注册 |
-| [store.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/implementations/meros-store-memory/src/store.rs#L30-L150) | Store、Revision、借用快照、RefCell 缓存 |
-| [transaction.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/implementations/meros-store-memory/src/transaction.rs#L428-L501) | 提交、恢复、Deref、Drop |
-| [dynamic.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/implementations/meros-store-memory/src/dynamic.rs#L130-L235) | 动态求值、缓存、环守卫 |
+| [id.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/id.rs#L7-L32) | 单 Store 对象身份 |
+| [object.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/object.rs#L12-L109) | Provenance、Any 载荷、对象种类 |
+| [types.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/types.rs#L10-L103) | TypeKey 与 Rust 类型注册 |
+| [store.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/store.rs#L30-L150) | Store、Revision、借用快照、RefCell 缓存 |
+| [transaction.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/transaction.rs#L428-L501) | 提交、恢复、Deref、Drop |
+| [dynamic.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/dynamic.rs#L130-L235) | 动态求值、缓存、环守卫 |
 | [dynamic_scopes.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/tests/dynamic_scopes.rs#L113-L159) | 热缓存、RYOW 与提交行为的现有测试说明 |
-| [schema.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/semantics/meros-schema/src/lib.rs#L52-L114) | RoleTarget 的精确结构类型约束 |
-| [scope.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/semantics/meros-scope/src/lib.rs#L13-L127) | ScopeView 成员值与 materialize |
-| [relation.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/semantics/meros-relation/src/lib.rs#L253-L350) | Lineage 与惰性 RoleJoin |
+| [schema.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/schema.rs#L52-L114) | RoleTarget 的精确结构类型约束 |
+| [scope.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/scope.rs#L13-L127) | ScopeView 成员值与 materialize |
+| [relation.rs](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/crates/meros-core/src/relation.rs#L253-L350) | Lineage 与惰性 RoleJoin |
 | [snapshot-semantics.md](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/specs/snapshot-semantics.md) | 原审查时点的快照与动态冷热条款（其冲突已由 P1-R1 裁决衔接，现行语义见 `specs/transaction-read-consistency.md`） |
 | [provenance-and-derivation.md](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/specs/provenance-and-derivation.md) | 原审查时点记录；`derive()` 执行入口已按 M-007 落地（`crates/implementations/meros-derivation-transitive/src/lib.rs`、`tests/derivation.rs`），谱系与无自动撤回边界仍按契约 |
-| [runtime-and-compiler.md](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/docs/archive/history/runtime-and-compiler.md) | 原有演进分层、三种计划及运行时方向 |
+| [runtime-and-compiler.md](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/docs/architecture/runtime-and-compiler.md) | 原有演进分层、三种计划及运行时方向 |
 | [Harness 权限策略](https://github.com/MCB-SMART-BOY/meros/blob/6d36a60a54eef85217095530c686b1121a2f40b3/.agents/policies/permissions.toml) | 角色/技能不授予权限，配置不是沙箱 |
 
 **限制说明：** 本文基于此前的源码与规范静态审查和本次重新核验的 GitHub 提交。未独立 checkout、编译或运行 Core、回归测试、并发压测与用户试用；未检查未提交工作区或修改远程仓库。原审查时点的动态缓存反例已由 P1-R1 实测复现、裁决并落地修复（见 §12.1），不再是待复现缺陷；其他机制属于待验证设计。需求和软件工程文档应一起审查，避免只实现运行时机制却遗漏真实用户验收。

@@ -15,6 +15,8 @@
 //! With `--stages`, measure body edits, no-ops and link edits separately.
 //! Fields ending in `_work` are the three components of `scan`.
 
+mod fixture;
+
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
@@ -138,7 +140,7 @@ fn execute(options: &Options, work_dir: &Path) -> Result<String, String> {
             ("synthetic", count)
         }
         None => {
-            let copied = copy_markdown_scopes(&options.root, &root)?;
+            let copied = fixture::copy_markdown_scopes(&options.root, &root)?;
             if copied == 0 {
                 return Err(format!(
                     "no Markdown files under docs/ or specs/ in {}",
@@ -424,43 +426,6 @@ fn create_synthetic_repo(root: &Path, count: usize) -> Result<(), String> {
             format!("# Synthetic document {index}\nStatus: {status}\n")
         };
         fs::write(&path, content).map_err(|e| format!("write {}: {e}", path.display()))?;
-    }
-    Ok(())
-}
-
-fn copy_markdown_scopes(source_root: &Path, dest_root: &Path) -> Result<usize, String> {
-    let mut count = 0;
-    for scope in ["docs", "specs"] {
-        let source = source_root.join(scope);
-        if !source.is_dir() {
-            continue;
-        }
-        copy_markdown_dir(&source, &dest_root.join(scope), &mut count)?;
-    }
-    Ok(count)
-}
-
-fn copy_markdown_dir(source: &Path, dest: &Path, count: &mut usize) -> Result<(), String> {
-    fs::create_dir_all(dest).map_err(|e| format!("create {}: {e}", dest.display()))?;
-    let entries = fs::read_dir(source).map_err(|e| format!("read {}: {e}", source.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("read dir {}: {e}", source.display()))?;
-        let name = entry.file_name();
-        if name.to_string_lossy().starts_with('.') {
-            continue;
-        }
-        let path = entry.path();
-        let file_type = entry
-            .file_type()
-            .map_err(|e| format!("stat {}: {e}", path.display()))?;
-        if file_type.is_dir() {
-            copy_markdown_dir(&path, &dest.join(&name), count)?;
-        } else if file_type.is_file() && path.extension().is_some_and(|ext| ext == "md") {
-            let target = dest.join(&name);
-            fs::copy(&path, &target)
-                .map_err(|e| format!("copy {} to {}: {e}", path.display(), target.display()))?;
-            *count += 1;
-        }
     }
     Ok(())
 }

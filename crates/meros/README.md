@@ -1,18 +1,12 @@
 # meros
 
-**Official user-facing entry point for the Meros relational computing framework.**
+Meros is an embedded Rust library for relational computing. Store your own Rust types and connect them through named roles. Meros checks references and role constraints before accepting a relationship.
 
-Store typed Rust values, group them in overlapping scopes and link them through named roles. Meros validates references and role constraints before publishing a write. Your application controls what the facts mean and what to do with them.
-
-## Updating links
-
-In 0.3.1, `relations::BinaryRelation::reconcile` keeps unchanged link IDs and returns the removed and inserted edges. Use `reconcile_batch` for repeated declarations of the same source. Group the result by a direct support key with `support_deltas`. Publish committed receipts to `ChangeWindow` when several readers need the same recent changes. Readers outside its history must reload from a current snapshot.
-
-For an exact net edit of a uniquely owned pair, use `BinaryRelation::insert_edge` or `remove_edge` inside `commit` on the memory store. Propagate errors to roll back the batch. For direct constraints use [`meros::dag`](../mechanisms/meros-dag/README.md) to validate the final state before publishing changes. Cycles remain legal for other relation schemas.
+Record a citation once and look it up as an outgoing link or a backlink. Each citation has its own ID, so a review can refer to that specific citation, the reviewer and the supporting report.
 
 ## Installation
 
-Use the latest stable Rust. The following examples target `meros 0.3.1`. During `0.x` the Rust API can change between releases, including breaking changes. Check the [changelog](CHANGELOG.md) before upgrading.
+Use the latest [stable Rust](https://rustup.rs/). For an existing project, run just the last command in its directory.
 
 ```sh
 cargo new notes
@@ -22,100 +16,88 @@ cargo add meros@0.3.1
 
 ## Quickstart
 
-Save this program as `src/main.rs` and run `cargo run`. It records two notes and a link in one transaction, then looks up the source through the target. The output is `design links to overview`.
+Save this program as `src/main.rs` in the new project and run `cargo run`. It checks that both queries return the ID of the same citation and exits silently on success.
 
 ```rust
-use meros::prelude::*;
-
-#[derive(Clone)]
-struct Note(&'static str);
+use meros::{Provenance::Declared, prelude::*};
 
 fn main() -> Result<(), MerosError> {
     let mut store = Store::new();
-    store.register_type::<Note>("note")?;
-    let note = RoleTarget::Data(TypeKey::from("note"));
-    let links = SchemaBuilder::new("links")
+    store.register_type::<&str>("note")?;
+    let note = RoleTarget::Data("note".into());
+    SchemaBuilder::new("cites")
         .exactly_one("source", note.clone())
-        .exactly_one("target", note);
-    register_schema(&mut store, &links)?;
+        .exactly_one("target", note)
+        .register(&mut store)?;
 
-    let receipt = commit(&mut store, |tx| -> Result<_, MerosError> {
-        let a = tx.insert(Note("design"), Provenance::Declared)?;
-        let b = tx.insert(Note("overview"), Provenance::Observed)?;
-        tx.insert_relation("links", &[("source", a), ("target", b)], Provenance::Declared)?;
-        Ok(b)
-    })?;
+    let a = store.insert("Cache design", Declared)?;
+    let b = store.insert("Load test results", Declared)?;
+    let roles = [("source", a), ("target", b)];
+    let citation = store.insert_relation("cites", &roles, Declared)?;
 
     let query = Query::new(&store);
-    for id in query.involving_role("links", "target", receipt.value)? {
-        if let Some((a, b)) = query.binding_pair(id, "source", "target")? {
-            println!("{} links to {}", query.get::<Note>(a)?.0, query.get::<Note>(b)?.0);
-        }
-    }
+    let id = citation.object_id();
+    assert!(query.involving_role("cites", "source", a)?.eq([id]));
+    assert!(query.involving_role("cites", "target", b)?.eq([id]));
     Ok(())
 }
 ```
 
+[API reference](https://docs.rs/meros/0.3.1/meros/) · [Task planner example](examples/readme_demo.rs) · [Getting started (Chinese)](../../docs/guides/getting-started.md)
+
 ## Prelude
 
-Import `meros::prelude::*` for the default store, typed reads, registry, schema builders, transactions and common errors. The [complete list](src/lib.rs) also includes `BoundStore` and `CodecRegistry` for recovery. Optional execution support lives in `meros::runtime`. Use the crate root for specialized types such as `meros::TransitiveSession`.
+`meros::prelude::*` imports common names for storage, registration, queries, transactions and errors. The [complete list](src/lib.rs) includes `BoundStore` and `CodecRegistry` for saving and restoring data. Import specialized types such as `meros::TransitiveSession` separately.
 
 ## Facade helpers
+
+The **facade** is the set of shortcuts `meros` offers on top of the component interfaces. The example above uses two: `SchemaBuilder` and `Query`.
 
 | Task | API | What to check |
 | --- | --- | --- |
 | Register several types and schemas | `Registry::new(&mut store)` | Register each target type before its role |
 | Read many typed values | `Query::get_many` or `Query::get_many_each` | Choose first error or individual results in input order |
-| Extract a pair of roles | `Query::binding_pair` | An extra binding yields `Ok(None)`. Use `bindings_of` for arbitrary arity |
+| Extract a pair of roles | `Query::binding_pair` | An extra role or object yields `Ok(None)`. Use `bindings_of` to read all role/object pairs |
 | Replace outgoing links | `replace_relations_involving` | All matching old instances are removed. Replacement IDs are fresh. An empty input clears matches |
 | Add file and line context | `ResultContext::with_context` | Retain the original error for handling |
 
-The [facade helpers example](examples/facade_helpers.rs) tests failed replacements, empty replacements and contextual errors.
+The [facade helpers example](examples/facade_helpers.rs) uses links between notes to show what survives a failed replacement, how to clear all matches and how to add context to errors.
+
+## Updating links
+
+Replacing all outgoing links gives even unchanged citations new IDs. If a review still refers to a citation, the store refuses to delete it.
+
+- To keep unchanged IDs, use `meros::relations::BinaryRelation::reconcile` inside a transaction. Supply the source note and its **complete** list of targets. It returns just the removed and added links. Use this only when your application controls all outgoing links of this kind for that source, both roles require one object, each ordered pair occurs at most once and the origin tags match. Use ordinary relations to keep separate records of the same pair.
+- `reconcile_batch` takes the last list for each source. Omit a source to leave it alone; give it an empty list to clear it. If you know the exact pair to add or remove, use `insert_edge` or `remove_edge` inside `commit` on the memory store. Return errors from the transaction so earlier writes roll back.
+- To count direct links by target, apply `support_deltas` to counts from the matching starting version. To let several readers catch up, publish successful changes to `ChangeWindow` after commit. It retains a limited history in this process; readers with expired versions must reload current state.
+
+If your application requires an acyclic graph, check the proposed final graph with [meros::dag](../mechanisms/meros-dag/README.md) before publishing. Ordinary Meros relations allow cycles.
 
 ## Transactions and independent owners
 
-`meros::commit` runs a synchronous transaction. Success returns `Commit<T>` with `base_revision`, `revision` and the caller's `value`. The result can contain exactly what your readers need. `changed()` tells you whether the local revision advanced. The receipt contains no history.
+Call `meros::commit` when several writes must succeed together. It runs immediately and returns a receipt, `Commit<T>`, only on success. A **revision** counts effective commits in this store. The receipt carries the before and after counts (`base_revision`, `revision`) and the `value` you return. `changed()` checks whether the count advanced, even if writes canceled each other out. The receipt contains no history.
 
-For several submitting threads, run `cargo add meros@0.3.1 --features runtime`. Replace `src/main.rs` with this program and run `cargo run` again.
+For several submitting threads, enable the optional `runtime` feature. A single owner thread creates the store and runs queued jobs. `execute` waits for a result. `submit` and `submit_commit` return a ticket if the queue accepts the job, or an error if it is full. Only `submit_commit` opens a transaction automatically.
 
-```rust
-use meros::{Provenance, Store, runtime::Runtime};
-use std::sync::Arc;
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let owner = Runtime::new("notes", 32, Store::new)?;
-    owner.execute(|s| s.register_type::<u64>("note.number"))??;
-
-    let ticket = owner.submit_commit(|tx| tx.insert(7_u64, Provenance::Declared))?;
-    let receipt = ticket.wait()??;
-    let shared = Arc::clone(&receipt);
-    let id = shared.value;
-    assert!(receipt.changed());
-    assert_eq!(owner.execute(move |s| s.get::<u64>(id).copied())??, 7);
-    owner.shutdown()?;
-    Ok(())
-}
-```
-
-The initializer runs on the owner thread. Use `execute` on blocking threads, or `submit` for immediate admission to a bounded queue. Await the ticket once or call `wait()`. Only `submit_commit` opens a transaction automatically. Clone its successful `Arc<Commit<T>>` to share the exact same result. Independent owners may progress concurrently.
-
-A full queue rejects the job. Dropping an admitted ticket discards only the response. A lost response may follow a successful write, so check application state before retrying. See [runtime behavior](../../docs/engineering/runtime.md).
+Await the ticket once or call `wait()`. Clone the returned `Arc<Commit<T>>` to share a successful commit receipt. Dropping an admitted ticket discards only the response. A lost response may follow a successful write, so check application state before retrying. See the [runnable example](src/runtime.rs#L12-L28) and [runtime guide](../../docs/engineering/runtime.md).
 
 ## Composition and replaceability
 
-`MerosCore::builder()` assembles the Store, Query, Derivation and Codec components. A transactional store supplies its own transaction session. The [modular example](examples/modular_architecture.rs) runs the same operation with two backends. Check the [composition contracts](../meros-core/README.md) and [conformance suites](../meros-conformance/README.md) when implementing a replacement.
+`Query::new(&store)` reads directly from a store. It does not call a replaceable query engine. If you are testing a custom engine, use `core.relations_of(...)` or `core.objects_of_type(...)` on the `MerosCore` you built.
 
-This crate implements **Meros Facade 1.0**, profile `facade.default`. Its only runtime dependency is `meros-core`. The [standard range](../../docs/architecture/compatibility.md) is `^1.0`. Crate versions evolve independently.
+`MerosCore::builder()` selects storage, query algorithms, rules for deriving new relations and the snapshot format. The store supplies transactions. Compare two stores in the [modular example](examples/modular_architecture.rs), then check the [composition contracts](../meros-core/README.md) and [conformance suites](../meros-conformance/README.md).
+
+This crate implements **Meros Facade 1.0**, profile `facade.default`. Its [direct runtime dependencies](Cargo.toml) are `meros-core` and `meros-dag`. The [standard range](../../docs/architecture/compatibility.md) is `^1.0`. Crate versions evolve independently; the `0.x` Rust API can change incompatibly. Check the [changelog](CHANGELOG.md) before upgrading.
 
 ## Resource, concurrency and recovery boundaries
 
-- The default `Store` and `DefaultMerosCore` are `!Sync`. Each owner processes jobs serially. There is no cross-owner atomic commit.
-- The default backend keeps state in memory. Use `BoundStore` with CSR v1 to export and recover a complete snapshot bound to an immutable `StoreId`. Dynamic scopes cannot be exported. Applications handle file publication and crash recovery.
-- Explicit transitive derivation retains earlier products when an input is removed. Plan for the size of both the closure and its lineage.
-- **Out of scope**: long-term architecture, distribution and other roadmap direction are not part of this facade's API. See the [project roadmap](../../docs/roadmap.md) for planned direction.
+- The default `Store` and `DefaultMerosCore` cannot be shared by reference across threads (`!Sync`). Each owner processes jobs serially. Independent owners may run concurrently, with no atomic commit across owners.
+- State lives in memory. To keep it after exit, `BoundStore` can export and recover a complete snapshot in the [CSR v1 format](../implementations/meros-codec-csr/README.md) tied to a fixed `StoreId`. Scopes whose members are computed by Rust functions cannot be exported. Applications handle file publication and crash recovery.
+- [Transitive derivation](../implementations/meros-derivation-transitive/README.md) can store indirect dependencies together with the IDs of the links that first produced them. Deleting an input does not retract the conclusion or its history. Budget space for both.
+- The [project roadmap](../../docs/roadmap.md) distinguishes current features from proposed ones.
 
 ## Documentation and contributing
 
-From a repository checkout, run `cargo doc --locked -p meros --features runtime --open` or `cargo run --locked -p meros --example quickstart`. The [task planner](examples/readme_demo.rs) demonstrates scopes, reverse lookups and rollback.
+From a repository checkout, run `cargo doc --locked -p meros --features runtime --open` to browse the local API. For a second example using notes and store identity, run `cargo run --locked -p meros --example quickstart`.
 
 [Guides](../../docs/README.md) · [Semantic contracts](../../specs/README.md) · [Contributing](../../CONTRIBUTING.md)

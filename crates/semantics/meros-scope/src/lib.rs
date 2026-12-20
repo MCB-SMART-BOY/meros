@@ -1,7 +1,13 @@
 //! Scope values, eager set algebra, and the scope backend materializer contract.
 #![forbid(unsafe_code)]
+#![no_std]
 
-use std::collections::{BTreeSet, VecDeque};
+extern crate alloc;
+
+use alloc::{
+    collections::{BTreeSet, VecDeque},
+    vec::Vec,
+};
 
 use meros_object::{ObjectLookup, ObjectRead};
 use meros_provenance::Provenance;

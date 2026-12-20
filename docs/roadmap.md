@@ -1,71 +1,198 @@
-# Meros Roadmap
+<a id="meros-roadmap"></a>
 
-本页记录 Meros 当前已验证范围、下一步工作、条件性方向与归档；语义契约以 [`specs/`](../specs/README.md) 为准，完整文档地图见 [文档门户](README.md)。
+# Meros 路线图
 
-Meros 跟随**最新 stable Rust**，不设 MSRV，不固定工具链。主线允许破坏性变更，迁移调用方、测试和示例后删除旧路径，在[变更记录](releases/changelog.md)说明替换方式。每次发布是一个快照，开发树只维护当前接口。
+**下一阶段要让同一项关系计算能换数据来源，也能交给后来写的程序。** 笔记 A 两次引用 B，只有第二次被评审。直接查原库、改用文件、交给另一位作者写的工具，能否每次都选对那一条？
 
-对象身份、事务可见性等 L1 语义的变更仍按 [规范流程](../specs/README.md)裁决。标准、crate 和快照格式分别标识，见[组合矩阵](architecture/compatibility.md)。
+[Current · 能依赖什么](#current) · [Next · 两条主线](#next) · [联合试验](#joint-trial) · [Conditional · 什么时候再扩展](#conditional) · [Archive · 早期动机和证据](#archive)
+
+| 研究主线 | 目前有的证据 | 下一份要交付的证据 |
+| --- | --- | --- |
+| [libmeros · 可嵌入计算](#libmeros) | [七包交叉编译和类型注册表实测](engineering/evidence-verification.md#portable)、[同一计算读取两种输入](engineering/portable-computation.md#views) | 从 `meros-derivation` 和 `meros-store` 开始，核对宿主上的读写代价 |
+| [Meros Proto · 独立交付](#proto) | [文档索引](engineering/reference-handoff.md)与[测试证据工具](engineering/evidence-verification.md#live)共同使用本地参考库 | 比较两种交付中可删除的适配和恢复工作，验证独立实现能否接手 |
+| [两条主线的联合试验](#joint-trial) | [同源计算](engineering/joint-trial.md#results)、[查缺结果](engineering/test-result-gaps.md#results)、[分批重试](engineering/batch-replay.md#validity)、[离线和换代](engineering/plan-replay.md#replay) | 用已有消费者比较复用代码、恢复成本与出错行为，见[重构顺序](#refactor) |
 
 ## Current
 
-`meros 0.3.1` 增加[按来源求差、直接支持和有界回放](engineering/performance-matrix.md#relation-propagation)。mcbtodo 实时依赖和交换快照、evidence-index 文档链接共用 `BinaryRelation`，直接边保留身份。语义标准和 CSR 格式不变。
+今天交付的是可嵌入的 Rust 库。可在程序内直接组合查询和事务，把结果按应用自有的方式交给别人。现有 [Markdown 索引](../tools/evidence-index/README.md)已经可以把查询结果交给独立程序。[动手试一次](guides/compose.md)，看为什么一份可解析的反向链接名单可能已经过时。
 
-当前版本与升级方式见 [v0.3.1 变更记录](releases/changelog.md#v031)。应用从 [`meros`](../crates/meros/README.md) 接入。`meros-core` 组合默认实现，契约与实现可以独立替换。各包独立发布，见[生成记录](engineering/verification.generated.md)。[v0.1.0](releases/v0.1.md) 在 `ed4ba84` 冻结 L1 关系语义。
+**当前应用入口 `meros` 仍需要 `std`。** `meros-types`、`meros-dag` 和五个语义包可单独以 `no_std + alloc` 使用。libmeros 是[计算库体系的名称](engineering/architecture.md#overview)。`meros-proto` 位于独立工具工作区，未发布，也未冻结通用协议。CSR v1 继续用于保存和恢复受控状态。
 
-[确定性 DAG](../crates/mechanisms/meros-dag/README.md) 已由 mcbtodo 使用。Meros 维护直接约束、最小就绪顺序和可拒绝的变化计划。消费者决定哪些引用必须无环、何时确认文件提交以及怎样呈现阻塞原因。[拓扑实测](engineering/performance-matrix.md#dag-topology)表明单边移动也可能牵涉整个区间。后续用实际批量编辑分布决定是否需要更换顺序索引。
+[首页示例](../README.md#快速开始)查笔记引用，展示从两端查到同一个关系编号。另一个[可运行的任务示例](../crates/meros/examples/readme_demo.rs)演示负责人、计划、依赖和失败回滚。在仓库根目录运行以下命令，或直接看[逐行解释](guides/getting-started.md#read-output)。
+
+```sh
+cargo run --locked -p meros --example readme_demo
+```
 
 ### 已验证范围与产品承诺
 
-- 具体产品承诺：**稳定的本地对象身份、显式关系、可验证的变更、受限推导、确定性的状态快照**；业务身份、权限、外部效果与耐久执行由应用拥有。Core 只冻结并保证 L1 关系语义核，不接管应用执行。
-- 当前优先用本地投影和文档索引验证 `meros` 的接入、增量更新与快照恢复。
-- 长期愿景（跨系统组合的关系计算框架、L2/L3 可选方向）保留，但不得与上述 v0.1 已验证范围混同。
+Meros 把负责记录、查询和修改关系的基础部分称为**核心**（Core）。它能检查记录是否符合事先约定的规则。实际有哪些任务、谁有权修改、怎么把决定付诸行动，由应用负责。
 
-默认内存事务覆盖本地单个 Store，单写者，`Store` 与 `DefaultMerosCore` 为 `!Sync`。同步 `commit` 可直接调用。可选的[进程内 Runtime](engineering/runtime.md)按分区排队，允许共享成功回执和并行处理独立 Store。应用决定工作流、事件订阅和跨进程传递。
+**换一份计划，原来的依赖还在吗？** 每项任务都是可以单独引用的**对象**。Meros 默认把对象放在内存中的一份存储（`Store`）里，下文简称“库”。库给对象发编号，改标题、从一份计划移到另一份计划都不换号。计划是只记成员编号的集合（`Scope`）。从集合移走任务不会删除任务，引用它的依赖也还在。换一个库，相同编号可能指向别的任务；跨库认定同一项工作要靠应用自己的业务编号和映射。
 
-CSR v1 提供确定性快照和全有或全无恢复。含 Dynamic Scope 的 Store 无法用 CSR 保存闭包。需要崩溃恢复的应用自行维护持久化与日志，见[操作边界](guides/operating-boundaries.md)。
+**写错了能拦住吗？** 一条依赖记录分“任务”和“前置任务”两个位置，称为角色。应用先规定这两个位置各填一项任务，这就是这类关系的规则（`Schema`）。写入时会检查对象是否存在、种类和数量是否正确。至于能否互相依赖，得由应用指定哪些关系禁止成环。需要检查这类先后顺序时，可以另用下文的[依赖排序工具](#依赖必须有先后顺序时)。
+
+**可以把间接依赖算出来留着吗？** 可以，但要和“直接依赖”分开。比如另设一种“沿依赖链可以到达”的关系，写入“从发布到实现”和“从实现到设计”。明确声明这种关系能一段段相接（传递性），再主动调用 `derive()`，就能补出“从发布到设计”。这是当前支持的受限推导，示例中的普通依赖没有这条规则。删掉起始记录不会自动撤回已写入的推导结果。要回答“现在还受影响吗”，应从当前有效的直接依赖查起，或由应用重建结果。见[推导规则与限制](../specs/provenance-and-derivation.md)。
+
+**一次提交能管到哪里？** 默认事务只管一个内存库，任一时刻只有一个写入者。像示例这样，程序按一个顺序执行工作时，可以直接用 `commit` 提交并等它返回结果。
+
+同一个程序也可以有多条独立执行工作的路径，称为线程。多个线程要访问同一个库时，可以开启[进程内运行时（Runtime）](engineering/runtime.md)，把一个库和它的工作队列交给一条专门的线程，这一组叫一个分区。分区内依次处理，独立分区可以并行。
+
+工作排进队列，只表示请求已被接收。拿到一笔事务成功的回执，可以确认库内修改已提交，还可以把这份回执分享给多个读者。是否已经写入文件，要另行核对。
+
+**重启后能恢复吗？** 应用给库绑定固定编号、说明各类数据怎样保存和读回后，可以把库在某个时刻的状态导出成一份快照。当前格式是受控状态表示第 1 版（CSR v1）。相同状态配合同一套确定的编码规则，得到相同的字节。恢复时先做完整校验，失败时不会交还半个库。
+
+有一种集合靠运行一段程序来筛选成员，叫动态集合。CSR v1 无法保存这段程序，遇到这样的集合会拒绝导出整个库。应用负责保存快照、确认可信的最新恢复点，并决定是否需要日志和备份。操作前看[保存、并发与故障边界](guides/operating-boundaries.md)。
+
+### 只改了一条链接，要重建整张图吗？
+
+任务的依赖和文档的链接都可能只改了一部分。换成文档更容易看清“哪些链接变了”和“有几篇文档还引用它”的区别。`meros 0.3.1` 提供了三项可以分别使用的能力。
+
+1. **只改有差别的记录。** 一篇文档引用了两篇资料，只换掉其中一篇。用 `BinaryRelation` 比较这篇文档新旧两份**完整**的链接清单，没改的链接就能保留编号。前提是应用独占管理这组链接，每条都从一篇文档指向另一篇，每对起点和终点至多一条，记录的来源标记也要一致（例如都是从原文观察到的）。要分别记下同一对对象之间的多份证据，仍用[普通关系](guides/relation-modeling.md)。
+2. **判断还有没有人引用。** 两篇文档都指向同一份资料，删去一条链接，还有一条直接支持“这份资料被引用了”。`support_deltas` 计算这类直接支持的净增减。应用要从对应版本的计数算起。数量不变，具体的链接仍可能换了；这个计数也不能证明整条间接路径还在。
+3. **让落后的读者补看更新。** 应用在提交后把结果放进 `ChangeWindow`，读者可以按版本取回最近的若干批变化。这个窗口只在当前进程内保留有限批次，版本太旧或未知时要重新取快照。它只知道应用发布给它的结果，不会自动监听库里的每次写入。
+
+[关系建模](guides/relation-modeling.md)给出适用条件和调用方式，[变化传播实测](engineering/performance-matrix.md#relation-propagation)比较了逐条更新和合并计数的代价。
+
+### 依赖必须有先后顺序时
+
+若实现必须等设计，设计又必须等实现，两项工作就互相卡住了。把任务画成点，依赖画成有方向的连线，就得到一张依赖图。如果沿连线走不能绕回原点，这样的图叫**有向无环图**（DAG）。
+
+应用可以把这类硬性约束交给独立的 [`meros-dag`](../crates/mechanisms/meros-dag/README.md)。它能先检查变更计划，拒绝会形成环的修改，保留原图。要排出可重复的顺序，给每项工作一个可以比较大小的标识，叫排序键。每一步都从前置任务已排好的项里选键最小的一项，例如编号最小的任务。
+
+任务应用 mcbtodo 已在用这个工具。哪些引用必须无环、何时确认文件提交、如何解释阻塞，仍由应用决定。[排序实验](engineering/performance-matrix.md#dag-topology)显示，移动一条依赖也可能影响整段顺序。是否更换维护顺序的索引，要看真实批量编辑通常改动多大范围。
 
 ### 当前消费者
 
-| 消费者 | Meros 依赖 | 已验证的工作流 |
-| --- | --- | --- |
-| mcbtodo 图服务 | 当前使用 `meros 0.3.1` 与 `meros-dag 0.1.0`。[mcbtodo 0.2.3](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.2.3) 使用 crates.io 的 `meros 0.3.0`，启用 `runtime` | 一个 Vault 会话和一个图分区。按业务批次提交直接边和状态，在依赖图、日历、提醒、大纲和搜索间复用观察结果。[分区和回执实测](engineering/runtime.md) |
-| [evidence-index](../tools/evidence-index/README.md) | 仓库内的 `meros` facade，随源码一起演进 | [关系差集与反向链接](../tools/evidence-index/docs/validation.md#relation-queries-and-incremental-updates)保留未变关系 ID，处理断链和恢复。[完整更新分段测量](../tools/evidence-index/docs/validation.md#full-update-stages)定位到文件同步和备份。改为单文件快照并减少重复分配后，本机 Btrfs 仓库正文更新从 48.78 ms 降到 21.14 ms。 |
-| 历史对照 [projection-prototype](../tools/projection-prototype/README.md) | crates.io 的 `meros-core = "0.3.0"` | [Vault 依赖策略对照](../tools/projection-prototype/docs/dependency-strategies.md)覆盖两个实际导出的测试库及合成压力图。提交报告变化源，直接图按需复用。身份与覆盖检查、恢复、备份、进程崩溃和规模测试见 [L2 验证记录](../tools/projection-prototype/docs/l2-validation.md)。 |
+这里的“消费者”指实际调用 Meros 的程序。现阶段优先检验两件事：能否把业务数据整理成便于查询的关系图（**投影**），以及图能否随文件变化更新、在故障后恢复。
 
-[API Friction](engineering/api-friction.md) 跟踪 facade 提供的注册、查询、上下文错误、关系替换等便利接口及其实际使用情况。各消费者分别管理领域标识、文件和备份策略。
+- **mcbtodo 任务应用。** 分两条路径看。Markdown 工作区从文件建立关系投影，实时依赖和交换快照使用 `BinaryRelation`。单根 SQLite 工作区由应用维护持久业务事实和提交日志，复用进程内排队、DAG 和变化窗口。后者能检验独立机制，不应据此声称全部业务状态都由 Core 持有。当前接入使用 `meros 0.3.1` 与 `meros-dag 0.1.0`。见[工作区分工](engineering/architecture.md#用工作区检验边界)和[分区实测及其版本](engineering/runtime.md)。
+- **[evidence-index 文档索引](../tools/evidence-index/README.md)。** 随仓库中的 `meros` 源码一起演进。可反查谁引用某篇文档，更新时用 `BinaryRelation` 保留未变链接的编号，应用负责处理断链、文件和备份。见[关系更新与恢复验证](../tools/evidence-index/docs/validation.md#relation-queries-and-incremental-updates)。
+- **历史对照：[projection-prototype](../tools/projection-prototype/README.md)。** 它使用已发布的 `meros-core 0.3.0`，不代表当前源码。[查询策略对照](../tools/projection-prototype/docs/dependency-strategies.md)覆盖两个实际导出的测试库和合成压力图，提交时报告哪些来源变了，按需复用直接依赖图。[验证记录](../tools/projection-prototype/docs/l2-validation.md)还覆盖身份、数据是否齐全、恢复、备份、进程崩溃和规模。
 
 ### 构建与推导
 
-[分段对照](engineering/performance-matrix.md#build-and-derivation)覆盖对象、关系、规划、事务与分配。原瓶颈是每个推导产品重复扫描输入。默认引擎现在每个注记 Schema 只枚举一次关系。120 节点合成图的构建和推导从 63.30 ms 降到 1.21 ms。10 万节点多层森林生成 166,660 个产品，快照仍超出 CSR v1 的 16 MiB 预算。
+**只添一条依赖，工作量可能很大。** 假设有两条依赖链，各有 48 项工作。把第一条的末尾连到第二条的开头，第一条里的每一项都能沿依赖找到第二条里的每一项。若要把这些间接关系全算出来存下，总共 48 × 48 种新组合，除了手动增加的那一条，还能推出 2,303 条。评估容量时，要分别验证计算、导出和恢复。下面是特定负载的测量记录，不能当作其他项目的用时或容量保证。
 
-[重复推导与局部更新](engineering/performance-matrix.md#repeated-derivation)覆盖八种图和单一 Schema 下的分量扩展。全量规划按目标分组跳过已知结果，显式 `TransitiveSession` 复用独占借用内已闭合的状态。96 节点环追加一条通往新节点的边，产生 95 条产品。本机普通推导从 9.64 ms 降到 1.03 ms，会话推导为 0.21 ms。连接两条 48 节点链会产生 2,303 条新关系，此时主要成本在写入。
+<details>
+<summary>核对构图、重复推导和写盘的测量条件</summary>
+
+- [构建与推导分段对照](engineering/performance-matrix.md#build-and-derivation)把创建对象、写入关系、规划、事务与内存分配分开测量。旧实现为每条推导结果重复扫描输入，默认引擎改为每种标有传递规则的关系只枚举一次。120 节点合成图的构建和推导从 63.30 ms 降至 1.21 ms。10 万节点多层森林能算出 166,660 条新关系，结果却超出 CSR v1 整体快照的 16 MiB 预算。
+- [重复推导与局部更新](engineering/performance-matrix.md#repeated-derivation)覆盖八种图和同一关系规则下的局部扩展。普通推导仍从当前记录完整规划，按目标分组跳过已知结果。`TransitiveSession` 在独占使用库的期间可复用已算完整的状态。96 节点环新增一条通往新节点的依赖，产生 95 条新关系；该机普通推导从 9.64 ms 降至 1.03 ms，用会话为 0.21 ms。连接两条长链时，主要成本转到写入。
+- [文档索引完整更新](../tools/evidence-index/docs/validation.md#full-update-stages)中，主要耗时在同步文件和备份。改为单文件快照、减少重复分配后，该机 Btrfs 文件系统上一次仓库正文更新从 48.78 ms 降至 21.14 ms。
+
+</details>
+
+### 选版本和升级
+
+应用通常从 [`meros`](../crates/meros/README.md) 接入。这个统一入口也叫 facade，提供注册、查询、附带上下文的错误和关系更新等常用写法，取舍见[接口与应用分工](engineering/api-friction.md)。[`meros-core`](../crates/meros-core/README.md) 负责把默认实现组合起来，模块的行为约定与具体实现分开，可按约定替换实现。
+
+- **装哪个包？** 当前应用入口为 `meros 0.3.1`，默认组合为 `meros-core 0.4.1`。Rust 软件包（crate）各自发布和编号。升级查 [0.3.1 变更记录](releases/changelog.md#v031)，本仓库的各包版本查[生成清单](engineering/verification.generated.md)。
+- **包版本变了，规则和存档也变了吗？** [v0.1.0](releases/v0.1.md) 在 `ed4ba84` 冻结了关系核心的行为约定（L1）。0.3.1 的增量接口没有改变语义标准或 CSR 格式。标准、包、快照格式分别编号，见[组合矩阵](architecture/compatibility.md)。
+- **跟随开发主线要注意什么？** 项目跟随最新稳定版 Rust，不固定工具链，也不另设最低支持版本。每次发布记录当时的接口。主线允许不兼容的改动，一次迁移调用方、测试和示例，随后删除旧路径，在[变更记录](releases/changelog.md)说明替换方式。改变对象身份、事务中能读到什么等冻结行为，要先正式审议裁决（Stage A），再实现、测试并登记（Stage B），以[规范](../specs/README.md)为准。
 
 ## Next
 
-以 mcbtodo 的[工作区边界](engineering/architecture.md#用工作区检验边界)验证投影的恢复与复用。工作区格式、归属、业务提交和迁移归应用。通用机制先在真实调用方证明能减少重复实现，再调整 Meros。
+两条主线可以并行。交付试验可以从现有 `std` 应用开始，可移植性验证也无需等待协议定稿。两边用[同一批评审记录](#joint-trial)检验分工。各轮按证据推进，不对应预定发布号。
 
-1. **扩大真实使用验证。** 用更大的文档集和 Vault 复测重复更新、恢复、备份回退和写入失败，记录延迟与峰值内存。若连续更新频繁，先在应用层对照单一持有者复用索引和逐次恢复，保持每次变更的同步保存要求。结合其他维护者或仓库外消费者的反馈判断共性。
-2. **先验证 Vault 覆盖，再决定物化。** mcbtodo 负责布局、业务 UUID、写入与迁移。适配器核对同库完整投影，拒绝把遗漏的 WorkItem 解释成删除。下一步在有连续使用记录的应用侧分别测捕获、展示、读写比、热点分布与拓扑变更后首次取图。默认只保留直接关系。对热点读和长期高频读分别复测有界缓存与增量维护，计入初建时间及内存。
-3. **验证分区边界。** 在应用侧记录队列等待、过载和订阅滞后。下一步用两个独立进程验证业务 UUID、来源版本、操作去重与失联后的追赶，先限定每个 Vault 一个写入者。评估是否需要可选传输层之前，保留 Core 的同步事务。
-4. **发布时复验。** 按受影响 crate 的实际变更确定发布版本，记录迁移方式。用 `cargo xtask published-audit` 核对归档，并用发布版 `meros` 复跑证据索引的测试和示例。日常开发直接验证当前源码，发布审计结果见[验证摘要](engineering/verification.md)。
+<a id="refactor"></a>
+
+### 第二批重构已落地，哪些部分可以继续？
+
+[首批](engineering/reference-handoff.md)移植两个基础库并导出文档索引。[第二批](engineering/evidence-verification.md)完成五个语义包，增加独立的工程验证工具。以下按每项能力分别决定何时继续。
+
+| 工作 | 何时动手 | 何时继续或停下 |
+| --- | --- | --- |
+| 两个基础库和五个语义包 | 已使用 `core` 和 `alloc`，保留公开接口 | 运行 `cargo xtask run build-no-std lint-no-std` 及主机回归。设备链接和运行仍待验证 |
+| 从计算机制到 `meros` | 完整入口首先受 `meros-derivation` 阻挡，接着按普通依赖处理 `meros-store` 及调用方。线程运行时继续使用 `std` | [类型注册表](engineering/evidence-verification.md#cost)的两种普通查询在大样本上变慢，须在真实负载复核。单独测编解码注册表。承诺设备支持前须实际链接并运行 |
+| `meros-proto` 参考实现 | 已接入[文档索引](../tools/evidence-index/README.md#handoff)和[测试执行](../tools/meros-evidence/README.md) | 对同一份真实回执分别用原生工具、独立读者复算。测量适配量、丢失后的恢复和错误诊断。保留应用对调度与重试的决定权 |
+| 整体调整包边界或冻结协议 | 两个独立真实消费者分别证明同一缺口，并且现有组合无法更便宜地解决后，再按每个公共能力决定 | 给出需要迁移的调用方、可删除的路径、兼容与拒绝用例。涉及冻结行为先做 Stage A 裁决。缺少收益时保留原包结构 |
+
+这几项可以独立验收。底层包的移植无需等待协议定稿，独立交付也无需先改造整个 Store。
+
+<a id="libmeros"></a>
+
+### libmeros · 换一个环境，换一种数据来源
+
+目标是保留[现有模块的分工](engineering/architecture.md#overview)，让宿主按操作选用能力。[设计提案](proposals/libmeros.md)说明从哪里拆开读取、计算和提交。
+
+| 顺序 | 下一步怎样验证 | 通过条件与停止条件 |
+| --- | --- | --- |
+| 1　隔离宿主依赖 | 先以 `no_std + alloc` 构建默认计算库，保留启用 `runtime` 的主机对照。记录目标、特性、分配器及原子操作要求，比较两处注册表的查找和内存开销 | 库和实际调用它的程序分别构建。核对主机可观察行为与代价。只有库编译记录时，结论止于该目标的编译可行性 |
+| 2　复用只读计算 | 从引用闭包开始，再加一项按实例计数的操作。先读 Store 和文件，再选择持有真实数据的应用，对照原生查询、直接读视图和导入 Store | 对同一范围逐项核对答案、错误和失效，计入读取次数、复制量、建索引与更新成本。若现有迭代器或原生查询更合适，保留应用写法 |
+| 3　确认哪些能力值得公开 | 让另一位使用者只依赖所需的读取或校验能力，记录还要引入哪些无关模块、实现哪些用不到的方法 | 能删掉重复实现且不分散写入权威，才评议公共接口。平台支持、无堆实现、独立发包各按[条件性方向](#conditional)判断 |
+
+<a id="proto"></a>
+<a id="主线--让第三个程序接手"></a>
+
+### Meros Proto · 让第三个程序接手
+
+[本地参考实现](../tools/meros-proto/README.md)已在两个工具中复用有界读写和角色引用检查。前者交付路径，后者交付测试观察。两端仍各自解释范围和有效性。[回放](engineering/evidence-verification.md#replay)中若有更新的计划，离线程序需要调度方的新答复。下一步要检验现有记录图能否降低跨程序对照与恢复的总成本，保留只凭文字约定实现的对照端。
+
+| 顺序 | 要交付什么 | 什么时候算通过 | 什么情况下停在这一层 |
+| --- | --- | --- | --- |
+| 1　只读交接 | 一份能离线复查的结果，一页独立实现题，成功和拒绝样本 | 更换提供者、筛选器、读者，无逐对转换。核对实际记录、引用、失败和重放。加入一个题面没指定的用途 | 通用 JSON 与现有工具已足够，就只保留应用约定 |
+| 2　继续引用 | 一份评审可以指向原结果中某一条具体关系，另一个工具能查为何需要复核 | 两个同端点实例分开。换输入、重命名、撤去一份证据、停机重建后，旧判断仍可定位，当前适用性另行检查 | 只有一个领域需要的身份或评审规则，留在该领域 |
+| 3　交付提议 | 对一类确实依赖外部说明的工作计划，试验由应用明确记录输入前提 | 缺页、换说明、换归属、权限撤回、上游失败、丢失回执及重复请求分别核验。无关编辑不应一概使计划失效 | 只读用途到此无需实现写入。跨系统不能保证的原子性要明确标出 |
+| 4　持续使用 | 让一个只关心最新状态的读者和一个逐笔复查的读者分别追赶 | 重建和增量结果对照一致。测启动、持续延迟、峰值内存、积压与恢复，说明丢失依据时如何重新同步 | 完整重读已经足够便宜，就不添加订阅、增量格式或常驻进程 |
+
+### 从哪些实际用途开始
+
+- **公开的对接题。** 两个实现者只读[引用与评审的文字约定](proposals/proto-trial.md#task)。各自选数据，封存实现后才交换样本。检查同端点的两条引用只评一条、相同的两份评审不能合并、未被选中的坏记录也要拒绝。[首轮本地对照](proposals/proto-trial.md#trial-report)只回答这道题的约定是否足以互接。
+- **第一轮已有实测。** [从一条规范追到一次断言](engineering/read-only-composition.md)对照两份规范、六个实际集成测试目标。73 个不同用例都有具名通过记录，其中 3 个逐项复核了断言支持的判断。只改规范正文，旧测试仍可能通过。读者须分开报告提及、运行和证据适用性。原生输出加 SQLite 在成功基线上可完成基础关联，按来源解释数据和核对断言仍有成本。
+- **第二轮只读实测。** [查应运行却缺结果的用例](engineering/test-result-gaps.md)复用了六个测试目标。按目标运行与逐例执行得到相同的 73 份通过记录。用 jq 列出已见结果，用独立 Rust 和 SQLite 读者找缺口。更换提供方式不必改读者，解析原生日志、核对数量和确认构建来源的工作仍在。
+- **第三轮只读实测。** [六批重试](engineering/batch-replay.md)把单轮的 73 项计划扩展到两个输入版本和 15 次批次尝试。两位读者都能保留被取代的结果，按调度清单重建当前判断。实验仍依赖完整可信的调度清单。
+- **第四轮只读实测。** [计划也会过时](engineering/plan-replay.md)。离线时能识别中间缺口，缺失最后一次签发时只能报告已知时点。向计划方核对后，两位读者都能恢复。按用例复查少跑了 19 次，恢复当前判断却要多取一份回执。
+- **待验证的写入用途。** 在 mcbtodo 的独立测试工作区尝试从说明生成草稿。保存前检查上游是否成功。采纳时由工作区重查本次声明的依据与权限。比较按整个工作区版本拒绝和按实际依赖复核的差别。草稿格式、权限与持久决定仍归应用。
+
+评估时与普通映射、现有命令或 SQL 做同题对照。报告新增一个读者改了多少原程序，哪些转换、身份检查或恢复代码能真正删除，哪些复杂度只是搬了位置。两份为同一题写的实现不能充当两个独立真实产品。跨领域复用若只剩下一个普通数据格式，应优先沿用它。
+
+<a id="joint-trial"></a>
+
+### 联合试验 · 从同一个 Store 出发，走完两条路
+
+**已完成第一轮。** [联合试验](engineering/joint-trial.md)把[只读视图](engineering/portable-computation.md#views)和[独立对接题](proposals/proto-trial.md#trial-report)接了起来。每组从同一次提交后的快照出发。Store 先筛选再导出，与提供者退出后由两个独立程序筛选全量交付，在 16 组输入上逐字段一致。SQLite 对照也得到相同的材料和全量计数。
+
+[两份库的对照](engineering/joint-trial.md#coverage)说明下一步为何要检查范围。一次筛选可以保留全部评审，同时丢掉未被评审的引用。即使输出逐字节相同，「哪些引用尚未评审」的答案仍会不同。[失败试验](engineering/joint-trial.md#failures)还把单值导出、整份校验和管道发布分别定位到发送者、读者和调用方。
+
+**第二轮把缺失的含义交给实际用途检验。** [两次执行](engineering/test-result-gaps.md#results)交付相同的 72 条通过记录，只有计划为 73 项的那次缺了一项。换成只交付成功项、日志丢行或上游失败，读者把看不到的用例列为未知。明确忽略、断言失败和缺结果分别报告。另有[跨副本对照](engineering/test-result-gaps.md#roots)发现，从一个副本启动的测试还可能在读另一个副本的文件。
+
+**第三轮完成分批回放。** 同一项测试失败后重试成功，把首次失败最后送到，两套读者都能重建失败与恢复。整份消息重复一遍也没有增加执行次数。[保持结果文件不动，只更新调度清单](engineering/batch-replay.md#validity)，刚刚签发的八项复查使当前判断从 73 项通过变为 65 项通过、8 项待定。旧结果可以证明之前的尝试发生过。
+
+**第四轮把调度清单也拆开交付。** [六条变更](engineering/plan-replay.md#replay)有 64 种收取组合，离线能在其中 57 种发现中间缺口。另有 6 种缺了尾部但看起来连续，1 种完全齐备。拿到计划方本次确认的版本，才能区分这七种情况。
+
+**四轮对照已用于首批验收。** [逐轮记录](engineering/reference-handoff.md#replay)区分新库执行的工作和应用保留的判断。继续从两个方面检查复用成本。
+
+1. 文档索引读者拿到文件后，分别核对当时的反向链接和今天的输入。另一个实际应用应有自己的任务与采纳规则，单独记录它能复用什么。
+2. 测试复查工具分别保留整批与指定用例两种方案，比较[执行和恢复成本](engineering/plan-replay.md#cost)。用同一批反例检查复用实现是否仍能报告未知、缺失、换代和冲突。两套试验程序不能代替两项真实应用证据。
+
+### 每一轮都保留的工程验证
+
+1. **实现可替换。** 用同一批输入检查直接读存储和选择查询引擎两条路径。包括未知模式配空列表、未注册类型的错误优先级、事务未结束时导出、失败后状态和回滚后的恢复。以[现行标准](../specs/README.md)为准。先修已有契约差异，不能依靠协议层掩盖。
+2. **持续更新与恢复。** 扩大工作区和文档集，比较常驻索引与每次恢复。两边都同步保存，覆盖写入失败、备份回退、过载、长时间离线和世代变化。分别计量文件投影和 SQLite 工作区。现有命令、日志与复现条件见[性能记录](engineering/performance-matrix.md)。
+3. **按需物化。** 先量读取与写入比例、首次构图、更新后首读及失效成本，再比较扫描、专用索引、容量受限的缓存和增量维护。只有完整范围才能从缺失推断移除，权限过滤后仍要核对可见结果。
+4. **发布与迁移。** 区分行为契约、包版本、状态格式和应用对接约定。发布时核对实际改动、迁移说明和 `cargo xtask published-audit`，用发布包复跑文档索引测试和示例。日常修改按[验证指南](engineering/verification.md)检验当前源码。
 
 ## Conditional
 
-以下方向只有在真实消费者证据出现、且经 Stage A 裁决（若涉及 Core）后才考虑；当前不实施，也不预先为它们增加 Core 抽象、crate 或协议。参考应用方向的两份提案（[SRS-001](proposals/meros-dynamic-requirements.md)、[SAD-001](proposals/meros-dynamic-engineering.md)，Status: Proposal）列在 L3 行与 `docs/proposals/`，未采纳、不构成当前要求。
+**以下方向尚未采纳，也没有排定实施。** Next 中的应用试验不自动授权新增标准。表里的条件说明何时值得重新评估。要有真实应用的证据；涉及 Core 的变化还要先做 Stage A 裁决。新增 Core 抽象、软件包、专用语言或协议必须同时满足[设计哲学的两项发布条件](philosophy.md)：至少两个独立真实消费者遇到同一问题，而且现有能力在应用层组合起来无法更便宜地解决。证据不足时不预建这些组件。
 
-直接支持计数无法解释递归证明。若出现真实的跨层撤回需求，先验证替代路径、循环支持与全量重建的等价性，再决定是否扩展推导引擎。当前接口边界见 [API 分工](engineering/api-friction.md) 与[关系建模教程](guides/relation-modeling.md)。
-
-| 方向 | 触发条件与边界 | 相关记录 |
-| --- | --- | --- |
-| Core in-place relation replacement | 只有出现需要保留被替换关系身份、且现有事务组合无法满足的需求时才重新评估 | [API Friction](engineering/api-friction.md)、[关系建模教程](guides/relation-modeling.md) |
-| ChangeSet push / subscription | 真实消费者需要持久化逐变更历史与推送；不提前建设 Event Bus 或回调协议 | [stage-a-change-observation.md](archive/decisions/stage-a-change-observation.md)、[stage-a-v0.2-mechanisms.md](archive/decisions/stage-a-v0.2-mechanisms.md) |
-| Durable backend / WAL / crash-recovery protocol | L2/L3 消费者需要崩溃耐久提交或并发写者；CSR v1 保持为快照格式，不扩张为 WAL | [v0.1 发布说明](releases/v0.1.md)、[runtime-and-compiler.md](archive/history/runtime-and-compiler.md)（历史提案） |
-| Dynamic Scope persistence | 只允许显式 `PredicateKey + Version + Parameters` 描述符；不得序列化闭包或引入过早的通用 DSL；需新 Stage A 裁决 | [v0.1 发布说明](releases/v0.1.md)、[设计哲学](philosophy.md) |
-| Open cross-language exchange format | 只有外部语言/系统消费者确需公开交换格式，且 CSR v1 内部快照不能满足时；需 Stage A 裁决 | [stage-a-v0.2-mechanisms.md](archive/decisions/stage-a-v0.2-mechanisms.md) |
-| Global / cross-store identity merge | 跨 Store/设备身份必须声明权威范围、生命周期与转换规则；Core 本地 `ObjectId` 永不自动成为全局身份，永不自动合并 | [设计哲学](philosophy.md)、[操作边界指南](guides/operating-boundaries.md)、[specs/codec-and-identity.md](../specs/codec-and-identity.md) |
-| Sync / concurrent backend | 出现并发查询/写入守护进程等真实需求，且单所有者线程/外部同步不足时；当前 `Store` 为 `!Sync`、单写者 | [L2 Vertical Consumer Validation](../tools/projection-prototype/docs/l2-validation.md)、[操作边界指南](guides/operating-boundaries.md)、[API Friction](engineering/api-friction.md) |
-| L3 distributed runtime / Workflow / Agent / service semantics | 独立上层运行时/服务需求；不进入 Core，也不替代 L1 冻结语义 | [meros-dynamic-requirements.md](proposals/meros-dynamic-requirements.md)（Proposal）、[meros-dynamic-engineering.md](proposals/meros-dynamic-engineering.md)（Proposal） |
+| 想进一步做到什么 | 先要证明什么，今天的边界在哪里 |
+| --- | --- |
+| 承诺某个裸机平台可用，或进一步做到无堆 | 先有实际宿主、负载和资源预算。在目标上链接并执行，测体积、峰值及错误行为。若要求无堆，再验证固定容量、临时空间、超限时的可观察结果与恢复能力。见[宿主分工](proposals/libmeros.md#host)。 |
+| 发布 `libmeros` 独立包、通用视图或 `meros-proto` 参考库 | 分别举证现有包入口、借用与应用层组合留下的缺口。说明可删的专用代码、独立依赖的使用者、模块方向、兼容测试与迁移成本。只需内部调整时维持现有包结构。协议是否定稿另行评议。 |
+| 改一条关系，同时保留它原来的编号 | 确实需要让外部引用继续指向**已改变**的关系，且现有事务组合做不到。今天可以保留没变的链接，整组替换会发新编号。见[接口分工](engineering/api-friction.md)和[关系建模](guides/relation-modeling.md)。 |
+| 撤销一条依赖后，自动撤回所有失去依据的间接结论 | 先有跨多层撤回的实际需求，再用完整重建核对有替代路径、循环支持等情况。直接支持的计数只管一步，不能证明一条递归推导仍成立。见[接口分工](engineering/api-friction.md)。 |
+| 持久保存每次变化，主动推送给订阅者 | 只有应用确实需要逐次历史和持久推送，才考虑增加推送机制或回调协议。当前回放窗口代替不了它。见[变更观测裁决](archive/decisions/stage-a-change-observation.md)与[后续机制裁决](archive/decisions/stage-a-v0.2-mechanisms.md)。 |
+| 提交后即使崩溃也不丢数据 | 应用或服务需要崩溃后仍有效的提交，或需要多个写入者共同更新时，再评估专门的存储后端和恢复协议。CSR v1 仍是快照格式，不充当先记修改再落盘的预写日志（WAL）。见[v0.1 边界](releases/v0.1.md)与[历史运行时方案](archive/history/runtime-and-compiler.md)。 |
+| 把动态集合的筛选条件也存下来 | 必须另行裁决，只考虑明确记录条件名称、版本和参数（`PredicateKey + Version + Parameters`）。不保存任意程序代码，也不提前设计一门通用规则语言。见[v0.1 边界](releases/v0.1.md)和[设计哲学](philosophy.md)。 |
+| 发布公共的跨程序或跨语言交互契约 | 在两种独立的实际应用中找出共同缺口，证明现有应用导出、成熟格式和库内组合无法更便宜地解决。先列出能删除的逐对转换、独立实现、兼容与拒绝样本，再确定最小公共部分。参见[Proto 提案](proposals/meros-proto.md)、[早期裁决](archive/decisions/stage-a-v0.2-mechanisms.md)。CSR v1 仍用于受控状态保存与恢复。 |
+| 跨库、跨设备认定和合并同一对象 | 要明确谁有权发号、编号何时有效、如何转换和解决冲突。本地编号 `ObjectId` 不会自动成为全局编号，也不会自动合并。见[设计哲学](philosophy.md)、[操作边界](guides/operating-boundaries.md)和[身份契约](../specs/codec-and-identity.md)。 |
+| 让多个线程直接并行读写同一个库 | 要有常驻服务等真实并发需求，且单线程持有或外部加锁已经不够用。默认 `Store` 和 `DefaultMerosCore` 不能直接在线程间共享引用（Rust 中记作 `!Sync`），仍是单写者。见[原型验证](../tools/projection-prototype/docs/l2-validation.md)、[操作边界](guides/operating-boundaries.md)和[接口分工](engineering/api-friction.md)。 |
+| 跨机器分配工作、驱动工作流或智能助手（Agent） | 有独立运行服务的需求后，在应用之上的系统能力层（L3）评估。它不进入 Core，也不取代已冻结的基础行为。[需求提案 SRS-001](proposals/meros-dynamic-requirements.md)和[工程提案 SAD-001](proposals/meros-dynamic-engineering.md)都是参考应用设想，**两份提案均未采纳**。 |
 
 ## Archive
 
-已完成并冻结的历史设计、验证记录、工程记录与 PoC 保存在 [`docs/archive/`](archive/README.md)，不构成当前要求，也不随当前实现更新；包含原始 Bootstrap、M-009 跨领域验证、Stage A 裁决记录、v0.1 Release Gate、历史工程体系（MEAS-001）与归档 PoC。待审查提案见 [`docs/proposals/`](proposals/meros-dynamic-requirements.md)，当前语义仍以 [`specs/`](../specs/README.md) 为准。
+**想知道为什么当时这样选**，从[历史索引](archive/README.md)进入。那里保留最初的设计动机（Bootstrap）、三领域验证（M-009）、历次语义裁决过程、v0.1 发布验收、早期工程方案（MEAS-001）与验证原型。记录只反映当时的代码和测量条件，不随主线更新。
+
+要判断今天程序必须遵守什么，以[现行规范](../specs/README.md)为准；要理解取舍，看[设计哲学](philosophy.md)；要按使用目标找示例，回到[文档目录](README.md)。

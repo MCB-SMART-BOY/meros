@@ -277,9 +277,20 @@ fn replay_ns(window: &Window, cursor: Revision) -> u128 {
 }
 
 impl Case {
-    fn step(&mut self, facade: bool, reverse: bool, label: &str) {
+    // The fixture inserts nodes in label order. Compare labels across stores;
+    // verify checks relation identities against each store's own history.
+    fn endpoints(&self) -> impl Iterator<Item = (usize, usize)> {
+        let label = |id| *self.store.get::<usize>(id).unwrap();
+        self.before.keys().map(move |&(s, t)| (label(s), label(t)))
+    }
+
+    // Unlabelled steps run the same edit, propagation and checks without timing.
+    // Return the number of count-table writes, not the number of changed edges.
+    fn step(&mut self, facade: bool, reverse: bool, label: &str) -> usize {
+        let timer = || (!label.is_empty()).then(Instant::now);
+        let elapsed = |start: Option<Instant>| start.map_or(0, |t| t.elapsed().as_nanos());
         let rows = if reverse { &self.undo } else { &self.forward };
-        let start = Instant::now();
+        let start = timer();
         let receipt = if facade {
             commit(&mut self.store, |tx| -> Result<_, ReconcileError> {
                 LINKS.reconcile_batch(tx, rows.iter().map(|(s, t)| (*s, t.iter().copied())))
@@ -288,10 +299,10 @@ impl Case {
         } else {
             commit(&mut self.store, |tx| local(tx, rows)).unwrap()
         };
-        let edit_ns = start.elapsed().as_nanos();
-        let start = Instant::now();
+        let edit_ns = elapsed(start);
+        let start = timer();
         let (flips, writes) = propagate(&receipt.value, &mut self.counts, facade);
-        let support_ns = start.elapsed().as_nanos();
+        let support_ns = elapsed(start);
         let changed = receipt.changed();
         let base = receipt.base_revision;
         let version = receipt.revision;
@@ -302,17 +313,17 @@ impl Case {
         verify(&self.before, &after, rows, diff, &self.counts, flips);
         self.before = after;
         let receipt_bytes = size_of_val(diff) + allocated_edges(diff);
-        let start = Instant::now();
+        let start = timer();
         if changed {
             self.window.publish(base, version, receipt.value).unwrap();
         }
-        let publish_ns = start.elapsed().as_nanos();
+        let publish_ns = elapsed(start);
         let w = &self.window;
         assert_eq!(version, w.version());
         assert_eq!(w.since(base).unwrap().len(), usize::from(changed));
         assert_eq!(w.since(version).unwrap().len(), 0);
         if label.is_empty() {
-            return;
+            return writes;
         }
         let oldest = Revision::from_raw(version.as_u64() - w.len() as u64);
         let retained = w.since(oldest).unwrap();
@@ -331,6 +342,7 @@ impl Case {
         println!(
             "{label},{edges},{old_rows},{input},{removed},{added},{writes},{flipped},{edit_ns},{support_ns},{publish_ns},{latest_ns},{replay_ns},{csr_bytes},{receipt_bytes},{window_bytes},{count_rows}"
         );
+        writes
     }
 }
 
@@ -370,7 +382,7 @@ fn main() {
                     graph.step(facade, false, &label);
                     graph.step(facade, true, "");
                 }
-                assert_eq!(local.before, meros.before);
+                assert!(local.endpoints().eq(meros.endpoints()));
             }
         }
     }
@@ -378,5 +390,42 @@ fn main() {
         && let Some(peak) = status.lines().find(|l| l.starts_with("VmHWM:"))
     {
         eprintln!("relation_propagation including both stores and oracles: {peak}");
+    }
+}
+
+#[test]
+fn transfer_replaces_both_edges_without_changing_target_support() {
+    let mut local = fixture("fan_out", "transfer", 4);
+    let mut meros = fixture("fan_out", "transfer", 4);
+    for (reverse, source) in [(false, 1), (true, 0)] {
+        // The reference removes and restores each count; Meros nets them out.
+        for (graph, facade, writes) in [(&mut local, false, 4), (&mut meros, true, 0)] {
+            let base = graph.store.revision();
+            let counts = graph.counts.clone();
+            assert_eq!(graph.step(facade, reverse, ""), writes);
+            assert_eq!(graph.counts, counts);
+
+            // step's full-graph oracle checks fresh IDs even on the return trip.
+            let batch = graph.window.since(base).unwrap().next().unwrap();
+            assert_eq!(batch.version, base.after_one_advance());
+            assert_eq!((batch.value.removed.len(), batch.value.added.len()), (2, 2));
+        }
+        assert!(local.endpoints().eq([(source, 2), (source, 3)]));
+        assert!(local.endpoints().eq(meros.endpoints()));
+    }
+}
+
+#[test]
+fn cancel_coalesces_before_either_strategy_writes() {
+    for facade in [false, true] {
+        let mut graph = fixture("fan_out", "cancel", 4);
+        let initial = graph.before.clone();
+        let base = graph.store.revision();
+        for reverse in [false, true] {
+            assert_eq!(graph.step(facade, reverse, ""), 0);
+            assert_eq!(graph.before, initial);
+            assert_eq!(graph.store.revision(), base);
+            assert!(graph.window.is_empty());
+        }
     }
 }

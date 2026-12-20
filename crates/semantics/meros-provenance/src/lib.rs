@@ -1,7 +1,8 @@
 //! Explicit provenance tags; source cannot be inferred and is always supplied by callers.
 #![forbid(unsafe_code)]
+#![no_std]
 
-use std::fmt;
+use core::fmt;
 
 use meros_types::MerosError;
 

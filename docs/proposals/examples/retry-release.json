@@ -1,0 +1,104 @@
+{
+  "checkpoint": {
+    "batches": {
+      "release_metadata": [
+        "c073"
+      ]
+    },
+    "current": "0e2fdd6116274a50a8a84f56f45b8b21-now",
+    "issued": [
+      {
+        "batch": "release_metadata",
+        "build": "2731ccb244e27fa71bd07d91781be7705d8beea6daddab15f1423175c79ba165",
+        "id": "0e2fdd6116274a50a8a84f56f45b8b21.old-release_metadata",
+        "run": "0e2fdd6116274a50a8a84f56f45b8b21-old",
+        "seq": 1
+      },
+      {
+        "batch": "release_metadata",
+        "build": "e3527007f874952c59bd601239b70410799d7cee173e191001ee7ee2a0bac9e7",
+        "id": "0e2fdd6116274a50a8a84f56f45b8b21.now-release_metadata",
+        "run": "0e2fdd6116274a50a8a84f56f45b8b21-now",
+        "seq": 1
+      },
+      {
+        "batch": "release_metadata",
+        "build": "e3527007f874952c59bd601239b70410799d7cee173e191001ee7ee2a0bac9e7",
+        "id": "0e2fdd6116274a50a8a84f56f45b8b21.retry-release",
+        "run": "0e2fdd6116274a50a8a84f56f45b8b21-now",
+        "seq": 2
+      }
+    ],
+    "runs": {
+      "0e2fdd6116274a50a8a84f56f45b8b21-now": "46a200c07ac1011463026bf878876c282bbffad80f77bf6afdc1c8ac32c20cfa",
+      "0e2fdd6116274a50a8a84f56f45b8b21-old": "e1d0180a78209ebc258d4b0ad81b4eb05552f594d3a1af715f83ea61633a6b3a"
+    },
+    "version": "schedule/1"
+  },
+  "events": [
+    {
+      "attempt": "0e2fdd6116274a50a8a84f56f45b8b21.old-release_metadata",
+      "build": "2731ccb244e27fa71bd07d91781be7705d8beea6daddab15f1423175c79ba165",
+      "case": "c073",
+      "kind": "result",
+      "snapshot": "e1d0180a78209ebc258d4b0ad81b4eb05552f594d3a1af715f83ea61633a6b3a",
+      "status": "pass"
+    },
+    {
+      "attempt": "0e2fdd6116274a50a8a84f56f45b8b21.old-release_metadata",
+      "build": "2731ccb244e27fa71bd07d91781be7705d8beea6daddab15f1423175c79ba165",
+      "count": 1,
+      "kind": "end",
+      "snapshot": "e1d0180a78209ebc258d4b0ad81b4eb05552f594d3a1af715f83ea61633a6b3a",
+      "state": "finished"
+    },
+    {
+      "attempt": "0e2fdd6116274a50a8a84f56f45b8b21.retry-release",
+      "build": "e3527007f874952c59bd601239b70410799d7cee173e191001ee7ee2a0bac9e7",
+      "case": "c073",
+      "kind": "result",
+      "snapshot": "46a200c07ac1011463026bf878876c282bbffad80f77bf6afdc1c8ac32c20cfa",
+      "status": "pass"
+    },
+    {
+      "attempt": "0e2fdd6116274a50a8a84f56f45b8b21.retry-release",
+      "build": "e3527007f874952c59bd601239b70410799d7cee173e191001ee7ee2a0bac9e7",
+      "count": 1,
+      "kind": "end",
+      "snapshot": "46a200c07ac1011463026bf878876c282bbffad80f77bf6afdc1c8ac32c20cfa",
+      "state": "finished"
+    },
+    {
+      "attempt": "0e2fdd6116274a50a8a84f56f45b8b21.now-release_metadata",
+      "build": "e3527007f874952c59bd601239b70410799d7cee173e191001ee7ee2a0bac9e7",
+      "case": "c073",
+      "kind": "result",
+      "snapshot": "46a200c07ac1011463026bf878876c282bbffad80f77bf6afdc1c8ac32c20cfa",
+      "status": "fail"
+    },
+    {
+      "attempt": "0e2fdd6116274a50a8a84f56f45b8b21.now-release_metadata",
+      "build": "e3527007f874952c59bd601239b70410799d7cee173e191001ee7ee2a0bac9e7",
+      "count": 1,
+      "kind": "end",
+      "snapshot": "46a200c07ac1011463026bf878876c282bbffad80f77bf6afdc1c8ac32c20cfa",
+      "state": "finished"
+    },
+    {
+      "attempt": "0e2fdd6116274a50a8a84f56f45b8b21.now-release_metadata",
+      "build": "e3527007f874952c59bd601239b70410799d7cee173e191001ee7ee2a0bac9e7",
+      "case": "c073",
+      "kind": "result",
+      "snapshot": "46a200c07ac1011463026bf878876c282bbffad80f77bf6afdc1c8ac32c20cfa",
+      "status": "fail"
+    },
+    {
+      "attempt": "0e2fdd6116274a50a8a84f56f45b8b21.now-release_metadata",
+      "build": "e3527007f874952c59bd601239b70410799d7cee173e191001ee7ee2a0bac9e7",
+      "count": 1,
+      "kind": "end",
+      "snapshot": "46a200c07ac1011463026bf878876c282bbffad80f77bf6afdc1c8ac32c20cfa",
+      "state": "finished"
+    }
+  ]
+}

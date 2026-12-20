@@ -5,6 +5,7 @@
 //! relation integrity, transactions and CSR recovery.
 #![forbid(unsafe_code)]
 
+pub mod handoff;
 pub mod model;
 pub mod state;
 

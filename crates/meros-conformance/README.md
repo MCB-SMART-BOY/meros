@@ -1,10 +1,18 @@
 # meros-conformance
 
-Test implementations against the public contracts. Add this crate as a development dependency and start with `run_store_conformance::<YourStore>()` for a transactional backend. Inspect all three fields of `ConformanceReport`. A successful `is_success()` only means that `failed` is empty. Check `skipped` before claiming a capability.
+Suppose one transaction creates a task, adds it to a group and links it to an owner. If the transaction fails, all three changes must disappear together. How do you check a new storage implementation without looking at its internals? This crate runs the same checks through the public Rust interfaces. Passing those checks is evidence of **conformance** to the behavior callers rely on.
 
-Use `run_query_conformance`, `run_derivation_conformance` or `run_codec_conformance` for component replacements. The independent `SnapshotStore` fixture implements rollback by snapshot so a test can run without the default memory backend. Runtime dependencies are public contracts only.
+Add `meros-conformance` as a **development dependency** when implementing a replacement. Application code that just uses [meros](https://crates.io/crates/meros) does not need it. The suites depend only on the contract crates. `SnapshotStore` is an independent test store that saves a copy for rollback instead of using the default store's undo log.
 
-Run `cargo test --locked -p meros-conformance --test composition` from the repository root and inspect [composition.rs](tests/composition.rs) for a complete setup.
+## Start with the behavior you need
+
+From the repository root, run `cargo test --locked -p meros-conformance --test composition`. In [composition.rs](tests/composition.rs), find `memory_and_snapshot_stores_share_the_same_conformance_suite` to see how Rust tests supply different types to one suite.
+
+- For a store that supports all-or-nothing edits, start with `run_store_conformance::<YourStore>()`. Replace `YourStore` with your type. The suite uses `Default` to create an empty store and checks objects, link rules, groups, relations, origin tags and transactions. If the store also calculates group membership from a function, call `run_dynamic_scope_conformance` separately.
+- For a new query or derivation algorithm, pass the store and implementation types to `run_query_conformance` or `run_derivation_conformance`. For a snapshot format, `run_codec_conformance` supplies `SnapshotStore` as the source of data.
+- Also exercise the real entry point. For example, `core.objects_of_type(...)` calls the query engine selected by the builder. A direct store read would miss a wiring error.
+
+Read `ConformanceReport.passed` for the checks actually run. `is_success()` means only that `failed` is empty. Inspect `skipped` too: the current [report builder](src/lib.rs) also puts a description of the implementation there. A declared capability is not a passed test. Match the report to the [suite list](../../docs/architecture/compatibility.md) before claiming coverage.
 
 ## Standard and conformance
 

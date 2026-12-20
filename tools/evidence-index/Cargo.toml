@@ -11,6 +11,8 @@ publish = false
 
 [dependencies]
 meros = { path = "../../crates/meros" }
+meros-proto = { path = "../meros-proto" }
+serde = { version = "1", features = ["derive"] }
 
 [lints.rust]
 unsafe_code = "forbid"
