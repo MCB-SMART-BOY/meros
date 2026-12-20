@@ -11,7 +11,7 @@
 | 要核对的承诺 | 去哪里查 |
 | --- | --- |
 | 替换 Store 或查询实现后，可观察行为是否相同 | 本文的标准版本、能力、依赖方向与一致性测试 |
-| 同一组模块能否移到另一个运行环境 | [默认入口和依赖的交叉编译](../engineering/facade-store.md#portable)、[最小固件的链接和模拟运行](../engineering/facade-store.md#firmware)与[不同堆预算下的读写和回滚](../engineering/budgets-routes.md#heap)。实板仍需单独验证 |
+| 同一组模块能否移到另一个运行环境 | [默认入口和依赖的交叉编译](../engineering/facade-store.md#portable)、[最小固件的链接和模拟运行](../engineering/facade-store.md#firmware)、[不同堆预算下的读写和回滚](../engineering/budgets-routes.md#heap)与[写入预留遭拒后的提交](../engineering/admission-coverage.md#refusal)。实板仍需单独验证 |
 | 进程外的读者能否接手输出并保留指定计算 | [当前的应用输出](../guides/compose.md)、[候选的程序匹配规则](../proposals/meros-proto.md#match)与[交付保留条件](../proposals/meros-proto.md#preservation)。读者可以不用这些 Rust 包 |
 
 ## 换一种存储，先查哪几列？
@@ -118,6 +118,8 @@ cargo test --locked -p meros-conformance --test composition
 [76 项计划](../engineering/store-refresh.md#plans)只覆盖选入的函数。它直接查 Store，在 `IndexedQuery::involving_role` 漏掉首条入边时仍可全部通过。[独立消费者](../engineering/facade-store.md#consumer)走所选的查询引擎，对两棵树的 576 个节点逐一核对入边。这个反例说明，判断替换是否成功，先要确认调用实际经过哪一个实现。
 
 [`ScanQuery`](../../benchmarks/meros-equivalent-control/examples/route_evidence/scan.rs) 给出了只声明 `query.base` 的替代实现。它扫描关系绑定来查入边。`cargo xtask run control-tests` 会让它分别配合 `Store` 和 `SnapshotStore` 运行 `run_query_conformance`。还要核对[调用方的实际读取入口](../engineering/budgets-routes.md#routes)。让链的调用方绕过引擎直接读 Store，32 次读取的答案都正确，两个引擎的调用次数却都是零。
+
+**确认检查范围。** 对照[可执行程序的调用方清单](../engineering/admission-coverage.md#discovery)和[登记的路径](../../tools/meros-audit/routes.json)。临时加进分派表的星形图调用方即使读对了全部入边，也要补登记才能通过。另一个调用方按输入条件分流时，逐入口计数能发现只有部分读取经过了指定实现。[扩大补跑](../engineering/admission-coverage.md#refresh)用于查明受影响的范围，已有模块的一致性检查仍需保留。
 
 <a id="standard-versions"></a>
 ## 怎样从标准查到具体规则？

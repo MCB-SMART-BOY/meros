@@ -2,6 +2,9 @@
 
 ## 开发中
 
+- [写入预算实验](../engineering/admission-coverage.md#heap)新增 `cargo xtask smoke firmware-admission`。216 组中 110 组按原批量提交，106 组写前拒绝且成功完成另一笔小事务。连续预留有保守拒绝，低估预算仍可能耗尽。
+- [依赖核对](../engineering/admission-coverage.md#discovery)保留两份测试计划，增加独立调度表和按测试隔离的 LLVM 观察。`cargo xtask smoke verify-guard` 检查当前清单，`cargo xtask smoke audit-guard` 在临时副本中验证 14 组补跑。
+
 - [RISC-V 固件](../engineering/budgets-routes.md#heap)改用可回收分配器。新增 `cargo xtask smoke firmware-budgets`，核对九档堆预算和一次额外的事务内耗尽，对可继续执行的回滚和终止分开记录。
 - 保留 73 项和 76 项计划。引入可替换的 [`ScanQuery` 示例](../../benchmarks/meros-equivalent-control/examples/route_evidence/scan.rs)，`cargo xtask smoke verify-route-evidence` 将实际读取入口纳入主机 CI。`cargo xtask smoke audit-routes` 对照[13 组补跑](../engineering/budgets-routes.md#refresh)，其中会话文件单独变更从 35 项缩到 4 项。
 

@@ -1,7 +1,7 @@
 //! Trusted local collection. Only this binary executes Cargo or visits sources.
 use meros_audit::{
-    Basis, COMPONENTS, CONSUMER, Capture, DYNAMIC, Inputs, LIMIT, Result, SESSION, STORE,
-    Selection, digest, read_routes, route_component,
+    Basis, COMPONENTS, CONSUMER, Capture, DYNAMIC, Guard, Inputs, LIMIT, Result, SESSION, STORE,
+    Selection, digest, read_routes, route_component, trace_receipt,
 };
 use meros_proto::{read_object, write_json};
 use std::{
@@ -184,7 +184,16 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
             Ok(Vec::new())
         }
     };
-    let routes = if selection.includes_routes() {
+    let mut guard = None;
+    let routes = if selection.includes_guard() {
+        let (observed, routes) = Guard::discover(
+            &invoke(ROUTE_TOOL, &["--inventory"])?,
+            &fs::read(root.join("tools/meros-audit/routes.json"))?,
+            &fs::read(root.join("tools/meros-audit/route-policy.json"))?,
+        )?;
+        guard = Some(observed);
+        routes
+    } else if selection.includes_routes() {
         selection
             .check_route_policy(&fs::read(root.join("tools/meros-audit/route-policy.json"))?)?;
         read_routes(fs::File::open(root.join("tools/meros-audit/routes.json"))?)?
@@ -217,6 +226,7 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
         return Err("rebuild the collector or restore the selected test sources and policy".into());
     }
     Ok(Inputs {
+        guard,
         routes,
         originals,
         documents,
@@ -240,7 +250,9 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
 fn invoke(tool: &str, args: &[&str]) -> Result<Vec<u8>> {
     let mut cmd = Command::new("cargo");
     cmd.args(["run", "--locked", "-q", "--manifest-path"]);
-    if matches!(tool, STORE | ROUTE_TOOL) {
+    if tool == "meros-trace" {
+        cmd.args(["tools/meros-audit/Cargo.toml", "--bin", "meros-trace"]);
+    } else if matches!(tool, STORE | ROUTE_TOOL) {
         cmd.arg(format!("{CONTROL}Cargo.toml")).args([
             "--example",
             if tool == STORE {
@@ -267,6 +279,7 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
         "capture" | "current" => Selection::load()?,
         "current-store" | "capture-store" | "verify-store" => Selection::integrated()?,
         "current-routes" | "capture-routes" | "verify-routes" => Selection::routed()?,
+        "current-guard" | "capture-guard" | "verify-guard" => Selection::guarded()?,
         _ => Selection::extended()?,
     };
     let base = command == "capture73" || subset == Some("73") && selection.includes_store();
@@ -303,6 +316,7 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
     basis.inputs.requested = requested;
     basis.check(&selection)?;
     let mut receipt = None;
+    let mut trace = None;
     let mut store = None;
     let mut routes = BTreeMap::new();
     if let Some(label) = label {
@@ -326,6 +340,9 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
             }
             let bytes = invoke("meros-evidence", &args)?;
             receipt = Some(read_object(&bytes[..], 4 * 1024 * 1024)?);
+            if selection.includes_guard() {
+                trace = Some(trace_receipt(&run, &invoke("meros-trace", &[&ids])?)?);
+            }
         }
         if scope.iter().any(|id| id == STORE) {
             let bytes = invoke(STORE, &[&run])?;
@@ -345,13 +362,22 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
     }
     if let Some(label) = label {
         let capture = Capture {
+            trace,
             basis,
             receipt,
             store,
             routes,
         };
-        if matches!(command, "verify-store" | "verify-routes") {
+        if matches!(command, "verify-store" | "verify-routes" | "verify-guard") {
             let report = meros_audit::assess_current(label, &capture)?;
+            if let Some(hits) = report["guard"]["hits"].as_object() {
+                println!(
+                    "{} coverage rows, unregistered={} undeclared={}",
+                    hits.len(),
+                    report["guard"]["unregistered"],
+                    report["guard"]["undeclared"]
+                );
+            }
             if report["complete"] != true {
                 let mut callers = String::new();
                 if let Some(routes) = report["routes"].as_object() {
@@ -395,13 +421,13 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
-        [cmd] if matches!(cmd.as_str(), "current" | "current76" | "current-store" | "current-routes") => collect(cmd, None, None),
-        [cmd] if matches!(cmd.as_str(), "verify-store" | "verify-routes") => collect(cmd, Some("verify"), None),
-        [cmd, label] if matches!(cmd.as_str(), "capture" | "capture73" | "capture76" | "capture-store" | "capture-routes") => {
+        [cmd] if matches!(cmd.as_str(), "current" | "current76" | "current-store" | "current-routes" | "current-guard") => collect(cmd, None, None),
+        [cmd] if matches!(cmd.as_str(), "verify-store" | "verify-routes" | "verify-guard") => collect(cmd, Some("verify"), None),
+        [cmd, label] if matches!(cmd.as_str(), "capture" | "capture73" | "capture76" | "capture-store" | "capture-routes" | "capture-guard") => {
             collect(cmd, Some(label), None)
         }
-        [cmd, label, ids] if matches!(cmd.as_str(), "capture76" | "capture-store" | "capture-routes") => collect(cmd, Some(label), Some(ids)),
-        _ => Err("usage: meros-materials capture|capture73|capture76 RUN [IDS for capture76] | capture-store|capture-routes RUN [73|76|IDS] | current|current76|current-store|current-routes|verify-store|verify-routes".into()),
+        [cmd, label, ids] if matches!(cmd.as_str(), "capture76" | "capture-store" | "capture-routes" | "capture-guard") => collect(cmd, Some(label), Some(ids)),
+        _ => Err("usage: meros-materials capture|capture73|capture76 RUN [IDS for capture76] | capture-store|capture-routes|capture-guard RUN [73|76|IDS] | current|current76|current-store|current-routes|current-guard|verify-store|verify-routes|verify-guard".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

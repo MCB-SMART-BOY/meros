@@ -76,6 +76,8 @@ cargo xtask run verify-evidence-76
 
 [按调用方复核](../../docs/engineering/budgets-routes.md#routes)用 `cargo xtask smoke verify-route-evidence`。除上述范围外还检查 `tree` 和 `chain`，它们只用于 `meros-materials capture-routes`。原 73 项和 76 项的测试编号、身份及通过条件不变。`cargo xtask smoke audit-routes` 对照哪些具名测试和哪些调用方需要补交。
 
+[检查依赖漏登记](../../docs/engineering/admission-coverage.md#discovery)时，`cargo xtask smoke verify-guard` 会为同一批选定的测试另做逐项 LLVM 覆盖执行。每个覆盖进程的状态必须和普通回执一致。`meros-evidence` 的原始 73 项与 76 项计划继续独立运行，无需 LLVM 工具。
+
 <a id="offline"></a>
 
 ## 离线判断三种交付

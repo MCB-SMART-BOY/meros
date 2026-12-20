@@ -9,6 +9,8 @@ use std::{
 };
 use walkdir::WalkDir;
 
+#[path = "refresh/guard.rs"]
+mod guard;
 #[path = "refresh/routes.rs"]
 mod routes;
 
@@ -351,7 +353,12 @@ fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let (mut out, mut historical) = (None, None);
     let mut routes = false;
+    let mut guarded = false;
     while let Some(flag) = args.next() {
+        if flag == "--guard" && !guarded {
+            guarded = true;
+            continue;
+        }
         if flag == "--routes" && !routes {
             routes = true;
             continue;
@@ -361,12 +368,16 @@ fn main() -> Result<()> {
             (Some("--historical"), Some(path)) if historical.is_none() => {
                 historical = Some(PathBuf::from(path))
             }
-            _ => return Err("usage: refresh [--out NEW] [--routes | --historical FILE]".into()),
+            _ => {
+                return Err(
+                    "usage: refresh [--out NEW] [--guard | --routes | --historical FILE]".into(),
+                );
+            }
         }
     }
     let repo = env::current_dir()?;
-    if routes && historical.is_some() {
-        return Err("choose either route comparisons or a historical snapshot".into());
+    if (routes || guarded) && historical.is_some() || routes && guarded {
+        return Err("choose one comparison mode".into());
     }
     if !repo.join("xtask/tasks.toml").is_file() {
         return Err("start at the Meros repository root".into());
@@ -400,7 +411,9 @@ fn main() -> Result<()> {
             ])
             .arg(&lab.target),
     )?;
-    if routes {
+    if guarded {
+        guard::run(&lab)
+    } else if routes {
         routes::run(&lab)
     } else {
         lab.run(historical)

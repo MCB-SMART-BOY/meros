@@ -1,11 +1,13 @@
 //! Application-owned policy over independent meros-proto deliveries.
 mod audit;
+mod guard;
 mod plan;
 mod routes;
 mod store;
 mod wire;
 
 pub use audit::{assess_current, combine, compare};
+pub use guard::{Guard, trace_receipt};
 use meros_proto::read_json;
 pub use plan::COMPONENTS;
 pub use routes::{Route, RouteReceipt, Routes, SESSION, read_routes, route_component};
@@ -67,6 +69,7 @@ pub struct Selection {
     extension: Option<plan::Extension>,
     store: Option<store::StorePlan>,
     routes: Option<routes::Policy>,
+    guarded: bool,
 }
 
 impl Selection {
@@ -79,6 +82,7 @@ impl Selection {
             extension: None,
             store: None,
             routes: None,
+            guarded: false,
         }
         .validate(73)
     }
@@ -164,6 +168,8 @@ pub struct Inputs {
     // This inventory is the desired configuration, not an execution trace.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub routes: Routes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<Guard>,
 }
 
 impl Inputs {
@@ -232,12 +238,15 @@ pub struct Capture {
     pub store: Option<Receipt>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub routes: BTreeMap<String, RouteReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace: Option<Receipt>,
 }
 
 impl Capture {
     pub fn check(&self, label: &str, selection: &Selection) -> Result<()> {
         self.basis.check(selection)?;
-        self.observations(label, selection)?;
+        let cases = self.observations(label, selection)?;
+        self.trace_rows(label, &cases)?;
         self.store_observation(label, selection)?;
         self.route_observations(label)?;
         Ok(())
@@ -279,6 +288,7 @@ fn named_basis(doc: &Value) -> bool {
         && doc["index"].is_object()
         && doc["inputs"].is_object()
         && routes::named_routes(&doc["inputs"])
+        && guard::named_guard(&doc["inputs"])
 }
 
 pub fn read_capture(input: impl Read) -> Result<Capture> {
@@ -286,7 +296,7 @@ pub fn read_capture(input: impl Read) -> Result<Capture> {
     if !data.is_object()
         || !named_basis(&data["basis"])
         || !routes::named_routes(&data)
-        || ["receipt", "store"]
+        || ["receipt", "store", "trace"]
             .iter()
             .any(|k| data.get(k).is_some_and(|v| !v.is_object()))
     {

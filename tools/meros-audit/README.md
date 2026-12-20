@@ -16,6 +16,26 @@ cargo xtask smoke audit-refresh
 cargo xtask smoke audit-routes
 ```
 
+## 调用声明可能遗漏时，怎样自动扩大补跑？
+
+安装 `rustup component add llvm-tools`，在仓库根目录运行 `cargo xtask smoke verify-guard` 核对当前声明。`cargo xtask smoke audit-guard` 在独立源码副本里执行[14 组对照](../../docs/engineering/admission-coverage.md#refresh)。保存原始输入和报告可用下面的命令，输出目录须在仓库外且尚未创建。
+
+```sh
+set -eu
+tmp=$(mktemp -d)
+cargo run -q --locked --manifest-path tools/meros-audit/Cargo.toml --example refresh -- --guard --out "$tmp/results"
+jq '{expansion,refresh,review}' "$tmp/results/hidden/initial.json"
+jq '{complete,undeclared:.guard.undeclared,failures:(.observed | with_entries(select(.value=="fail")))}' "$tmp/results/hidden/merged.json"
+```
+
+- `capture-guard RUN` 默认包括 76 项、`store` 和所有可执行调用方。`73` 或 `76` 只选具名测试，也可传入 `c035,c038,chain` 这样的列表。`current-guard` 会执行调用方枚举和索引采集，无需重跑测试。`verify-guard` 检查新采集是否整体通过。运行方式与下方 `capture-routes` 相同，采集和当前材料须用同一模式。
+- 在可信工作树执行 `meros-materials capture-guard base` 保存基线，改动后用 `meros-materials current-guard` 保存当前依据。读者 `meros-audit combine CURRENT base BASE` 输出 `refresh` 和 `review`。有补跑项时，取 `.refresh | join(",")` 作为 `meros-materials capture-guard partial` 的最后一个参数，保存后再用 `meros-audit combine CURRENT base BASE partial PARTIAL`。部署或验收需要另查 `complete`，离线读者成功输出报告也可能存在尚未解决的问题。
+- 程序的 `--inventory` 从真实调度表枚举形状。已知 `tree` 与 `chain` 要求固定形状。新增调用方限于相同的编号与入边约定，16 至 512 个节点、1 至节点数减一的分支数。总调用方上限 16。没有声明的名字按 `indexed/engine` 诊断，`guard.unregistered` 会阻止完成。`expansion` 记录何种变化触发了整组补跑。
+- [`meros-trace`](src/bin/meros-trace.rs)对每个所选测试另做一次独立的覆盖执行。两次状态必须一致。覆盖图每个测试必须同时给出索引和会话两个源文件的观察。缺少记录、重复配对、工具报错或运行标签不符都会拒收。未命中不会取消声明。此模式从 [route-policy.json](route-policy.json) 读取 `session_cases` 和可选 `indexed_cases`，按有序、无重复的测试编号记录。声明绑定在该次运行中，旧回执仍可按自己的声明核对。第六批的 `capture-routes` 继续使用编译时策略。
+- `guard.undeclared` 列出缺少声明的正向命中。历史遗漏与实现变更同时出现时，离线程序扩大到相应测试目标。改变测试源码也会触发诊断执行，旧断言的版本审查不会自动解除。`refresh` 和 `review` 可能同时包含一个编号。
+- [第七批独立复核](../../docs/engineering/admission-coverage.md)另以 SQLite 核对了 42 份报告。当前读者重放第三至第六批共 136 份历史报告，按 JSON 内容比较一致。
+
+
 ## 怎么判断引擎是否被调用？
 
 `capture-routes RUN` 默认执行 76 项、`store` 和[当前声明](routes.json)中的调用方。指定 `73` 或 `76` 只执行具名测试，仍绑定当前的全部材料。也可以指定逗号分隔的编号，比如 `c035,c036,c037,c038,chain`。`current-routes` 只读当前材料。`verify-routes` 在联合结果未完成时退出 1。

@@ -1,7 +1,9 @@
 fn main() {
     println!("cargo:rerun-if-changed=virt.x");
     println!("cargo:rerun-if-env-changed=MEROS_HEAP_BYTES");
-    let bytes = if std::env::var_os("CARGO_FEATURE_STRESS").is_some() {
+    let bytes = if std::env::var_os("CARGO_FEATURE_STRESS").is_some()
+        || std::env::var_os("CARGO_FEATURE_ADMISSION").is_some()
+    {
         std::env::var("MEROS_HEAP_BYTES").unwrap_or_else(|_| "65536".into())
     } else {
         "65536".into()

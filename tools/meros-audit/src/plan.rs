@@ -142,6 +142,7 @@ impl Selection {
                 self.cases.contains_key(id)
                     || self.includes_store() && id == STORE
                     || self.includes_routes() && crate::routes::CALLERS.contains(&id.as_str())
+                    || self.guarded && crate::guard::caller_name(id)
             })
     }
 
@@ -202,7 +203,9 @@ impl Selection {
         if self.includes_store() {
             parts.push(digest(crate::store::PLAN));
         }
-        if self.includes_routes() {
+        if self.guarded {
+            parts.push(digest(crate::guard::CONTRACT.as_bytes()));
+        } else if self.includes_routes() {
             parts.push(digest(crate::routes::POLICY));
         }
         digest(parts.join(":").as_bytes())

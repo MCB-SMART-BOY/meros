@@ -9,8 +9,8 @@ use core::{
     ptr,
 };
 use meros::{
-    DefaultMerosCore, MerosError, Multiplicity::ExactlyOne, Provenance, QueryEngine, RoleTarget,
-    query::Query,
+    DefaultMerosCore, MerosError, Multiplicity::ExactlyOne, ObjectId, Provenance, QueryEngine,
+    RoleTarget, query::Query,
 };
 
 global_asm!(
@@ -60,6 +60,8 @@ fn finish(ok: bool) -> ! {
     }
 }
 
+#[cfg(feature = "admission")]
+mod admission;
 mod heap;
 #[cfg(feature = "stress")]
 mod stress;
@@ -92,7 +94,7 @@ fn panic(info: &PanicInfo<'_>) -> ! {
     finish(false)
 }
 
-fn exercise() -> Result<bool, MerosError> {
+fn fixture() -> Result<(DefaultMerosCore, ObjectId, ObjectId, ObjectId), MerosError> {
     let mut core = DefaultMerosCore::default();
     let store = core.store_mut();
     store.register_type::<u64>("node")?;
@@ -108,6 +110,11 @@ fn exercise() -> Result<bool, MerosError> {
     let edge = store
         .insert_relation("path", &[("from", a), ("to", b)], Provenance::Observed)?
         .object_id();
+    Ok((core, a, b, edge))
+}
+
+fn exercise() -> Result<bool, MerosError> {
+    let (core, a, b, edge) = fixture()?;
     let view = Query::new(core.store());
     let direct = view.involving_role("path", "to", b)?.eq([edge]);
     let indexed = core.query().involving_role(core.store(), "path", "to", b)?;
@@ -121,7 +128,10 @@ fn exercise() -> Result<bool, MerosError> {
     }
     drop(indexed);
     #[cfg(feature = "stress")]
-    stress::run(&mut core, a, b, edge)?;
+    {
+        let mut core = core;
+        stress::run(&mut core, a, b, edge)?;
+    }
     Ok(true)
 }
 
@@ -129,6 +139,8 @@ fn exercise() -> Result<bool, MerosError> {
 extern "C" fn boot() -> ! {
     let _ = writeln!(Serial, "INIT budget={}", heap::BYTES);
     let valid = matches!(exercise(), Ok(true));
+    #[cfg(feature = "admission")]
+    let valid = valid && admission::run().is_ok();
     let stats = HEAP.usage();
     let ok = valid && stats.live == 0 && stats.occupied == 0 && stats.allocated == stats.freed;
     report(if ok { "PASS" } else { "FAIL" });

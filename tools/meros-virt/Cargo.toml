@@ -17,12 +17,17 @@ bench = false
 name = "budgets"
 test = true
 
+[[example]]
+name = "admission"
+test = true
+
 [dependencies]
 meros = { path = "../../crates/meros" }
 
 [features]
 stress = []
 exhaust = ["stress"]
+admission = []
 
 [profile.release]
 panic = "abort"

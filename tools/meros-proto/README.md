@@ -10,6 +10,8 @@ Meros 的首个 `std` 只读交付参考库。它是仓库内的独立 Cargo 工
 
 [第六批](../../docs/engineering/budgets-routes.md#routes)继续用同一份入边约定。树和链各自交付一幅图，外层回执绑定调用方、声明的引擎和路径、实际入口计数。目标形状与重跑规则在[应用读者](../meros-audit/src/routes.rs)中检查。通用图仍只负责记录、角色和局部引用，不能从相同的答案推出调用了哪个实现。
 
+[第七批](../../docs/engineering/admission-coverage.md#discovery)由应用定义 `urn:example:meros:case-coverage:1`。图通过 `case` 与 `component` 两个角色，明确记录 `hit` 或 `miss`。缺少某一对角色的观察就拒收，避免把缺证据解释成没有调用。运行绑定、测试身份复核和扩大补跑仍由[应用读者](../meros-audit/src/guard.rs)负责。
+
 ## 试一次筛选
 
 在仓库根目录使用 Bash。每一步成功后再交给下一步。最后的查询列出两条评审，它们都指向 `r2`。

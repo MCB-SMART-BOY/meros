@@ -30,12 +30,20 @@ pub struct Usage {
 struct Map {
     bits: [usize; BLOCKS / WORD],
     usage: Usage,
+    #[cfg(any(test, feature = "admission"))]
+    window: Option<Window>,
 }
 
 impl Map {
     fn find(&self, base: *mut u8, blocks: usize, align: usize) -> Option<usize> {
-        let mut start = 0;
-        let last = BLOCKS.checked_sub(blocks)?;
+        #[cfg(any(test, feature = "admission"))]
+        let (mut start, limit) = self
+            .window
+            .as_ref()
+            .map_or((0, BLOCKS), |w| (w.start, w.end));
+        #[cfg(not(any(test, feature = "admission")))]
+        let (mut start, limit) = (0, BLOCKS);
+        let last = limit.checked_sub(blocks)?;
         while start <= last {
             let pad = base.wrapping_add(start * UNIT).align_offset(align);
             // The arena is aligned to UNIT. For align > UNIT any
@@ -86,6 +94,8 @@ impl Heap {
             busy: AtomicBool::new(false),
             map: UnsafeCell::new(Map {
                 bits: [0; BLOCKS / WORD],
+                #[cfg(any(test, feature = "admission"))]
+                window: None,
                 usage: Usage {
                     live: 0,
                     occupied: 0,
@@ -136,6 +146,10 @@ unsafe impl GlobalAlloc for Heap {
                 return ptr::null_mut();
             };
             map.mark(start, blocks, true);
+            #[cfg(any(test, feature = "admission"))]
+            if let Some(w) = &mut map.window {
+                w.span = w.span.max((start + blocks - w.start) * UNIT);
+            }
             let usage = &mut map.usage;
             usage.live += layout.size();
             usage.occupied += blocks * UNIT;
@@ -155,5 +169,126 @@ unsafe impl GlobalAlloc for Heap {
             map.usage.occupied -= blocks * UNIT;
             map.usage.freed = map.usage.freed.saturating_add(1);
         });
+    }
+}
+
+// Only the admission experiment and the host tests use a bounded write window.
+// Single hart, no interrupts. While the guard lives, *all* new allocations
+// by this hart are restricted to a previously free contiguous interval.
+// Deallocation still works across the whole arena (e.g. on commit).
+#[cfg(any(test, feature = "admission"))]
+mod reservation {
+    use super::*;
+
+    pub(super) struct Window {
+        pub start: usize,
+        pub end: usize,
+        pub span: usize,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Refusal {
+        Total,
+        Fragmented,
+        Busy,
+    }
+
+    pub struct Reservation<'a>(&'a Heap);
+
+    impl Reservation<'_> {
+        // Highest end offset reached during this reservation, in bytes.
+        pub fn span(&self) -> usize {
+            self.0.with_map(|map| map.window.as_ref().unwrap().span)
+        }
+    }
+
+    impl Drop for Reservation<'_> {
+        fn drop(&mut self) {
+            self.0.with_map(|map| map.window = None);
+        }
+    }
+
+    impl Heap {
+        // Physical free bytes and the largest contiguous run for align <= UNIT.
+        pub fn space(&self) -> (usize, usize) {
+            self.with_map(|map| {
+                let mut run = 0;
+                let mut largest = 0;
+                for i in 0..BLOCKS {
+                    if map.bits[i / WORD] & (1 << (i % WORD)) == 0 {
+                        run += UNIT;
+                        largest = largest.max(run);
+                    } else {
+                        run = 0;
+                    }
+                }
+                (BYTES - map.usage.occupied, largest)
+            })
+        }
+
+        pub fn reserve(&self, bytes: usize) -> Result<Reservation<'_>, Refusal> {
+            self.with_map(|map| {
+                if map.window.is_some() {
+                    return Err(Refusal::Busy);
+                }
+                if bytes == 0 || bytes > BYTES - map.usage.occupied {
+                    return Err(Refusal::Total);
+                }
+                let blocks = bytes.div_ceil(UNIT);
+                let start = map
+                    .find(self.base(), blocks, UNIT)
+                    .ok_or(Refusal::Fragmented)?;
+                map.window = Some(Window {
+                    start,
+                    end: start + blocks,
+                    span: 0,
+                });
+                Ok(Reservation(self))
+            })
+        }
+    }
+}
+#[cfg(any(test, feature = "admission"))]
+use reservation::Window;
+
+#[cfg(test)]
+mod window_tests {
+    use super::{reservation::Refusal, *};
+
+    #[test]
+    fn reservation_only_admits_contiguous_free_blocks_and_never_spills() {
+        let heap = Heap::new();
+        let q = BYTES / 4;
+        let quarter = Layout::from_size_align(q, UNIT).unwrap();
+        let small = Layout::from_size_align(1, 1).unwrap();
+        // SAFETY: All successful allocations are checked, used within bounds
+        // and returned exactly once with their original layout.
+        unsafe {
+            let a = heap.alloc(quarter);
+            let b = heap.alloc(quarter);
+            let c = heap.alloc(quarter);
+            assert!(!a.is_null() && !b.is_null() && !c.is_null());
+            heap.dealloc(b, quarter);
+            assert_eq!(heap.space(), (2 * q, q));
+            assert_eq!(heap.reserve(3 * q).err(), Some(Refusal::Total));
+            assert_eq!(heap.reserve(2 * q).err(), Some(Refusal::Fragmented));
+            let reservation = heap.reserve(q).unwrap();
+            assert_eq!(heap.reserve(1).err(), Some(Refusal::Busy));
+            assert_eq!(reservation.span(), 0);
+            let write = heap.alloc(quarter);
+            assert_eq!(write, b);
+            write.write(42);
+            heap.dealloc(a, quarter);
+            assert!(heap.alloc(small).is_null());
+            assert_eq!(reservation.span(), q);
+            drop(reservation);
+            let next = heap.alloc(quarter);
+            assert_eq!(next, a);
+            assert_eq!(write.read(), 42);
+            heap.dealloc(next, quarter);
+            heap.dealloc(write, quarter);
+            heap.dealloc(c, quarter);
+            assert_eq!(heap.space(), (BYTES, BYTES));
+        }
     }
 }

@@ -18,7 +18,7 @@ use meros_core::{DefaultMerosCore, MerosCore, MerosError, ObjectId, QueryEngine,
 use meros_proto::{Delivery, write_json};
 use scan::ScanQuery;
 use serde::Serialize;
-use std::io;
+use std::{collections::BTreeMap, io};
 use workload::Graph;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -111,6 +111,57 @@ impl Fixture {
     }
 }
 
+type Observe = fn(&str, Path, &mut Calls) -> Result<Incoming>;
+type Entry = (&'static str, usize, usize, Observe);
+
+// The inventory is a projection of the executable dispatch table. The
+// producer does not read the independent auditor's list of planned callers.
+const CALLERS: &[Entry] = &[
+    ("chain", 32, 1, chain::observe),
+    ("tree", 64, 3, tree::observe),
+];
+
+#[derive(Serialize)]
+struct Caller {
+    size: usize,
+    degree: usize,
+    #[serde(skip)]
+    observe: Observe,
+}
+
+fn valid_name(name: &str) -> bool {
+    // The collector requests callers, tests and the Store in one namespace.
+    name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+        && name != "store"
+        && !name
+            .strip_prefix('c')
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn inventory(entries: &[Entry]) -> Result<BTreeMap<&'static str, Caller>> {
+    if entries.is_empty() {
+        return Err("empty query caller inventory".into());
+    }
+    let mut callers = BTreeMap::new();
+    for &(name, size, degree, observe) in entries {
+        if !valid_name(name) || !(16..=512).contains(&size) || !(1..size).contains(&degree) {
+            return Err(format!("invalid query caller {name:?} ({size}, {degree})").into());
+        }
+        let caller = Caller {
+            size,
+            degree,
+            observe,
+        };
+        if callers.insert(name, caller).is_some() {
+            return Err(format!("duplicate query caller {name:?}").into());
+        }
+    }
+    Ok(callers)
+}
+
 #[derive(Serialize)]
 struct Receipt<'a> {
     run: &'a str,
@@ -137,12 +188,13 @@ fn capture<'a>(
         _ => return Err("unknown query path".into()),
     };
     let mut calls = Calls::default();
-    let rows = match caller {
-        "tree" => tree::observe(engine, requested, &mut calls)?,
-        "chain" => chain::observe(engine, requested, &mut calls)?,
-        _ => return Err("unknown query caller".into()),
-    };
+    let callers = inventory(CALLERS)?;
+    let entry = callers.get(caller).ok_or("unknown query caller")?;
+    let rows = (entry.observe)(engine, requested, &mut calls)?;
     let (count, graph) = rows.finish()?;
+    if count != entry.size {
+        return Err("query count differs from caller inventory".into());
+    }
     Ok(Receipt {
         run,
         caller,
@@ -159,8 +211,14 @@ fn main() -> Result<()> {
         .skip(1)
         .map(|a| a.into_string().map_err(|_| "expected UTF-8 arguments"))
         .collect::<std::result::Result<_, _>>()?;
+    if args == ["--inventory"] {
+        write_json(io::stdout().lock(), &inventory(CALLERS)?, 4096)?;
+        return Ok(());
+    }
     let [run, caller, engine, path] = args.as_slice() else {
-        return Err("usage: route_evidence RUN tree|chain indexed|scan engine|direct".into());
+        return Err(
+            "usage: route_evidence --inventory | RUN CALLER indexed|scan engine|direct".into(),
+        );
     };
     write_json(
         io::stdout().lock(),
@@ -175,8 +233,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inventory_only_exports_names_sizes_and_degrees() -> Result<()> {
+        let callers = inventory(&[
+            ("z_tree", 64, 3, tree::observe),
+            ("a_chain", 32, 1, chain::observe),
+        ])?;
+        let mut bytes = Vec::new();
+        write_json(&mut bytes, &callers, 4096)?;
+        assert_eq!(
+            bytes,
+            br#"{"a_chain":{"size":32,"degree":1},"z_tree":{"size":64,"degree":3}}"#
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn inventory_rejects_duplicate_reserved_and_invalid_entries() {
+        assert!(inventory(&[]).is_err());
+        assert!(inventory(&[CALLERS[0], CALLERS[0]]).is_err());
+        for name in ["", "Tree", "1", "a,b", "store", "c035", "../chain"] {
+            assert!(inventory(&[(name, 64, 3, tree::observe)]).is_err());
+        }
+        for (size, degree) in [(15, 1), (513, 1), (32, 0), (32, 32)] {
+            assert!(inventory(&[("fixture", size, degree, tree::observe)]).is_err());
+        }
+    }
+
+    #[test]
     fn same_incoming_ids_with_independently_observed_read_counts() -> Result<()> {
-        for (caller, count) in [("tree", 64), ("chain", 32)] {
+        for (caller, entry) in inventory(CALLERS)? {
+            let count = entry.size;
             let baseline = capture("run", caller, "indexed", "engine")?;
             for (engine, path, expected) in [
                 (

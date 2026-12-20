@@ -62,16 +62,13 @@ impl Route {
     }
 
     pub(crate) fn components(&self, caller: &str) -> Vec<&'static str> {
-        let mut deps = vec![
-            "meros-store-memory",
-            CONSUMER,
-            DISPATCH,
-            if caller == "tree" {
-                "caller-tree"
-            } else {
-                "caller-chain"
-            },
-        ];
+        let mut deps = vec!["meros-store-memory", CONSUMER, DISPATCH];
+        // Additional callers live in the shared dispatch group.
+        match caller {
+            "tree" => deps.push("caller-tree"),
+            "chain" => deps.push("caller-chain"),
+            _ => (),
+        }
         match self.invoked() {
             "indexed" => deps.push(INDEXED),
             // Replacing the engine through MerosCore::builder validates
@@ -141,17 +138,27 @@ impl Selection {
     }
 
     pub fn includes_routes(&self) -> bool {
-        self.routes.is_some()
+        self.routes.is_some() || self.guarded
     }
 
     pub fn check_route_policy(&self, bytes: &[u8]) -> Result<()> {
-        if self.includes_routes() && bytes != POLICY {
+        if self.routes.is_some() && bytes != POLICY {
             return Err("rebuild the collector after changing route-policy.json".into());
         }
         Ok(())
     }
 
     pub(crate) fn check_routes(&self, inputs: &Inputs) -> Result<()> {
+        if self.guarded {
+            return inputs
+                .guard
+                .as_ref()
+                .ok_or("missing coverage inventory")?
+                .check(self, inputs);
+        }
+        if inputs.guard.is_some() {
+            return Err("unexpected coverage inventory".into());
+        }
         if self.includes_routes() {
             validate(&inputs.routes)?;
             if inputs
@@ -190,10 +197,14 @@ impl Capture {
         let inputs = &self.basis.inputs;
         for (name, receipt) in &self.routes {
             let route = inputs.routes.get(name).ok_or("undeclared caller receipt")?;
-            let (size, degree) = match name.as_str() {
-                "tree" => (64, 3),
-                "chain" => (32, 1),
-                _ => return Err("unknown query caller".into()),
+            let (size, degree) = if let Some(guard) = &inputs.guard {
+                guard.shape(name)?
+            } else {
+                match name.as_str() {
+                    "tree" => (64, 3),
+                    "chain" => (32, 1),
+                    _ => return Err("unknown query caller".into()),
+                }
             };
             if inputs.requested.binary_search(name).is_err()
                 || receipt.run != expected_run

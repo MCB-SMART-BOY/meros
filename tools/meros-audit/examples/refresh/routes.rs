@@ -4,13 +4,15 @@ use super::{Lab, Result, TRANSITIVE, ids};
 use serde_json::{Value, json};
 use std::fs;
 
-const ROUTES: &str = "tools/meros-audit/routes.json";
-const CHAIN: &str = "benchmarks/meros-equivalent-control/examples/route_evidence/chain.rs";
+pub(super) const ROUTES: &str = "tools/meros-audit/routes.json";
+pub(super) const CHAIN: &str =
+    "benchmarks/meros-equivalent-control/examples/route_evidence/chain.rs";
 const SCAN: &str = "benchmarks/meros-equivalent-control/examples/route_evidence/scan.rs";
-const INDEXED: &str = "crates/implementations/meros-query-indexed/src/lib.rs";
-const SESSION: &str = "crates/implementations/meros-derivation-transitive/src/session.rs";
+pub(super) const INDEXED: &str = "crates/implementations/meros-query-indexed/src/lib.rs";
+pub(super) const SESSION: &str =
+    "crates/implementations/meros-derivation-transitive/src/session.rs";
 
-fn replace(source: &str, from: &str, to: &str) -> Result<String> {
+pub(super) fn replace(source: &str, from: &str, to: &str) -> Result<String> {
     if source.matches(from).count() != 1 {
         return Err(format!("expected a unique edit site for {from}").into());
     }

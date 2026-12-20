@@ -53,11 +53,15 @@
 
 [核对堆预算](../../docs/engineering/budgets-routes.md#verify)时，`cargo xtask run firmware-heap-tests` 在主机检查分配器，`cargo xtask smoke firmware-budgets` 在 QEMU 中运行实际事务。区分应用能处理的临时分配失败和导致固件终止的堆耗尽。后者[无法复核终止后的状态](../../docs/engineering/budgets-routes.md#failures)。
 
+[写入前检查](../../docs/engineering/admission-coverage.md#heap)用 `cargo xtask run firmware-admission-tests` 在主机检查，再用 `cargo xtask smoke firmware-admission` 运行 QEMU。区分总量与最大连续空闲空间，记录拒绝时的修订号和原状态，在内存压力不变时[核对下一笔小事务](../../docs/engineering/admission-coverage.md#refusal)。预算按实测负载校准，不能据此保证 Core 内部耗尽后可恢复。
+
 ## 拿到回执或快照，能确认什么？
 
 [第五批工程证据](../../docs/engineering/facade-store.md#consumer)保留 73 项和 76 项计划，独立消费者另经 `IndexedQuery` 读入边。用 `cargo xtask smoke verify-store-evidence` 复查这一组合，用 [`cargo xtask smoke audit-refresh`](../../docs/engineering/facade-store.md#refresh) 对照局部补跑与完整重跑。
 
 [第六批联合复核](../../docs/engineering/budgets-routes.md#routes)用 `cargo xtask smoke verify-route-evidence`。核对每个调用方声明的路径、实测调用次数和有序入边。答案相同仍可能绕过引擎。用 [`cargo xtask smoke audit-routes`](../../docs/engineering/budgets-routes.md#refresh) 对照实现替换、路径变更、新增调用方和推导会话变更时的补跑范围。核对[用例依赖](../../tools/meros-audit/route-policy.json)时追到调用点，不能只看测试模块名。
+
+[第七批联合复核](../../docs/engineering/admission-coverage.md#verify)需当前工具链的 `llvm-tools`。用 `cargo xtask smoke verify-guard` 对照程序可枚举的调用方、登记路径和逐项覆盖观察。用 `cargo xtask smoke audit-guard` 检查漏登或绕行时的[补跑范围](../../docs/engineering/admission-coverage.md#refresh)。分别核对普通执行和额外的覆盖率执行。覆盖图缺少测试与组件的配对记录时拒收。补跑后仍须处理未登记的调用方、依赖和待审断言。
 
 - [进程内 Runtime](../../docs/engineering/runtime.md#提交和失败)按分区串行，独立分区可并行。分别核对入队、Store 提交、业务耐久、结果交付与外部效果。丢票不取消已接纳的写；响应丢失时先按业务操作 ID 查持久记录，再决定是否重试。
 - [图投影](../../docs/engineering/architecture.md#用工作区检验边界)只发布已提交的结果。业务已落盘而图更新失败时，从权威状态追赶或重建，查询标明已应用版本。进程内有界回放遇缺口取快照，重启或回退更换世代。只有确认同库、可信且覆盖完整，才能把缺失当作删除；见[旧投影不覆盖 WorkItem 的反例](../../tools/projection-prototype/docs/l2-validation.md#limitations)。

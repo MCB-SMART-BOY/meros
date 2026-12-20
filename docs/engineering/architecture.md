@@ -48,6 +48,8 @@ flowchart TD
 
 [持续读写试验](budgets-routes.md#heap)让固件提供可回收的堆，反复读写同一个 Store。事务中应用申请临时空间失败，仍可放弃未提交的写入，再检查修订号、关系索引和后续提交。若 Store 内部的分配失败导致固件终止，只能确认[终止前的状态](budgets-routes.md#failures)。
 
+[写入前的预算检查](admission-coverage.md#heap)由固件执行。它先按这一批的对象数和载荷大小估计用量，再让分配器查找一段足够大的连续空间。预留失败就不开事务。[拒绝后的验证](admission-coverage.md#refusal)先核对原状态，再保持同样的内存压力，提交一笔较小的更新。
+
 [文档索引](../../tools/evidence-index/src/handoff.rs)交付路径和链接，[测试证据工具](../../tools/meros-evidence/src/receipt.rs)用四个角色标识测试，[Store 消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)给出每个节点的预期入边和实际入边。[可切换查询引擎的示例](../../benchmarks/meros-equivalent-control/examples/route_evidence.rs)另记调用方、所选引擎、请求路径和实际读取入口的调用次数。
 
 [`meros-materials` 与 `meros-audit`](../../tools/meros-audit/README.md)分别负责本地采集和离线核对。读者在每份图内解析局部编号，按[已审查的映射](../../tools/meros-audit/obligations.json)关联规范与测试，再核对输入版本。文档引用只用来定位要复查的页面。
@@ -55,6 +57,10 @@ flowchart TD
 [73 项和 76 项计划](store-refresh.md#plans)都保留。[第五批联合复核](facade-store.md#consumer)另查 `IndexedQuery` 的入边结果。即使 76 项全部通过，实际读取漏掉一条边仍会导致联合检查失败。应用在[依赖清单](../../tools/meros-audit/store.json)中列出 `dynamic.rs` 变动时需要复查的七项用例。
 
 [第六批联合复核](budgets-routes.md#routes)按调用方分别检查。树的查询引擎换成 `ScanQuery` 时，只需重查这棵树。新增链的调用方，或让链改为直接读 Store 时，只需补交链的结果。这些变化都不影响原计划的 76 项测试。只改传递推导的 `session.rs`，按[会话依赖清单](../../tools/meros-audit/route-policy.json)补跑四项测试。改动共享推导代码则要复查 35 项，还要重查链，因为装配扫描引擎时会核验推导器的能力。用 `cargo xtask smoke audit-routes` 把这些[局部补跑与完整重跑对照](budgets-routes.md#refresh)。
+
+[第七批复核](admission-coverage.md#discovery)增加了两份独立观察。查询程序从实际分派表列出调用方，测试工具按用例记录是否执行了推导会话和索引查询的源码。只把链的路径声明改为直读，仍可单独重查链。若改动链的调用代码，程序就重查全部三组读取，以免遗漏按条件绕行的分支。
+
+如果依赖清单漏登 `c038`，而先前已经观察到它使用会话，改动会话实现时，补跑范围就会从清单上的三项[扩大到 `derivation` 目标的 27 项](admission-coverage.md#refresh)。其中四项会暴露注入的故障。补跑成功可以提供新观察，漏登的依赖仍需复核。
 
 [同源交付试验](joint-trial.md#replay)用现有接口走通了其中一条路径。Store 提供已提交的读视图，应用把库内编号换成本批局部名，进程退出后独立程序从文件重算。三处检查分别有自己的依据。发送者看得见一个角色是否绑定了多人，读者看得见引用是否悬空，调用方知道管道里的进程是否全部成功。[实测反例](joint-trial.md#failures)说明为什么三者不能互相代替。
 

@@ -810,3 +810,120 @@ fn scan_assembly_and_unknown_standards_require_different_actions() {
     assert_eq!(report["refresh"], json!([]));
     assert_eq!(report["complete"], false);
 }
+
+fn guarded() -> Value {
+    let mut current = routed();
+    let plan = Selection::guarded().unwrap();
+    current["inputs"]["policy"] = json!(plan.policy_id());
+    current["inputs"]["guard"] = json!({
+        "inventory":{"chain":{"size":32,"degree":1},"tree":{"size":64,"degree":3}},
+        "unregistered":[],
+        "dependencies":{"session_cases":["c035","c036","c037","c038"],"indexed_cases":[]}
+    });
+    current
+}
+
+fn with_trace(current: &Value) -> Value {
+    let mut capture = routed_capture(current, None);
+    let mut probes = BTreeMap::new();
+    for n in 1..=76 {
+        let hit = if (35..=38).contains(&n) {
+            vec![meros_audit::SESSION]
+        } else {
+            vec![]
+        };
+        probes.insert(format!("c{n:03}"), json!({"hit":hit,"status":"pass"}));
+    }
+    let run = capture["receipt"]["run"].as_str().unwrap();
+    capture["trace"] =
+        json!(meros_audit::trace_receipt(run, &current_bytes(&json!(probes))).unwrap());
+    capture
+}
+
+#[test]
+fn guard_does_not_credit_a_diagnostic_route_or_a_partial_group() {
+    let before = guarded();
+    let base = with_trace(&before);
+    let mut now = before.clone();
+    let (guard, routes) = meros_audit::Guard::discover(
+        br#"{"tree":{"size":64,"degree":3},"chain":{"size":32,"degree":1}}"#,
+        br#"{"tree":{"engine":"indexed","path":"engine"}}"#,
+        include_bytes!("../route-policy.json"),
+    )
+    .unwrap();
+    now["inputs"]["guard"] = json!(guard);
+    now["inputs"]["routes"] = json!(routes);
+    let first = accepted(combine_runs(&now, RUN, &base, None));
+    assert_eq!(first["refresh"], json!(["chain", "store", "tree"]));
+    let extra = routed_capture(&now, Some("chain"));
+    let partial = accepted(combine_runs(&now, RUN, &base, Some(&extra)));
+    assert_eq!(partial["refresh"], json!(["store", "tree"]));
+    assert_eq!(partial["review"], json!(["chain"]));
+    let full = accepted(combine_runs(&now, RUN, &with_trace(&now), None));
+    assert_eq!(full["guard"]["unregistered"], json!(["chain"]));
+    assert_eq!(full["complete"], false);
+    assert_eq!(full["refresh"], json!([]));
+}
+
+#[test]
+fn an_omission_already_in_the_baseline_widens_using_prior_hits() {
+    let mut now = guarded();
+    now["inputs"]["guard"]["dependencies"]["session_cases"] = json!(["c035", "c036", "c037"]);
+    let old = with_trace(&now);
+    now["inputs"]["components"][meros_audit::SESSION] = json!(digest(b"changed"));
+    let first = accepted(combine_runs(&now, RUN, &old, None));
+    let target: Vec<String> = (24..=50).map(|n| format!("c{n:03}")).collect();
+    assert_eq!(first["refresh"], json!(target));
+    assert_eq!(
+        first["guard"]["undeclared"],
+        json!({"c038":["transitive-session"]})
+    );
+    assert_eq!(first["review"], json!(["c038"]));
+    assert_eq!(first["store"]["state"], "supported");
+    // An explicit miss is never allowed to remove a declared dependency.
+    now["inputs"]["guard"]["dependencies"]["session_cases"] =
+        json!(["c035", "c036", "c037", "c038", "c039"]);
+    let base = with_trace(&now);
+    now["inputs"]["components"][meros_audit::SESSION] = json!(digest(b"again"));
+    assert_eq!(
+        accepted(combine_runs(&now, RUN, &base, None))["refresh"],
+        json!(["c035", "c036", "c037", "c038", "c039"])
+    );
+}
+
+#[test]
+fn missing_coverage_is_never_a_miss_and_ids_remain_local() {
+    let now = guarded();
+    let base = with_trace(&now);
+    let original = accepted(combine_runs(&now, RUN, &base, None));
+    assert_eq!(original["complete"], true);
+    let mut reordered = base.clone();
+    relabel(&mut reordered["trace"]["graph"], "probe");
+    assert_eq!(
+        accepted(combine_runs(&now, RUN, &reordered, None)),
+        original
+    );
+    let reject = |bad: &Value| refused(combine_runs(&now, RUN, bad, None));
+    let mut bad = base.clone();
+    bad.as_object_mut().unwrap().remove("trace");
+    reject(&bad);
+    let mut bad = base.clone();
+    bad["trace"]["run"] = json!("wrong");
+    reject(&bad);
+    let mut bad = base.clone();
+    records(&mut bad["trace"]["graph"]).pop();
+    reject(&bad);
+    let mut bad = base.clone();
+    let rows = records(&mut bad["trace"]["graph"]);
+    let row = rows.iter_mut().find(|v| v["name"] == "c035/pass").unwrap();
+    row["name"] = json!("c035/fail");
+    reject(&bad);
+    let mut bad = base.clone();
+    let rows = records(&mut bad["trace"]["graph"]);
+    let row = rows.iter_mut().find(|v| v["kind"] == "hit").unwrap();
+    row["roles"]["component"] = json!("meros-query-indexed");
+    reject(&bad);
+    let mut bad = now.clone();
+    bad["inputs"]["guard"]["inventory"]["chain"]["degree"] = json!(0);
+    refused(combine_runs(&bad, RUN, &base, None));
+}

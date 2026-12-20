@@ -56,10 +56,19 @@ cargo run -q --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.
 
 ```sh
 manifest=benchmarks/meros-equivalent-control/Cargo.toml
+cargo run -q --locked --manifest-path "$manifest" --example route_evidence -- --inventory
 cargo run -q --locked --manifest-path "$manifest" --example route_evidence -- a tree indexed engine
 cargo run -q --locked --manifest-path "$manifest" --example route_evidence -- b tree scan engine
 cargo run -q --locked --manifest-path "$manifest" --example route_evidence -- c chain scan direct
 ```
+
+`--inventory` 从选择读取函数的同一张表列出调用方。它不读取[审计计划](../../tools/meros-audit/routes.json)。当前输出为
+
+```json
+{"chain":{"size":32,"degree":1},"tree":{"size":64,"degree":3}}
+```
+
+`size` 是节点数，`degree` 是每个父节点最多接收的子节点数。重复名称、与测试编号或 `store` 冲突的名称、无效规模和分支数都会使命令失败。把这份清单与计划逐项比对，可以发现程序新增了调用方却忘了登记。清单只说明程序可以选择哪个入口，确认运行情况仍需读取回执。
 
 | 参数 | 可选值与实际行为 |
 | --- | --- |

@@ -1,5 +1,5 @@
 use crate::{
-    Basis, CONSUMER, Capture, DYNAMIC, Result, SESSION, STORE, Selection, routes::CALLERS,
+    Basis, CONSUMER, Capture, DYNAMIC, Result, SESSION, STORE, Selection, guard::Expansion,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,7 +29,9 @@ struct Assessment<'a> {
 }
 
 fn selection_for(current: &Basis) -> Result<Selection> {
-    if current.inputs.components.contains_key(SESSION) {
+    if current.inputs.guard.is_some() {
+        Selection::guarded()
+    } else if current.inputs.components.contains_key(SESSION) {
         Selection::routed()
     } else if current.inputs.components.contains_key(CONSUMER) {
         Selection::integrated()
@@ -74,7 +76,7 @@ fn evaluate<'a>(
     selection: &'a Selection,
     label: &str,
     old: &Capture,
-    current: &Basis,
+    current: &'a Basis,
     repair: Option<(&str, &Capture)>,
 ) -> Result<Assessment<'a>> {
     let before = old.basis.validate(selection)?;
@@ -82,11 +84,14 @@ fn evaluate<'a>(
     let a = &old.basis.inputs;
     let b = &current.inputs;
     let mut observed = old.observations(label, selection)?;
+    let mut hits = old.trace_rows(label, &observed)?;
+    let expansion = Expansion::between(selection, a, b, &hits);
     let mut store = old.store_observation(label, selection)?;
     let mut routed = old.route_observations(label)?;
     let mut sources = BTreeMap::new();
     if let Some((name, patch)) = repair {
         let rows = patch.observations(name, selection)?;
+        hits.extend(patch.trace_rows(name, &rows)?);
         let mut incoming = patch.store_observation(name, selection)?;
         let mut rerouted = patch.route_observations(name)?;
         for id in &patch.basis.inputs.requested {
@@ -153,6 +158,10 @@ fn evaluate<'a>(
             let repaired = sources.contains_key(case);
             let origin = if repaired { b } else { a };
             let mut reasons = Vec::new();
+            if !repaired && expansion.includes(case) {
+                reasons.push("expanded");
+                refresh.insert(case.as_str());
+            }
             if observed[case] != "pass" {
                 reasons.push(observed[case]);
             }
@@ -189,7 +198,15 @@ fn evaluate<'a>(
             {
                 reasons.push(DYNAMIC);
             }
-            if selection
+            if let Some(guard) = &b.guard {
+                for part in [SESSION, "meros-query-indexed"] {
+                    if guard.declared(part).contains(case)
+                        && origin.components[part] != b.components[part]
+                    {
+                        reasons.push(part);
+                    }
+                }
+            } else if selection
                 .routes
                 .as_ref()
                 .is_some_and(|p| p.session_cases.contains(case))
@@ -244,6 +261,7 @@ fn evaluate<'a>(
                         | "metadata"
                         | "implementation"
                         | "inventory"
+                        | "expanded"
                 )
         }) {
             "stale"
@@ -299,7 +317,8 @@ fn evaluate<'a>(
     if let Some(ext) = &selection.extension {
         if let Some(plan) = &selection.store {
             let origin = if sources.contains_key(STORE) { b } else { a };
-            let result = plan.assess(selection, origin, b, store, None);
+            let mut result = plan.assess(selection, origin, b, store, None);
+            expansion.expire(STORE, sources.contains_key(STORE), &mut result);
             match result["state"].as_str() {
                 Some("supported") => (),
                 Some("review") => {
@@ -315,14 +334,13 @@ fn evaluate<'a>(
             report["store"] = result;
             if selection.includes_routes() {
                 let mut callers = BTreeMap::new();
-                for name in CALLERS {
-                    let Some(route) = b.routes.get(name) else {
-                        continue;
-                    };
+                for (key, route) in &b.routes {
+                    let name = key.as_str();
                     let origin = if sources.contains_key(name) { b } else { a };
                     let mut decision =
                         plan.assess(selection, origin, b, routed.remove(name), Some(name));
                     decision["engine"] = json!(route.engine);
+                    expansion.expire(name, sources.contains_key(name), &mut decision);
                     decision["path"] = json!(route.path);
                     if decision["state"] != "supported" {
                         report["complete"] = json!(false);
@@ -335,6 +353,19 @@ fn evaluate<'a>(
                     callers.insert(name, decision);
                 }
                 report["routes"] = json!(callers);
+                if let Some(guard) = &b.guard {
+                    let (status, blocked) = guard.summarize(&hits);
+                    if !blocked.is_empty() {
+                        report["complete"] = json!(false);
+                    }
+                    for id in b.routes.keys().chain(selection.cases.keys()) {
+                        if blocked.contains(id) {
+                            review_cases.insert(id.as_str());
+                        }
+                    }
+                    report["guard"] = status;
+                    report["expansion"] = expansion.report();
+                }
                 report["retired_callers"] = json!(
                     a.routes
                         .keys()
