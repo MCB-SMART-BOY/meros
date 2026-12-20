@@ -37,6 +37,7 @@ allocation = ["admission"]
 planned = ["allocation"]
 recovery = ["allocation", "dep:meros-store-memory"]
 joint = ["planned", "recovery"]
+endurance = ["joint"]
 
 [profile.release]
 panic = "abort"

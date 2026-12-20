@@ -3,6 +3,8 @@
 //! successful probe's actual sequence of allocator calls.
 #[path = "runner/build.rs"]
 mod build;
+#[path = "allocation/endurance.rs"]
+mod endurance;
 #[path = "allocation/joint.rs"]
 mod joint;
 #[path = "allocation/planned.rs"]
@@ -80,6 +82,12 @@ impl Trial {
                 "-kernel",
             ])
             .arg(elf)
+            .args(
+                (self.policy >= 100)
+                    .then_some(["-icount", "shift=0,sleep=off"])
+                    .into_iter()
+                    .flatten(),
+            )
             .arg("-device")
             .arg(format!("loader,addr=0x80100000,data={word},data-len=4"))
             .args(data.iter().enumerate().flat_map(|(i, value)| {
@@ -408,13 +416,14 @@ fn main() {
     match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => (),
         [mode] if mode == "planned" => return planned::main(),
+        [mode] if mode == "endurance" => return endurance::main(),
         [mode] if mode == "joint" => return joint::main(),
         [mode] if mode == "recovery" => {
             let (mut command, elf) = build::cargo(16384, "recovery", "build", "recovery");
             assert!(command.status().expect("build recovery firmware").success());
             return faults(16384, &elf, true);
         }
-        _ => panic!("expected no argument, planned, recovery or joint"),
+        _ => panic!("expected no argument, planned, recovery, joint or endurance"),
     }
     for bytes in [16384, 24576, 32768] {
         let (mut command, elf) =

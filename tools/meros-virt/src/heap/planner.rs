@@ -114,13 +114,20 @@ impl Map {
                 }
             }
         }
+        selected.count_segments();
+        Ok(selected)
+    }
+}
+
+impl Window {
+    fn count_segments(&mut self) {
+        self.segments = 0;
         let mut inside = false;
-        for i in selected.start..selected.end {
-            let used = selected.excluded[i / WORD] & (1 << (i % WORD)) == 0;
-            selected.segments += usize::from(used && !inside);
+        for i in self.start..self.end {
+            let used = self.excluded[i / WORD] & (1 << (i % WORD)) == 0;
+            self.segments += usize::from(used && !inside);
             inside = used;
         }
-        Ok(selected)
     }
 }
 
@@ -135,7 +142,43 @@ impl Heap {
         trace
     }
 
-    pub fn planned(&self, requests: &[Request]) -> Result<Reservation<'_>, Refusal> {
+    // Each trial starts with the same bitmap. Keep the union of all
+    // touched intervals only if every candidate fits. Each first-fit
+    // choice is still available in the union and no earlier free slot
+    // can have been introduced. This is conditional on a complete model.
+    #[cfg(any(feature = "endurance", test))]
+    pub fn alternatives(&self, candidates: &[&[Request]]) -> Result<Reservation<'_>, Refusal> {
+        for requests in candidates {
+            Self::validate(requests)?;
+        }
+        self.with_map(|map| {
+            if map.spare.active || map.window.is_some() {
+                return Err(Refusal::Busy);
+            }
+            let mut combined: Option<Window> = None;
+            let saved = map.bits;
+            for requests in candidates {
+                let next = map.simulate(self.base(), requests);
+                map.bits = saved;
+                let next = next?;
+                if let Some(ref mut window) = combined {
+                    window.start = window.start.min(next.start);
+                    window.end = window.end.max(next.end);
+                    for (a, b) in window.excluded.iter_mut().zip(next.excluded) {
+                        *a &= b;
+                    }
+                } else {
+                    combined = Some(next);
+                }
+            }
+            let mut window = combined.ok_or(Refusal::Invalid)?;
+            window.count_segments();
+            map.window = Some(window);
+            Ok(Reservation(self))
+        })
+    }
+
+    fn validate(requests: &[Request]) -> Result<(), Refusal> {
         if requests.is_empty()
             || requests.len() > MAX
             || requests.iter().enumerate().any(|(i, r)| {
@@ -146,6 +189,11 @@ impl Heap {
         {
             return Err(Refusal::Invalid);
         }
+        Ok(())
+    }
+
+    pub fn planned(&self, requests: &[Request]) -> Result<Reservation<'_>, Refusal> {
+        Self::validate(requests)?;
         self.with_map(|map| {
             #[cfg(any(test, feature = "joint"))]
             if map.spare.active {
@@ -213,6 +261,30 @@ mod tests {
             assert_eq!(heap.planned(&[invalid]).err(), Some(Refusal::Invalid));
         }
         assert_eq!(heap.usage(), before);
+        assert_eq!(heap.space(), (BYTES, BYTES));
+    }
+
+    #[test]
+    fn alternate_windows_share_slots_and_reject_as_a_unit() {
+        let heap = Heap::new();
+        let req = |bytes| Request {
+            bytes,
+            align: 8,
+            release: 0,
+        };
+        let small = [req(48)];
+        let large = [req(16), req(64)];
+        let fails = [req((BYTES / 2 + 1) as u16); 2];
+        assert_eq!(heap.alternatives(&[]).err(), Some(Refusal::Invalid));
+        assert_eq!(
+            heap.alternatives(&[&small, &fails]).err(),
+            Some(Refusal::Total)
+        );
+        assert_eq!(heap.space(), (BYTES, BYTES));
+        let guard = heap.alternatives(&[&small, &large]).unwrap();
+        assert_eq!(heap.space(), (80, 80));
+        assert_eq!(heap.alternatives(&[&large]).err(), Some(Refusal::Busy));
+        drop(guard);
         assert_eq!(heap.space(), (BYTES, BYTES));
     }
 }

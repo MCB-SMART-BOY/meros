@@ -49,6 +49,63 @@ impl Guard<'_> {
         });
     }
 
+    #[cfg(any(feature = "endurance", test))]
+    pub fn occupied(&self) -> usize {
+        self.0.with_map(|map| {
+            map.spare
+                .blocks
+                .iter()
+                .cloned()
+                .flatten()
+                .filter(|&i| map.bits[i / WORD] & (1 << (i % WORD)) != 0)
+                .count()
+                * UNIT
+        })
+    }
+
+    // All requests here are aligned to at most UNIT. Count neither
+    // future frees nor the primary path as available for restoring indexes.
+    #[cfg(any(feature = "endurance", test))]
+    pub fn fits(&self, requests: &[usize]) -> bool {
+        self.simulate(requests, false)
+    }
+
+    // This fixture knows that *all* surviving rescue objects belong to
+    // the one restored edge. Its next delete first copies the bindings
+    // and then frees the original before pushing the undo record.
+    #[cfg(any(feature = "endurance", test))]
+    pub fn fits_replace(&self, requests: &[usize]) -> bool {
+        self.simulate(requests, true)
+    }
+
+    #[cfg(any(feature = "endurance", test))]
+    fn simulate(&self, requests: &[usize], replace: bool) -> bool {
+        self.0.with_map(|map| {
+            let mut bits = map.bits;
+            for (n, &size) in requests.iter().enumerate() {
+                if n == 1 && replace {
+                    for (word, old) in bits.iter_mut().zip(map.bits) {
+                        *word &= !old;
+                    }
+                }
+                let count = size.div_ceil(UNIT);
+                if count == 0 {
+                    return false;
+                }
+                let start = map.spare.blocks.iter().find_map(|run| {
+                    let last = run.end.checked_sub(count)?;
+                    (run.start..=last)
+                        .find(|&i| (i..i + count).all(|j| bits[j / WORD] & (1 << (j % WORD)) == 0))
+                });
+                let Some(first) = start else { return false };
+                for i in first..first + count {
+                    bits[i / WORD] |= 1 << (i % WORD);
+                }
+            }
+            true
+        })
+    }
+
     pub fn stats(&self) -> Stats {
         self.0.with_map(|map| map.spare.stats)
     }
@@ -251,5 +308,34 @@ mod tests {
         }
         drop(guard);
         assert_eq!(heap.space(), (BYTES, BYTES));
+    }
+
+    #[test]
+    fn old_bindings_must_survive_the_copy_and_release_before_the_next_log() {
+        let sequence = [48, 480, 104, 456, 456];
+        for first in [592, 640, 688] {
+            let heap = Heap::new();
+            let guard = heap.spare_parts([first, 928]).unwrap();
+            assert_eq!(guard.fits(&sequence), first >= 640);
+            if first < 640 {
+                continue;
+            }
+            guard.arm(1, true);
+            let layouts = sequence.map(|n| Layout::from_size_align(n, 8).unwrap());
+            // SAFETY: allocate each item once and free it with the original layout.
+            unsafe {
+                let starts = layouts.map(|layout| heap.alloc(layout));
+                assert!(starts.iter().all(|p| !p.is_null()));
+                heap.dealloc(starts[1], layouts[1]);
+                assert_eq!(guard.occupied(), 1088);
+                assert!(!guard.fits(&sequence));
+                assert_eq!(guard.fits_replace(&sequence), first == 688);
+                assert_eq!(guard.occupied(), 1088);
+                for i in [0, 2, 3, 4] {
+                    heap.dealloc(starts[i], layouts[i]);
+                }
+            }
+            assert_eq!(guard.occupied(), 0);
+        }
     }
 }

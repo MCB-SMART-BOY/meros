@@ -117,6 +117,10 @@ pub fn run() -> Result<(), MerosError> {
     let policy = (word >> 8) & 255;
     let fault = (word >> 16) as usize;
     let _ = writeln!(Serial, "CASE index={index} policy={policy} fault={fault}");
+    #[cfg(feature = "endurance")]
+    if policy >= 100 {
+        return super::endurance::run(index, policy as usize, fault);
+    }
     #[cfg(feature = "joint")]
     if policy >= 5 {
         return super::joint::run(index, policy as usize, fault);

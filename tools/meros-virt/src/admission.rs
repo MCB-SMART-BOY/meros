@@ -269,6 +269,8 @@ fn measure(nodes: u64, width: usize, batch: u64, layout: Layout) -> Result<(), M
 
 #[cfg(feature = "allocation")]
 mod allocation;
+#[cfg(feature = "endurance")]
+mod endurance;
 #[cfg(feature = "joint")]
 mod joint;
 #[cfg(feature = "planned")]
