@@ -10,8 +10,8 @@
 
 | 我正在做什么 | 交付入口 |
 | --- | --- |
-| 从空项目开始，注册自己的数据、写入关系、反查和回滚 | [meros 0.4.3](../README.md#快速开始)，只需一个直接依赖。已有项目查[升级说明](releases/v0.4.md) |
-| 只需计算核心或希望与已有 Store 互用 | [libmeros 0.1.0](guides/library-choice.md) 提供同一套类型和实现。两者默认都用 `no_std + alloc` |
+| 从空项目开始，注册自己的数据、写入关系、反查和回滚 | [meros 0.4.4](../README.md#快速开始)，只需一个直接依赖。已有项目查[升级说明](releases/v0.4.md) |
+| 只需计算核心或希望与已有 Store 互用 | [libmeros 0.1.1](guides/library-choice.md) 提供同一套类型和实现。两者默认都用 `no_std + alloc` |
 | 需要在另一份程序中检查局部编号和具名引用 | [meros-graph 0.1.0](../tools/meros-proto/graph/README.md) 可单独使用。读写交付材料的 [meros-proto](../tools/meros-proto/README.md) 为主机源码预览，协议仍在研究中 |
 
 ### 已验证范围与产品承诺

@@ -6,7 +6,7 @@ Lin 把「实现核心」[移出本周计划](recipes.md#移出本周再试着�
 
 **默认只改了内存，退出就丢了。** [原示例](../../crates/meros/examples/readme_demo.rs#L127-L129)每次都把三项任务放进新建的本周计划。重跑加了移出操作的 `impact_demo`，最后仍看到两项，是因为程序又移出了一次「实现核心」，并没有恢复上次的计划。要在重启后找回上次的修改，应用得先把它保存到文件或数据库。
 
-下面以 `meros 0.4.3` 的默认内存存储（`Store`）为例。只想保存和恢复，可以直接看[第 3 节](#3-持久化与恢复)。已经发出请求却没收到回复，先看[第 4 节](#retry)再决定是否重试。
+下面以 `meros 0.4.4` 的默认内存存储（`Store`）为例。只想保存和恢复，可以直接看[第 3 节](#3-持久化与恢复)。已经发出请求却没收到回复，先看[第 4 节](#retry)再决定是否重试。
 
 <a id="1-支持范围先看边界"></a>
 
@@ -44,7 +44,7 @@ Lin 把「实现核心」[移出本周计划](recipes.md#移出本周再试着�
 ```sh
 cargo new share-receipt
 cd share-receipt
-cargo add meros@0.4.3 --features runtime
+cargo add meros@0.4.4 --features runtime
 ```
 
 用以下代码替换练习项目的 `src/main.rs`，在 `share-receipt` 目录运行 `cargo run`。`??` 是连续两次检查错误，先检查线程间通信，再检查存储操作。`Arc::clone` 让另一个读者也能持有这份只读回执。
@@ -117,7 +117,7 @@ cargo test --locked -p meros-core --test codec round_trip_preserves_state_querie
 <details>
 <summary>用本周计划练习：移出一项，丢弃原库，再读回两项</summary>
 
-这是**独立的**程序。只保留任务标题和本周名单，省去指派与依赖。按[入门](getting-started.md#new-project)在仓库外用 `cargo new restore-plan` 新建项目，进入 `restore-plan` 后执行 `cargo add meros@0.4.3`。用下面整段替换项目的 `src/main.rs`，运行 `cargo run`。
+这是**独立的**程序。只保留任务标题和本周名单，省去指派与依赖。按[入门](getting-started.md#new-project)在仓库外用 `cargo new restore-plan` 新建项目，进入 `restore-plan` 后执行 `cargo add meros@0.4.4`。用下面整段替换项目的 `src/main.rs`，运行 `cargo run`。
 
 看代码时先找 `remove_member`（从本周移出实现）、`export`（导出修改后的库）和 `recover`（从字节恢复）。这里用 `String` 保存标题文字，`Model` 记录类型以及如何把标题和字节相互转换，`1` 是我们给标题格式取的版本号。
 
@@ -216,14 +216,14 @@ CSR v1 保存了导出时的下一发号位置（`next_id`，也叫高水位）�
 
 在[一次历史实验](../engineering/performance-matrix.md#scale-check)中，10 万个数据对象组成很多条短链。推导完成了，但快照超过 16 MiB，导出被拒绝，因此没有运行恢复。换一批关系，同样多的数据对象又能导出。要分别验证能否计算、导出和恢复，不能只看对象数。
 
-[CSR v1 的限制](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/csr.rs)是整份快照 16 MiB、库名或角色名等单个字符串 256 KiB、单个数据对象编码后的内容 8 MiB、每个序列 1,000,000 项。超限会报 `ResourceLimit`。
+[CSR v1 的限制](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.1/src/csr.rs)是整份快照 16 MiB、库名或角色名等单个字符串 256 KiB、单个数据对象编码后的内容 8 MiB、每个序列 1,000,000 项。超限会报 `ResourceLimit`。
 
 内存还要容纳加速查询的索引、回滚所需的记录和同时存在的输入输出缓冲。长事务没有统一超时或执行中取消机制。只有允许部分批次先成功时，才能拆开提交。
 
 <details>
 <summary>同一批依赖反复修改，需要多次推导怎么办？</summary>
 
-[`meros::TransitiveSession::new(&mut store)`](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/transitive/session.rs) 独占使用 Store。首次 `derive()` 做完整计算。后续用会话的 `insert_relation` 或 `remove` 修改输入，再显式调用 `derive()`。`view()` 能看到已改的输入，即使尚未再次推导。
+[`meros::TransitiveSession::new(&mut store)`](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.1/src/transitive/session.rs) 独占使用 Store。首次 `derive()` 做完整计算。后续用会话的 `insert_relation` 或 `remove` 修改输入，再显式调用 `derive()`。`view()` 能看到已改的输入，即使尚未再次推导。
 
 输入逐次提交，推导结果另行整批提交。结束会话既不会自动推导，也不会撤销输入。若输入与推导必须共同成败，改用同一笔普通事务写入并推导。新建会话的首次推导重新做完整计算。见[重复推导实测](../engineering/performance-matrix.md#repeated-derivation)。
 

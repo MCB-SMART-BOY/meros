@@ -8,6 +8,9 @@ description = "Meros engineering task orchestrator"
 publish = false
 
 [dependencies]
+anyhow = "1"
+serde_json = "1"
+tempfile = "3"
 flate2 = "1"
 serde.workspace = true
 tar = "0.4"

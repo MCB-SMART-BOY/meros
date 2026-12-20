@@ -2,7 +2,7 @@
 
 如果改的是链接，就检查读者能不能打开它；如果改的是事务，就要检查写到一半出错后还能查到什么。先挑一项能暴露这次错误的检查，确认它实际跑到了，再决定还要覆盖哪些调用方。
 
-本仓库的 [`meros`](../../crates/meros/Cargo.toml)、[`meros-core`](../../crates/meros-core/Cargo.toml) 和 [`meros-conformance`](../../crates/meros-conformance/Cargo.toml) 共用 crates.io 的 `libmeros`。[依赖检查](dependencies.md#检查一次变更)核对实际选中的来源和功能。在 [libmeros 的独立仓库](https://github.com/MCB-SMART-BOY/libmeros)里可运行 `cargo test --locked` 检查计算库自身。
+本仓库的 [`meros`](../../crates/meros/Cargo.toml)、[`meros-core`](../../crates/meros-core/Cargo.toml) 和 [`meros-conformance`](../../crates/meros-conformance/Cargo.toml) 共用 crates.io 的 `libmeros`。[依赖检查](dependencies.md#检查一次变更)核对实际选中的来源和功能。在 [libmeros 的独立仓库](https://github.com/MCB-SMART-BOY/libmeros)里可运行 `cargo xtask quick` 检查计算库自身，用 `cargo xtask portable` 验证两种裸机配置。
 
 ## 第一次运行
 
@@ -27,6 +27,77 @@ cargo test --locked -p meros-core --test transaction explicit_rollback_restores_
 ```
 
 `-p` 选包，`--test transaction` 选该包的 `tests/transaction.rs`，后面是测试名。`--` 把余下选项传给测试程序，`--exact` 要求名字完全匹配。这个测试主动要求撤销，检查数据、索引、修订号和已发编号；要覆盖写入出错后的自动撤销，去掉测试名和 `-- --exact`，运行整个文件。
+
+<a id="replay"></a>
+
+## 模型、业务键和五个仓库的联合复验
+
+只改 Meros 时，在当前开发版根目录运行 `cargo xtask replay`。任务来自 [replay 检查清单](../../xtask/tasks.toml)。它执行模型、业务键和共享 Store 三个测试目标，再运行 [keyed](../../crates/meros/examples/keyed.rs) 与 [recover](../../crates/meros/examples/recover.rs) 两个示例。常规 CI 通过工作区测试覆盖这些目标，另行执行示例各一次。无需检出其他仓库。
+
+要一起复验底层库和三个独立程序，在 Linux 上准备含各自 `xtask` 的可信开发版检出、Git、tar 和一个旧版 mcbtodo 可执行文件。以下示例在 Meros 根目录运行，假定 `libmeros`、`meros-repo-index`、`meros-collections` 与 `mcbtodo` 都在上一级目录。首次获取旧程序可下载 [0.7.2 发行包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.2)并核对同名校验文件，或用第一行安装到独立目录。旧程序保留在候选构建目录之外即可重复使用。
+
+```sh
+cargo install --locked --version '=0.7.2' --root target/baseline-0.7.2 mcbtodo
+cargo xtask replay --projects .. --before v0.4.2 --after v0.4.3 \
+    --baseline target/baseline-0.7.2/bin/mcbtodo
+```
+
+加 `--candidate 文件路径` 可复验已构建的 mcbtodo，否则由 mcbtodo 仓库构建候选程序。用 `--dry-run` 检查参数、解析 Git 版本并打印计划，不启动测试或调用方。两个 Git 版本取自当前 Meros 仓库，先固定为提交再交给两个工具。请选有同键事实冲突的版本，例如上面的包版本变化。检出要含对应历史。当前流程不会自动下载历史、切换分支或改写索引。
+
+| 在哪个仓库执行 | 复用的检查 | 单独重跑 |
+| --- | --- | --- |
+| meros | 本地模型与恢复 | `cargo xtask replay` |
+| [libmeros](https://github.com/MCB-SMART-BOY/libmeros) | 跨进程恢复、快照读取和事务回滚 | `cargo xtask replay` |
+| [meros-repo-index](https://github.com/MCB-SMART-BOY/meros-repo-index) | 拒绝事实冲突且不动输入，更新后合并的 CSR 和 JSON 要与新建索引逐字节相同 | `cargo xtask replay --repo ../meros --before v0.4.2 --after v0.4.3` |
+| [meros-collections](https://github.com/MCB-SMART-BOY/meros-collections) | 用 Git 的文件路径和内容标识核对集合运算、抽样收录路径及双向撤回影响 | `cargo xtask replay --repo ../meros --before v0.4.2 --after v0.4.3` |
+| [mcbtodo](https://github.com/MCB-SMART-BOY/mcbtodo) | 在隔离的样例库中核对过期提交、依赖解锁、重启与投影记录 | `cargo xtask replay --baseline ../meros/target/baseline-0.7.2/bin/mcbtodo` |
+
+上述 `replay` 命令沿用各仓库的依赖。验证未发布的库改动时，用下一节的 `candidates`。两条命令都在失败时停止，都不会上传软件。
+
+<a id="candidates"></a>
+## 发布前用三个调用方验证本地库
+
+在**升级下游锁文件之前**运行。基线取自每个调用方当前的 `Cargo.lock`。先用同一份应用源码构建锁定的 crates.io 版本，再换入本地 `libmeros` 和 `meros`。无需预先安装旧版程序。
+
+在 Linux 上准备 Rust、Git、tar 及各应用的构建依赖。使用可信的五个 Git 工作区，目录并列，保留 Meros 的这两个标签。使用带有回放入口的 [索引工具 0.2.3](https://github.com/MCB-SMART-BOY/meros-repo-index/tree/v0.2.3)、[集合工具 0.1.2](https://github.com/MCB-SMART-BOY/meros-collections/tree/v0.1.2)、[mcbtodo 0.7.4](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.7.4) 或兼容源码。进入 `meros`，将 `--projects` 指向包含另四个目录的父目录。
+
+```sh
+cargo xtask candidates --projects .. --before v0.4.2 --after v0.4.3
+```
+
+- `--before` 和 `--after` 指定两个工具要读取的 Git 数据。任务先把它们固定为不同的提交。选择有同键事实冲突的版本，才能验证拒绝错误合并。加 `--dry-run` 只检查输入路径和引用。
+- [任务实现](../../xtask/src/commands/candidates.rs)逐个复制调用方已跟踪和未被忽略的未跟踪文件。运行期间保持源码不变。两个构建各用独立的目标目录，只有临时副本会追加 `[patch.crates-io]` 并离线更新锁文件。候选版本必须满足现有版本约束，所需依赖应已缓存。
+- 本地 `meros` 通过路径引用 `meros-dag`，mcbtodo 也直接使用它。先核对已发行 DAG 的原始清单和源码，再让两者使用同一份本地 DAG。DAG 版本不变。任务读取 Cargo 的实际构建消息，核对二进制用到的这三个库的来源、Rust 版次和特性。发现重复版本、未生效的补丁、无关的锁文件变动或三个库的构建特性变化时，任务会报错。
+- 两侧都运行调用方测试，再把构建出的程序交给各自的 `xtask replay`。索引和集合工具通过 `--bin` 选择程序，索引还用 `--out` 导出文件。mcbtodo 在隔离目录中分别运行两份程序。
+
+### 首次对照结果
+
+升级锁文件前使用 `libmeros 0.1.0` 和 `meros 0.4.3` 作为基线，候选为尚未上传的 `libmeros 0.1.1` 和 `meros 0.4.4`。两边都使用 `meros-dag 0.1.1`。仅 mcbtodo 开启 `meros/runtime`。每侧共通过 79 项，集合工具各跳过一项需另备输入的计时实验。
+
+| 固定的应用版本 | 每侧通过 | 核对结果 |
+| --- | ---: | --- |
+| meros-repo-index 0.2.2 | 19 | 两侧均拒绝冲突。更新后合并与重建一致。两侧的 before、after、updated、merged 四份 CSR 及 merged.json 逐字节相同 |
+| meros-collections 0.1.1 | 10 | 从 434 到 437 个文件，411 个不变，23 个修改，3 个新增，0 个删除。输出相同，抽查的收录路径和双向撤回影响均与 Git 一致 |
+| mcbtodo 0.7.3 | 50 项适配器测试 | 待办与阻塞查询、拒绝过期提交、完成后解锁、重启和 8 条投影记录均一致 |
+
+三个工作区的根清单和锁文件校验值在对照前后完全相同。另将临时副本中的 `libmeros` 版本改成不满足约束的 9.0.0，Cargo 忽略补丁后任务报告 `libmeros did not resolve locally`。
+
+本轮两份库的实现源码与上一版相同。结论限于以上版本组合和输入。升级下游锁文件后再运行，会比较新发行包和本地源码。三个调用方都单独保留了加入回放工具、尚未升级依赖的提交。要重现上表，可在含完整历史的五个仓库旁另建临时副本。下面从 Meros 根目录开始，不切换原工作区。
+
+```sh
+trial=$(mktemp -d)
+for repo in meros libmeros meros-repo-index meros-collections mcbtodo; do
+    git clone --local --no-checkout "../$repo" "$trial/$repo"
+done
+git -C "$trial/meros" checkout --detach v0.4.4
+git -C "$trial/libmeros" checkout --detach v0.1.1
+git -C "$trial/meros-repo-index" checkout --detach 57de5d8f87c3e360817996206d5e8ee604a0f573
+git -C "$trial/meros-collections" checkout --detach fa758d121176484fb905f0193b1bc035d44bf17e
+git -C "$trial/mcbtodo" checkout --detach 9473a4fae149b36d68dcd3ab6492d0d1875a1a65
+(cd "$trial/meros" && cargo xtask candidates --projects .. --before v0.4.2 --after v0.4.3)
+```
+
+复验后可移除 `$trial` 下的五个临时副本。
 
 ## 怎样读结果和重跑失败项
 

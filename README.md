@@ -4,7 +4,7 @@
 
 笔记 A 两次引用 B。要找反向链接，可以沿两条引用找到 A。要给第二次引用写评语，可以直接引用那条记录的编号。集合能把笔记、引用和评语放在一起。
 
-[crates.io](https://crates.io/crates/meros) · [API](https://docs.rs/meros/0.4.3/meros/) · [使用指南](docs/README.md) · [从 0.3 升级](docs/releases/v0.4.md) · [设计哲学](docs/philosophy.md) · [路线图](docs/roadmap.md)
+[crates.io](https://crates.io/crates/meros) · [API](https://docs.rs/meros/0.4.4/meros/) · [使用指南](docs/README.md) · [从 0.3 升级](docs/releases/v0.4.md) · [设计哲学](docs/philosophy.md) · [路线图](docs/roadmap.md)
 
 ## 快速开始
 
@@ -13,7 +13,7 @@
 ```sh
 cargo new meros-demo
 cd meros-demo
-cargo add meros@0.4.3
+cargo add meros@0.4.4
 ```
 
 将下面的[示例](crates/meros/examples/links.rs)保存为 `src/main.rs`，运行 `cargo run`。两次查询从不同方向找到同一条引用，断言通过时没有输出。
@@ -69,6 +69,8 @@ fn main() -> Result<(), MerosError> {
 - **用自己的类型。** 示例用了字符串字面量。把类型换成自己的结构体，见[任务与负责人](docs/guides/getting-started.md)和[关系建模](docs/guides/relation-modeling.md)。
 - **多笔写入共同成败。** 用 `Store::transaction` 包住一组修改。默认数据在内存中，程序退出前如何保存见[事务与恢复](docs/guides/operating-boundaries.md)。
 - **只做需要的计算。** 查一次关系无需服务器、后台线程、工作区工具或交付协议。要替换存储或查询实现，见[组件分工](docs/engineering/architecture.md#modules)。要把结果交给其他程序，见[组合指南](docs/guides/compose.md)。
+
+在当前开发版的仓库根目录运行 `cargo xtask replay`，可以一起复验业务键、模型注册、快照恢复和两个示例。要在发布前用三个实际调用方对照本地库和发行版，见[候选版本验证](docs/engineering/verification.md#candidates)。
 
 [版本记录](docs/releases/changelog.md) · [工程验证](docs/engineering/verification.md) · [实验索引](docs/engineering/experiment-index.md)
 

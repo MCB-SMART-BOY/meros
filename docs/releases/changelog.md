@@ -2,6 +2,12 @@
 
 ## 开发中
 
+## v0.4.4
+
+- 新增 [`cargo xtask candidates`](../engineering/verification.md#candidates)。同一份调用方源码先使用锁定的发行版，再使用本地两份库。任务核对依赖来源、特性、测试和实际输出。
+- [`cargo xtask replay`](../engineering/verification.md#replay) 可在单仓验证模型、业务键和恢复，也能串联另外四个仓库的复验。
+- 工作区锁定 `libmeros 0.1.1`，兼容要求仍从 0.1.0 起。公开 API、库实现、默认依赖数量与 CSR v1 格式未变。
+
 ## v0.4.3
 
 - [同一份模型](../../crates/meros/examples/recover.rs)可以创建新库、检查关系声明和导出或恢复 CSR v1。注册次序保持稳定。已有单项注册和查询接口仍可使用。

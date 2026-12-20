@@ -3,7 +3,7 @@ use crate::manifest::{Kind, Manifest};
 use crate::runner;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: cargo xtask <help|list|doctor|quick|verify|ci|smoke|bench|docs|release-check|evidence|published-audit|run|profile> [options]";
+const USAGE: &str = "usage: cargo xtask <help|list|doctor|quick|replay|candidates|verify|ci|smoke|bench|docs|release-check|evidence|published-audit|run|profile> [options]";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let Some(command) = args.first().map(String::as_str) else {
@@ -33,6 +33,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
             commands::doctor::run(&root)
         }
         "quick" => execute_profile_command("quick", rest),
+        "candidates" => {
+            commands::candidates::run(&repository_root()?, rest).map_err(|e| format!("{e:#}"))
+        }
+        "replay" => {
+            let root = repository_root()?;
+            commands::replay::run(&root, &load_manifest(&root)?, rest)
+        }
         "verify" | "ci" => execute_profile_command("ci", rest),
         "bench" => run_case(Kind::Bench, rest),
         "smoke" => run_case(Kind::Smoke, rest),
@@ -64,6 +71,9 @@ fn print_help() {
     println!("  list                  List tasks, profiles, effects and argv (read-only)");
     println!("  doctor                Check repository root, manifest and Rust tools (read-only)");
     println!("  quick [--dry-run]     Run quick correctness checks");
+    println!("  candidates --help     Compare locked vs local libraries in three consumers");
+    println!("  replay [--dry-run]    Check models, keys and recovery locally");
+    println!("  replay --help         Include four independent checkouts and a baseline CLI");
     println!("  verify [--dry-run]    Run complete ci profile");
     println!("  ci [--dry-run]        Run complete ci profile (same as verify)");
     println!("  docs [--dry-run]      Run repository documentation check");

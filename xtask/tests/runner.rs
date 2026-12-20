@@ -235,6 +235,8 @@ fn repository_manifest_validates() {
     assert!(release.iter().any(|t| t.id == "package-graph"));
     for id in [
         "test-workspace",
+        "example-keyed",
+        "example-recover",
         "fmt-proto",
         "lint-proto",
         "proto-tests",

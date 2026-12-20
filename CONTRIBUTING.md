@@ -4,13 +4,13 @@
 
 如果只想了解 Meros 能做什么，从[首页](README.md)和[上手指南](docs/guides/getting-started.md)读起。下面用的是你下载的仓库源码；只需会在终端运行命令、用编辑器查找文字，第一次练习用不到 Rust 语法。
 
-本仓库维护 `meros` 的应用接口、DAG、兼容导出、一致性测试、规范和参考工具。底层实现与类型在 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 维护。修改底层行为时先在独立库补回归测试并发布，再在这里升级依赖，按[职责划分](docs/engineering/architecture.md#modules)和[迁移对照](docs/guides/library-choice.md#migration)复核调用方。
+本仓库维护 `meros` 的应用接口、DAG、兼容导出、一致性测试、规范和参考工具。底层实现与类型在 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 维护。修改底层行为时先在独立库补回归测试，运行[下游对照](docs/engineering/verification.md#candidates)，通过后发布底层库，再在这里升级依赖，按[职责划分](docs/engineering/architecture.md#modules)和[迁移对照](docs/guides/library-choice.md#migration)复核调用方。
 
 ## 在本地试一次小改动
 
 用 [rustup](https://rustup.rs/) 安装最新稳定版 Rust，使用默认工具链。随附的 Cargo 负责编译和运行程序。
 
-**只做练习**，用[入门指南](docs/guides/getting-started.md)下载的固定发布版 `v0.4.3` 就够了。**准备贡献改动**，请用当前开发版。已有所需源码，可以跳过下载，直接运行下面的 `cargo run` 命令。
+**只做练习**，用[入门指南](docs/guides/getting-started.md)下载的固定发布版 `v0.4.4` 就够了。**准备贡献改动**，请用当前开发版。已有所需源码，可以跳过下载，直接运行下面的 `cargo run` 命令。
 
 首次下载开发版时，在存放项目的文件夹里打开终端。如果已经有 `meros` 文件夹，就在它的上一级操作。确认这里还没有 `meros-dev` 文件夹，再逐行运行。第一行用 [Git](https://git-scm.com/downloads) 下载默认分支（当前为 `master`）的最新代码，第二行进入新副本：
 
@@ -37,6 +37,8 @@ cargo run --locked -q -p meros --example readme_demo
 
 | 你想改什么 | 从哪里开始 | 怎样判断改对了 |
 | --- | --- | --- |
+| 验证未发布的库 | 在升级下游锁文件前运行 [`cargo xtask candidates`](docs/engineering/verification.md#candidates)，核对两个构建实际使用的来源与特性 |
+| 模型注册、业务键或恢复 | `cargo xtask replay` 先做本仓验证。手头有底层库和三个调用方时，可选[跨仓复验](docs/engineering/verification.md#replay) |
 | 让同一项计算换环境或换数据来源 | 先看[可嵌入计算的设计范围](docs/proposals/libmeros.md)和[已有对照](docs/engineering/portable-computation.md) | 按[验证方法](docs/engineering/verification.md#portable)分别说明构建、执行、行为和成本。需要新包或新接口时，先比较现有写法 |
 | 让另一个独立程序使用一项输出 | 先试[已有输出](docs/guides/compose.md)，再看[本地参考实现](tools/meros-proto/README.md) | 运行 `cargo xtask run fmt-proto lint-proto proto-tests evidence-index evidence-tests verify-evidence`，按[验证指南](docs/engineering/verification.md#interop)记录拒绝用例和接入成本 |
 | 改动具名测试或观察格式 | [证据工具与两份清单](tools/meros-evidence/README.md) | `cargo xtask run verify-evidence verify-evidence-76`。保留原 73 项身份，用扩展清单核对额外 3 项 |

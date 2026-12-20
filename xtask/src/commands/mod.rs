@@ -1,10 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub mod candidates;
 pub mod docs;
 pub mod doctor;
 pub mod evidence;
 pub mod published_audit;
+pub mod replay;
 
 struct Member {
     name: String,

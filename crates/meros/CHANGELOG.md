@@ -1,5 +1,10 @@
 # Changelog — meros
 
+## 0.4.4
+
+- Verify the locked and local library pair in three consumer builds with [cargo xtask candidates](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.4/docs/engineering/verification.md#candidates).
+- The workspace now locks libmeros 0.1.1. No library code, public API or snapshot format changes.
+
 ## 0.4.3
 
 - Declare types, snapshot codecs, required binary roles and transitivity in a reusable `Model`. Validate before export and after recovery, including empty schemas.

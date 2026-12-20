@@ -28,7 +28,7 @@ cargo test --locked -p meros --features runtime --doc runtime
 要在**自己的 Rust 项目目录**使用[发布版](../releases/changelog.md)，用下面的命令给应用入口 `meros` 开启可选的 `runtime` 功能。只用本地 `commit` 时无需开启。
 
 ```sh
-cargo add meros@0.4.3 --features runtime
+cargo add meros@0.4.4 --features runtime
 ```
 
 ## 先选执行路径
