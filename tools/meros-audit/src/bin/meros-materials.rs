@@ -1,6 +1,7 @@
 //! Trusted local collection. Only this binary executes Cargo or visits sources.
 use meros_audit::{
-    Basis, COMPONENTS, CONSUMER, Capture, DYNAMIC, Inputs, LIMIT, Result, STORE, Selection, digest,
+    Basis, COMPONENTS, CONSUMER, Capture, DYNAMIC, Inputs, LIMIT, Result, SESSION, STORE,
+    Selection, digest, read_routes, route_component,
 };
 use meros_proto::{read_object, write_json};
 use std::{
@@ -13,6 +14,8 @@ use walkdir::WalkDir;
 
 const CONTROL: &str = "benchmarks/meros-equivalent-control/";
 const DYNAMIC_FILE: &str = "crates/implementations/meros-store-memory/src/dynamic.rs";
+const SESSION_FILE: &str = "crates/implementations/meros-derivation-transitive/src/session.rs";
+const ROUTE_TOOL: &str = "route_evidence";
 
 fn foreign_script(file: &Path) -> bool {
     file.extension()
@@ -91,7 +94,13 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
                 ) || p.starts_with("src/")
                     || p.starts_with("examples/store_workload/")
             });
-        let implementation = consumer
+        let route = if selection.includes_routes() {
+            path.strip_prefix(CONTROL).and_then(route_component)
+        } else {
+            None
+        };
+        let implementation = route.is_some()
+            || consumer
             || matches!(
                 path.as_str(),
                 "Cargo.toml" | "Cargo.lock" | ".cargo/config.toml" | ".cargo/config"
@@ -141,7 +150,11 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
             documents.insert(path.clone(), version);
         }
         if implementation {
-            let group = if consumer {
+            let group = if let Some(name) = route {
+                components.get_mut(name)
+            } else if selection.includes_routes() && path == SESSION_FILE {
+                components.get_mut(SESSION)
+            } else if consumer {
                 components.get_mut(CONSUMER)
             } else if selection.includes_store() && path == DYNAMIC_FILE {
                 components.get_mut(DYNAMIC)
@@ -171,6 +184,13 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
             Ok(Vec::new())
         }
     };
+    let routes = if selection.includes_routes() {
+        selection
+            .check_route_policy(&fs::read(root.join("tools/meros-audit/route-policy.json"))?)?;
+        read_routes(fs::File::open(root.join("tools/meros-audit/routes.json"))?)?
+    } else {
+        BTreeMap::new()
+    };
     if selection.includes_store() {
         selection.check_store_policy(&fs::read(root.join("tools/meros-audit/store.json"))?)?;
         for file in [
@@ -179,7 +199,10 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
             "examples/store_evidence.rs",
             "examples/store_workload/workload.rs",
         ] {
-            if !components[CONSUMER].contains_key(&format!("{CONTROL}{file}")) {
+            if !components
+                .values()
+                .any(|files| files.contains_key(&format!("{CONTROL}{file}")))
+            {
                 return Err(format!("missing Store consumer input: {file}").into());
             }
         }
@@ -194,6 +217,7 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
         return Err("rebuild the collector or restore the selected test sources and policy".into());
     }
     Ok(Inputs {
+        routes,
         originals,
         documents,
         tests,
@@ -216,9 +240,15 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
 fn invoke(tool: &str, args: &[&str]) -> Result<Vec<u8>> {
     let mut cmd = Command::new("cargo");
     cmd.args(["run", "--locked", "-q", "--manifest-path"]);
-    if tool == STORE {
-        cmd.arg(format!("{CONTROL}Cargo.toml"))
-            .args(["--example", "store_evidence"]);
+    if matches!(tool, STORE | ROUTE_TOOL) {
+        cmd.arg(format!("{CONTROL}Cargo.toml")).args([
+            "--example",
+            if tool == STORE {
+                "store_evidence"
+            } else {
+                ROUTE_TOOL
+            },
+        ]);
     } else {
         cmd.arg(format!("tools/{tool}/Cargo.toml"));
     }
@@ -236,10 +266,11 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
     let selection = match command {
         "capture" | "current" => Selection::load()?,
         "current-store" | "capture-store" | "verify-store" => Selection::integrated()?,
+        "current-routes" | "capture-routes" | "verify-routes" => Selection::routed()?,
         _ => Selection::extended()?,
     };
     let base = command == "capture73" || subset == Some("73") && selection.includes_store();
-    let requested = if selection.extended_plan() && label.is_some() {
+    let mut requested = if selection.extended_plan() && label.is_some() {
         match subset {
             Some("73") if selection.includes_store() => selection.requested(true, None)?,
             Some("76") if selection.includes_store() => {
@@ -251,6 +282,10 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
         Vec::new()
     };
     let start = inputs(Path::new("."), &selection)?;
+    if selection.includes_routes() && label.is_some() && subset.is_none() {
+        requested.extend(start.routes.keys().cloned());
+        requested.sort();
+    }
     let temp = tempfile::tempdir()?;
     let state = temp.path().to_str().ok_or("expected UTF-8 state path")?;
     invoke(
@@ -269,21 +304,22 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
     basis.check(&selection)?;
     let mut receipt = None;
     let mut store = None;
+    let mut routes = BTreeMap::new();
     if let Some(label) = label {
         let run = basis.run(label)?;
         let scope = &basis.inputs.requested;
-        if *scope != [STORE] {
+        let tests = scope
+            .iter()
+            .filter(|id| id.as_str() != STORE && !basis.inputs.routes.contains_key(*id))
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        if !selection.extended_plan() || !tests.is_empty() {
             let mode = if !selection.extended_plan() || base {
                 "capture"
             } else {
                 "capture76"
             };
-            let ids = scope
-                .iter()
-                .filter(|s| s.as_str() != STORE)
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(",");
+            let ids = tests.join(",");
             let mut args = vec![mode, &run];
             if mode == "capture76" && subset.is_some() {
                 args.push(&ids);
@@ -294,6 +330,12 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
         if scope.iter().any(|id| id == STORE) {
             let bytes = invoke(STORE, &[&run])?;
             store = Some(read_object(&bytes[..], 4 * 1024 * 1024)?);
+        }
+        for (caller, route) in &basis.inputs.routes {
+            if scope.binary_search(caller).is_ok() {
+                let bytes = invoke(ROUTE_TOOL, &[&run, caller, &route.engine, &route.path])?;
+                routes.insert(caller.clone(), read_object(&bytes[..], 4 * 1024 * 1024)?);
+            }
         }
     }
     let mut end = inputs(Path::new("."), &selection)?;
@@ -306,12 +348,22 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
             basis,
             receipt,
             store,
+            routes,
         };
-        if command == "verify-store" {
+        if matches!(command, "verify-store" | "verify-routes") {
             let report = meros_audit::assess_current(label, &capture)?;
             if report["complete"] != true {
+                let mut callers = String::new();
+                if let Some(routes) = report["routes"].as_object() {
+                    for (caller, result) in routes {
+                        callers.push_str(&format!(
+                            " {caller}={} calls={}",
+                            result["state"], result["observed"]["calls"]
+                        ));
+                    }
+                }
                 return Err(format!(
-                    "Store audit failed: refresh={} review={} store={}",
+                    "Store audit failed: refresh={} review={} store={}{callers}",
                     report["refresh"], report["review"], report["store"]["state"]
                 )
                 .into());
@@ -322,6 +374,14 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
                 report["summary"]["supported"],
                 report["store"]["observed"]["count"]
             );
+            if let Some(callers) = report["routes"].as_object() {
+                for (caller, result) in callers {
+                    println!(
+                        "{caller} {} via {} calls={}",
+                        result["engine"], result["path"], result["observed"]["calls"]
+                    );
+                }
+            }
             return Ok(());
         }
         capture.check(label, &selection)?;
@@ -335,13 +395,13 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
-        [cmd] if matches!(cmd.as_str(), "current" | "current76" | "current-store") => collect(cmd, None, None),
-        [cmd] if cmd == "verify-store" => collect(cmd, Some("verify"), None),
-        [cmd, label] if matches!(cmd.as_str(), "capture" | "capture73" | "capture76" | "capture-store") => {
+        [cmd] if matches!(cmd.as_str(), "current" | "current76" | "current-store" | "current-routes") => collect(cmd, None, None),
+        [cmd] if matches!(cmd.as_str(), "verify-store" | "verify-routes") => collect(cmd, Some("verify"), None),
+        [cmd, label] if matches!(cmd.as_str(), "capture" | "capture73" | "capture76" | "capture-store" | "capture-routes") => {
             collect(cmd, Some(label), None)
         }
-        [cmd, label, ids] if matches!(cmd.as_str(), "capture76" | "capture-store") => collect(cmd, Some(label), Some(ids)),
-        _ => Err("usage: meros-materials capture|capture73|capture76 RUN [IDS for capture76] | capture-store RUN [73|76|IDS] | current|current76|current-store|verify-store".into()),
+        [cmd, label, ids] if matches!(cmd.as_str(), "capture76" | "capture-store" | "capture-routes") => collect(cmd, Some(label), Some(ids)),
+        _ => Err("usage: meros-materials capture|capture73|capture76 RUN [IDS for capture76] | capture-store|capture-routes RUN [73|76|IDS] | current|current76|current-store|current-routes|verify-store|verify-routes".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

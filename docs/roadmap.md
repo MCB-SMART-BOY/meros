@@ -8,8 +8,8 @@
 
 | 研究主线 | 目前有的证据 | 下一份要交付的证据 |
 | --- | --- | --- |
-| [libmeros · 可嵌入计算](#libmeros) | [十八包和固件启动](engineering/facade-store.md#firmware)、[默认 Store 实测](engineering/store-refresh.md#cost) | 在有资源预算的目标上验证持续写入、空间回收和失败处理 |
-| [Meros Proto · 独立交付](#proto) | [测试与独立查询共同验收](engineering/facade-store.md#consumer)，按已核对的源码职责局部补跑 | 验证更换实现或调用路径后，旧的依赖清单能否及时暴露遗漏 |
+| [libmeros · 可嵌入计算](#libmeros) | [十八包和固件启动](engineering/facade-store.md#firmware)、[九档堆预算](engineering/budgets-routes.md#heap)、[默认 Store 实测](engineering/store-refresh.md#cost) | 在有限空间下，让调用方能在写入前拒绝超出预算的工作，检查拒绝之后能否继续提交 |
+| [Meros Proto · 独立交付](#proto) | [更换引擎、改走直读和新增调用方](engineering/budgets-routes.md#routes)都能逐项核对 | 检查调用方或依赖清单漏登记时能否及时阻止误用旧结果 |
 | [两条主线的联合试验](#joint-trial) | [同源计算](engineering/joint-trial.md#results)、[查缺结果](engineering/test-result-gaps.md#results)、[分批重试](engineering/batch-replay.md#validity)、[离线和换代](engineering/plan-replay.md#replay) | 用已有消费者比较复用代码、恢复成本与出错行为，见[重构顺序](#refactor) |
 
 ## Current
@@ -97,16 +97,17 @@ Meros 把负责记录、查询和修改关系的基础部分称为**核心**（C
 
 <a id="refactor"></a>
 
-### 第五批之后，哪些部分可以继续？
+### 第六批之后，哪些部分可以继续？
 
 [首批](engineering/reference-handoff.md)移植两个基础库并导出文档索引。[第二批](engineering/evidence-verification.md)完成五个语义包，增加独立的工程验证工具。[第三批](engineering/obligation-audit.md)完成五个机制包并组合两份交付。[第四批](engineering/store-refresh.md)移植四个默认实现，检验从旧计划继承证据的条件。
 [第五批](engineering/facade-store.md)将默认组合与应用入口接入裸机目标，把独立程序记录的查询差异纳入联合复核。
+[第六批](engineering/budgets-routes.md)在固件上反复提交和回滚，区分可处理的申请失败和进程终止。在主机上按调用方核对实际读取路径，13 组局部补跑与完整重跑结论一致。
 
 | 工作 | 何时动手 | 何时继续或停下 |
 | --- | --- | --- |
 | 默认入口的十八包 | `cargo xtask profile portable` 交叉编译并链接，`cargo xtask smoke runtime` 核对主机线程 | 继续保留[真实文档图](engineering/store-refresh.md#cost)上的分段对照。验证同一应用切换实现后的错误、事务可见性与快照字节 |
-| [固件验证](engineering/facade-store.md#firmware) | QEMU 已能写入、查询并发现漏边。下一步用可回收分配器反复执行插入、删除、回滚 | 记录持续占用、失败前的最后成功操作和恢复结果。只有拿到真实设备与预算后再判断具体平台支持 |
-| `meros-proto` 参考实现 | [独立查询暴露盲区，动态 Scope 补跑缩到七项](engineering/facade-store.md#refresh)。下一步尝试替换后端，并让一个既有调用方改走新入口 | 用全量故障对照核验依赖表。检查普通写入和会话推导能否分开复跑。若漏掉新调用方，扩大范围，重审映射后再采用 |
+| [固件验证](engineering/budgets-routes.md#failures) | 应用缓冲申请失败后可继续提交，Core 内部耗尽仍会终止。先在调用方试验限制单批写入规模和预留空间 | 分别测拒绝前、拒绝后和下一笔提交。若实际写入仍可能中途耗尽，保留限制，定位需要可失败分配的步骤，再评估接口。实板支持需另验 |
+| `meros-proto` 参考实现 | [会话补跑已缩到四项](engineering/budgets-routes.md#refresh)，识别绕行仍依赖入口计数和手工声明。下一步让一个未登记的调用方加入构建，另让已有测试开始调用会话 | 对照独立的调用记录、声明和全量故障结果。若出现未登记的依赖，先扩大补跑，再评议如何自动发现变化 |
 | 整体调整包边界或冻结协议 | 两个独立真实消费者分别证明同一缺口，并且现有组合无法更便宜地解决后，再按每个公共能力决定 | 给出需要迁移的调用方、可删除的路径、兼容与拒绝用例。涉及冻结行为先做 Stage A 裁决。缺少收益时保留原包结构 |
 
 这几项可以独立验收。底层包的移植无需等待协议定稿，独立交付也无需先改造整个 Store。
@@ -119,7 +120,7 @@ Meros 把负责记录、查询和修改关系的基础部分称为**核心**（C
 
 | 顺序 | 下一步怎样验证 | 通过条件与停止条件 |
 | --- | --- | --- |
-| 1　隔离宿主依赖 | 在[已完成的模拟启动](engineering/facade-store.md#firmware)上增加持续负载，保留启用 `runtime` 的主机对照 | 分开记录目标、分配器、原子操作与设备要求。一次性启动只支持已运行的读写场景 |
+| 1　隔离宿主依赖 | 在[持续读写的固件](engineering/budgets-routes.md#heap)上比较不同事务批量和碎片分布，保留启用 `runtime` 的主机对照 | 除了峰值占用，还要记录最大连续空闲区间、最后一次可复核的提交和拒绝原因。单核验证不外推到中断重入环境 |
 | 2　复用只读计算 | 从引用闭包开始，再加一项按实例计数的操作。先读 Store 和文件，再选择持有真实数据的应用，对照原生查询、直接读视图和导入 Store | 对同一范围逐项核对答案、错误和失效，计入读取次数、复制量、建索引与更新成本。若现有迭代器或原生查询更合适，保留应用写法 |
 | 3　确认哪些能力值得公开 | 让另一位使用者只依赖所需的读取或校验能力，记录还要引入哪些无关模块、实现哪些用不到的方法 | 能删掉重复实现且不分散写入权威，才评议公共接口。平台支持、无堆实现、独立发包各按[条件性方向](#conditional)判断 |
 
@@ -129,6 +130,8 @@ Meros 把负责记录、查询和修改关系的基础部分称为**核心**（C
 ### Meros Proto · 让第三个程序接手
 
 [本地参考实现](../tools/meros-proto/README.md)复用有界读写和角色引用检查。第三批按文件判断，[第四批](engineering/store-refresh.md#changes)对一对已审版本保留部分断言，[第五批](engineering/facade-store.md#consumer)让另一个读者独立计算每个节点应收到的入边。按运行分别保存观察可以追查每条判断的来源。未审过的条文仍需人读，计划是否最新仍需[调度方的新答复](engineering/evidence-verification.md#replay)。
+
+[第六批](engineering/budgets-routes.md#routes)把结果和读取入口分别交付。链的 32 个答案正确也可能全部绕行。入口计数只覆盖受信任的采集程序，调用声明不会自动随代码演化。
 
 | 顺序 | 要交付什么 | 什么时候算通过 | 什么情况下停在这一层 |
 | --- | --- | --- | --- |

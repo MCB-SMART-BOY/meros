@@ -6,13 +6,44 @@
 
 ## 先用 xtask 复现
 
-在仓库根目录运行两份计划、联合验收和[局部补跑对照](../../docs/engineering/facade-store.md#refresh)。最后一行只在临时副本中改动源码，结束后清理。
+在仓库根目录运行两份计划和两种联合验收。最后两条分别复现[第五批](../../docs/engineering/facade-store.md#refresh)和[第六批](../../docs/engineering/budgets-routes.md#refresh)的变更对照，均在临时源码副本中执行。
 
 ```sh
 cargo xtask run verify-evidence verify-evidence-76
 cargo xtask smoke verify-store-evidence
+cargo xtask smoke verify-route-evidence
 cargo xtask smoke audit-refresh
+cargo xtask smoke audit-routes
 ```
+
+## 怎么判断引擎是否被调用？
+
+`capture-routes RUN` 默认执行 76 项、`store` 和[当前声明](routes.json)中的调用方。指定 `73` 或 `76` 只执行具名测试，仍绑定当前的全部材料。也可以指定逗号分隔的编号，比如 `c035,c036,c037,c038,chain`。`current-routes` 只读当前材料。`verify-routes` 在联合结果未完成时退出 1。
+
+下面先执行 76 项，再按初查给出的清单补齐三组读取。示例使用默认的两个调用方，要求 Bash 和 jq。离线组合时可在空的搜索路径下运行读者。
+
+```sh
+(
+  set -eu
+  tmp=$(mktemp -d)
+  cargo build --locked -q --manifest-path tools/meros-audit/Cargo.toml --target-dir "$tmp/build"
+  bin="$tmp/build/debug"
+  "$bin/meros-materials" capture-routes base 76 >"$tmp/base"
+  "$bin/meros-materials" current-routes >"$tmp/current"
+  "$bin/meros-audit" combine "$tmp/current" base "$tmp/base" >"$tmp/initial"
+  jq -e '.summary.valid_passes == 76 and .refresh == ["chain","store","tree"] and (.complete | not)' "$tmp/initial"
+  ids=$(jq -r '.refresh | join(",")' "$tmp/initial")
+  "$bin/meros-materials" capture-routes extra "$ids" >"$tmp/extra"
+  cd "$tmp"
+  PATH='' "$bin/meros-audit" combine current base base extra extra >report.json
+  jq -e '.complete and .store.observed.count == 576 and .routes.tree.observed.calls.indexed == 64 and .routes.chain.observed.calls.scan == 32' report.json
+)
+```
+
+- `routes.<调用方>.state` 区分 `supported`、`missing`、`stale`、`failed`、`misrouted` 与 `review`。读者检查目标全集、每条入边和入口计数。即使所有答案正确，只要有一次读取绕过指定入口，就不能满足声明。坏的绑定、未声明的回执或计数总数错误会拒收整份输入。
+- 输入中的 `routes` 随运行绑定，变化按调用方判断。`retired_callers` 记录已从当前声明移除的历史调用方。直接读取从 Store 取数。扫描引擎通过构建器装配，依赖保留组件的能力声明。`tree` 和 `chain` 是已登记的示例，未知名称会拒收。新增路径或改变依赖要复核[入口和组件](src/routes.rs)以及[会话清单](route-policy.json)。
+- 保存所有对照材料时，在仓库根目录运行 `cargo run -q --locked --manifest-path tools/meros-audit/Cargo.toml --example refresh -- --routes --out "$HOME/meros-route-run"`，选一个尚不存在的输出目录。每组含基线、当前材料、初查、合并、完整回执及完整报告，需要补交的组另有 `partial.json`。受信任的实际读取计数由生产者提供，离线读者不会重新执行查询。
+
 
 ## 联合验收缺了消费者，怎样只补它？
 
@@ -40,7 +71,7 @@ cargo xtask smoke audit-refresh
 - **验收看 `complete`。** `summary`、`uncovered_components` 和 `other_specs` 只反映 76 项对应的 45 组义务。`store_inputs` 另列独立消费者涉及的组件和规范。`store.observed.mismatches` 以树规模和目标编号定位每处差异。`store.state` 区分 `supported`、`missing`、`stale`、`failed` 和 `review`。
 - `store` 是独立选择项。只补它时，交付中只有 `basis` 与 `store`，不会生成测试回执。读者按树形重算预期，拒绝重复目标、缺行、虚假预期与错误的运行绑定。缺整份 Store 回执则判缺失。有效交付可以包含查询失败，读者输出报告仍退出 0。`verify-store` 要求联合通过才退出 0。
 - [联合规则](store.json)单列消费者和 `dynamic.rs` 的摘要。改变查询实现或消费者只需更新 `store`。改变动态 Scope 源文件时重新执行七项，其他内存 Store 源码变化需要 75 项和 `store`。新入口、公共类型或调用路径变化须复核依赖范围。不同采集模式的材料不混用。
-- 用第五批读者重放第三批的 22 份、第四批的 33 份历史报告，按 JSON 比较全部相同。原有采集和组合命令继续可用。
+- 第六批读者离线重放第三批 22 份、第四批 33 份、第五批 42 份历史报告，按 JSON 比较全部相同。不同模式继续使用各自的回执和当前材料。
 
 ## 只验证两份具名测试计划
 
@@ -81,6 +112,8 @@ cargo xtask smoke audit-refresh
 ## 保留原 73 项读法
 
 第三批的 `meros-materials capture RUN`、`meros-materials current` 和 `meros-audit RUN CAPTURE CURRENT` 仍按[原文件级规则](../../docs/engineering/obligation-audit.md#versions)工作。这一读法报告 `dynamic-export` 和 `transaction-cache` 为 `unmapped`。第三批的回执缺少分组版本，无法从旧摘要还原当时的组件。第四批保持 `capture73`、`capture76` 和 `current76` 配套使用。第五批使用 `capture-store` 和 `current-store`。
+
+第六批使用 `capture-routes` 和 `current-routes`。旧格式没有调用方或实际入口计数。需要这些证据时，按新模式重新采集。
 
 ## 依据和信任边界
 

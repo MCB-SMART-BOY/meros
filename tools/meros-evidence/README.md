@@ -74,6 +74,8 @@ cargo xtask run verify-evidence-76
 
 需要核对默认查询引擎时，使用[联合材料](../meros-audit/README.md)。`cargo xtask smoke verify-store-evidence` 同时核对 76 项和独立消费者交付的 576 次入边查询。`store` 只在联合采集和复核中表示这份观察。两份测试计划的编号与执行入口保持原样。
 
+[按调用方复核](../../docs/engineering/budgets-routes.md#routes)用 `cargo xtask smoke verify-route-evidence`。除上述范围外还检查 `tree` 和 `chain`，它们只用于 `meros-materials capture-routes`。原 73 项和 76 项的测试编号、身份及通过条件不变。`cargo xtask smoke audit-routes` 对照哪些具名测试和哪些调用方需要补交。
+
 <a id="offline"></a>
 
 ## 离线判断三种交付

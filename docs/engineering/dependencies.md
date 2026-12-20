@@ -19,17 +19,17 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 执行 `cargo xtask profile portable`，可在 `riscv64gc-unknown-none-elf` 上构建并检查[十八个库](facade-store.md#portable)。默认入口 [`meros`](../../crates/meros/src/lib.rs) 与 [`meros-core`](../../crates/meros-core/src/lib.rs) 都启用 `#![no_std]`。开启 [`runtime`](../../crates/meros/Cargo.toml) 才显式引入 `std`，需在支持线程的主机上另行验证。[最小固件](facade-store.md#firmware)由最终程序提供分配器，在 QEMU 上完成了链接后的执行检查。
 
-[固件检查](../../tools/meros-virt/README.md)在独立工作区中仅依赖 `meros`。该最终程序提供分配器、设备访问、启动代码与链接脚本。`portable` 包含最终链接，使用模拟器的启动检查单独运行。
+[固件检查](../../tools/meros-virt/README.md)在独立工作区中仅依赖 `meros`。该最终程序提供可回收的分配器、设备访问、启动代码与链接脚本。`portable` 包含最终链接。用 `cargo xtask run firmware-heap-tests` 在主机上测试分配器，用 `cargo xtask smoke firmware-budgets` 在 QEMU 中复测[持续读写和分配失败](budgets-routes.md#verify)。
 
 在 [libmeros 的候选设计](../proposals/libmeros.md#host)中，借用式操作先检查能否只用 Rust `core`，需要动态内存的实现再使用 `alloc`。带 `std` 的宿主按需接入工作线程、文件、管道和其他系统能力。先分别编译和测试这些组合，避免宿主或测试依赖掩盖计算库对 `std` 的需求。
 
 [`meros-proto`](../../tools/meros-proto/Cargo.toml) 是使用 `std`、`serde` 和 `serde_json` 的本地参考库，拥有独立工作区及锁文件。它不依赖计算库，计算库也不引入参考库。应用可以同时调用两端。[最早的联合试验](joint-trial.md)中的 Store 导出器继续只加载可信样本，新参考库另验[重复键、预算和跨程序失败](reference-handoff.md)。根工作区的可发布包和 Core 依赖限制不变。
 
-[对照基准](../../benchmarks/meros-equivalent-control/Cargo.toml)的主程序直接依赖 `meros-core`。示例另用开发依赖。关系传播示例使用本地 `meros`，[Store 消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)用 `serde` 定义回执，通过本地 `meros-proto` 输出查询结果。
+[对照基准](../../benchmarks/meros-equivalent-control/Cargo.toml)的主程序直接依赖 `meros-core`。示例另用开发依赖。关系传播示例使用本地 `meros`，[Store 消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)和[查询路径示例](../../benchmarks/meros-equivalent-control/examples/route_evidence.rs)用 `serde` 定义回执，通过本地 `meros-proto` 输出查询结果。示例测试用本地 `meros-conformance` 检查 `ScanQuery` 与两种存储的组合。
 
 [`meros-evidence`](../../tools/meros-evidence/Cargo.toml) 使用本地 `meros-proto`、`serde` 和 `serde_json`。它独立构建，执行时由 Cargo 驱动测试，离线读取不需要 Cargo 或 Store。
 
-[`meros-audit` 工作区](../../tools/meros-audit/Cargo.toml)复用这三个依赖，并用 `sha2` 计算输入摘要。`meros-materials` 用 `walkdir` 枚举本地文件，用 `tempfile` 隔离索引状态，通过 Cargo 按需调用文档索引、测试采集器和 Store 消费者。离线的 `meros-audit` 按运行标签和内置清单核对执行材料与当前材料。[局部补跑](facade-store.md#refresh)可以只调用 Store 消费者，保留仍有效的 76 项结果。上述工具依赖均留在各自工作区。
+[`meros-audit` 工作区](../../tools/meros-audit/Cargo.toml)复用这三个依赖，并用 `sha2` 计算输入摘要。`meros-materials` 用 `walkdir` 枚举本地文件，用 `tempfile` 隔离索引状态，通过 Cargo 按需调用文档索引、测试采集器和查询示例。离线的 `meros-audit` 按运行标签和内置清单核对执行材料与当前材料。[第五批补跑](facade-store.md#refresh)可以只调用 Store 消费者，保留仍有效的 76 项结果。[第六批补跑](budgets-routes.md#refresh)进一步区分调用方、实际读取入口和用到的实现。上述工具依赖均留在各自工作区。
 
 ## 检查一次变更
 

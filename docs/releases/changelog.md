@@ -2,6 +2,9 @@
 
 ## 开发中
 
+- [RISC-V 固件](../engineering/budgets-routes.md#heap)改用可回收分配器。新增 `cargo xtask smoke firmware-budgets`，核对九档堆预算和一次额外的事务内耗尽，对可继续执行的回滚和终止分开记录。
+- 保留 73 项和 76 项计划。引入可替换的 [`ScanQuery` 示例](../../benchmarks/meros-equivalent-control/examples/route_evidence/scan.rs)，`cargo xtask smoke verify-route-evidence` 将实际读取入口纳入主机 CI。`cargo xtask smoke audit-routes` 对照[13 组补跑](../engineering/budgets-routes.md#refresh)，其中会话文件单独变更从 35 项缩到 4 项。
+
 - `meros-core` 和默认 `meros` 迁移到 `no_std + alloc`，默认普通依赖树累计十八个库。`runtime` 继续使用主机线程。[最小固件](../engineering/facade-store.md#firmware)完成 RISC-V 链接与 QEMU 运行。
 - 保留 73 项和 76 项计划。`cargo xtask smoke verify-store-evidence` 增加独立的入边复核。[动态 Scope 局部补跑](../engineering/facade-store.md#refresh)从 75 项缩到 7 项，同一热缓存错误仍由 `c075` 检出。
 

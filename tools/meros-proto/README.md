@@ -8,6 +8,8 @@ Meros 的首个 `std` 只读交付参考库。它是仓库内的独立 Cargo 工
 
 [第五批](../../docs/engineering/facade-store.md#consumer)接入第三种记录图 `urn:example:meros:store-incoming:1`。[独立消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)用 `query` 关系把每个目标、预期列表和实际列表相连。[读者](../meros-audit/src/store.rs)根据树形独立重算预期，按关系编号检查差异。树形、编号分配和联合验收规则留在应用中。
 
+[第六批](../../docs/engineering/budgets-routes.md#routes)继续用同一份入边约定。树和链各自交付一幅图，外层回执绑定调用方、声明的引擎和路径、实际入口计数。目标形状与重跑规则在[应用读者](../meros-audit/src/routes.rs)中检查。通用图仍只负责记录、角色和局部引用，不能从相同的答案推出调用了哪个实现。
+
 ## 试一次筛选
 
 在仓库根目录使用 Bash。每一步成功后再交给下一步。最后的查询列出两条评审，它们都指向 `r2`。

@@ -4,6 +4,10 @@
 
 运行 `cargo xtask profile portable` 可以复查当前源码的裸机编译、Clippy 和[最小固件链接](facade-store.md#firmware)。主机安装模拟器后可单独运行 `cargo xtask smoke firmware-virt`。实板仍需单独验证。
 
+[第六批](budgets-routes.md#heap)用可回收的分配器反复读写同一个 Store。`cargo xtask run firmware-heap-tests` 在主机上测试分配器和预算检查程序。`cargo xtask smoke firmware-budgets` 在 QEMU 中逐档改变堆预算，核对事务撤销、提交和后续读取。
+
+6、8、12 KiB 三档都完成了 512 轮。每档中，应用在事务内用 `try_reserve_exact` 申请 8192 字节临时空间，256 次申请都失败，回滚后仍可继续提交。14、16、32、64 KiB 四档均能满足同样的申请。另一次试验在事务内持续插入对象，耗尽 16 KiB 堆后固件终止，无法检查[终止后的状态](budgets-routes.md#failures)。
+
 两种注册表分别测量。[类型注册表](evidence-verification.md#cost)有两种普通查询变慢，部分规模的内存占用增加。[编解码注册表](obligation-audit.md#registry)在 512 种类型、无捕获闭包时，建表峰值从 166,792 降到 110,752 字节。同一负载下，整份快照的恢复时间在首次测量中略增，在复测中略降。
 
 <a id="portability"></a>

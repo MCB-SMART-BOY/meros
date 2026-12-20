@@ -20,8 +20,9 @@ Meros 是一个可嵌入 Rust 应用的关系计算库。你定义数据类型�
 - [73 项都通过了，计划一定是最新的吗？](docs/engineering/plan-replay.md#try) 同一份离线记录既可能完整，也可能刚好少了最后一条通知。[用 jq 核对计划版本](docs/proposals/examples/plan-head.json)。
 - [补跑三项够不够？](docs/engineering/store-refresh.md#plans) 73 项全过，仍有两条规则缺少证据。再加三项，45 组登记义务都有了支持。
 - [76 项全过，为什么入边还会丢？](docs/engineering/facade-store.md#consumer) 这组测试直接读 Store。让默认查询引擎漏掉每次查询的第一条入边，独立读者在 576 个目标中找出 192 处差异。只重跑消费者就能复现完整重跑的判断。
+- [答案全部正确，为什么还得补跑？](docs/engineering/budgets-routes.md#routes) 链上 32 次读取都绕过了指定的扫描引擎。入边列表看不出差别，按读取入口统计的次数能指出缺口。新增这个调用方时，只需补它自己的 32 次读取。
 
-**在源码工作区试用。** 默认 `meros` 及其普通依赖共[十八个库](docs/engineering/facade-store.md#portable)，均已迁移到 `no_std + alloc`。用默认入口写入两个对象和一条关系的[最小固件](tools/meros-virt/README.md)已在 QEMU RISC-V 上启动并读回同一条关系。最终程序提供分配器。主机应用可显式启用 `runtime` 使用 `std` 线程。下方快速开始仍使用已发布的 0.3.1。
+**在源码工作区试用。** 默认 `meros` 及其普通依赖共[十八个库](docs/engineering/facade-store.md#portable)，均使用 `no_std + alloc`。最终程序提供分配器。在 QEMU RISC-V 的[堆预算实验](docs/engineering/budgets-routes.md#heap)中，6 KiB 堆完成了 512 轮读写。事务内的应用缓冲申请有 256 次返回错误，每次都能回滚并继续提交。Core 内部普通分配耗尽时固件会终止，无法检查终止后的状态。主机应用可启用 `runtime` 使用 `std` 线程。下方快速开始仍使用已发布的 0.3.1。
 
 **把结果交给另一个程序。** 以下工具共用本地 [`meros-proto`](tools/meros-proto/README.md) 参考库。
 
@@ -29,7 +30,7 @@ Meros 是一个可嵌入 Rust 应用的关系计算库。你定义数据类型�
 - [`meros-evidence`](tools/meros-evidence/README.md) 保留原 73 项计划，扩展计划可从 76 项中按编号精确执行。两份计划都纳入 `cargo xtask verify`。
 - [`meros-audit`](tools/meros-audit/README.md) 组合文档索引、测试回执与 [Store 查询结果](benchmarks/meros-equivalent-control/examples/store_evidence.rs)，列出可沿用、需补跑和待复核的证据。
 
-在仓库根目录运行 `cargo xtask smoke verify-store-evidence` 检查联合结果。运行 `cargo xtask smoke audit-refresh`，可以复现[动态 Scope 变更从补跑 75 项缩到 7 项](docs/engineering/facade-store.md#refresh)的对照。交叉编译与固件链接用 `cargo xtask profile portable`。详见[验证指南](docs/engineering/verification.md#portable)和[下一步](docs/roadmap.md#refactor)。
+在仓库根目录运行 `cargo xtask smoke verify-route-evidence`，核对 76 项测试、45 组义务和 672 次读取。`cargo xtask smoke audit-routes` 对照[13 组局部补跑和完整重跑](docs/engineering/budgets-routes.md#refresh)。其中只改推导会话实现时，补跑从 35 项缩到 4 项。交叉编译和固件链接用 `cargo xtask profile portable`，有模拟器时再用 `cargo xtask smoke firmware-budgets`。见[验证指南](docs/engineering/verification.md#portable)和[下一步](docs/roadmap.md#refactor)。
 
 ## 快速开始
 

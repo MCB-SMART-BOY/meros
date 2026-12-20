@@ -4,6 +4,8 @@
 
 [默认依赖](#portable) · [链接与启动](#firmware) · [独立读者](#consumer) · [局部补跑](#refresh) · [复现](#verify)
 
+本文保留第五批实测值。[第六批](budgets-routes.md)已换用可回收分配器，并在主机 CI 中增加树和链的读取入口检查。当前 `firmware-virt` 报告活跃字节与占块峰值，旧的累计游标只用于描述当时的固件。
+
 <a id="portable"></a>
 
 ## 默认应用入口需要什么？
@@ -96,7 +98,7 @@ PASS heap_cursor=4904
 | `cargo xtask smoke firmware-virt` | 需 `timeout` 和 `qemu-system-riscv64`，单独启动正常固件 |
 | `cargo xtask smoke runtime` | 主机所有者线程、队列与取消 |
 | `cargo xtask run verify-evidence verify-evidence-76` | 原有两份计划 |
-| `cargo xtask smoke verify-store-evidence` | 采集索引、76 项和独立查询，要求联合通过。纳入 `cargo xtask verify` |
+| `cargo xtask smoke verify-store-evidence` | 独立复现第五批的 76 项与 576 次查询。当前 CI 用 [verify-route-evidence](budgets-routes.md#verify) 同时检查这部分和两个新调用方 |
 | `cargo xtask smoke audit-refresh` | 单独执行表中除历史换版外的 13 组，包括故障对照 |
 
 完整的历史对照需要相应 Git 对象。沿用[第四批的历史来源](store-refresh.md#verify)，在仓库外的新目录保留结果。

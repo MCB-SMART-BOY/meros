@@ -138,12 +138,15 @@ impl Selection {
 
     fn valid_scope(&self, ids: &[String]) -> bool {
         ids.windows(2).all(|w| w[0] < w[1])
-            && ids
-                .iter()
-                .all(|id| self.cases.contains_key(id) || self.includes_store() && id == STORE)
+            && ids.iter().all(|id| {
+                self.cases.contains_key(id)
+                    || self.includes_store() && id == STORE
+                    || self.includes_routes() && crate::routes::CALLERS.contains(&id.as_str())
+            })
     }
 
     pub(crate) fn check_scope(&self, inputs: &Inputs) -> Result<()> {
+        self.check_routes(inputs)?;
         if !self.extended_plan() {
             if !inputs.components.is_empty()
                 || !inputs.requested.is_empty()
@@ -170,11 +173,19 @@ impl Selection {
     }
 
     pub fn component_names(&self) -> impl Iterator<Item = &'static str> {
-        COMPONENTS.into_iter().map(|(name, _)| name).chain(
-            [DYNAMIC, CONSUMER]
-                .into_iter()
-                .filter(|_| self.includes_store()),
-        )
+        COMPONENTS
+            .into_iter()
+            .map(|(name, _)| name)
+            .chain(
+                [DYNAMIC, CONSUMER]
+                    .into_iter()
+                    .filter(|_| self.includes_store()),
+            )
+            .chain(
+                crate::routes::EXTRA_COMPONENTS
+                    .into_iter()
+                    .filter(|_| self.includes_routes()),
+            )
     }
 
     pub fn fingerprint(
@@ -190,6 +201,9 @@ impl Selection {
         }
         if self.includes_store() {
             parts.push(digest(crate::store::PLAN));
+        }
+        if self.includes_routes() {
+            parts.push(digest(crate::routes::POLICY));
         }
         digest(parts.join(":").as_bytes())
     }

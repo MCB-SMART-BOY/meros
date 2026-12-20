@@ -9,6 +9,9 @@ use std::{
 };
 use walkdir::WalkDir;
 
+#[path = "refresh/routes.rs"]
+mod routes;
+
 const SNAPSHOT: &str = "specs/snapshot-semantics.md";
 const CSR: &str = "crates/implementations/meros-codec-csr/src/lib.rs";
 const TRANSITIVE: &str = "crates/implementations/meros-derivation-transitive/src/lib.rs";
@@ -53,6 +56,7 @@ struct Lab {
     target: PathBuf,
     offline: PathBuf,
     out: PathBuf,
+    routes: bool,
 }
 
 impl Lab {
@@ -91,7 +95,12 @@ impl Lab {
         let dir = self.out.join(name);
         fs::create_dir(&dir)?;
         fs::write(dir.join("base.json"), base)?;
-        fs::write(dir.join("current.json"), self.collect(&["current-store"])?)?;
+        let (current, capture) = if self.routes {
+            ("current-routes", "capture-routes")
+        } else {
+            ("current-store", "capture-store")
+        };
+        fs::write(dir.join("current.json"), self.collect(&[current])?)?;
         if matches!(
             name,
             "upgrade" | "missing" | "query" | "memory" | "consumer"
@@ -101,7 +110,7 @@ impl Lab {
         let initial = self.combine(&dir, "initial", &["base"])?;
         let before = match name {
             "upgrade" | "missing" => "missing",
-            "query" | "memory" | "consumer" => "stale",
+            "query" | "memory" | "consumer" | "indexed" => "stale",
             _ => "supported",
         };
         if initial["store"]["state"] != before
@@ -111,6 +120,9 @@ impl Lab {
             return Err(format!("{name} credited missing or stale Store coverage").into());
         }
         let refresh: Vec<String> = serde_json::from_value(initial["refresh"].clone())?;
+        if self.routes {
+            routes::initial(name, &initial, &expected)?;
+        }
         if refresh != expected {
             return Err(format!("{name} expected {expected:?}, requested {refresh:?}").into());
         }
@@ -118,11 +130,11 @@ impl Lab {
             fs::copy(dir.join("initial.json"), dir.join("merged.json"))?;
             initial
         } else {
-            let partial = self.collect(&["capture-store", "partial", &refresh.join(",")])?;
+            let partial = self.collect(&[capture, "partial", &refresh.join(",")])?;
             fs::write(dir.join("partial.json"), partial)?;
             self.combine(&dir, "merged", &["base", "partial"])?
         };
-        let full = self.collect(&["capture-store", "full"])?;
+        let full = self.collect(&[capture, "full"])?;
         fs::write(dir.join("full.json"), full)?;
         let reference = self.combine(&dir, "reference", &["full"])?;
         for key in [
@@ -131,6 +143,9 @@ impl Lab {
             if merged.get(key).is_none() || merged[key] != reference[key] {
                 return Err(format!("{name} disagrees with a full run on {key}").into());
             }
+        }
+        if self.routes {
+            return routes::check(name, &refresh, &merged, &reference);
         }
         for (id, rule) in reference["obligations"]
             .as_object()
@@ -335,16 +350,24 @@ fn ids(numbers: impl IntoIterator<Item = u8>) -> Vec<String> {
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let (mut out, mut historical) = (None, None);
+    let mut routes = false;
     while let Some(flag) = args.next() {
+        if flag == "--routes" && !routes {
+            routes = true;
+            continue;
+        }
         match (flag.to_str(), args.next()) {
             (Some("--out"), Some(path)) if out.is_none() => out = Some(PathBuf::from(path)),
             (Some("--historical"), Some(path)) if historical.is_none() => {
                 historical = Some(PathBuf::from(path))
             }
-            _ => return Err("usage: refresh [--out NEW] [--historical FILE]".into()),
+            _ => return Err("usage: refresh [--out NEW] [--routes | --historical FILE]".into()),
         }
     }
     let repo = env::current_dir()?;
+    if routes && historical.is_some() {
+        return Err("choose either route comparisons or a historical snapshot".into());
+    }
     if !repo.join("xtask/tasks.toml").is_file() {
         return Err("start at the Meros repository root".into());
     }
@@ -358,6 +381,7 @@ fn main() -> Result<()> {
         target: root.join("target"),
         offline: root.join("offline"),
         out: out.map_or_else(|| root.join("results"), |path| repo.join(path)),
+        routes,
     };
     fs::create_dir(&lab.out)?;
     fs::create_dir(&lab.offline)?;
@@ -376,5 +400,9 @@ fn main() -> Result<()> {
             ])
             .arg(&lab.target),
     )?;
-    lab.run(historical)
+    if routes {
+        routes::run(&lab)
+    } else {
+        lab.run(historical)
+    }
 }

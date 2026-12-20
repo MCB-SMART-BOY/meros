@@ -46,9 +46,15 @@ flowchart TD
 
 [最小固件](facade-store.md#firmware)从默认 `meros` 入口建库并查入边，在 QEMU 的 RISC-V 虚拟机中运行。最终程序提供启动代码、内存布局和堆分配器。要在具体设备上使用，还须核对指针宽度的原子操作、内存预算和失败处理。
 
-三个程序分别交付结果。[文档索引](../../tools/evidence-index/src/handoff.rs)交付路径和链接，[测试证据工具](../../tools/meros-evidence/src/receipt.rs)用四个角色标识测试，[Store 消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)给出每个节点的预期入边和实际入边。[`meros-materials` 与 `meros-audit`](../../tools/meros-audit/README.md)分别负责本地采集和离线核对。读者在每份图内解析局部编号，按[已审查的映射](../../tools/meros-audit/obligations.json)关联规范与测试，再核对输入版本。文档引用只用来定位要复查的页面。
+[持续读写试验](budgets-routes.md#heap)让固件提供可回收的堆，反复读写同一个 Store。事务中应用申请临时空间失败，仍可放弃未提交的写入，再检查修订号、关系索引和后续提交。若 Store 内部的分配失败导致固件终止，只能确认[终止前的状态](budgets-routes.md#failures)。
 
-[73 项和 76 项计划](store-refresh.md#plans)都保留。联合复核时另查 [`IndexedQuery` 入边结果](facade-store.md#consumer)。即使 76 项全部通过，实际读取漏掉一条边仍会导致联合检查失败。应用在[依赖清单](../../tools/meros-audit/store.json)中列出 `dynamic.rs` 变动时需要复查的七项用例，独立读者据此判断哪些结果需要补跑。`xtask` 负责[运行当前检查和完整重跑对照](facade-store.md#verify)。
+[文档索引](../../tools/evidence-index/src/handoff.rs)交付路径和链接，[测试证据工具](../../tools/meros-evidence/src/receipt.rs)用四个角色标识测试，[Store 消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)给出每个节点的预期入边和实际入边。[可切换查询引擎的示例](../../benchmarks/meros-equivalent-control/examples/route_evidence.rs)另记调用方、所选引擎、请求路径和实际读取入口的调用次数。
+
+[`meros-materials` 与 `meros-audit`](../../tools/meros-audit/README.md)分别负责本地采集和离线核对。读者在每份图内解析局部编号，按[已审查的映射](../../tools/meros-audit/obligations.json)关联规范与测试，再核对输入版本。文档引用只用来定位要复查的页面。
+
+[73 项和 76 项计划](store-refresh.md#plans)都保留。[第五批联合复核](facade-store.md#consumer)另查 `IndexedQuery` 的入边结果。即使 76 项全部通过，实际读取漏掉一条边仍会导致联合检查失败。应用在[依赖清单](../../tools/meros-audit/store.json)中列出 `dynamic.rs` 变动时需要复查的七项用例。
+
+[第六批联合复核](budgets-routes.md#routes)按调用方分别检查。树的查询引擎换成 `ScanQuery` 时，只需重查这棵树。新增链的调用方，或让链改为直接读 Store 时，只需补交链的结果。这些变化都不影响原计划的 76 项测试。只改传递推导的 `session.rs`，按[会话依赖清单](../../tools/meros-audit/route-policy.json)补跑四项测试。改动共享推导代码则要复查 35 项，还要重查链，因为装配扫描引擎时会核验推导器的能力。用 `cargo xtask smoke audit-routes` 把这些[局部补跑与完整重跑对照](budgets-routes.md#refresh)。
 
 [同源交付试验](joint-trial.md#replay)用现有接口走通了其中一条路径。Store 提供已提交的读视图，应用把库内编号换成本批局部名，进程退出后独立程序从文件重算。三处检查分别有自己的依据。发送者看得见一个角色是否绑定了多人，读者看得见引用是否悬空，调用方知道管道里的进程是否全部成功。[实测反例](joint-trial.md#failures)说明为什么三者不能互相代替。
 
@@ -73,6 +79,8 @@ Lin 负责「写设计文档」和「实现核心」。实现要等设计完成�
 到这里，改查询只需改调用点。若查到的关系不对，沿 [`Query::involving_role`](../../crates/meros/src/query.rs) 往下看。它把请求交给当前借用的存储；[默认内存实现](../../crates/implementations/meros-store-memory/src/relation.rs)按对象、关系名和角色查索引。`binding_pair` 在 `Query` 里按指定顺序配对。两次读取使用同一份只读数据。
 
 `Query` 属于应用入口 [`meros`](../../crates/meros/README.md)。这个入口也叫 facade，负责把常用操作放到一起。示例用的是 `Query::new(core.store())`。若要检查替换后的查询引擎，改从 [`core.query().involving_role(...)`](../../benchmarks/meros-equivalent-control/examples/store_workload/workload.rs#L184-L189) 发起同样的读取。
+
+[读取入口示例](../../benchmarks/meros-equivalent-control/README.md#routes)通过 `MerosCore::builder` 把 `IndexedQuery` 换成扫描关系绑定的 `ScanQuery`。即使两种引擎和直接读取返回相同的编号，也要核对实测调用次数，才能判断应用走了哪条路径。
 
 ### 一次修改经过哪些层
 

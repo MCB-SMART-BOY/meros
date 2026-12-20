@@ -11,7 +11,7 @@
 | 要核对的承诺 | 去哪里查 |
 | --- | --- |
 | 替换 Store 或查询实现后，可观察行为是否相同 | 本文的标准版本、能力、依赖方向与一致性测试 |
-| 同一组模块能否移到另一个运行环境 | [默认入口和依赖的交叉编译](../engineering/facade-store.md#portable)与[最小固件的链接和模拟运行](../engineering/facade-store.md#firmware)。实板仍需单独验证 |
+| 同一组模块能否移到另一个运行环境 | [默认入口和依赖的交叉编译](../engineering/facade-store.md#portable)、[最小固件的链接和模拟运行](../engineering/facade-store.md#firmware)与[不同堆预算下的读写和回滚](../engineering/budgets-routes.md#heap)。实板仍需单独验证 |
 | 进程外的读者能否接手输出并保留指定计算 | [当前的应用输出](../guides/compose.md)、[候选的程序匹配规则](../proposals/meros-proto.md#match)与[交付保留条件](../proposals/meros-proto.md#preservation)。读者可以不用这些 Rust 包 |
 
 ## 换一种存储，先查哪几列？
@@ -117,6 +117,8 @@ cargo test --locked -p meros-conformance --test composition
 
 [76 项计划](../engineering/store-refresh.md#plans)只覆盖选入的函数。它直接查 Store，在 `IndexedQuery::involving_role` 漏掉首条入边时仍可全部通过。[独立消费者](../engineering/facade-store.md#consumer)走所选的查询引擎，对两棵树的 576 个节点逐一核对入边。这个反例说明，判断替换是否成功，先要确认调用实际经过哪一个实现。
 
+[`ScanQuery`](../../benchmarks/meros-equivalent-control/examples/route_evidence/scan.rs) 给出了只声明 `query.base` 的替代实现。它扫描关系绑定来查入边。`cargo xtask run control-tests` 会让它分别配合 `Store` 和 `SnapshotStore` 运行 `run_query_conformance`。还要核对[调用方的实际读取入口](../engineering/budgets-routes.md#routes)。让链的调用方绕过引擎直接读 Store，32 次读取的答案都正确，两个引擎的调用次数却都是零。
+
 <a id="standard-versions"></a>
 ## 怎样从标准查到具体规则？
 
@@ -183,7 +185,8 @@ cargo test --locked -p meros-conformance --test composition
 | [tools/evidence-index](../../tools/evidence-index/Cargo.toml) | 使用本地 `meros` 构建文档索引，用本地 `meros-proto` 交付引用关系 |
 | [tools/meros-evidence](../../tools/meros-evidence/Cargo.toml) 和 [tools/meros-audit](../../tools/meros-audit/Cargo.toml) | 使用本地 `meros-proto`。采集时按需调用仓库中的测试或独立程序，离线复核无需链接 Store |
 | [tools/projection-prototype](../../tools/projection-prototype/Cargo.toml) | 历史原型，锁文件选用 crates.io 的 `meros-core 0.3.0` |
-| [benchmarks/meros-equivalent-control](../../benchmarks/meros-equivalent-control/Cargo.toml) | 通过相对路径使用本仓库的 `meros-core`。开发依赖含本地 `meros`、`meros-proto` 及 `serde`，供示例与测试使用 |
+| [benchmarks/meros-equivalent-control](../../benchmarks/meros-equivalent-control/Cargo.toml) | 通过相对路径使用本仓库的 `meros-core`。开发依赖含本地 `meros`、`meros-conformance`、`meros-proto` 及 `serde`，供示例与测试使用 |
+| [tools/meros-virt](../../tools/meros-virt/Cargo.toml) | 仅依赖本地 `meros` 的默认功能。固件自己提供堆分配器 |
 | [tools/meros-uah](../../tools/meros-uah/Cargo.toml) | 不依赖 Meros 库 |
 
 仓库外的 `meros-repo-index` 独立维护。核对 mcbtodo 的接入时要区分版本：本仓库记录的组合是 `meros 0.3.1` 和 `meros-dag 0.1.0`，而 [mcbtodo 0.2.3](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.2.3) 使用 crates.io 的 `meros 0.3.0` 并启用 `runtime`。以要验证的版本自己的 Cargo 清单和锁文件为准。

@@ -8,8 +8,21 @@ description = "Single-hart RISC-V link and boot check for the default Meros faca
 
 [workspace]
 
+[[bin]]
+name = "meros-virt"
+test = false
+bench = false
+
+[[example]]
+name = "budgets"
+test = true
+
 [dependencies]
 meros = { path = "../../crates/meros" }
+
+[features]
+stress = []
+exhaust = ["stress"]
 
 [profile.release]
 panic = "abort"

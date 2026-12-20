@@ -2,7 +2,7 @@
 //! Derive every expected edge ID from the fixture, without importing the
 //! benchmark, the query engine or the test runner.
 use crate::{Capture, Inputs, LIMIT, Result, Selection, read_json, valid_digest};
-use meros_proto::{Kind, Profile, Record};
+use meros_proto::{Delivery, Kind, Profile, Record};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,67 +107,82 @@ impl Capture {
         {
             return Err("unexpected Store receipt, run or count".into());
         }
-        receipt.graph.validate(&INCOMING)?;
-        let mut names = BTreeMap::new();
-        let mut distinct = BTreeSet::new();
-        for record in &receipt.graph.records {
-            if let Record::Named { id, kind, name } = record {
-                if !distinct.insert((kind, name)) || (kind == "edges" && !edge_list(name)) {
-                    return Err("repeated Store name or invalid edge list".into());
-                }
-                names.insert(id, name.as_str());
-            }
-        }
-        let mut used = BTreeSet::new();
-        let mut rows = BTreeMap::new();
-        for record in &receipt.graph.records {
-            if let Record::Relation { roles, .. } = record {
-                used.extend(roles.values());
-                let target = names[&roles["target"]];
-                let pair = (names[&roles["expected"]], names[&roles["actual"]]);
-                if rows.insert(target, pair).is_some() {
-                    return Err("duplicate Store target".into());
-                }
-            }
-        }
-        if used.len() != names.len() || rows.len() != COUNT {
-            return Err("incomplete Store tree or unused record".into());
-        }
-        let mut mismatches = BTreeMap::new();
-        for size in [64, 512] {
-            for node in 1..=size {
-                let target = format!("{size}/{node}");
-                let &(claimed, actual) = rows.get(target.as_str()).ok_or("missing Store target")?;
-                // Objects are issued first, then one relation per non-root
-                // child, in child order. Edges point from child to parent.
-                let mut expected = (3 * node - 2..=(3 * node).min(size - 1))
-                    .map(|k| (size + k).to_string())
-                    .collect::<Vec<_>>()
-                    .join(",");
-                if expected.is_empty() {
-                    expected.push('-');
-                }
-                if expected != claimed {
-                    return Err("Store expectation differs from fixture".into());
-                }
-                if expected != actual {
-                    mismatches.insert(target, json!({"expected":expected,"actual":actual}));
-                }
-            }
-        }
-        Ok(Some(json!({"count":COUNT, "mismatches":mismatches})))
+        Ok(Some(incoming(&receipt.graph, &[(64, 3), (512, 3)])?))
     }
 }
 
+/// One-based nodes, then relations from each non-root child to its
+/// parent in child order. A branching factor of one describes a chain.
+pub(crate) fn incoming(graph: &Delivery, fixtures: &[(usize, usize)]) -> Result<Value> {
+    let count: usize = fixtures.iter().map(|(size, _)| size).sum();
+    graph.validate(&INCOMING)?;
+    let mut names = BTreeMap::new();
+    let mut distinct = BTreeSet::new();
+    for record in &graph.records {
+        if let Record::Named { id, kind, name } = record {
+            if !distinct.insert((kind, name)) || (kind == "edges" && !edge_list(name)) {
+                return Err("repeated Store name or invalid edge list".into());
+            }
+            names.insert(id, name.as_str());
+        }
+    }
+    let mut used = BTreeSet::new();
+    let mut rows = BTreeMap::new();
+    for record in &graph.records {
+        if let Record::Relation { roles, .. } = record {
+            used.extend(roles.values());
+            let target = names[&roles["target"]];
+            let pair = (names[&roles["expected"]], names[&roles["actual"]]);
+            if rows.insert(target, pair).is_some() {
+                return Err("duplicate Store target".into());
+            }
+        }
+    }
+    if used.len() != names.len() || rows.len() != count {
+        return Err("incomplete Store tree or unused record".into());
+    }
+    let mut mismatches = BTreeMap::new();
+    for &(size, degree) in fixtures {
+        for node in 1..=size {
+            let target = format!("{size}/{node}");
+            let &(claimed, actual) = rows.get(target.as_str()).ok_or("missing Store target")?;
+            // Objects are issued first, then one relation per non-root
+            // child, in child order. Edges point from child to parent.
+            let mut expected = (degree * (node - 1) + 1..=(degree * node).min(size - 1))
+                .map(|k| (size + k).to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            if expected.is_empty() {
+                expected.push('-');
+            }
+            if expected != claimed {
+                return Err("Store expectation differs from fixture".into());
+            }
+            if expected != actual {
+                mismatches.insert(target, json!({"expected":expected,"actual":actual}));
+            }
+        }
+    }
+    Ok(json!({"count":count, "mismatches":mismatches}))
+}
+
 impl StorePlan {
-    pub fn inputs(&self) -> Value {
+    fn components(&self, selection: &Selection) -> Vec<&str> {
+        let mut components: Vec<_> = self.components.iter().map(String::as_str).collect();
+        if selection.includes_routes() {
+            components.push(crate::routes::STORE_ENTRY);
+        }
+        components
+    }
+
+    pub fn inputs(&self, selection: &Selection) -> Value {
         let specs = self
             .requires
             .iter()
             .map(String::as_str)
             .chain([STANDARD])
             .collect::<Vec<_>>();
-        json!({"components":self.components,"specs":specs})
+        json!({"components":self.components(selection),"specs":specs})
     }
 
     pub fn assess(
@@ -176,6 +191,7 @@ impl StorePlan {
         before: &Inputs,
         now: &Inputs,
         observation: Option<Value>,
+        caller: Option<&str>,
     ) -> Value {
         let mut review = Vec::new();
         let mut stale = Vec::new();
@@ -193,7 +209,19 @@ impl StorePlan {
                 stale.push(path);
             }
         }
-        for component in &self.components {
+        let components = if let Some(name) = caller {
+            if before
+                .routes
+                .get(name)
+                .is_some_and(|old| old != &now.routes[name])
+            {
+                stale.push("route");
+            }
+            now.routes[name].components(name)
+        } else {
+            self.components(selection)
+        };
+        for component in components {
             if before.components[component] != now.components[component] {
                 stale.push(component);
             }
@@ -205,6 +233,9 @@ impl StorePlan {
             _ if !review.is_empty() => "review",
             None => "missing",
             _ if !stale.is_empty() => "stale",
+            Some(row) if caller.is_some_and(|name| !now.routes[name].matches_calls(row)) => {
+                "misrouted"
+            }
             Some(row) if row["mismatches"] == json!({}) => "supported",
             _ => "failed",
         };

@@ -518,8 +518,6 @@ fn integrated() -> Value {
     now
 }
 
-// Issue one edge per child, group by its parent, and put nonempty lists in
-// their own records. All leaves in both trees refer to the same empty list.
 fn with_store(now: &Value, repair: bool) -> Value {
     let plan = Selection::integrated().unwrap();
     let mut input = now.clone();
@@ -531,11 +529,18 @@ fn with_store(now: &Value, repair: bool) -> Value {
     } else {
         capture_for(&input, label, &[])
     };
+    capture["store"] = json!({"run":basis.run(label).unwrap(),"count":576,
+        "graph": incoming_graph(&[(64, 3), (512, 3)])});
+    capture
+}
+
+// Issue one edge per child, group by parent and reuse one empty list.
+fn incoming_graph(shapes: &[(usize, usize)]) -> Value {
     let mut rows = vec![json!({"id":"empty","kind":"edges","name":"-"})];
-    for n in [64, 512] {
+    for &(n, degree) in shapes {
         let mut parents = vec![Vec::new(); n];
         for child in 1..n {
-            parents[(child - 1) / 3].push((n + child).to_string());
+            parents[(child - 1) / degree].push((n + child).to_string());
         }
         for (i, ids) in parents.iter().enumerate() {
             let name = format!("{n}/{}", i + 1);
@@ -550,9 +555,7 @@ fn with_store(now: &Value, repair: bool) -> Value {
         }
     }
     rows.reverse();
-    capture["store"] = json!({"run":basis.run(label).unwrap(),"count":576,
-        "graph":{"wire":"meros-trial/1","contract":"urn:example:meros:store-incoming:1","records":rows}});
-    capture
+    json!({"wire":"meros-trial/1","contract":"urn:example:meros:store-incoming:1","records":rows})
 }
 
 #[test]
@@ -643,4 +646,167 @@ fn unknown_query_standard_and_unrelated_changes_have_distinct_scopes() {
         assert_eq!(report["summary"]["valid_passes"], 76);
         assert_eq!(report["complete"], false);
     }
+}
+
+fn routed() -> Value {
+    let mut now = integrated();
+    let plan = Selection::routed().unwrap();
+    let inputs = &mut now["inputs"];
+    inputs["routes"] = serde_json::from_str(include_str!("../routes.json")).unwrap();
+    inputs["policy"] = json!(plan.policy_id());
+    for name in plan.component_names() {
+        inputs["components"][name] = json!(digest(name.as_bytes()));
+    }
+    now
+}
+
+// A full baseline, or one caller's replacement without any test receipt.
+fn routed_capture(now: &Value, repair: Option<&str>) -> Value {
+    let (mut capture, label) = match repair {
+        Some(caller) => {
+            let mut input = now.clone();
+            input["inputs"]["requested"] = json!([caller]);
+            (json!({"basis":input}), "new")
+        }
+        None => {
+            let mut base = with_store(now, false);
+            let scope = base["basis"]["inputs"]["requested"].as_array_mut().unwrap();
+            scope.extend(
+                now["inputs"]["routes"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(|id| json!(id)),
+            );
+            scope.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+            (base, RUN)
+        }
+    };
+    let basis: Basis = serde_json::from_value(capture["basis"].clone()).unwrap();
+    let run = basis.run(label).unwrap();
+    if repair.is_none() {
+        capture["receipt"]["run"] = json!(run);
+        capture["store"]["run"] = json!(run);
+    }
+    for (name, route) in &basis.inputs.routes {
+        if repair.is_some_and(|id| id != name) {
+            continue;
+        }
+        let (count, degree) = if name == "tree" { (64, 3) } else { (32, 1) };
+        let mut calls = json!({"indexed":0,"scan":0,"direct":0});
+        let invoked = if route.path == "direct" {
+            "direct"
+        } else {
+            &route.engine
+        };
+        calls[invoked] = json!(count);
+        capture["routes"][name] = json!({
+            "run":run, "caller":name, "count":count, "engine":route.engine, "path":route.path,
+            "calls":calls, "graph":incoming_graph(&[(count, degree)])
+        });
+    }
+    capture
+}
+
+#[test]
+fn adding_and_retiring_a_caller_does_not_relabel_another_observation() {
+    let now = routed();
+    let mut one = now.clone();
+    one["inputs"]["routes"]
+        .as_object_mut()
+        .unwrap()
+        .remove("chain");
+    let first = routed_capture(&one, None);
+    let before = accepted(combine_runs(&now, RUN, &first, None));
+    assert_eq!(before["refresh"], json!(["chain"]));
+    assert_eq!(before["routes"]["chain"]["state"], "missing");
+    let extra = routed_capture(&now, Some("chain"));
+    assert_eq!(
+        accepted(combine_runs(&now, RUN, &first, Some(&extra)))["complete"],
+        true
+    );
+    let both = routed_capture(&now, None);
+    let retired = accepted(combine_runs(&one, RUN, &both, None));
+    assert_eq!(retired["retired_callers"], json!(["chain"]));
+    assert!(retired["routes"].get("chain").is_none());
+    assert_eq!(retired["complete"], true);
+    refused(combine_runs(&now, RUN, &both, Some(&extra)));
+    refused(combine_runs(&one, RUN, &first, Some(&extra)));
+}
+
+#[test]
+fn mixed_dispatch_and_missing_replacements_cannot_inherit_an_old_success() {
+    let mut now = routed();
+    let base = routed_capture(&now, None);
+    now["inputs"]["routes"]["chain"]["path"] = json!("direct");
+    let check = |repair: Option<&Value>| accepted(combine_runs(&now, RUN, &base, repair));
+    assert_eq!(check(None)["routes"]["chain"]["stale"], json!(["route"]));
+    let mut repair = routed_capture(&now, Some("chain"));
+    assert_eq!(check(Some(&repair))["complete"], true);
+    repair["routes"]["chain"]["calls"] = json!({"direct":16,"scan":16,"indexed":0});
+    let drift = check(Some(&repair));
+    assert_eq!(drift["routes"]["chain"]["state"], "misrouted");
+    assert_eq!(
+        drift["routes"]["chain"]["observed"]["mismatches"],
+        json!({})
+    );
+    assert_eq!(drift["complete"], false);
+    let mut missing = repair.clone();
+    missing.as_object_mut().unwrap().remove("routes");
+    assert_eq!(check(Some(&missing))["routes"]["chain"]["state"], "missing");
+}
+
+#[test]
+fn caller_inventory_and_run_binding_fail_closed() {
+    let now = routed();
+    let base = routed_capture(&now, None);
+    for (field, value) in [
+        ("caller", json!("tree")),
+        ("run", json!("other")),
+        ("count", json!(31)),
+        ("engine", json!("indexed")),
+        ("path", json!("direct")),
+        ("calls", json!({"direct":0,"scan":32})),
+        (
+            "calls",
+            json!({"direct":0,"scan":32,"indexed":0,"unknown":0}),
+        ),
+        ("calls", json!({"direct":1,"scan":31,"indexed":1})),
+        ("calls", json!({"direct":usize::MAX,"scan":32,"indexed":1})),
+    ] {
+        let mut bad = base.clone();
+        bad["routes"]["chain"][field] = value;
+        refused(combine_runs(&now, RUN, &bad, None));
+    }
+    let mut bad = base.clone();
+    bad["routes"]["chain"] = json!([]);
+    refused(combine_runs(&now, RUN, &bad, None));
+    for routes in [
+        json!({"tree":["scan","engine"]}),
+        json!({"tree":{"engine":"unknown","path":"engine"}}),
+        json!({"chain":{"engine":"scan","path":"engine"}}),
+    ] {
+        let mut bad = now.clone();
+        bad["inputs"]["routes"] = routes;
+        refused(combine_runs(&bad, RUN, &base, None));
+    }
+}
+
+#[test]
+fn scan_assembly_and_unknown_standards_require_different_actions() {
+    let mut now = routed();
+    let base = routed_capture(&now, None);
+    for component in ["meros-codec-csr", "meros-derivation-transitive"] {
+        let mut changed = now.clone();
+        changed["inputs"]["components"][component] = json!(digest(b"new capabilities"));
+        let report = accepted(combine_runs(&changed, RUN, &base, None));
+        assert_eq!(report["routes"]["chain"]["stale"], json!([component]));
+        assert_eq!(report["routes"]["tree"]["state"], "supported");
+        assert_eq!(report["store"]["state"], "supported");
+    }
+    now["inputs"]["documents"][QUERY_STANDARD] = json!(digest(b"unknown"));
+    let report = accepted(combine_runs(&now, RUN, &base, None));
+    assert_eq!(report["review"], json!(["chain", "store", "tree"]));
+    assert_eq!(report["refresh"], json!([]));
+    assert_eq!(report["complete"], false);
 }

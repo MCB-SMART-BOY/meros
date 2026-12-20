@@ -242,7 +242,8 @@ fn repository_manifest_validates() {
         "evidence-tests",
         "verify-evidence",
         "verify-evidence-76",
-        "verify-store-evidence",
+        "verify-route-evidence",
+        "firmware-heap-tests",
         "store-workload-check",
         "fmt-audit",
         "lint-audit",
@@ -259,6 +260,7 @@ fn repository_manifest_validates() {
         "lint-no-std",
         "fmt-firmware",
         "lint-firmware",
+        "lint-firmware-stress",
         "firmware-link",
     ];
     assert_eq!(manifest.profiles["portable"].tasks, portable);
@@ -296,7 +298,15 @@ fn repository_manifest_validates() {
         for id in cross {
             assert!(!steps.iter().any(|step| step.id == id), "{profile}: {id}");
         }
-        assert!(!steps.iter().any(|step| step.id.contains("firmware")));
+        assert!(!steps.iter().any(|step| matches!(
+            step.id.as_str(),
+            "firmware-virt"
+                | "firmware-link"
+                | "firmware-budgets"
+                | "lint-firmware"
+                | "lint-firmware-stress"
+                | "audit-routes"
+        )));
         assert!(
             steps
                 .iter()
@@ -319,6 +329,9 @@ fn case_routes_reject_wrong_kind_or_missing_id_before_launch() {
         ("bench", "store-workload", true),
         ("smoke", "store-workload-check", true),
         ("smoke", "verify-store-evidence", true),
+        ("smoke", "verify-route-evidence", true),
+        ("smoke", "audit-routes", true),
+        ("smoke", "firmware-budgets", true),
         ("smoke", "firmware-link", true),
         ("smoke", "firmware-virt", true),
         ("smoke", "audit-refresh", true),

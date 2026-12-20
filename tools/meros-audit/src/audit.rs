@@ -1,4 +1,6 @@
-use crate::{Basis, CONSUMER, Capture, DYNAMIC, Result, STORE, Selection};
+use crate::{
+    Basis, CONSUMER, Capture, DYNAMIC, Result, SESSION, STORE, Selection, routes::CALLERS,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +14,7 @@ pub fn compare(label: &str, old: &Capture, current: &Basis) -> Result<Value> {
 /// index or a historical baseline. The collector first rechecks all inputs.
 pub fn assess_current(label: &str, capture: &Capture) -> Result<Value> {
     Ok(evaluate(
-        &Selection::integrated()?,
+        &selection_for(&capture.basis)?,
         label,
         capture,
         &capture.basis,
@@ -26,6 +28,16 @@ struct Assessment<'a> {
     refresh: BTreeSet<&'a str>,
 }
 
+fn selection_for(current: &Basis) -> Result<Selection> {
+    if current.inputs.components.contains_key(SESSION) {
+        Selection::routed()
+    } else if current.inputs.components.contains_key(CONSUMER) {
+        Selection::integrated()
+    } else {
+        Selection::extended()
+    }
+}
+
 /// The caller nominates a base and, optionally, one explicit repair.
 /// Never use arrival order or "prefer pass" to reconcile competing attempts.
 pub fn combine(
@@ -34,11 +46,7 @@ pub fn combine(
     current: &Basis,
     repair: Option<(&str, &Capture)>,
 ) -> Result<Value> {
-    let selection = if current.inputs.components.contains_key(CONSUMER) {
-        Selection::integrated()?
-    } else {
-        Selection::extended()?
-    };
+    let selection = selection_for(current)?;
     if !current.inputs.requested.is_empty() {
         return Err("expected current materials without a run scope".into());
     }
@@ -75,14 +83,21 @@ fn evaluate<'a>(
     let b = &current.inputs;
     let mut observed = old.observations(label, selection)?;
     let mut store = old.store_observation(label, selection)?;
+    let mut routed = old.route_observations(label)?;
     let mut sources = BTreeMap::new();
     if let Some((name, patch)) = repair {
         let rows = patch.observations(name, selection)?;
         let mut incoming = patch.store_observation(name, selection)?;
+        let mut rerouted = patch.route_observations(name)?;
         for id in &patch.basis.inputs.requested {
             // A missing or failing replacement cannot fall back to an old pass.
             if id == STORE {
                 store = incoming.take();
+            } else if b.routes.contains_key(id) {
+                routed.remove(id);
+                if let Some(new) = rerouted.remove(id) {
+                    routed.insert(id.clone(), new);
+                }
             } else {
                 observed.insert(id.clone(), rows.get(id).copied().unwrap_or("missing"));
             }
@@ -174,6 +189,14 @@ fn evaluate<'a>(
             {
                 reasons.push(DYNAMIC);
             }
+            if selection
+                .routes
+                .as_ref()
+                .is_some_and(|p| p.session_cases.contains(case))
+                && origin.components[SESSION] != b.components[SESSION]
+            {
+                reasons.push(SESSION);
+            }
             if !repaired && !absent.is_empty() {
                 reasons.push("inventory");
             }
@@ -215,6 +238,7 @@ fn evaluate<'a>(
                 || matches!(
                     *r,
                     DYNAMIC
+                        | SESSION
                         | "spec_version"
                         | "test_version"
                         | "metadata"
@@ -275,7 +299,7 @@ fn evaluate<'a>(
     if let Some(ext) = &selection.extension {
         if let Some(plan) = &selection.store {
             let origin = if sources.contains_key(STORE) { b } else { a };
-            let result = plan.assess(selection, origin, b, store);
+            let result = plan.assess(selection, origin, b, store, None);
             match result["state"].as_str() {
                 Some("supported") => (),
                 Some("review") => {
@@ -287,8 +311,37 @@ fn evaluate<'a>(
             }
             report["complete"] =
                 json!(supported == reports.len() && result["state"] == "supported");
-            report["store_inputs"] = plan.inputs();
+            report["store_inputs"] = plan.inputs(selection);
             report["store"] = result;
+            if selection.includes_routes() {
+                let mut callers = BTreeMap::new();
+                for name in CALLERS {
+                    let Some(route) = b.routes.get(name) else {
+                        continue;
+                    };
+                    let origin = if sources.contains_key(name) { b } else { a };
+                    let mut decision =
+                        plan.assess(selection, origin, b, routed.remove(name), Some(name));
+                    decision["engine"] = json!(route.engine);
+                    decision["path"] = json!(route.path);
+                    if decision["state"] != "supported" {
+                        report["complete"] = json!(false);
+                        if decision["state"] == "review" {
+                            review_cases.insert(name);
+                        } else {
+                            refresh.insert(name);
+                        }
+                    }
+                    callers.insert(name, decision);
+                }
+                report["routes"] = json!(callers);
+                report["retired_callers"] = json!(
+                    a.routes
+                        .keys()
+                        .filter(|id| !b.routes.contains_key(*id))
+                        .collect::<Vec<_>>()
+                );
+            }
         }
         let uncovered: Vec<_> = crate::COMPONENTS
             .iter()

@@ -179,6 +179,18 @@ description = "Require all 45 obligations and independently checked incoming edg
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--bin", "meros-materials", "--", "verify-store"]
 effect = "read-only"
 
+[tasks.verify-route-evidence]
+kind = "smoke"
+description = "Check the named plan, Store reads and actual query dispatch for each caller"
+argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--bin", "meros-materials", "--", "verify-routes"]
+effect = "read-only"
+
+[tasks.audit-routes]
+kind = "smoke"
+description = "Compare partial and full runs after changing engines, callers, dispatch and derivation sessions"
+argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--routes"]
+effect = "read-only"
+
 [tasks.audit-refresh]
 kind = "smoke"
 description = "Compare partial and full test and Store deliveries, including injected failures"
@@ -236,9 +248,30 @@ description = "Check the standalone firmware fixture format"
 argv = ["cargo", "fmt", "--manifest-path", "tools/meros-virt/Cargo.toml", "--", "--check"]
 effect = "read-only"
 
+[tasks.firmware-heap-tests]
+description = "Exercise allocator reuse and the budget runner checks on the host"
+argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-virt/Cargo.toml", "--example", "budgets"]
+effect = "read-only"
+
+[tasks.lint-budget-runner]
+description = "Lint the host-side firmware budget runner"
+argv = ["cargo", "clippy", "--locked", "--manifest-path", "tools/meros-virt/Cargo.toml", "--example", "budgets", "--", "-D", "warnings"]
+effect = "read-only"
+
+[tasks.firmware-budgets]
+kind = "smoke"
+description = "Exercise heap limits, rollbacks, recoverable failures and fatal exhaustion in QEMU"
+argv = ["cargo", "run", "--locked", "--manifest-path", "tools/meros-virt/Cargo.toml", "--example", "budgets"]
+effect = "read-only"
+
 [tasks.lint-firmware]
 description = "Lint the single-hart RISC-V firmware"
-argv = ["cargo", "clippy", "--locked", "--release", "--target", "riscv64gc-unknown-none-elf", "--manifest-path", "tools/meros-virt/Cargo.toml", "--", "-D", "warnings"]
+argv = ["cargo", "clippy", "--locked", "--release", "--target", "riscv64gc-unknown-none-elf", "--manifest-path", "tools/meros-virt/Cargo.toml", "--bin", "meros-virt", "--", "-D", "warnings"]
+effect = "read-only"
+
+[tasks.lint-firmware-stress]
+description = "Lint firmware rollback and exhaustion paths"
+argv = ["cargo", "clippy", "--locked", "--release", "--target", "riscv64gc-unknown-none-elf", "--manifest-path", "tools/meros-virt/Cargo.toml", "--bin", "meros-virt", "--features", "exhaust", "--", "-D", "warnings"]
 effect = "read-only"
 
 [tasks.firmware-link]
@@ -353,7 +386,7 @@ effect = "artifact"
 
 [profiles.portable]
 description = "Cross-compile and lint eighteen no_std libraries and link a RISC-V firmware image"
-tasks = ["build-no-std", "lint-no-std", "fmt-firmware", "lint-firmware", "firmware-link"]
+tasks = ["build-no-std", "lint-no-std", "fmt-firmware", "lint-firmware", "lint-firmware-stress", "firmware-link"]
 
 [profiles.quick]
 description = "Fast feedback on contracts, dependency boundaries and the live consumer"
@@ -369,6 +402,7 @@ tasks = [
     "fmt-evidence",
     "fmt-audit",
     "fmt-control",
+    "fmt-firmware",
     "lint-workspace",
     "lint-harness",
     "lint-consumer",
@@ -376,10 +410,12 @@ tasks = [
     "lint-evidence",
     "lint-audit",
     "lint-control",
+    "lint-budget-runner",
+    "firmware-heap-tests",
     "facade-default",
     "verify-evidence",
     "verify-evidence-76",
-    "verify-store-evidence",
+    "verify-route-evidence",
     "test-workspace",
     "harness-tests",
     "harness",

@@ -1,12 +1,14 @@
 //! Application-owned policy over independent meros-proto deliveries.
 mod audit;
 mod plan;
+mod routes;
 mod store;
 mod wire;
 
 pub use audit::{assess_current, combine, compare};
 use meros_proto::read_json;
 pub use plan::COMPONENTS;
+pub use routes::{Route, RouteReceipt, Routes, SESSION, read_routes, route_component};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -64,6 +66,7 @@ pub struct Selection {
     policy: Policy,
     extension: Option<plan::Extension>,
     store: Option<store::StorePlan>,
+    routes: Option<routes::Policy>,
 }
 
 impl Selection {
@@ -75,6 +78,7 @@ impl Selection {
             policy,
             extension: None,
             store: None,
+            routes: None,
         }
         .validate(73)
     }
@@ -157,6 +161,9 @@ pub struct Inputs {
     // Keep the raw versions of files whose trailing blank lines were normalized.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub originals: Versions,
+    // This inventory is the desired configuration, not an execution trace.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub routes: Routes,
 }
 
 impl Inputs {
@@ -223,6 +230,8 @@ pub struct Capture {
     pub receipt: Option<Receipt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub store: Option<Receipt>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub routes: BTreeMap<String, RouteReceipt>,
 }
 
 impl Capture {
@@ -230,6 +239,7 @@ impl Capture {
         self.basis.check(selection)?;
         self.observations(label, selection)?;
         self.store_observation(label, selection)?;
+        self.route_observations(label)?;
         Ok(())
     }
     fn observations<'a>(
@@ -239,9 +249,12 @@ impl Capture {
     ) -> Result<BTreeMap<String, &'a str>> {
         let run = self.basis.run(label)?;
         let scope = &self.basis.inputs.requested;
-        if selection.includes_store() && *scope == [STORE] {
+        if selection.includes_store()
+            && !scope.is_empty()
+            && !scope.iter().any(|id| selection.cases.contains_key(id))
+        {
             if self.receipt.is_some() {
-                return Err("unexpected tests on a Store-only run".into());
+                return Err("unexpected tests on a consumer-only run".into());
             }
             return Ok(BTreeMap::new());
         }
@@ -262,13 +275,17 @@ impl Capture {
 // Derived structs otherwise also accept positional arrays. Never interpret
 // untrusted shapes as named envelopes by position.
 fn named_basis(doc: &Value) -> bool {
-    doc.is_object() && doc["index"].is_object() && doc["inputs"].is_object()
+    doc.is_object()
+        && doc["index"].is_object()
+        && doc["inputs"].is_object()
+        && routes::named_routes(&doc["inputs"])
 }
 
 pub fn read_capture(input: impl Read) -> Result<Capture> {
     let data: Value = read_json(input, LIMIT)?;
     if !data.is_object()
         || !named_basis(&data["basis"])
+        || !routes::named_routes(&data)
         || ["receipt", "store"]
             .iter()
             .any(|k| data.get(k).is_some_and(|v| !v.is_object()))

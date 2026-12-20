@@ -48,6 +48,29 @@ cargo run -q --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.
 
 退出成功表示观察已交付。判断是否通过时，[离线复核程序](../../tools/meros-audit/README.md)还要核对运行依据、目标集合、预期编号与实际编号。例如在隔离副本中让查询跳过第一条入边，`64/1` 的预期值是 `65,66,67`，实际值为 `66,67`，两棵树合计有 192 个目标不符。事务、推导与快照的断言继续由 `store-workload-check` 执行。
 
+<a id="routes"></a>
+
+## 同一组入边，究竟由谁查到？
+
+[`route_evidence`](examples/route_evidence.rs) 把运行名、调用方、选用的引擎、请求的路径与实际读取入口计数分别交付。图继续用[同一套编码](examples/store_workload/incoming.rs)。在仓库根目录运行下面的命令，分别看 `calls` 和 `graph`。每次执行使用独立的运行名。
+
+```sh
+manifest=benchmarks/meros-equivalent-control/Cargo.toml
+cargo run -q --locked --manifest-path "$manifest" --example route_evidence -- a tree indexed engine
+cargo run -q --locked --manifest-path "$manifest" --example route_evidence -- b tree scan engine
+cargo run -q --locked --manifest-path "$manifest" --example route_evidence -- c chain scan direct
+```
+
+| 参数 | 可选值与实际行为 |
+| --- | --- |
+| `caller` | [`tree`](examples/route_evidence/tree.rs) 按编号顺序检查 64 个节点的三叉树。[`chain`](examples/route_evidence/chain.rs) 按编号倒序检查 32 个节点的链，节点 2 指向节点 1，依此类推 |
+| `engine` | `indexed` 保留默认组合。`scan` 通过 `MerosCore::builder` 把 [`ScanQuery`](examples/route_evidence/scan.rs) 接到已经写入数据的 Store |
+| `path` | `engine` 使用选定的 `QueryEngine`。`direct` 直接读取 Store 的角色索引，绕过查询引擎 |
+
+`ScanQuery` 只声明 `query.base`。它枚举对象，筛出所属模式匹配的关系，逐一读取绑定，保留关系身份。查目标入边时不调用 Store 的反向索引。`cargo xtask run control-tests` 在 `Store` 和 `SnapshotStore` 两个后端上运行[公开的查询一致性检查](../../crates/meros-conformance/src/lib.rs)，还核对平行关系、顺序、错误优先级及八种调用组合。
+
+在隔离副本中让扫描引擎每次漏掉首条入边，三叉树有 21 个目标不符，链有 31 个目标不符。默认引擎和直接读取的答案保持正确。若只让链的调用方将 `engine` 请求改走 `direct`，答案仍全部相符，但 `calls.direct` 变为 32，两个引擎计数都为 0。计数来自三处读取入口，包含返回错误的调用，只说明这次运行经过哪些入口。读者还需要核对调用方、版本和运行依据。
+
 <a id="reading-the-build-and-derivation-timings"></a>
 ## 拆开构建与推导
 

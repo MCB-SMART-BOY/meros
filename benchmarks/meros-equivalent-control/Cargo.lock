@@ -53,6 +53,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "meros-conformance"
+version = "0.3.0"
+dependencies = [
+ "meros-codec",
+ "meros-derivation",
+ "meros-object",
+ "meros-provenance",
+ "meros-query",
+ "meros-relation",
+ "meros-schema",
+ "meros-scope",
+ "meros-store",
+ "meros-transaction",
+ "meros-types",
+]
+
+[[package]]
 name = "meros-core"
 version = "0.4.1"
 dependencies = [
@@ -102,6 +119,7 @@ name = "meros-equivalent-control"
 version = "0.2.0"
 dependencies = [
  "meros",
+ "meros-conformance",
  "meros-core",
  "meros-proto",
  "serde",
