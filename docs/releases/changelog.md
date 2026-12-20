@@ -2,6 +2,9 @@
 
 ## 开发中
 
+- 推导、存储、查询、事务和编解码五个机制包迁移到 `no_std + alloc`，累计十二包。[编解码注册表](../engineering/obligation-audit.md#registry)共享键，实测六个规模的 CSR v1 快照字节保持一致。
+- 新增 [`meros-materials` 和 `meros-audit`](../../tools/meros-audit/README.md)。前者记录文档索引、执行结果和材料版本，后者离线复核登记的验证义务。两个生产工具的交付格式保持不变。
+
 - 五个语义包完成 `no_std + alloc` 迁移，连同首批共七包。类型注册表改用共享键的有序表，[反查与有序遍历更快，普通查找和峰值内存存在取舍](../engineering/evidence-verification.md#cost)。
 - 新增 [`meros-evidence`](../../tools/meros-evidence/README.md)，把六个目标中的 73 项具名测试纳入工程验证，支持回执导出、离线核对、批次和计划回放。修复发布信息测试拷贝构建缓存后仍检查原目录的误报。
 

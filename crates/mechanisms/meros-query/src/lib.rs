@@ -1,12 +1,14 @@
 //! Query contracts: snapshots, lazy composition and role-join adapters.
 #![forbid(unsafe_code)]
+#![no_std]
+
+extern crate alloc;
 
 mod query;
 pub use query::QueryEngine;
 
-use std::collections::VecDeque;
-use std::fmt;
-use std::ops::Deref;
+use alloc::{borrow::ToOwned, collections::VecDeque, string::String, vec::Vec};
+use core::{any::Any, fmt, ops::Deref};
 
 use meros_derivation::{DerivationRead, Lineage};
 use meros_object::ObjectKind;
@@ -79,7 +81,7 @@ impl<S: StoreRead + ?Sized> meros_object::ObjectRead for StoreSnapshot<'_, S> {
     fn provenance_of(&self, id: ObjectId) -> Option<Provenance> {
         self.store.provenance_of(id)
     }
-    fn get<T: std::any::Any + 'static>(&self, id: ObjectId) -> Result<&T, MerosError> {
+    fn get<T: Any + 'static>(&self, id: ObjectId) -> Result<&T, MerosError> {
         self.store.get::<T>(id)
     }
 }

@@ -52,7 +52,7 @@ two_paths_distinguish_live_reachability_from_historical_products
 | `specs/snapshot-semantics.md` | 11 | 2 | 9 |
 | 去重后 | 22 | 6 | 73 |
 
-`meros-core` 的 `contracts`、`derivation`、`derivation_reference`、`provenance`、`snapshot_composition` 分别列出 23、27、8、6、8 项。`xtask` 的 `release_metadata` 只有一项。[它同时提及两份规范](../../xtask/tests/release_metadata.rs#L327-L340)，对它们只检查文件是否存在。73 是计划用例数，无法换算成规范覆盖率。
+`meros-core` 的 `contracts`、`derivation`、`derivation_reference`、`provenance`、`snapshot_composition` 分别列出 23、27、8、6、8 项。`xtask` 的 `release_metadata` 只有一项。[它同时提及两份规范](../../xtask/tests/release_metadata.rs#L328-L342)，对它们只检查文件是否存在。73 是计划用例数，无法换算成规范覆盖率。
 
 我们在两次运行中分别排除了一项能追到具体断言的测试。
 

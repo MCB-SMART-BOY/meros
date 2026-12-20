@@ -1,8 +1,11 @@
 //! Transaction boundary and cross-module consistency contract.
 #![forbid(unsafe_code)]
+#![no_std]
 
-use std::any::Any;
-use std::collections::BTreeSet;
+extern crate alloc;
+
+use alloc::{collections::BTreeSet, vec::Vec};
+use core::any::Any;
 
 use meros_derivation::{DerivationInput, DerivationPlan};
 use meros_provenance::Provenance;

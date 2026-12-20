@@ -10,6 +10,8 @@ To list Lin's tasks, find the assignments with Lin as `owner` and read the `task
 
 Given a sequence of owners, `RoleJoinExt::role_join` yields (owner, task) pairs from matching assignments. It preserves input order, then relation ID order, then the stored order of the matching roles. Two assignments can produce the same pair twice. Collect task IDs into a `ScopeView` only if you want a set, where each task appears once.
 
+The workspace version uses `no_std` with `alloc`. The lazy join buffers pending pairs for one left-side object in a queue. Check the target requirements of the selected query engine and store separately. The final program needs an allocator and a target with pointer-width atomics.
+
 ## Standard and conformance
 
 [Meros Query Standard 1.0](../../../specs/query/standard.md) · `query.base`

@@ -1,6 +1,8 @@
 # 关系计算能离开标准库和默认存储吗？
 
-**当前源码已有七个包完成移植。** [首批](#pilot)的两个基础库和[第二批](evidence-verification.md#portable)的五个语义包使用 `no_std + alloc`，完整 `meros` 入口仍需要 `std`。类型注册表的[两种普通查询和部分规模的内存占用](evidence-verification.md#cost)有回退。下文另记早期隔离实验，其中 18 个库的完整补丁只用于检验可行性。
+**当前源码已有十二个包完成移植。** [首批](#pilot)两个基础库、[第二批](evidence-verification.md#portable)五个语义包和[第三批](obligation-audit.md#portable)五个机制包已用 `no_std + alloc` 通过裸机目标编译。四个默认实现仍需 `std`。下文保留早期隔离实验，含完整补丁的 18 库结果只用于检验可行性。
+
+两种注册表分别测量。[类型注册表](evidence-verification.md#cost)有两种普通查询变慢，部分规模的内存占用增加。[编解码注册表](obligation-audit.md#registry)在 512 种类型、无捕获闭包时，建表峰值从 166,792 降到 110,752 字节。同一负载下，整份快照的恢复时间在首次测量中略增，在复测中略降。
 
 <a id="portability"></a>
 
@@ -14,7 +16,7 @@ cargo build --locked --lib -p meros --no-default-features --target riscv64gc-unk
 
 **原始提交报 E0463，找不到 `std`。** 关闭默认特性本身无法移除源码对标准库的依赖。[应用入口](../../crates/meros/Cargo.toml)的 `runtime` 特性只控制[线程运行时](runtime.md)。
 
-实验补丁改动 44 个源文件，增加 199 行，删除 106 行，没有新增产品依赖。库在非测试构建中使用 `no_std`，入口启用 `runtime` 时仍用标准库。除从 `core` 和 `alloc` 显式导入类型与宏外，还把[类型注册表](../../crates/semantics/meros-object/src/types.rs)和[编解码注册表](../../crates/mechanisms/meros-codec/src/lib.rs)里的 `HashMap` 换成了 `BTreeMap`。前者为名称另存一份字符串，枚举时可以直接按键序读取，省去收集再排序的步骤。两项变化对内存与速度的净影响尚未测量。
+实验补丁改动 44 个源文件，增加 199 行，删除 106 行，没有新增产品依赖。库在非测试构建中使用 `no_std`，入口启用 `runtime` 时仍用标准库。除从 `core` 和 `alloc` 显式导入类型与宏外，还把[类型注册表](../../crates/semantics/meros-object/src/types.rs)和[编解码注册表](../../crates/mechanisms/meros-codec/src/lib.rs)里的 `HashMap` 换成了 `BTreeMap`。前者为名称另存一份字符串，枚举时可以直接按键序读取，省去收集再排序的步骤。这份隔离补丁当时没有测量内存与速度。两种注册表的正式实现分别在第二批和第三批接受了测量。
 
 | 应用补丁后检查了什么 | 结果 |
 | --- | --- |

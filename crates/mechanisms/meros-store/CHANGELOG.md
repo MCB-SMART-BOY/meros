@@ -1,5 +1,9 @@
 # Changelog — meros-store
 
+## Unreleased
+
+- Build the store and session contracts with `no_std` and `alloc`.
+
 ## 0.4.0
 
 - Use the new borrowed relation and derivation read contracts in `StoreRead`.

@@ -1,7 +1,11 @@
 //! Store state access and storage contract used by queries, transactions and codecs.
 #![forbid(unsafe_code)]
+#![no_std]
 
-use std::any::Any;
+extern crate alloc;
+
+use alloc::{string::String, vec::Vec};
+use core::any::Any;
 
 use meros_provenance::Provenance;
 use meros_schema::{AlgebraicAnnotation, Multiplicity, RoleTarget};

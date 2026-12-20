@@ -1,7 +1,10 @@
 //! Derivation contracts, plans and Lineage records shared by derivation engines and stores.
 #![forbid(unsafe_code)]
+#![no_std]
 
-use std::collections::BTreeSet;
+extern crate alloc;
+
+use alloc::{collections::BTreeSet, string::String, vec::Vec};
 
 use meros_schema::{AlgebraicAnnotation, SchemaDef};
 use meros_types::{MerosError, ObjectId, Revision, SchemaId};

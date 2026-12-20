@@ -1,8 +1,7 @@
 //! Store identity binding and persistence boundary generic over Store and Codec.
 
-use std::any::Any;
-use std::fmt;
-use std::ops::Deref;
+use alloc::{string::String, vec::Vec};
+use core::{any::Any, fmt, ops::Deref};
 
 use meros_derivation::{DerivationRead, Lineage};
 use meros_object::{ObjectKind, ObjectRead};

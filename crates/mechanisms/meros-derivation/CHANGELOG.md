@@ -1,5 +1,9 @@
 # Changelog — meros-derivation
 
+## Unreleased
+
+- Build the derivation contracts, plans and lineage records with `no_std` and `alloc`.
+
 ## 0.3.0
 
 - **Breaking.** `DerivationRead::derivation_bindings_of` now returns `Result<impl Iterator<Item = (&str, ObjectId)> + '_, MerosError>`. Forward `bindings_of(id)` and iterate over borrowed role names.

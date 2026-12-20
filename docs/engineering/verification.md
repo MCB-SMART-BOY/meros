@@ -41,6 +41,7 @@ cargo test --locked -p meros-core --test transaction explicit_rollback_restores_
 | --- | --- | --- |
 | 改了一个链接，别的链接也换了编号 | `cargo xtask smoke relation-identity` | [被引用的关系](../../crates/meros/tests/relation_identity.rs)必须保留编号。检查整组替换遭拒后完全回滚、精确修改成功、空提交不增版本。两个存储实现还对照重建结果，核对同批增减抵消、最后一条直接引用、联合删除和漏收的更新 |
 | 测试命令成功却没有覆盖计划 | `cargo xtask run verify-evidence` | [独立测试清单](../../tools/meros-evidence/cases.json)覆盖六个集成目标共 73 项。查 `failed`、`ignored`、`missing`，按[工具说明](../../tools/meros-evidence/README.md)保存和重放回执 |
+| 通过的测试可能对错了规范版本 | `cargo xtask run fmt-audit lint-audit audit-tests` | [真实采集和离线复核](../../tools/meros-audit/README.md)另行运行。把观察、有效结果和无对应测试的义务分开核对，见[历史版本对照](obligation-audit.md#versions) |
 | 文件改名后，更新旧索引和从头建索引的结果不同 | `cargo xtask smoke evidence-index` | 在[真实文档副本](../../tools/evidence-index/tests/evidence.rs)上移动目标、修复断链、重复更新。每次保存后重新加载，对比完整导入结果及未变关系的编号 |
 | 更新和重建共用同一个解析错误 | `cargo xtask smoke evidence-reference` | 用[独立解析器与关系模型](../../tools/evidence-index/examples/plain_equivalence.rs)扫描当前 `docs/`、`specs/`，检查文档、链接、反向引用、增删改和恢复 |
 | 工作依赖成环、顺序改变或旧计划被误用 | `cargo xtask smoke dag-edits` | [独立排序算法](../../crates/mechanisms/meros-dag/tests/order.rs)每次从已就绪的项里取最小者，核对每步顺序、位置、环和旧计划拒绝 |
@@ -52,11 +53,12 @@ cargo test --locked -p meros-core --test transaction explicit_rollback_restores_
 
 ## 换环境或数据来源时，分别验证什么？
 
-在已安装 `riscv64gc-unknown-none-elf` 的稳定 Rust 工具链上验证[七个包](evidence-verification.md#portable)。交叉编译与目标 Clippy 单独运行。主机 `cargo xtask verify` 包括参考库及两个工具的格式、Clippy 和测试。`verify-evidence` 在全特性工作区测试前另跑六个普通配置的目标，核对当前工作树。离线文件不能替代本次运行。两组都不运行设备固件或外部实验包。
+在已安装 `riscv64gc-unknown-none-elf` 的稳定 Rust 工具链上验证[十二个包](obligation-audit.md#portable)。交叉编译与目标 Clippy 单独运行。主机 `cargo xtask verify` 包括参考库及三个工具的检查。`verify-evidence` 在全特性工作区测试前另跑六个普通配置的目标，核对当前工作树。`audit-tests` 用固定策略和合成图测试独立程序。真实换版采集、设备运行和仓库外实验包另行验证。
 
 ```sh
 cargo xtask run build-no-std lint-no-std
 cargo xtask run fmt-proto lint-proto proto-tests evidence-index evidence-tests verify-evidence
+cargo xtask run fmt-audit lint-audit audit-tests
 ```
 
 [首批验收](reference-handoff.md)记录四轮回放和逐页对照。修改 [Store 试验工具](../../tools/composition-trial/src/main.rs)时另跑以下命令，再用[独立 jq 查询](joint-trial.md#replay)复算。

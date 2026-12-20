@@ -23,7 +23,7 @@
 | `meros-core / derivation_reference` | 8 | `derivation-reference` | [删除后的产品与谱系](../../crates/meros-core/tests/derivation_reference.rs#L459)和[双路径切断](../../crates/meros-core/tests/derivation_reference.rs#L700) |
 | `meros-core / provenance` | 6 | 无 | [来源标记测试](../../crates/meros-core/tests/provenance.rs)指向裁决 1、2 |
 | `meros-core / snapshot_composition` | 8 | 无 | [角色连接的期望序列](../../crates/meros-core/tests/snapshot_composition.rs#L344) |
-| `xtask / release_metadata` | 1 | `release-metadata` | [文件存在性检查](../../xtask/tests/release_metadata.rs#L327-L340)对这两份规范只要求文件存在 |
+| `xtask / release_metadata` | 1 | `release-metadata` | [文件存在性检查](../../xtask/tests/release_metadata.rs#L328-L342)对这两份规范只要求文件存在 |
 
 **64 个确实跑过的用例所在的目标没有显式任务连线。** 旧索引从任务参数提取 `--test` 等选择项。工作区任务还可能一次选中许多目标。反过来，有任务连线也不能说明任务执行过。
 

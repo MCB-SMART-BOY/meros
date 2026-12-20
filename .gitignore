@@ -6,6 +6,7 @@
 /tools/composition-trial/target/
 /tools/meros-proto/target/
 /tools/meros-evidence/target/
+/tools/meros-audit/target/
 
 # OS and editor temporary files.
 .DS_Store

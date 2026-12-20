@@ -10,6 +10,8 @@ Use `meros-transaction` directly to implement or test these Rust interfaces. The
 
 Test what happens if a caller catches a write error and returns success anyway. The first failed write must still stop later writes and prevent commit. Check `TransactionWrite::check_write` even before an operation that might do nothing. Also test explicit rollback and dropping a handle without committing.
 
+The workspace version uses `no_std` with `alloc`. Applying a derivation plan reserves space for the new product IDs. Your storage backend controls the additional space needed for rollback. The final program needs an allocator and a target with pointer-width atomics.
+
 ## Standard and conformance
 
 [Meros Transaction Standard 1.0](../../../specs/transaction/standard.md) · `transaction.base`

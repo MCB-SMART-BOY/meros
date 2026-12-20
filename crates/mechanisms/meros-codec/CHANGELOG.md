@@ -1,5 +1,9 @@
 # Changelog — meros-codec
 
+## Unreleased
+
+- Build the codec contracts and registry with `no_std` and `alloc`. Share each type key between the two ordered indexes. The payload encoder uses the caller's lookup key for mismatch diagnostics. Snapshot formats are unchanged.
+
 ## 0.3.1
 
 - Forward combined relation binding and provenance reads through `BoundStore`. Snapshot formats are unchanged.

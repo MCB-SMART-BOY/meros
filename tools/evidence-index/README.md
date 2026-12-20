@@ -89,6 +89,7 @@ Arch Linux 的 AUR 软件包 `meros-evidence-index` 安装的命令名是 `evide
 
 按局部编号先关联两端，同一有序路径对只计一次。核对 `documents`、`relations` 和 `broken_links` 分别等于 `document`、`link` 和 `broken` 的数量。这些检查能发现部分损坏，无法认证来源。文件不含绝对根目录、内部对象编号、正文或删除历史。它只保留索引已识别的路径对，同一篇原文内的多次引用无法还原。交付前确认接收者有权看到这些路径。
 
+[验证义务工具](../meros-audit/README.md)也会读取这份导出。`meros-materials` 采集 `matched` 的索引并另记正文摘要。`meros-audit` 从 `link` 和 `broken` 找出修改规范前后直接引用该路径的 `docs/` 页面。只改规范正文时，链接图可以完全不变。哪些测试仍可支持原有义务，要另查[受影响的输入版本](../../docs/engineering/obligation-audit.md#versions)。
 
 ## 哪些链接会被报告
 
@@ -157,7 +158,7 @@ Arch Linux 的 AUR 软件包 `meros-evidence-index` 安装的命令名是 `evide
 <a id="dependency-boundary"></a>
 ## 开发依赖
 
-此工具有独立的 [Cargo 工作区](Cargo.toml)和锁文件，edition 2024，禁止不安全代码。[meros](../../crates/meros/README.md) 负责索引与存储，[meros-proto](../meros-proto/README.md) 负责有界读写与局部图检查，`serde` 派生应用自己的外层字段。旧版依赖成本见[迁移记录](docs/validation.md#facade-migration-record)，本次对照见[首批验收](../../docs/engineering/reference-handoff.md)。
+此工具有独立的 [Cargo 工作区](Cargo.toml)和锁文件，edition 2024，禁止不安全代码。[meros](../../crates/meros/README.md) 负责索引与存储，[meros-proto](../meros-proto/README.md) 负责有界读写与局部图检查，`serde` 派生应用自己的外层字段。旧版依赖成本见[迁移记录](docs/validation.md#facade-migration-record)，初次接入的对照见[首批验收](../../docs/engineering/reference-handoff.md)。
 
 <a id="commands"></a>
 ## 运行测试与测量

@@ -13,6 +13,8 @@ Depend on `meros-codec` directly for `BoundStore<S, C>`. The storage type `S` im
 
 Test a save and reload after deleting the highest-numbered object. Its number must stay retired. Also check the commit counter and the history of derived records. Recovery must reject a different store identity or a missing decoder. See the [recovery tests](../../meros-core/tests/codec.rs) for concrete cases.
 
+The workspace version uses `no_std` with `alloc`. The registry shares each key between two ordered indexes. Rust type IDs stay local to the process. Check the selected storage backend and format implementation separately. The final program needs an allocator and a target with pointer-width atomics.
+
 ## Standard and conformance
 
 [Meros Codec Standard 1.0](../../../specs/codec/standard.md) · `codec.base` · `codec.clone-import`

@@ -241,6 +241,9 @@ fn repository_manifest_validates() {
         "lint-evidence",
         "evidence-tests",
         "verify-evidence",
+        "fmt-audit",
+        "lint-audit",
+        "audit-tests",
         "harness",
         "evidence-index",
         "control-tests",
@@ -258,6 +261,11 @@ fn repository_manifest_validates() {
             "meros-schema",
             "meros-scope",
             "meros-relation",
+            "meros-derivation",
+            "meros-store",
+            "meros-query",
+            "meros-transaction",
+            "meros-codec",
         ] {
             assert!(
                 steps[0].task.argv.windows(2).any(|a| a == ["-p", package]),

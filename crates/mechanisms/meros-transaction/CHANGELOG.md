@@ -1,5 +1,9 @@
 # Changelog — meros-transaction
 
+## Unreleased
+
+- Build the transaction interfaces and derivation plan application with `no_std` and `alloc`.
+
 ## 0.3.0
 
 - **Breaking.** Implement `TransactionWrite::check_write` to replay the first mutation error before planning or applying a batch, including empty plans. Resolve checked plan inputs in order.

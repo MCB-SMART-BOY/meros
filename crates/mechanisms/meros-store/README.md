@@ -10,6 +10,8 @@ For a ready-to-use store, get `Store` from [meros](https://crates.io/crates/mero
 
 Compare the [memory store](../../implementations/meros-store-memory/README.md) with the independent `SnapshotStore` in [meros-conformance](../../meros-conformance/README.md). They undo edits differently but must pass the same public checks.
 
+The workspace version uses `no_std` with `alloc`. These interfaces describe access to state. Check your backend's target requirements separately before deploying it. The final program needs an allocator and a target with pointer-width atomics.
+
 ## Standard and conformance
 
 [Meros Store Standard 1.0](../../../specs/store/standard.md) · `store.base`

@@ -4,6 +4,8 @@
 
 [真实执行](#live) · [复制工作树的反例](#roots) · [三轮回放](#replay) · [七包构建](#portable) · [注册表代价](#cost) · [怎样复查](#verify)
 
+**后续进展。** [第三批](obligation-audit.md#live)沿用这份测试清单和回执，把执行结果与真实规范、文档索引及输入版本一起核对。73 项全部通过时，45 项登记义务中有 43 项得到支持，另 2 项的对应测试在这 73 项之外。
+
 <a id="live"></a>
 
 ## 工程验证实际检查了什么？
@@ -60,7 +62,7 @@
 
 按普通依赖从 [`meros-provenance`](../../crates/semantics/meros-provenance/README.md) 开始，其后是 [`meros-object`](../../crates/semantics/meros-object/README.md)。从这里分出两支。一支经过 [`meros-schema`](../../crates/semantics/meros-schema/README.md) 到 [`meros-relation`](../../crates/semantics/meros-relation/README.md)，另一支是 [`meros-scope`](../../crates/semantics/meros-scope/README.md)。连同[首批两个库](portable-computation.md#pilot)，七包已无条件使用 `no_std`，需要动态内存时使用 `alloc`。保持公开接口和 Core 规范，未引入新的普通依赖。
 
-七包在 `riscv64gc-unknown-none-elf` 上均通过构建和 Clippy。另一个独立的 `no_std` 库组合七包完成类型注册、来源标记、作用域去重、角色检查与依赖排序，通过相同目标的构建和主机测试。完整 `meros` 入口的裸机构建从 `meros-provenance` 推进到 [`meros-derivation`](../../crates/mechanisms/meros-derivation/src/lib.rs#L4)，仍因需要 `std` 报 E0463。使用 `Arc` 的目标须有指针宽度原子操作，最终程序需要分配器。未链接固件或在设备运行。
+七包在 `riscv64gc-unknown-none-elf` 上均通过构建和 Clippy。另一个独立的 `no_std` 库组合七包完成类型注册、来源标记、作用域去重、角色检查与依赖排序，通过相同目标的构建和主机测试。第二批结束时，完整 `meros` 入口的裸机构建从 `meros-provenance` 推进到 [`meros-derivation`](../../crates/mechanisms/meros-derivation/src/lib.rs)，仍因需要 `std` 报 E0463。[第三批](obligation-audit.md#portable)已移植这一层的五个包，当前阻碍构建的是四个默认实现。使用 `Arc` 的目标须有指针宽度原子操作，最终程序需要分配器。未链接固件或在设备运行。
 
 <a id="cost"></a>
 
@@ -85,7 +87,7 @@
 | 迁移前 | 2,170 | 3,720 | 17,330 | 29,297 | 69,602 | 117,281 |
 | 迁移后 | 3,488 | 3,568 | 18,352 | 21,936 | 75,360 | 85,664 |
 
-内存计数器只用于单独的实验程序。数字不含分配器元数据、碎片、栈或静态存储。此处同时改变了容器、类型名存储和反查方式。主机局部数据不能推断整个 Store 的负载或设备内存预算。[下一批](../roadmap.md#refactor)应在真实读写负载下复核，并单独测量编解码注册表。
+内存计数器只用于单独的实验程序。数字不含分配器元数据、碎片、栈或静态存储。此处同时改变了容器、类型名存储和反查方式。主机局部数据不能推断整个 Store 的负载或设备内存预算。[第三批](obligation-audit.md#registry)另测了 `CodecRegistry` 的建表、查找、冲突处理与整份快照往返。两种注册表的负载不同，数值不能直接相加。后续工作见[路线图](../roadmap.md#refactor)。
 
 <a id="verify"></a>
 
@@ -98,4 +100,4 @@ cargo xtask docs
 cargo xtask evidence --check
 ```
 
-本轮主机验证共 27 项任务，证据工具的 17 项单元测试和 2 项 CLI 测试在其中。第二行需要另装目标。使用[工具说明](../../tools/meros-evidence/README.md)可单独运行、保存与离线检查回执。仓库外 `meros-wave2-lab` 保留三份历史包、真实执行对照、随机输入、七包消费者、注册表测量、源码及复跑方法。常规 CI 无需这些材料。
+第二批验收时主机验证共 27 项任务，证据工具的 17 项单元测试和 2 项 CLI 测试在其中。第二行需要另装目标，当前会检查[十二个包](obligation-audit.md#verify)。使用[工具说明](../../tools/meros-evidence/README.md)可单独运行、保存与离线检查回执。仓库外 `meros-wave2-lab` 保留三份历史包、真实执行对照、随机输入、七包消费者、注册表测量、源码及复跑方法。常规 CI 无需这些材料。

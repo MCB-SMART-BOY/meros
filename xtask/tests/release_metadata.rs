@@ -229,6 +229,7 @@ fn release_metadata_and_documentation_are_consistent() {
         "tools/evidence-index/Cargo.toml",
         "tools/meros-proto/Cargo.toml",
         "tools/meros-evidence/Cargo.toml",
+        "tools/meros-audit/Cargo.toml",
         "tools/composition-trial/Cargo.toml",
         "benchmarks/meros-equivalent-control/Cargo.toml",
     ] {

@@ -1,12 +1,21 @@
 //! Meros state codec contracts, explicit type registry and persistent identity boundary.
 #![forbid(unsafe_code)]
+#![no_std]
+
+extern crate alloc;
 
 mod bound_store;
 pub use bound_store::BoundStore;
 
-use std::any::{Any, TypeId};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    collections::{BTreeMap, BTreeSet},
+    string::String,
+    sync::Arc,
+    vec::Vec,
+};
+use core::any::{Any, TypeId};
 
 use meros_derivation::Lineage;
 use meros_object::TypeRegistry;
@@ -18,7 +27,8 @@ pub use meros_store::StoreCapabilities as CodecStoreCapabilities;
 pub use meros_types::CodecError;
 
 type Binder = fn(&mut TypeRegistry, &str) -> Result<(), meros_types::MerosError>;
-type Encoder = Box<dyn Fn(&(dyn Any + Send + Sync)) -> Result<Vec<u8>, CodecError> + Send + Sync>;
+type Encoder =
+    Box<dyn Fn(&str, &(dyn Any + Send + Sync)) -> Result<Vec<u8>, CodecError> + Send + Sync>;
 type Decoder = Box<dyn Fn(&[u8]) -> Result<Arc<dyn Any + Send + Sync>, CodecError> + Send + Sync>;
 
 struct RegisteredType {
@@ -31,8 +41,8 @@ struct RegisteredType {
 /// versioned payload encoders/decoders. Registration never advances Revision.
 #[derive(Default)]
 pub struct CodecRegistry {
-    entries: BTreeMap<String, RegisteredType>,
-    by_type: HashMap<TypeId, String>,
+    entries: BTreeMap<Arc<str>, RegisteredType>,
+    by_type: BTreeMap<TypeId, Arc<str>>,
 }
 
 fn bind_type<T: Any + Send + Sync>(
@@ -48,27 +58,37 @@ impl CodecRegistry {
         Self::default()
     }
 
+    // Both registration paths check the same bijection before changing either
+    // index. A duplicate key takes precedence over a conflicting Rust type.
+    fn new_key(&self, key: &str, type_id: TypeId) -> Result<Arc<str>, CodecError> {
+        if key.is_empty() {
+            return Err(CodecError::EmptyTypeKey);
+        }
+        if self.entries.contains_key(key) {
+            return Err(CodecError::DuplicateTypeKey(key.to_owned()));
+        }
+        if let Some(existing) = self.by_type.get(&type_id) {
+            return Err(CodecError::RustTypeConflict {
+                type_key: key.to_owned(),
+                existing_key: existing.as_ref().to_owned(),
+            });
+        }
+        Ok(Arc::from(key))
+    }
+
+    fn insert(&mut self, key: Arc<str>, entry: RegisteredType) {
+        self.by_type.insert(entry.type_id, Arc::clone(&key));
+        self.entries.insert(key, entry);
+    }
+
     /// Register a Rust type binding without a payload codec.
     pub fn register_type_key<T>(&mut self, key: &str) -> Result<(), CodecError>
     where
         T: Any + Send + Sync,
     {
-        let key = key.to_owned();
-        if key.is_empty() {
-            return Err(CodecError::EmptyTypeKey);
-        }
-        if self.entries.contains_key(&key) {
-            return Err(CodecError::DuplicateTypeKey(key));
-        }
         let type_id = TypeId::of::<T>();
-        if let Some(existing_key) = self.by_type.get(&type_id) {
-            return Err(CodecError::RustTypeConflict {
-                type_key: key,
-                existing_key: existing_key.clone(),
-            });
-        }
-        self.by_type.insert(type_id, key.clone());
-        self.entries.insert(
+        let key = self.new_key(key, type_id)?;
+        self.insert(
             key,
             RegisteredType {
                 type_id,
@@ -92,25 +112,14 @@ impl CodecRegistry {
         E: Fn(&T) -> Result<Vec<u8>, CodecError> + Send + Sync + 'static,
         D: Fn(&[u8]) -> Result<T, CodecError> + Send + Sync + 'static,
     {
-        let owned_key = key.to_owned();
-        if owned_key.is_empty() {
-            return Err(CodecError::EmptyTypeKey);
-        }
-        if self.entries.contains_key(&owned_key) {
-            return Err(CodecError::DuplicateTypeKey(owned_key));
-        }
         let type_id = TypeId::of::<T>();
-        if let Some(existing_key) = self.by_type.get(&type_id) {
-            return Err(CodecError::RustTypeConflict {
-                type_key: owned_key,
-                existing_key: existing_key.clone(),
-            });
-        }
-        let encode_key = owned_key.clone();
-        let encoder: Encoder = Box::new(move |value| {
+        let key = self.new_key(key, type_id)?;
+        // Read the key from the lookup that selected this encoder. Only an
+        // actual type mismatch needs an owned copy for the diagnostic.
+        let encoder: Encoder = Box::new(move |key, value| {
             let typed = (value as &dyn Any).downcast_ref::<T>().ok_or_else(|| {
                 CodecError::PayloadTypeMismatch {
-                    type_key: encode_key.clone(),
+                    type_key: key.to_owned(),
                 }
             })?;
             encode(typed)
@@ -118,9 +127,8 @@ impl CodecRegistry {
         let decoder: Decoder = Box::new(move |bytes| {
             decode(bytes).map(|value| Arc::new(value) as Arc<dyn Any + Send + Sync>)
         });
-        self.by_type.insert(type_id, owned_key.clone());
-        self.entries.insert(
-            owned_key,
+        self.insert(
+            key,
             RegisteredType {
                 type_id,
                 binder: bind_type::<T>,
@@ -173,7 +181,7 @@ impl CodecRegistry {
             .codec
             .as_ref()
             .ok_or_else(|| CodecError::MissingPayloadCodec(key.to_owned()))?;
-        Ok((*version, encoder(value)?))
+        Ok((*version, encoder(key, value)?))
     }
 
     /// Decode one payload and enforce the registered version.

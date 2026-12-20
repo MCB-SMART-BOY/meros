@@ -1,3 +1,5 @@
+use alloc::{string::String, vec::Vec};
+
 use meros_store::StoreRead;
 use meros_types::{MerosError, ObjectId};
 

@@ -28,6 +28,7 @@ exclude = [
     "tools/evidence-index",
     "tools/meros-proto",
     "tools/meros-evidence",
+    "tools/meros-audit",
     "tools/composition-trial",
     "benchmarks/meros-equivalent-control",
 ]

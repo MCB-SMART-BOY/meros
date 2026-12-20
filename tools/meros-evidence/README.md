@@ -45,6 +45,8 @@ cargo xtask run verify-evidence
 - 局部编号和行序均可变。读者按四个名字精确核对身份，拒绝未知测试、重复结果、悬空引用和错误数量。运行名相同不能证明来源、时间或源码相同，离线文件只适用于所记录的一次运行。验证现在的工作树请执行 `verify`。
 - 调整测试时一并审查 `cases.json`。保持已有编号的含义，若改动计划规模，同步更新 `PLANNED`、测试及说明。请独立审查新增、移除和重命名的原因。运行后的名单不能自行决定原本应该执行什么。
 
+若要判断**规范修改后哪些通过记录仍可用**，请从 [`meros-materials capture RUN`](../meros-audit/README.md) 开始。它调用这里的 `capture`，把运行与文档索引、测试源码和实现等输入版本关联起来。`meros-audit` 再按[审查过的义务](../meros-audit/obligations.json)离线复查。单份回执缺少这些材料。变更所选测试源码时，还要复核相关映射。见[第三批验收](../../docs/engineering/obligation-audit.md#versions)。
+
 <a id="offline"></a>
 
 ## 离线判断三种交付

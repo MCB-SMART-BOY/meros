@@ -10,6 +10,8 @@ Applications can use [meros](https://crates.io/crates/meros) and the [default tr
 2. Apply the plan to that same state, before further writes. The [transaction layer](../meros-transaction/README.md) saves each result together with its **lineage**: the rule, the first pair of input links that produced it and the commit in which it appeared. A failure rolls back the batch.
 3. Use `LineageRead::lineage_of` to inspect that history. Running the rule again on unchanged records should add nothing and preserve the original lineage. Removing an input does not automatically retract the result.
 
+The workspace version uses `no_std` with `alloc`. Plans own their product lists and lineage records own their input sets. When targeting a system without the standard library, check the selected rule engine and storage backend separately. The final program needs an allocator and a target with pointer-width atomics.
+
 ## Standard and conformance
 
 [Meros Derivation Standard 1.0](../../../specs/derivation/standard.md) · `derivation.base`

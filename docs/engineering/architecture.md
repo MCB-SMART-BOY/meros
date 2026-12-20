@@ -42,7 +42,9 @@ flowchart TD
 | [Meros Proto](../proposals/meros-proto.md) | 独立于语言的候选交付约定。说明交付范围、实例与引用、操作保证和失败边界 | 其他语言可以自行实现一端，无须链接 Rust 库或采用 Meros Store |
 | [`meros-proto`](../../tools/meros-proto/README.md) | 独立的 `std` Rust 参考库。实现有界 JSON 读写、局部编号、单值角色校验和引用闭包 | 当前可读取文件、筛选并再交付。是否导入、如何映射业务身份、何时发布由调用者决定 |
 
-[七个底层库](evidence-verification.md#portable)已使用 `no_std + alloc`，完整 `meros` 仍依赖 `std`。[文档索引](../../tools/evidence-index/src/handoff.rs)通过 `meros` 查询已保存的关系，再用 `meros-proto` 交付局部路径和链接。[测试证据工具](../../tools/meros-evidence/src/receipt.rs)直接把 Cargo 的具名测试结果编码为四个角色的关系，不用建立 Store。两条路径都在应用层决定观察范围。计算库与交付库之间保持无依赖。
+[十二个底层库](obligation-audit.md#portable)已使用 `no_std + alloc`，覆盖基础类型、DAG、五个语义包和推导、存储、查询、事务、编解码机制。四个默认实现仍使用 `std`，完整的 `meros` 入口还不能为裸机目标构建。计算库和交付库互不依赖。
+
+[文档索引](../../tools/evidence-index/src/handoff.rs)从 Store 交付路径和链接，[测试证据工具](../../tools/meros-evidence/src/receipt.rs)直接把具名测试结果编码为四个角色的关系。[`meros-materials` 与 `meros-audit`](../../tools/meros-audit/README.md)分别负责本地采集和离线核对。读者在每份图内解析局部编号，按[已审查的映射](../../tools/meros-audit/obligations.json)关联规范与测试，再核对输入版本。文档引用只用来定位要复查的页面。
 
 [同源交付试验](joint-trial.md#replay)用现有接口走通了其中一条路径。Store 提供已提交的读视图，应用把库内编号换成本批局部名，进程退出后独立程序从文件重算。三处检查分别有自己的依据。发送者看得见一个角色是否绑定了多人，读者看得见引用是否悬空，调用方知道管道里的进程是否全部成功。[实测反例](joint-trial.md#failures)说明为什么三者不能互相代替。
 

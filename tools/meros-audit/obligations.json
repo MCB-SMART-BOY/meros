@@ -1,0 +1,449 @@
+{
+  "reviewed": {
+    "crates/meros-core/tests/contracts.rs": "95be80931520db9bb29b451524780da028c1b869f5b35d9dc68fd78df715c175",
+    "crates/meros-core/tests/derivation.rs": "76694a5f274ddae2a6925e5679301de225b567860115bf4bafea48864524ff4d",
+    "crates/meros-core/tests/derivation_reference.rs": "6855c08a1b83275a7a6dff55075db0b5b8bc57e9642a5fc04265a2d01b583618",
+    "crates/meros-core/tests/provenance.rs": "1378807273bfa21cb7b8532e9042bdf305e141ecc08601584e89f320f3fda4d5",
+    "crates/meros-core/tests/snapshot_composition.rs": "c4c334f2ddd3318649111d3efb96f9bd3e9b6fb30e25751d1b1cd5ba3797ee64",
+    "specs/README.md": "c2877334490ea3ed66964819c98ea5930c16d410150401931064e2cce8fdf0f2",
+    "specs/codec-and-identity.md": "cbfa4b1be44399c762f5b94c165478eb03ade8cac1c6767e357d686679fbf29d",
+    "specs/derivation/standard.md": "d8f904c18e869ac48d609633a87f47330dd0ad25389ae062d7e53ac835a4ec6c",
+    "specs/object-model.md": "d22f57ce99c6f65bea02c7533e7271d872b244f186067b3ed03daeafe89a488e",
+    "specs/provenance-and-derivation.md": "7c99308ce89860688d6c99ba03f904f7b0f7539e063277627c45e01235dba32c",
+    "specs/query-and-invariants.md": "b426c88737baeab9537ac118fc6f93eaa48bc17c1573d9e42d6dc11947b07c63",
+    "specs/relation-semantics.md": "a34e93023c6dd714a36fed8706cd7d9bea6412298bddea74c299fd0cd682e6da",
+    "specs/schema/standard.md": "3e1b3869f4fbc3c4399343dec7dc7656c396fda169bb254a6cbe1035260ca52c",
+    "specs/scope-semantics.md": "13d8b8e67c049deeb84d75f0a7e50ba38a30a691306e16965aa46d523d2b0129",
+    "specs/snapshot-semantics.md": "04651b670a3df496fb28deed1931d13ade5979a9a471631d318f5f8f6ec507db",
+    "specs/transaction-read-consistency.md": "ed0971f21ea3b8fe31d335da21b28dba6702e2c861ca44d80e4c1ab665de9ca2",
+    "xtask/tests/release_metadata.rs": "83da1e0173ffb38c64ec3d13dd9d7982a6ab7cc96fe87fe87721c8d863210429"
+  },
+  "obligations": [
+    {
+      "id": "shared-members",
+      "spec": "specs/scope-semantics.md",
+      "rule": "Scope 可同时包含数据和子 Scope，从一个 Scope 移除共享成员后，另一处仍保留同一对象。",
+      "cases": [
+        "c001",
+        "c003"
+      ]
+    },
+    {
+      "id": "nested-reachability",
+      "spec": "specs/scope-semantics.md",
+      "rule": "可达集合包含嵌套的 Scope、数据和关系，百层链上保留中间节点，无环时不含起点。",
+      "cases": [
+        "c002"
+      ]
+    },
+    {
+      "id": "membership-sets",
+      "spec": "specs/scope-semantics.md",
+      "rule": "直接成员去重，子集关系满足传递性，成员相同的两个 Scope 可以有不同身份。",
+      "cases": [
+        "c009"
+      ]
+    },
+    {
+      "id": "relation-validation",
+      "spec": "specs/relation-semantics.md",
+      "rule": "多元关系按声明校验角色，拒绝缺失或未知角色、目标类型错误、基数违规和重复绑定。",
+      "cases": [
+        "c004",
+        "c006"
+      ]
+    },
+    {
+      "id": "relation-as-object",
+      "spec": "specs/relation-semantics.md",
+      "rule": "一个关系实例可以被另一条关系绑定，也可以成为 Scope 的直接成员。",
+      "cases": [
+        "c005"
+      ]
+    },
+    {
+      "id": "relation-references",
+      "spec": "specs/relation-semantics.md",
+      "rule": "在关系实例依次引用前一实例的链中，参与查询、角色查询和删除阻断者都指向实际引用者。",
+      "cases": [
+        "c020"
+      ],
+      "requires": [
+        "specs/object-model.md"
+      ]
+    },
+    {
+      "id": "schema-roles",
+      "spec": "specs/schema/standard.md",
+      "rule": "按声明顺序读回角色的目标约束和基数，查询不存在的模式得到空值。",
+      "cases": [
+        "c021"
+      ]
+    },
+    {
+      "id": "delete-references",
+      "spec": "specs/object-model.md",
+      "rule": "成员和关系绑定同时阻止删除，解除引用后可删除，新对象不复用被删对象的身份。",
+      "cases": [
+        "c007"
+      ]
+    },
+    {
+      "id": "typed-registry",
+      "spec": "specs/object-model.md",
+      "rule": "自定义类型注册后可按类型读回，同一配对可重复注册，冲突配对和错误类型读取被拒绝。",
+      "cases": [
+        "c010",
+        "c023"
+      ]
+    },
+    {
+      "id": "payload-replacement",
+      "spec": "specs/object-model.md",
+      "rule": "原身份更新载荷时保留类型键、替换来源并推进一次版本，类型不匹配时保留载荷和来源。",
+      "cases": [
+        "c064"
+      ],
+      "requires": [
+        "specs/provenance-and-derivation.md"
+      ]
+    },
+    {
+      "id": "query-composition",
+      "spec": "specs/query-and-invariants.md",
+      "rule": "成员与关系查询可以组合出参与者，后续写入不改变已收集的成员结果。",
+      "cases": [
+        "c008",
+        "c011"
+      ]
+    },
+    {
+      "id": "query-errors",
+      "spec": "specs/query-and-invariants.md",
+      "rule": "按角色查询区分无匹配与未知角色，缺失模式、缺失对象、把非 Scope 当作 Scope 均有对应错误。",
+      "cases": [
+        "c019",
+        "c022"
+      ]
+    },
+    {
+      "id": "algebra-validation",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "声明传递性时先检查模式和角色，再拒绝重复注记、同名两端和角色数不符。",
+      "cases": [
+        "c012",
+        "c014",
+        "c015",
+        "c016"
+      ]
+    },
+    {
+      "id": "algebra-opt-in",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "传递性注记保存在模式记录中，未注记的模式不参与传递推导。",
+      "cases": [
+        "c013",
+        "c050"
+      ]
+    },
+    {
+      "id": "read-provenance",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "数据、Scope 和关系可读回写入的来源，缺失或已删除的对象没有来源记录。",
+      "cases": [
+        "c017",
+        "c018",
+        "c060"
+      ]
+    },
+    {
+      "id": "realized-display",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "显式写入的 Realized 可读回并显示为 realized。",
+      "cases": [
+        "c062"
+      ]
+    },
+    {
+      "id": "dynamic-origin",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "直接创建和在事务中创建的动态 Scope 都标记为 Declared。",
+      "cases": [
+        "c059"
+      ]
+    },
+    {
+      "id": "scope-origin",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "增删成员保持 Scope 原有的来源标记。",
+      "cases": [
+        "c061"
+      ]
+    },
+    {
+      "id": "transaction-origin",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "事务写入的来源在提交后保留，回滚恢复原载荷和来源。",
+      "cases": [
+        "c063"
+      ],
+      "requires": [
+        "specs/object-model.md"
+      ]
+    },
+    {
+      "id": "fixed-point",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "一次推导补齐五节点链的六条间接边，二节点环产生两条自反边。",
+      "cases": [
+        "c024",
+        "c028"
+      ]
+    },
+    {
+      "id": "aborted-derivation",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "中止的事务拒绝后续推导并保留首个错误，空推导也不能绕过中止状态。",
+      "cases": [
+        "c025",
+        "c026"
+      ],
+      "requires": [
+        "specs/object-model.md"
+      ]
+    },
+    {
+      "id": "empty-derivation",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "无可推导输入或已达到闭包时，再次推导返回零且版本不变。",
+      "cases": [
+        "c027",
+        "c034"
+      ]
+    },
+    {
+      "id": "first-trigger",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "相同操作序列得到相同谱系，菱形路径和等价实例同时存在时保留首次触发的输入。",
+      "cases": [
+        "c029",
+        "c043"
+      ]
+    },
+    {
+      "id": "product-lineage",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "引擎产物标记为 Derived 并记录规则、触发输入和生成版本，手写 Derived 实例没有引擎谱系。",
+      "cases": [
+        "c030",
+        "c049"
+      ]
+    },
+    {
+      "id": "single-valued-edges",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "多值实例不触发传递规则，规则生成的关系两端均为单值。",
+      "cases": [
+        "c031"
+      ]
+    },
+    {
+      "id": "product-dedup",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "已存在等价实例时不再生成，重复基础边可以共存且不会重复生成产物。",
+      "cases": [
+        "c032",
+        "c053"
+      ]
+    },
+    {
+      "id": "product-revision",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "同一事务的多个产物以提交版本为生成版本，整批提交只推进一次版本。",
+      "cases": [
+        "c033",
+        "c040"
+      ],
+      "requires": [
+        "specs/object-model.md"
+      ]
+    },
+    {
+      "id": "derivation-reads-writes",
+      "spec": "specs/transaction-read-consistency.md",
+      "rule": "事务中的推导可以使用本事务尚未提交的输入，提交后可读到由此生成的关系。",
+      "cases": [
+        "c041"
+      ],
+      "requires": [
+        "specs/provenance-and-derivation.md"
+      ]
+    },
+    {
+      "id": "lineage-rollback",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "回滚撤销新增产物及谱系，也能在删除触发输入或产物后恢复原有记录。",
+      "cases": [
+        "c042",
+        "c056",
+        "c057"
+      ],
+      "requires": [
+        "specs/object-model.md"
+      ]
+    },
+    {
+      "id": "reference-closure",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "从当前基础边重建时，断开入口的环、边界图和随机图的推导结果与独立传递闭包一致。",
+      "cases": [
+        "c051",
+        "c054",
+        "c055"
+      ]
+    },
+    {
+      "id": "historical-products",
+      "spec": "specs/provenance-and-derivation.md",
+      "rule": "删除触发输入后保留已生成的产物和历史谱系，即使最后一条基础路径也已断开。",
+      "cases": [
+        "c052",
+        "c058"
+      ]
+    },
+    {
+      "id": "session-plan",
+      "spec": "specs/derivation/standard.md",
+      "rule": "逐项或批量编辑三节点图，或删除待处理边的端点后，会话计划与全量计划一致。",
+      "cases": [
+        "c035",
+        "c038"
+      ]
+    },
+    {
+      "id": "session-triggers",
+      "spec": "specs/derivation/standard.md",
+      "rule": "队列中靠后的边可用新产物继续推导，重复的左侧输入边不会额外触发推导，保留首次触发的谱系。",
+      "cases": [
+        "c036",
+        "c037"
+      ]
+    },
+    {
+      "id": "plan-order",
+      "spec": "specs/derivation/standard.md",
+      "rule": "按确定顺序读取输入并生成闭包，稀疏目标按序输出并匹配各自的触发输入。",
+      "cases": [
+        "c039",
+        "c047"
+      ]
+    },
+    {
+      "id": "plan-inputs",
+      "spec": "specs/derivation/standard.md",
+      "rule": "多模式计划按全局下标引用先前产物，拒绝自引、前向引用、越界及跨模式引用。",
+      "cases": [
+        "c044",
+        "c048"
+      ]
+    },
+    {
+      "id": "planning-errors",
+      "spec": "specs/derivation/standard.md",
+      "rule": "枚举关系和读取绑定的错误由计划器返回，不能以部分闭包充当成功计划。",
+      "cases": [
+        "c045",
+        "c046"
+      ]
+    },
+    {
+      "id": "snapshot-revision",
+      "spec": "specs/snapshot-semantics.md",
+      "rule": "同一版本的快照成员一致，读取不改变版本，写入后新快照反映新版本和对象。",
+      "cases": [
+        "c065",
+        "c071"
+      ]
+    },
+    {
+      "id": "snapshot-set-laws",
+      "spec": "specs/snapshot-semantics.md",
+      "rule": "收集成员时去重，并、交满足幂等与交换律，交对并满足分配律，显式物化才推进版本。",
+      "cases": [
+        "c066"
+      ],
+      "requires": [
+        "specs/scope-semantics.md"
+      ]
+    },
+    {
+      "id": "lazy-read",
+      "spec": "specs/snapshot-semantics.md",
+      "rule": "消费惰性查询链不改变对象集合、Scope 成员数和 Store 版本。",
+      "cases": [
+        "c067"
+      ]
+    },
+    {
+      "id": "dynamic-cache",
+      "spec": "specs/snapshot-semantics.md",
+      "rule": "临时查询链重复求值，已提交的动态 Scope 在同一版本复用缓存，新写入后重新求值。",
+      "cases": [
+        "c068",
+        "c069"
+      ],
+      "requires": [
+        "specs/scope-semantics.md"
+      ]
+    },
+    {
+      "id": "role-join",
+      "spec": "specs/snapshot-semantics.md",
+      "rule": "快照与直接读取的角色连接按左侧流、实例和绑定顺序输出相同的五对端点，其中同一对跨实例出现两次。",
+      "cases": [
+        "c070"
+      ]
+    },
+    {
+      "id": "transaction-snapshot",
+      "spec": "specs/snapshot-semantics.md",
+      "rule": "事务快照可见未提交写入，丢弃事务后新对象消失且版本不变，提交时版本推进一次。",
+      "cases": [
+        "c072"
+      ],
+      "requires": [
+        "specs/transaction-read-consistency.md"
+      ]
+    },
+    {
+      "id": "spec-inventory",
+      "presence": [
+        "specs/object-model.md",
+        "specs/scope-semantics.md",
+        "specs/relation-semantics.md",
+        "specs/query-and-invariants.md",
+        "specs/snapshot-semantics.md",
+        "specs/provenance-and-derivation.md",
+        "specs/transaction-read-consistency.md",
+        "specs/codec-and-identity.md"
+      ],
+      "spec": "specs/README.md",
+      "rule": "检查规范索引所列八份冻结规范文件是否存在，此项只检查路径。",
+      "cases": [
+        "c073"
+      ]
+    },
+    {
+      "id": "dynamic-export",
+      "spec": "specs/codec-and-identity.md",
+      "rule": "C05 要求 Store 含动态 Scope 时整笔拒绝导出，禁止静默丢弃或自动物化。",
+      "cases": []
+    },
+    {
+      "id": "transaction-cache",
+      "spec": "specs/transaction-read-consistency.md",
+      "rule": "C02 和 C04 要求事务内动态求值绕过共享缓存，回滚后原有已提交缓存仍可用。",
+      "cases": []
+    }
+  ]
+}

@@ -2,6 +2,8 @@
 
 Meros 的首个 `std` 只读交付参考库。它是仓库内的独立 Cargo 工作区，`publish = false`。[引用与评审示例](examples/citation.rs)在局部记录图上筛选，[文档索引](../evidence-index/README.md#handoff)导出可离线反查的路径图，[测试证据工具](../meros-evidence/README.md)按包、目标、路径和用例名交付运行结果。库本身不依赖 Store。
 
+[`meros-audit`](../meros-audit/README.md) 同时读取这两种记录图。它分别校验各图的 `contract`、种类和角色，在图内解析局部编号，再按应用维护的清单关联规范路径与测试身份。两份图里恰好同名的局部编号不能直接匹配。见[第三批组合验收](../../docs/engineering/obligation-audit.md#live)。
+
 ## 试一次筛选
 
 在仓库根目录使用 Bash。每一步成功后再交给下一步。最后的查询列出两条评审，它们都指向 `r2`。
@@ -49,7 +51,7 @@ fn filter(input: impl Read, out: impl Write, profile: &Profile) -> io::Result<()
 ## 检查边界
 
 ```sh
-cargo xtask run fmt-proto lint-proto proto-tests evidence-index evidence-tests verify-evidence
+cargo xtask run fmt-proto lint-proto proto-tests evidence-index evidence-tests verify-evidence audit-tests
 ```
 
 [单值和预算测试](tests/json.rs) · [记录图与选择测试](tests/graph.rs) · [四轮回放结果](../../docs/engineering/reference-handoff.md) · [设计提案](../../docs/proposals/meros-proto.md)

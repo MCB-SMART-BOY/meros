@@ -8,7 +8,7 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 | 需要解决的问题 | 放在哪里 | 原因 |
 | --- | --- | --- |
-| 保存关系、让一组写入共同成败、推导关系或导出快照 | [核心模块与默认实现](architecture.md) | 使用 Rust 标准库 `std` 和 Meros 内部库，禁止 `unsafe`。组合默认实现的 `meros-core` 也不声明开发或构建依赖 |
+| 保存关系、让一组写入共同成败、推导关系或导出快照 | [核心模块与默认实现](architecture.md) | 底层契约和机制使用 `core`、`alloc` 及 Meros 内部库，默认实现仍用 `std`。禁止 `unsafe`。组合默认实现的 `meros-core` 也不声明开发或构建依赖 |
 | 多线程共用一份状态 | 应用入口 `meros` 的可选功能 [`runtime`](runtime.md) | 线程间交接和等待使用标准库，应用可自行选择异步执行环境 |
 | 解析 JSON、TOML 或其他文件语法 | 独立工具、基准或应用 | 可以复用成熟 Rust 库。例如负责运行仓库任务的 [`xtask`](../../xtask/Cargo.toml) 用 `serde` 和 `toml` 读取配置 |
 | 写文件或数据库、远程传输 | 独立存储实现或应用 | 应用决定怎样可靠保存、出错后怎样恢复以及谁能访问。Meros 的快照字节格式（CSR）单独版本化 |
@@ -17,13 +17,15 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 ## 可移植计算与交付分别依赖什么？
 
-上表描述当前源码。[`runtime`](../../crates/meros/Cargo.toml) 控制进程内排队。关闭它后，底层仍有 `std` 用法。只看 Cargo 树里没有第三方库，无法判定能否为缺少标准库的目标构建。见[未改动源码与实验补丁的对照](portable-computation.md#portability)。
+[`runtime`](../../crates/meros/Cargo.toml) 控制进程内排队。[十二个底层库](obligation-audit.md#portable)可在 `riscv64gc-unknown-none-elf` 上构建。即使关闭 `runtime`，内存存储、索引查询、传递推导与 CSR 编解码四个默认实现仍依赖 `std`。Cargo 树里没有第三方库也可能依赖标准库，见[早期构建对照](portable-computation.md#portability)。
 
 在 [libmeros 的候选设计](../proposals/libmeros.md#host)中，借用式操作先检查能否只用 Rust `core`，需要动态内存的实现再使用 `alloc`。带 `std` 的宿主按需接入工作线程、文件、管道和其他系统能力。先分别编译和测试这些组合，避免宿主或测试依赖掩盖计算库对 `std` 的需求。
 
 [`meros-proto`](../../tools/meros-proto/Cargo.toml) 是使用 `std`、`serde` 和 `serde_json` 的本地参考库，拥有独立工作区及锁文件。它不依赖计算库，计算库也不引入参考库。应用可以同时调用两端。[最早的联合试验](joint-trial.md)中的 Store 导出器继续只加载可信样本，新参考库另验[重复键、预算和跨程序失败](reference-handoff.md)。根工作区的可发布包和 Core 依赖限制不变。
 
-[`meros-evidence`](../../tools/meros-evidence/Cargo.toml) 使用本地 `meros-proto`、`serde` 和 `serde_json`。它独立构建，执行时由 Cargo 驱动测试，离线读取不需要 Cargo 或 Store。冻结规范和可发布包的依赖未改变。[七个可移植包](evidence-verification.md#portable)的普通依赖只涉及 Meros 内部库。
+[`meros-evidence`](../../tools/meros-evidence/Cargo.toml) 使用本地 `meros-proto`、`serde` 和 `serde_json`。它独立构建，执行时由 Cargo 驱动测试，离线读取不需要 Cargo 或 Store。
+
+[`meros-audit` 工作区](../../tools/meros-audit/Cargo.toml)复用这三个依赖，并用 `sha2` 计算输入摘要。`meros-materials` 用 `walkdir` 枚举本地文件，用 `tempfile` 隔离索引状态，通过 Cargo 调用文档索引和测试采集工具。离线的 `meros-audit` 按运行标签和内置清单核对两份输入文件。上述工具依赖均留在各自工作区。
 
 ## 检查一次变更
 

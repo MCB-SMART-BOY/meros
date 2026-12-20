@@ -1,5 +1,9 @@
 # Changelog — meros-query
 
+## Unreleased
+
+- Build the query contracts, borrowed snapshots and role joins with `no_std` and `alloc`.
+
 ## 0.3.0
 
 - Forward borrowed derivation binding iterators on `StoreSnapshot`.
