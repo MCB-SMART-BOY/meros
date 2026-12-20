@@ -10,9 +10,16 @@
 //! `TransactionalStore`, `store.transactional` profile) coordinated through the
 //! Meros Transaction Standard contract, not an independent generic parameter in
 //! v0.1.
+//!
+//! The default composition requires `core` and `alloc`. The final application
+//! supplies the allocator and any platform-specific services.
 #![forbid(unsafe_code)]
+#![no_std]
 
-use std::fmt;
+extern crate alloc;
+
+use alloc::vec::Vec;
+use core::fmt;
 
 pub use meros_codec_csr::CsrCodec;
 pub use meros_derivation::{
@@ -191,7 +198,7 @@ impl fmt::Display for BuildError {
     }
 }
 
-impl std::error::Error for BuildError {}
+impl core::error::Error for BuildError {}
 
 /// Validate one component capability declaration against its owned standard.
 ///

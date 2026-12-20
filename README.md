@@ -18,15 +18,18 @@ Meros 是一个可嵌入 Rust 应用的关系计算库。你定义数据类型�
 - [找出缺结果的测试](docs/engineering/test-result-gaps.md#replay)。Meros 的 73 项测试中，故意少跑一项，命令仍然成功。两个离线程序都根据清单找到了缺口。
 - [重试成功后，迟到的失败还算数吗？](docs/engineering/batch-replay.md#try) 把这 73 项拆成六批。首次失败最后才送到，Rust 和 SQLite 读者仍能还原两次尝试，确认本轮全部通过。[用一份真实记录复算](docs/proposals/examples/retry-release.json)。
 - [73 项都通过了，计划一定是最新的吗？](docs/engineering/plan-replay.md#try) 同一份离线记录既可能完整，也可能刚好少了最后一条通知。[用 jq 核对计划版本](docs/proposals/examples/plan-head.json)。
-- [补跑三项够不够？](docs/engineering/store-refresh.md#plans) 原计划的 73 项全部通过，仍有两条规则缺少证据。加入三个已有测试，离线复核得到的 45 条判断与完整重跑 76 项一致。[故意让索引查询漏掉一条入边](docs/engineering/store-refresh.md#changes)，这 76 项仍然全过，独立的 Store 检查抓到了它。
+- [补跑三项够不够？](docs/engineering/store-refresh.md#plans) 73 项全过，仍有两条规则缺少证据。再加三项，45 组登记义务都有了支持。
+- [76 项全过，为什么入边还会丢？](docs/engineering/facade-store.md#consumer) 这组测试直接读 Store。让默认查询引擎漏掉每次查询的第一条入边，独立读者在 576 个目标中找出 192 处差异。只重跑消费者就能复现完整重跑的判断。
 
-**在开发版中试用。** [十六个库](docs/engineering/store-refresh.md#portable)已通过 `no_std + alloc` 交叉编译，包括内存 Store、索引查询、传递推导和 CSR 编解码。`meros-core` 与完整 `meros` 仍需 `std`。以下工具共用本地 [`meros-proto`](tools/meros-proto/README.md) 参考库。
+**在源码工作区试用。** 默认 `meros` 及其普通依赖共[十八个库](docs/engineering/facade-store.md#portable)，均已迁移到 `no_std + alloc`。用默认入口写入两个对象和一条关系的[最小固件](tools/meros-virt/README.md)已在 QEMU RISC-V 上启动并读回同一条关系。最终程序提供分配器。主机应用可显式启用 `runtime` 使用 `std` 线程。下方快速开始仍使用已发布的 0.3.1。
+
+**把结果交给另一个程序。** 以下工具共用本地 [`meros-proto`](tools/meros-proto/README.md) 参考库。
 
 - [文档索引](tools/evidence-index/README.md#handoff)可以先导出路径图，稍后离线查询任意页面的反向链接。
 - [`meros-evidence`](tools/meros-evidence/README.md) 保留原 73 项计划，扩展计划可从 76 项中按编号精确执行。两份计划都纳入 `cargo xtask verify`。
-- [`meros-audit`](tools/meros-audit/README.md) 组合索引和测试回执，列出哪些旧结果仍可用、哪些要补跑、哪些依据需要人工复核。
+- [`meros-audit`](tools/meros-audit/README.md) 组合文档索引、测试回执与 [Store 查询结果](benchmarks/meros-equivalent-control/examples/store_evidence.rs)，列出可沿用、需补跑和待复核的证据。
 
-在源码仓库运行 `cargo xtask smoke audit-refresh` 可重做局部补跑与全量执行的对照。`cargo xtask smoke store-workload-check` 单独验证四个默认实现。详见[第四批验收与 Store 实测](docs/engineering/store-refresh.md)和[下一步](docs/roadmap.md#refactor)。
+在仓库根目录运行 `cargo xtask smoke verify-store-evidence` 检查联合结果。运行 `cargo xtask smoke audit-refresh`，可以复现[动态 Scope 变更从补跑 75 项缩到 7 项](docs/engineering/facade-store.md#refresh)的对照。交叉编译与固件链接用 `cargo xtask profile portable`。详见[验证指南](docs/engineering/verification.md#portable)和[下一步](docs/roadmap.md#refactor)。
 
 ## 快速开始
 

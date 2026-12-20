@@ -8,8 +8,8 @@
 | 让另一个程序接手结果 | [Compose 实践](guides/compose.md) → [交付边界](guides/operating-boundaries.md#handoff) | 真实索引的标准输出，文件已变时为何还能读到旧名单 |
 | 在导出后再决定查哪一页 | [索引导出与离线读取](../tools/evidence-index/README.md#handoff) → [参考库](../tools/meros-proto/README.md) → [首批重构验收](engineering/reference-handoff.md) | 收到的是哪一代的文档与链接，离线读者能否还原断链来源 |
 | 检查 73 项计划是否都跑到了 | [测试证据工具](../tools/meros-evidence/README.md) → [第二批验收](engineering/evidence-verification.md) → [注册表代价](engineering/evidence-verification.md#cost) | 如何定位漏跑、显式忽略或用错工作树，怎样复核七包移植 |
-| 规范或实现变了，要补跑哪些测试 | [采集与离线复核](../tools/meros-audit/README.md) → [第三批的缺口](engineering/obligation-audit.md#live) → [第四批的补跑](engineering/store-refresh.md#changes) | 73 项怎样扩成 76 项，哪些历史证据仍可用，为什么还要检查索引查询 |
-| 评估裸机编译和内存代价 | [十六个库](engineering/store-refresh.md#portable) → [Store 实测](engineering/store-refresh.md#cost) → [编解码注册表](engineering/obligation-audit.md#registry) → [类型注册表](engineering/evidence-verification.md#cost) | 哪些入口仍需要标准库，建图、查询、推导、事务和整份快照各付出什么代价 |
+| 规范或实现变了，要补跑哪些测试 | [采集与离线复核](../tools/meros-audit/README.md) → [73 项的缺口](engineering/obligation-audit.md#live) → [扩到 76 项](engineering/store-refresh.md#plans) → [独立查询与精确补跑](engineering/facade-store.md#refresh) | 哪些旧结果仍可用，为什么 76 项全过仍会漏掉入边 |
+| 评估裸机编译和内存代价 | [应用入口和固件](engineering/facade-store.md#portable) → [Store 实测](engineering/store-refresh.md#cost) → [编解码注册表](engineering/obligation-audit.md#registry) → [类型注册表](engineering/evidence-verification.md#cost) | 哪些入口需要标准库，模拟器里跑了什么，建图、推导和快照各付出多少代价 |
 | 替换库内实现 | [工程架构](engineering/architecture.md) → [组合矩阵](architecture/compatibility.md) → [规范](../specs/README.md) | 什么必须相同，哪些行为留给应用 |
 | 在不同环境复用关系计算 | [libmeros 提案](proposals/libmeros.md) → [可移植性实验](engineering/portable-computation.md#portability) → [不同数据源的对照](engineering/portable-computation.md#views) | 哪些操作需要分配内存，哪些只需读到关系，何时需要完整存储 |
 | 研究陌生程序如何组合 | [Unix 与 Meros](philosophy.md#unix) → [Meros Proto 提案](proposals/meros-proto.md) → [真实工具对照](engineering/read-only-composition.md) | 如何判断可以直连、需要映射还是应该拒绝 |

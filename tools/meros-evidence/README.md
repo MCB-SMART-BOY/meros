@@ -72,6 +72,8 @@ cargo xtask run verify-evidence-76
 
 保留[第三批复核](../../docs/engineering/obligation-audit.md#versions)时使用 `meros-materials capture RUN`。准备从 73 项扩充到 76 项时，先用 `meros-materials capture73 RUN` 按原计划执行，同时记录扩展复核所需的组件和测试版本。补跑用 `meros-materials capture76 RUN ID,...`。在仓库根目录执行 `cargo xtask smoke audit-refresh` 可以对照局部补跑和完整重跑。
 
+需要核对默认查询引擎时，使用[联合材料](../meros-audit/README.md)。`cargo xtask smoke verify-store-evidence` 同时核对 76 项和独立消费者交付的 576 次入边查询。`store` 只在联合采集和复核中表示这份观察。两份测试计划的编号与执行入口保持原样。
+
 <a id="offline"></a>
 
 ## 离线判断三种交付

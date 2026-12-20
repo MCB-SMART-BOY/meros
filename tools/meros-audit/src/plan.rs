@@ -1,5 +1,8 @@
 //! The two selections share test identities. Reuse is explicit and one-way.
-use crate::{Inputs, LIMIT, Result, Selection, Versions, digest, read_json, valid_digest};
+use crate::{
+    CONSUMER, DYNAMIC, Inputs, LIMIT, Result, STORE, Selection, Versions, digest, read_json,
+    valid_digest,
+};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -123,6 +126,9 @@ impl Selection {
                 .cloned()
                 .collect(),
         };
+        if self.includes_store() && !base && subset.is_none() {
+            ids.push(STORE.to_owned());
+        }
         ids.sort();
         if !self.extended_plan() || (base && subset.is_some()) || !self.valid_scope(&ids) {
             return Err("unknown, repeated or invalid selection".into());
@@ -131,7 +137,10 @@ impl Selection {
     }
 
     fn valid_scope(&self, ids: &[String]) -> bool {
-        ids.windows(2).all(|w| w[0] < w[1]) && ids.iter().all(|id| self.cases.contains_key(id))
+        ids.windows(2).all(|w| w[0] < w[1])
+            && ids
+                .iter()
+                .all(|id| self.cases.contains_key(id) || self.includes_store() && id == STORE)
     }
 
     pub(crate) fn check_scope(&self, inputs: &Inputs) -> Result<()> {
@@ -148,17 +157,24 @@ impl Selection {
                     || !valid_digest(id)
                     || inputs.documents.get(path).is_none_or(|v| v == id)
             })
-            || inputs.components.len() != COMPONENTS.len()
-            || COMPONENTS.iter().any(|(name, _)| {
-                !inputs
-                    .components
-                    .get(*name)
-                    .is_some_and(|v| valid_digest(v))
-            })
+            || !self
+                .component_names()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .eq(inputs.components.keys().map(String::as_str))
+            || !inputs.components.values().all(|v| valid_digest(v))
         {
             return Err("invalid selected IDs or component inventory".into());
         }
         Ok(())
+    }
+
+    pub fn component_names(&self) -> impl Iterator<Item = &'static str> {
+        COMPONENTS.into_iter().map(|(name, _)| name).chain(
+            [DYNAMIC, CONSUMER]
+                .into_iter()
+                .filter(|_| self.includes_store()),
+        )
     }
 
     pub fn fingerprint(
@@ -171,6 +187,9 @@ impl Selection {
         let mut parts = vec![digest(catalogue), digest(policy)];
         if self.extended_plan() {
             parts.extend([digest(extra), digest(mapping)]);
+        }
+        if self.includes_store() {
+            parts.push(digest(crate::store::PLAN));
         }
         digest(parts.join(":").as_bytes())
     }

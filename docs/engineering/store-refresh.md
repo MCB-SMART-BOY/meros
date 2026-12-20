@@ -1,5 +1,7 @@
 # 第四批验收 · 默认 Store 的代价与局部补跑
 
+本文记录第四批工作树。当前 [第五批验收](facade-store.md)已把默认入口接入固件，并将独立查询结果交给离线读者。下表的任务范围以当时版本为准。
+
 **四个默认实现都可以在裸机目标编译。** 把第三批文档图装入真实 Store，迁移前后得到相同的关系、推导和 CSR 字节。三种负载各测 13 个阶段，活跃堆申请的新增峰值逐项相同。
 
 **局部补跑复现了全量执行的判断，也复现了它的盲区。** 扩展计划的 76 项可以支持 45 条登记义务。故意让默认索引查询漏掉第一条入边，76 项仍全部通过。直接调用查询引擎的 Store 检查发现了缺失的关系编号，现已随 `cargo xtask verify` 执行。
@@ -23,7 +25,7 @@
 
 `cargo xtask profile portable` 在 `riscv64gc-unknown-none-elf` 上构建并对十六个库运行 Clippy。仓库外的独立 `no_std` 库直接实例化四个默认实现，同一份代码通过目标构建、目标 Clippy 及两项主机测试。四个实现和 `meros-core`、`meros-conformance` 的主机回归在迁移前后均有 222 项通过，默认跳过的长回放由主机完整检查单独执行。
 
-完整 `meros` 的目标构建已推进到 [meros-core](../../crates/meros-core/src/lib.rs)，此处仍使用 `std`。最终程序还需要分配器和指针宽度原子操作。本批没有链接固件或在设备上运行。
+第四批结束时，完整 `meros` 的目标构建停在当时仍用 `std` 的 [meros-core](../../crates/meros-core/src/lib.rs)。[第五批](facade-store.md#portable)完成了余下两个库的迁移和固件链接。
 
 <a id="cost"></a>
 
@@ -101,7 +103,7 @@ Linux aarch64、Rust 1.100.1、release，固定逻辑 CPU 6。每轮预热后交
 
 **代码变动与实际故障。** 依据调用路径将四个实现的 `src/` 和 `xtask/src/` 分别记录，公共源码、构建清单或构建脚本变化按整批处理。修改实现源文件的空行用于检验分组范围。再故意引入真实错误，结果能否重现才是关键。CSR 错误只需执行 `c074`。事务热缓存错误由 `c075` 检出。空推导错误导致 18 项失败，局部执行 35 项与全量执行得到完全相同的失败名单。旧成功不会覆盖新失败。
 
-**两种必须谨慎解释的成功。** 在 C05 被改写后，完整重跑仍有 76 条通过观察。`c074` 需要人重新核对规范与断言，只能采信 75 条。旧回执还记录了版本不同，当前回执只记录依据未审，诊断细节因此不同。另一例中，选集直接调用 Store 查询，未经过 `meros-query-indexed`。它在 `uncovered_components` 中明确列出。故意漏掉入边时，另一个[经过 IndexedQuery 的调用方](../../benchmarks/meros-equivalent-control/examples/store_workload/workload.rs#L110)检测到缺失的 `ObjectId(65)`。恢复实现后通过。
+**两种必须谨慎解释的成功。** 在 C05 被改写后，完整重跑仍有 76 条通过观察。`c074` 需要人重新核对规范与断言，只能采信 75 条。旧回执还记录了版本不同，当前回执只记录依据未审，诊断细节因此不同。另一例中，选集直接调用 Store 查询，未经过 `meros-query-indexed`。它在 `uncovered_components` 中明确列出。故意漏掉入边时，另一个[经过 IndexedQuery 的调用方](../../benchmarks/meros-equivalent-control/examples/store_workload/workload.rs#L113)检测到缺失的 `ObjectId(65)`。恢复实现后通过。
 
 <a id="verify"></a>
 
@@ -118,7 +120,7 @@ Linux aarch64、Rust 1.100.1、release，固定逻辑 CPU 6。每轮预热后交
 
 查看[任务定义](../../xtask/tasks.toml)及[生成清单](verification.generated.md)。`xtask` 调度构建与测试，交付的读取和采纳规则仍放在[独立工具](../../tools/meros-audit/README.md)。后者可离开仓库复核。使用者须确认输入来自可信采集和所需时点，摘要不能认证提供者或检测未收到的新计划。
 
-在含历史提交的源码仓库根目录，额外加入历史场景并保留交付文件可运行下列命令。使用仓库外的新目录。
+在含历史提交的源码仓库根目录，额外加入历史场景并保留交付文件可运行下列命令。使用仓库外的新目录。第四批运行 11 组，当前程序运行[14 组](facade-store.md#refresh)。
 
 ```sh
 tmp=$(mktemp -d)

@@ -34,6 +34,16 @@ Both stores still have two notes, one member in the group and one link. `relatio
 
 Transactions come from the store: `StoreTransaction` supplies the session and `TransactionalStore` controls the batch. There is no fifth builder slot. See the [transaction contract](../mechanisms/meros-transaction/README.md) for failure cases to test.
 
+## Using the workspace version without the standard library
+
+The builder, capability checks and all four default components build with `no_std` and `alloc`. The defaults use `Arc` for shared data and require pointer-width atomics. A bare-metal application supplies its allocator, panic handler and startup code. Check the library from the repository root after installing the target with Rustup.
+
+```sh
+cargo build --locked --lib -p meros-core --target riscv64gc-unknown-none-elf
+```
+
+This checks the default composition. A replacement component may have additional platform requirements.
+
 ## Standard and conformance
 
 [Meros Composition Contract 1.0](../../specs/README.md) · `composition.default`

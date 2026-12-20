@@ -16,7 +16,7 @@
         │     ├── Derivation
         │     └── Codec
         ├── meros-dag
-        └── runtime（可选功能）
+        └── runtime（可选，使用 std 主机线程）
 ```
 
 [`meros`](../../crates/meros/README.md) 给应用提供常用写法，[`meros-core`](../../crates/meros-core/README.md) 负责组合默认实现。模块各自遵守[冻结的语义契约](../../specs/README.md)，契约模块不依赖默认组合。在一个 Store 内，只有该 Store 管理状态与事务。查询索引可以重建，推导计划要通过受控写入才能生效。DAG 可以独立使用，进程内排队也由调用者按需开启。
@@ -42,11 +42,13 @@ flowchart TD
 | [Meros Proto](../proposals/meros-proto.md) | 独立于语言的候选交付约定。说明交付范围、实例与引用、操作保证和失败边界 | 其他语言可以自行实现一端，无须链接 Rust 库或采用 Meros Store |
 | [`meros-proto`](../../tools/meros-proto/README.md) | 独立的 `std` Rust 参考库。实现有界 JSON 读写、局部编号、单值角色校验和引用闭包 | 当前可读取文件、筛选并再交付。是否导入、如何映射业务身份、何时发布由调用者决定 |
 
-[十六个底层库](store-refresh.md#portable)已使用 `no_std + alloc`。在基础类型、DAG、五个语义包和五个机制包之上，宿主可以直接组合内存 Store、索引查询、传递推导和 CSR 编解码。四个默认实现之间没有普通依赖。组合层 `meros-core` 仍用 `std`，完整的 `meros` 入口尚不能在裸机目标构建。计算库和交付库互不依赖。
+[默认入口和它的普通依赖](facade-store.md#portable)共十八个库，都使用 `no_std + alloc`。在基础类型、DAG、五个语义包和五个机制包之上，`meros-core` 组合内存 Store、索引查询、传递推导和 CSR 编解码。四个默认实现之间没有普通依赖。`meros` 只在启用 `runtime` 时引入 `std` 和工作线程。计算库和交付库互不依赖。
 
-[文档索引](../../tools/evidence-index/src/handoff.rs)从 Store 交付路径和链接，[测试证据工具](../../tools/meros-evidence/src/receipt.rs)直接把具名测试结果编码为四个角色的关系。[`meros-materials` 与 `meros-audit`](../../tools/meros-audit/README.md)分别负责本地采集和离线核对。读者在每份图内解析局部编号，按[已审查的映射](../../tools/meros-audit/obligations.json)关联规范与测试，再核对输入版本。文档引用只用来定位要复查的页面。
+[最小固件](facade-store.md#firmware)从默认 `meros` 入口建库并查入边，在 QEMU 的 RISC-V 虚拟机中运行。最终程序提供启动代码、内存布局和堆分配器。要在具体设备上使用，还须核对指针宽度的原子操作、内存预算和失败处理。
 
-[扩展计划](store-refresh.md#plans)给原先的 73 项增加三个测试。应用声明每个测试目标用到了哪些实现、哪些旧结果在指定的规范修订后仍适用。`xtask` 负责[运行对照](store-refresh.md#verify)，独立读者按交付的材料与内置规则核对补跑范围。
+三个程序分别交付结果。[文档索引](../../tools/evidence-index/src/handoff.rs)交付路径和链接，[测试证据工具](../../tools/meros-evidence/src/receipt.rs)用四个角色标识测试，[Store 消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)给出每个节点的预期入边和实际入边。[`meros-materials` 与 `meros-audit`](../../tools/meros-audit/README.md)分别负责本地采集和离线核对。读者在每份图内解析局部编号，按[已审查的映射](../../tools/meros-audit/obligations.json)关联规范与测试，再核对输入版本。文档引用只用来定位要复查的页面。
+
+[73 项和 76 项计划](store-refresh.md#plans)都保留。联合复核时另查 [`IndexedQuery` 入边结果](facade-store.md#consumer)。即使 76 项全部通过，实际读取漏掉一条边仍会导致联合检查失败。应用在[依赖清单](../../tools/meros-audit/store.json)中列出 `dynamic.rs` 变动时需要复查的七项用例，独立读者据此判断哪些结果需要补跑。`xtask` 负责[运行当前检查和完整重跑对照](facade-store.md#verify)。
 
 [同源交付试验](joint-trial.md#replay)用现有接口走通了其中一条路径。Store 提供已提交的读视图，应用把库内编号换成本批局部名，进程退出后独立程序从文件重算。三处检查分别有自己的依据。发送者看得见一个角色是否绑定了多人，读者看得见引用是否悬空，调用方知道管道里的进程是否全部成功。[实测反例](joint-trial.md#failures)说明为什么三者不能互相代替。
 
@@ -70,7 +72,7 @@ Lin 负责「写设计文档」和「实现核心」。实现要等设计完成�
 
 到这里，改查询只需改调用点。若查到的关系不对，沿 [`Query::involving_role`](../../crates/meros/src/query.rs) 往下看。它把请求交给当前借用的存储；[默认内存实现](../../crates/implementations/meros-store-memory/src/relation.rs)按对象、关系名和角色查索引。`binding_pair` 在 `Query` 里按指定顺序配对。两次读取使用同一份只读数据。
 
-`Query` 属于应用入口 [`meros`](../../crates/meros/README.md)。这个入口也叫 facade，负责把常用操作放到一起。示例用的是 `Query::new(core.store())`；若你在替换查询引擎，应从实际调用所选引擎的 [`core.relations_of(...)`](../../crates/meros-core/src/lib.rs) 等入口验证替换效果。
+`Query` 属于应用入口 [`meros`](../../crates/meros/README.md)。这个入口也叫 facade，负责把常用操作放到一起。示例用的是 `Query::new(core.store())`。若要检查替换后的查询引擎，改从 [`core.query().involving_role(...)`](../../benchmarks/meros-equivalent-control/examples/store_workload/workload.rs#L184-L189) 发起同样的读取。
 
 ### 一次修改经过哪些层
 

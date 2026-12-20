@@ -6,6 +6,8 @@ Meros 的首个 `std` 只读交付参考库。它是仓库内的独立 Cargo 工
 
 [第四批局部补跑](../../docs/engineering/store-refresh.md#plans)保留相同的记录图。可继承的版本、需要的测试编号以及哪次补跑可以替换旧观察，都由消费这些图的应用指定。
 
+[第五批](../../docs/engineering/facade-store.md#consumer)接入第三种记录图 `urn:example:meros:store-incoming:1`。[独立消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)用 `query` 关系把每个目标、预期列表和实际列表相连。[读者](../meros-audit/src/store.rs)根据树形独立重算预期，按关系编号检查差异。树形、编号分配和联合验收规则留在应用中。
+
 ## 试一次筛选
 
 在仓库根目录使用 Bash。每一步成功后再交给下一步。最后的查询列出两条评审，它们都指向 `r2`。

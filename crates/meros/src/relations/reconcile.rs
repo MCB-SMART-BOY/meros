@@ -4,7 +4,8 @@ use crate::{
     MerosError, Multiplicity, ObjectId, Provenance, StoreRead, TransactionWrite,
     query::binding_pair,
 };
-use std::fmt;
+use alloc::{borrow::ToOwned, vec, vec::Vec};
+use core::fmt;
 
 /// One relation instance. All three identities belong to the same store.
 /// Removed endpoints remain available even after the store forgets them.
@@ -120,8 +121,8 @@ impl fmt::Display for ReconcileError {
     }
 }
 
-impl std::error::Error for ReconcileError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl core::error::Error for ReconcileError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::Store(e) => Some(e),
             _ => None,
@@ -394,7 +395,7 @@ impl<'a> BinaryRelation<'a> {
             if later.0 != earlier.0 {
                 return false;
             }
-            std::mem::swap(&mut earlier.1, &mut later.1);
+            core::mem::swap(&mut earlier.1, &mut later.1);
             true
         });
         let mut changes = RelationChanges::default();

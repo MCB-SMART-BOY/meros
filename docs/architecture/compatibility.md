@@ -11,7 +11,7 @@
 | 要核对的承诺 | 去哪里查 |
 | --- | --- |
 | 替换 Store 或查询实现后，可观察行为是否相同 | 本文的标准版本、能力、依赖方向与一致性测试 |
-| 同一组模块能否移到另一个运行环境 | [libmeros 环境试验](../engineering/portable-computation.md#portability)。已编译的目标和实测设备要分开登记 |
+| 同一组模块能否移到另一个运行环境 | [默认入口和依赖的交叉编译](../engineering/facade-store.md#portable)与[最小固件的链接和模拟运行](../engineering/facade-store.md#firmware)。实板仍需单独验证 |
 | 进程外的读者能否接手输出并保留指定计算 | [当前的应用输出](../guides/compose.md)、[候选的程序匹配规则](../proposals/meros-proto.md#match)与[交付保留条件](../proposals/meros-proto.md#preservation)。读者可以不用这些 Rust 包 |
 
 ## 换一种存储，先查哪几列？
@@ -55,7 +55,7 @@ Rust 编译器先检查实现有没有提供所需接口。表中 `S` 代表所�
 如果 `build()` 返回 `BuildError`，可以按错误名定位：
 
 - `WrongStandard`：标准名和组件不符。逐字核对第一列。
-- `UnsupportedStandard`：包说明里的 `^1.0` 表示声明的标准版本范围。当前[构建器的版本检查](../../crates/meros-core/src/lib.rs#L201-L215)要求 `Capability` 的 `version` 字段恰好是 `"1.0"`。填 `"1.0.0"`、`"^1.0"` 或包版本都会被拒绝。
+- 若实现报告的版本不符合要求，构建器会返回 `UnsupportedStandard`。包说明里的 `^1.0` 表示声明的标准版本范围。当前[构建器的版本检查](../../crates/meros-core/src/lib.rs#L208-L222)要求 `Capability` 的 `version` 字段恰好是 `"1.0"`。填 `"1.0.0"`、`"^1.0"` 或包版本都会被拒绝。
 - `UnknownProfile`：能力名不属于这个组件。例如，存储维护查询用的索引，但 `query.indexed` 由使用索引的查询引擎声明。
 - `MissingCapability`：缺少「组合必需」列中的能力。比如存储只声明 `store.base`，就缺了 `store.transactional`。
 
@@ -114,6 +114,8 @@ cargo test --locked -p meros-conformance --test composition
 看 `ConformanceReport` 时先核对 `passed` 里有哪些检查，再看 `failed` 和 `skipped`。`is_success()` 只说明 `failed` 为空。当前报告还会把实现的能力说明放进 `skipped`。例如，`run_store_conformance` 通过并不表示测过动态集合。要验证事务中的缓存行为，再看[读一致性测试](../../crates/meros-core/tests/read_consistency.rs)。
 
 [组合测试](../../crates/meros-conformance/tests/composition.rs)还单独检查默认 `IndexedQuery` 的查询结果、默认组合以及自定义 `StateCodec` 包装器是否真的被调用。其中有个测试特意让 `CustomQuery` 倒序返回对象编号，用来确认请求送到了替换后的引擎。这个倒序结果不能当作标准要求的顺序。默认 `TransitiveDeriver` 另有[独立算法对照](../../crates/meros-core/tests/derivation_reference.rs)。
+
+[76 项计划](../engineering/store-refresh.md#plans)只覆盖选入的函数。它直接查 Store，在 `IndexedQuery::involving_role` 漏掉首条入边时仍可全部通过。[独立消费者](../engineering/facade-store.md#consumer)走所选的查询引擎，对两棵树的 576 个节点逐一核对入边。这个反例说明，判断替换是否成功，先要确认调用实际经过哪一个实现。
 
 <a id="standard-versions"></a>
 ## 怎样从标准查到具体规则？
@@ -178,9 +180,10 @@ cargo test --locked -p meros-conformance --test composition
 
 | 独立工程 | 使用的 Meros 代码 |
 | --- | --- |
-| [tools/evidence-index](../../tools/evidence-index/Cargo.toml) | 通过相对路径使用本仓库的 `meros` |
+| [tools/evidence-index](../../tools/evidence-index/Cargo.toml) | 使用本地 `meros` 构建文档索引，用本地 `meros-proto` 交付引用关系 |
+| [tools/meros-evidence](../../tools/meros-evidence/Cargo.toml) 和 [tools/meros-audit](../../tools/meros-audit/Cargo.toml) | 使用本地 `meros-proto`。采集时按需调用仓库中的测试或独立程序，离线复核无需链接 Store |
 | [tools/projection-prototype](../../tools/projection-prototype/Cargo.toml) | 历史原型，锁文件选用 crates.io 的 `meros-core 0.3.0` |
-| [benchmarks/meros-equivalent-control](../../benchmarks/meros-equivalent-control/Cargo.toml) | 通过相对路径使用本仓库的 `meros-core`，开发依赖还包括本仓库的 `meros` |
+| [benchmarks/meros-equivalent-control](../../benchmarks/meros-equivalent-control/Cargo.toml) | 通过相对路径使用本仓库的 `meros-core`。开发依赖含本地 `meros`、`meros-proto` 及 `serde`，供示例与测试使用 |
 | [tools/meros-uah](../../tools/meros-uah/Cargo.toml) | 不依赖 Meros 库 |
 
 仓库外的 `meros-repo-index` 独立维护。核对 mcbtodo 的接入时要区分版本：本仓库记录的组合是 `meros 0.3.1` 和 `meros-dag 0.1.0`，而 [mcbtodo 0.2.3](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.2.3) 使用 crates.io 的 `meros 0.3.0` 并启用 `runtime`。以要验证的版本自己的 Cargo 清单和锁文件为准。

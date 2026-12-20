@@ -1,4 +1,4 @@
-use crate::{Basis, Capture, Result, Selection};
+use crate::{Basis, CONSUMER, Capture, DYNAMIC, Result, STORE, Selection};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,9 +8,22 @@ pub fn compare(label: &str, old: &Capture, current: &Basis) -> Result<Value> {
     Ok(evaluate(&Selection::load()?, label, old, current, None)?.report)
 }
 
+/// Check a fresh collection at its own observation point, without a second
+/// index or a historical baseline. The collector first rechecks all inputs.
+pub fn assess_current(label: &str, capture: &Capture) -> Result<Value> {
+    Ok(evaluate(
+        &Selection::integrated()?,
+        label,
+        capture,
+        &capture.basis,
+        None,
+    )?
+    .report)
+}
+
 struct Assessment<'a> {
     report: Value,
-    refresh: BTreeSet<&'a String>,
+    refresh: BTreeSet<&'a str>,
 }
 
 /// The caller nominates a base and, optionally, one explicit repair.
@@ -21,7 +34,11 @@ pub fn combine(
     current: &Basis,
     repair: Option<(&str, &Capture)>,
 ) -> Result<Value> {
-    let selection = Selection::extended()?;
+    let selection = if current.inputs.components.contains_key(CONSUMER) {
+        Selection::integrated()?
+    } else {
+        Selection::extended()?
+    };
     if !current.inputs.requested.is_empty() {
         return Err("expected current materials without a run scope".into());
     }
@@ -38,7 +55,7 @@ pub fn combine(
     if expected
         .requested
         .iter()
-        .any(|id| !first.refresh.contains(id))
+        .any(|id| !first.refresh.contains(id.as_str()))
     {
         return Err("repair contains an unrequested or unreviewed case".into());
     }
@@ -57,12 +74,18 @@ fn evaluate<'a>(
     let a = &old.basis.inputs;
     let b = &current.inputs;
     let mut observed = old.observations(label, selection)?;
+    let mut store = old.store_observation(label, selection)?;
     let mut sources = BTreeMap::new();
     if let Some((name, patch)) = repair {
         let rows = patch.observations(name, selection)?;
+        let mut incoming = patch.store_observation(name, selection)?;
         for id in &patch.basis.inputs.requested {
             // A missing or failing replacement cannot fall back to an old pass.
-            observed.insert(id.clone(), rows.get(id).copied().unwrap_or("missing"));
+            if id == STORE {
+                store = incoming.take();
+            } else {
+                observed.insert(id.clone(), rows.get(id).copied().unwrap_or("missing"));
+            }
             sources.insert(id.clone(), name);
         }
     }
@@ -143,6 +166,14 @@ fn evaluate<'a>(
             if case == "c073" && origin.metadata != b.metadata {
                 reasons.push("metadata");
             }
+            if selection
+                .store
+                .as_ref()
+                .is_some_and(|p| p.dynamic_cases.contains(case))
+                && origin.components[DYNAMIC] != b.components[DYNAMIC]
+            {
+                reasons.push(DYNAMIC);
+            }
             if !repaired && !absent.is_empty() {
                 reasons.push("inventory");
             }
@@ -154,9 +185,9 @@ fn evaluate<'a>(
                     || reasons.contains(&"spec_review")
                     || absent.iter().any(|p| !b.documents.contains_key(*p))
                 {
-                    review_cases.insert(case);
+                    review_cases.insert(case.as_str());
                 } else {
-                    refresh.insert(case);
+                    refresh.insert(case.as_str());
                 }
                 blocked.insert(case, reasons);
             }
@@ -183,7 +214,12 @@ fn evaluate<'a>(
                 .any(|(component, _)| component == r)
                 || matches!(
                     *r,
-                    "spec_version" | "test_version" | "metadata" | "implementation" | "inventory"
+                    DYNAMIC
+                        | "spec_version"
+                        | "test_version"
+                        | "metadata"
+                        | "implementation"
+                        | "inventory"
                 )
         }) {
             "stale"
@@ -237,6 +273,23 @@ fn evaluate<'a>(
             "observed_passes":observed.values().filter(|v|**v=="pass").count()}
     });
     if let Some(ext) = &selection.extension {
+        if let Some(plan) = &selection.store {
+            let origin = if sources.contains_key(STORE) { b } else { a };
+            let result = plan.assess(selection, origin, b, store);
+            match result["state"].as_str() {
+                Some("supported") => (),
+                Some("review") => {
+                    review_cases.insert(STORE);
+                }
+                _ => {
+                    refresh.insert(STORE);
+                }
+            }
+            report["complete"] =
+                json!(supported == reports.len() && result["state"] == "supported");
+            report["store_inputs"] = plan.inputs();
+            report["store"] = result;
+        }
         let uncovered: Vec<_> = crate::COMPONENTS
             .iter()
             .map(|(name, _)| *name)

@@ -28,6 +28,7 @@
 //! ```
 
 use crate::{Commit, MerosError, TransactionalStore, commit};
+use alloc::boxed::Box;
 use std::{
     fmt, io,
     sync::{

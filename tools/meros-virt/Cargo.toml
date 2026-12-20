@@ -1,0 +1,18 @@
+[package]
+name = "meros-virt"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Single-hart RISC-V link and boot check for the default Meros facade"
+
+[workspace]
+
+[dependencies]
+meros = { path = "../../crates/meros" }
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1

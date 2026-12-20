@@ -9,5 +9,6 @@
 | 修改 Core、契约、查询或错误语义 | [领域与不变量](domain.md)、[开发导航](development.md) | [Core](../rules/core.md)、[Core 变更](../workflows/core-change.md) |
 | 评审进程内 Runtime 或可选耐久执行提案 | [运行机制](../../docs/engineering/runtime.md)、[操作边界](../../docs/guides/operating-boundaries.md) | [Runtime](../rules/runtime.md) |
 | 改计算、迁移消费者或复测开销 | [API 取舍](../../docs/engineering/api-friction.md)、[性能矩阵](../../docs/engineering/performance-matrix.md) | [计算变更](../workflows/computation-change.md)、[基准方法](../skills/meros-benchmark/SKILL.md) |
+| 核对默认入口的可移植性或复核独立程序交付的证据 | [交叉编译与固件](../../docs/engineering/facade-store.md#portable)、[Store 消费者与补跑](../../docs/engineering/facade-store.md#consumer) | [依赖选择](../../docs/engineering/dependencies.md)、[变更验证](../skills/meros-verify-change/SKILL.md) |
 | 教程、示例、构建、测试或发布 | [开发导航](development.md)、[验证指南](../../docs/engineering/verification.md) | [贡献指南](../../CONTRIBUTING.md) |
 | 更改 Harness、分派、交接或客户端适配 | [Harness](../README.md)、[协作协议](../protocols/collaboration.md) | [Harness 规则](../rules/harness.md)、[维护流程](../workflows/harness-maintenance.md) |

@@ -1,4 +1,5 @@
 use super::{Edge, RelationChanges};
+use alloc::vec::Vec;
 
 /// Net change in the number of independent direct supports. Only one side
 /// is nonzero. A count of zero after applying a deletion withdraws the fact.
@@ -46,7 +47,7 @@ impl RelationChanges {
             effects.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         }
         let mut effects = effects.into_iter().peekable();
-        single.into_iter().chain(std::iter::from_fn(move || {
+        single.into_iter().chain(core::iter::from_fn(move || {
             while let Some((key, first)) = effects.next() {
                 let (mut added, mut removed) = (usize::from(first), usize::from(!first));
                 while let Some((_, next)) = effects.next_if(|(k, _)| *k == key) {

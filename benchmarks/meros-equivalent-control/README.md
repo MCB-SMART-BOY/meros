@@ -10,7 +10,7 @@
 按[贡献指南](../../CONTRIBUTING.md)准备最新稳定版 Rust，在 **Meros 仓库根目录**运行。第一条在[独立的研究工作区](Cargo.toml)里跑测试，第二条核对并测量两组小图。
 
 ```sh
-cargo test --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml
+cargo xtask run control-tests
 cargo xtask bench equivalent-control-bench
 ```
 
@@ -35,6 +35,18 @@ cargo xtask bench equivalent-control-bench
 运行 `cargo xtask smoke store-workload-check`，用 64 个和 512 个节点的三叉树核对索引读数、事务提交和回滚、可达集合、缓存失效与快照往返。较大的一棵有 511 条直接关系，另推导出 2,018 条。检查通过后运行 `cargo xtask bench store-workload`，每种规模预热一次再执行九轮，报告每个阶段的纳秒中位数。
 
 [共用工作负载](examples/store_workload/workload.rs)把输入和断言放在计时器外。查询覆盖全部节点，事务分别不改载荷、修改 1 项或 16 项。首次推导后原样重算应得到零项新增。[第四批迁移对照](../../docs/engineering/store-refresh.md#cost)在外部另用同一份工作负载比较迁移前后的两个版本，补充文档图和独立内存计数。
+
+## 交付每个节点的入边结果
+
+[`store_evidence`](examples/store_evidence.rs) 复用上面的建图和索引查询，单独交付推导前的 576 次读取。它按输入边的目标分组，保留插入时拿到的关系编号，再对每个节点调用 `IndexedQuery::involving_role` 查询 `path` 的 `to` 角色。即使没有入边，也保留一条观察。
+
+```sh
+cargo run -q --locked --manifest-path benchmarks/meros-equivalent-control/Cargo.toml --example store_evidence -- local
+```
+
+最后一个参数是运行标识，长度为 1 到 256 个 UTF-8 字节。标准输出只有一个含 `run`、`count`、`graph` 的 JSON 对象。`graph` 使用 [meros-proto](../../tools/meros-proto/README.md) 的 `urn:example:meros:store-incoming:1` 约定。每条 `query` 关系通过 `target` 指向树规模和对象编号，通过 `expected` 和 `actual` 指向按原序排列的关系编号列表。相同列表共用一条记录。`-` 表示空列表，`error` 表示查询返回错误。
+
+退出成功表示观察已交付。判断是否通过时，[离线复核程序](../../tools/meros-audit/README.md)还要核对运行依据、目标集合、预期编号与实际编号。例如在隔离副本中让查询跳过第一条入边，`64/1` 的预期值是 `65,66,67`，实际值为 `66,67`，两棵树合计有 192 个目标不符。事务、推导与快照的断言继续由 `store-workload-check` 执行。
 
 <a id="reading-the-build-and-derivation-timings"></a>
 ## 拆开构建与推导

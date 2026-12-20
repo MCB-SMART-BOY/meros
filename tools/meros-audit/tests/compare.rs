@@ -499,3 +499,148 @@ fn restored_inventory_has_no_leftover_historical_absence() {
         json!([])
     );
 }
+
+const QUERY_STANDARD: &str = "specs/query/standard.md";
+
+fn integrated() -> Value {
+    let mut now = extended();
+    let policy: Value = serde_json::from_str(include_str!("../store.json")).unwrap();
+    let inputs = &mut now["inputs"];
+    inputs["policy"] = json!(Selection::integrated().unwrap().policy_id());
+    inputs["documents"][QUERY_STANDARD] = policy["query_standard"].clone();
+    for name in [meros_audit::DYNAMIC, meros_audit::CONSUMER] {
+        inputs["components"][name] = json!(digest(name.as_bytes()));
+    }
+    let index = &mut now["index"];
+    index["documents"] = json!(index["documents"].as_u64().unwrap() + 1);
+    records(&mut index["graph"])
+        .push(json!({"kind":"document","name":QUERY_STANDARD,"id":"standard"}));
+    now
+}
+
+// Issue one edge per child, group by its parent, and put nonempty lists in
+// their own records. All leaves in both trees refer to the same empty list.
+fn with_store(now: &Value, repair: bool) -> Value {
+    let plan = Selection::integrated().unwrap();
+    let mut input = now.clone();
+    let label = if repair { "new" } else { RUN };
+    input["inputs"]["requested"] = json!(plan.requested(false, repair.then_some("store")).unwrap());
+    let basis: Basis = serde_json::from_value(input.clone()).unwrap();
+    let mut capture = if repair {
+        json!({"basis":input})
+    } else {
+        capture_for(&input, label, &[])
+    };
+    let mut rows = vec![json!({"id":"empty","kind":"edges","name":"-"})];
+    for n in [64, 512] {
+        let mut parents = vec![Vec::new(); n];
+        for child in 1..n {
+            parents[(child - 1) / 3].push((n + child).to_string());
+        }
+        for (i, ids) in parents.iter().enumerate() {
+            let name = format!("{n}/{}", i + 1);
+            let key = format!("t{n}_{i}");
+            let mut list = "empty".to_owned();
+            if !ids.is_empty() {
+                list = format!("e{n}_{i}");
+                rows.push(json!({"id":list,"kind":"edges","name":ids.join(",")}));
+            }
+            rows.push(json!({"id":key,"kind":"target","name":name}));
+            rows.push(json!({"id":format!("q{n}_{i}"),"kind":"query","roles":{"target":key,"expected":list,"actual":list}}));
+        }
+    }
+    rows.reverse();
+    capture["store"] = json!({"run":basis.run(label).unwrap(),"count":576,
+        "graph":{"wire":"meros-trial/1","contract":"urn:example:meros:store-incoming:1","records":rows}});
+    capture
+}
+
+#[test]
+fn store_is_independent_and_missing_or_failed_repairs_displace_success() {
+    let mut now = integrated();
+    let base = with_store(&now, false);
+    let check = |current: &Value, repair: Option<&Value>| {
+        accepted(combine_runs(current, RUN, &base, repair))
+    };
+    assert_eq!(check(&now, None)["complete"], true);
+    now["inputs"]["components"]["meros-query-indexed"] = json!(digest(b"changed"));
+    let initial = check(&now, None);
+    assert_eq!(initial["store"]["state"], "stale");
+    assert_eq!(initial["summary"]["supported"], 45);
+    assert_eq!(initial["refresh"], json!(["store"]));
+    assert_eq!(initial["complete"], false);
+    let mut patch = with_store(&now, true);
+    let ok = check(&now, Some(&patch));
+    assert_eq!(ok["complete"], true);
+    assert_eq!(ok["replacements"], json!({"store":"new"}));
+    let rows = records(&mut patch["store"]["graph"]);
+    rows.iter_mut().find(|r| r["id"] == "q64_0").unwrap()["roles"]["actual"] = json!("empty");
+    let fail = check(&now, Some(&patch));
+    assert_eq!(fail["store"]["state"], "failed");
+    assert_eq!(
+        fail["store"]["observed"]["mismatches"],
+        json!({"64/1":{"expected":"65,66,67","actual":"-"}})
+    );
+    assert_eq!(fail["complete"], false);
+    patch.as_object_mut().unwrap().remove("store");
+    let missing = check(&now, Some(&patch));
+    assert_eq!(missing["store"]["state"], "missing");
+    assert_eq!(missing["complete"], false);
+}
+
+#[test]
+fn store_checks_bind_the_run_and_recompute_every_expectation() {
+    let now = integrated();
+    let base = with_store(&now, false);
+    let reject = |capture: &Value| refused(combine_runs(&now, RUN, capture, None));
+    let mut wrong = base.clone();
+    wrong["store"]["run"] = json!("unbound");
+    reject(&wrong);
+    wrong = base.clone();
+    wrong["store"]["count"] = json!(575);
+    reject(&wrong);
+    wrong = base.clone();
+    // Corrupt both expected and actual via their shared reference.
+    let rows = records(&mut wrong["store"]["graph"]);
+    rows.iter_mut().find(|r| r["id"] == "e64_0").unwrap()["name"] = json!("66,67");
+    reject(&wrong);
+    wrong = base.clone();
+    let rows = records(&mut wrong["store"]["graph"]);
+    rows.iter_mut().find(|r| r["id"] == "q64_0").unwrap()["roles"]["target"] = json!("t64_1");
+    reject(&wrong);
+    wrong = base.clone();
+    records(&mut wrong["store"]["graph"]).pop();
+    reject(&wrong);
+    let mut undeclared = selected(&now, RUN, None, &[]);
+    undeclared["store"] = base["store"].clone();
+    undeclared["store"]["run"] = undeclared["receipt"]["run"].clone();
+    reject(&undeclared);
+    refused(combine_runs(
+        &now,
+        RUN,
+        &base,
+        Some(&with_store(&now, true)),
+    ));
+}
+
+#[test]
+fn unknown_query_standard_and_unrelated_changes_have_distinct_scopes() {
+    let mut now = integrated();
+    let base = with_store(&now, false);
+    let check =
+        |current: &Value, capture: &Value| accepted(combine_runs(current, RUN, capture, None));
+    let mut shared = now.clone();
+    shared["inputs"]["implementation"] = json!(digest(b"common"));
+    assert_eq!(
+        check(&shared, &base)["refresh"].as_array().unwrap().len(),
+        77
+    );
+    now["inputs"]["documents"][QUERY_STANDARD] = json!(digest(b"new wording"));
+    for capture in [&base, &with_store(&now, false)] {
+        let report = check(&now, capture);
+        assert_eq!(report["review"], json!(["store"]));
+        assert_eq!(report["store"]["state"], "review");
+        assert_eq!(report["summary"]["valid_passes"], 76);
+        assert_eq!(report["complete"], false);
+    }
+}

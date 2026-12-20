@@ -5,14 +5,15 @@
 //! its [`source`](ContextualError::source). Callers attach location or
 //! operation context without changing `MerosError` or `CodecError`.
 
-use std::fmt;
+use alloc::string::String;
+use core::fmt;
 
 use meros_core::{CodecError, MerosError};
 
 /// An error paired with caller-supplied context.
 ///
 /// Displays as `"{context}: {source}"`. When the wrapped error implements
-/// [`std::error::Error`] and is `'static`, the standard error source chain
+/// [`core::error::Error`] and is `'static`, the standard error source chain
 /// points at it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContextualError<E> {
@@ -53,8 +54,8 @@ impl<E: fmt::Display> fmt::Display for ContextualError<E> {
     }
 }
 
-impl<E: std::error::Error + 'static> std::error::Error for ContextualError<E> {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl<E: core::error::Error + 'static> core::error::Error for ContextualError<E> {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         Some(&self.source)
     }
 }

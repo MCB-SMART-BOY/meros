@@ -242,6 +242,7 @@ fn repository_manifest_validates() {
         "evidence-tests",
         "verify-evidence",
         "verify-evidence-76",
+        "verify-store-evidence",
         "store-workload-check",
         "fmt-audit",
         "lint-audit",
@@ -253,7 +254,14 @@ fn repository_manifest_validates() {
         assert_eq!(ci.iter().filter(|step| step.id == id).count(), 1, "{id}");
     }
     let cross = ["build-no-std", "lint-no-std"];
-    assert_eq!(manifest.profiles["portable"].tasks, cross);
+    let portable = [
+        "build-no-std",
+        "lint-no-std",
+        "fmt-firmware",
+        "lint-firmware",
+        "firmware-link",
+    ];
+    assert_eq!(manifest.profiles["portable"].tasks, portable);
     for id in cross {
         let steps = manifest.resolve_task(id).unwrap();
         for package in [
@@ -273,6 +281,8 @@ fn repository_manifest_validates() {
             "meros-derivation-transitive",
             "meros-codec-csr",
             "meros-store-memory",
+            "meros-core",
+            "meros",
         ] {
             assert!(
                 steps[0].task.argv.windows(2).any(|a| a == ["-p", package]),
@@ -286,6 +296,7 @@ fn repository_manifest_validates() {
         for id in cross {
             assert!(!steps.iter().any(|step| step.id == id), "{profile}: {id}");
         }
+        assert!(!steps.iter().any(|step| step.id.contains("firmware")));
         assert!(
             steps
                 .iter()
@@ -307,6 +318,9 @@ fn case_routes_reject_wrong_kind_or_missing_id_before_launch() {
         ("bench", "relation-updates", true),
         ("bench", "store-workload", true),
         ("smoke", "store-workload-check", true),
+        ("smoke", "verify-store-evidence", true),
+        ("smoke", "firmware-link", true),
+        ("smoke", "firmware-virt", true),
         ("smoke", "audit-refresh", true),
         ("smoke", "relation-identity", true),
         ("bench", "relation-identity", false),

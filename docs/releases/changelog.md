@@ -2,6 +2,9 @@
 
 ## 开发中
 
+- `meros-core` 和默认 `meros` 迁移到 `no_std + alloc`，默认普通依赖树累计十八个库。`runtime` 继续使用主机线程。[最小固件](../engineering/facade-store.md#firmware)完成 RISC-V 链接与 QEMU 运行。
+- 保留 73 项和 76 项计划。`cargo xtask smoke verify-store-evidence` 增加独立的入边复核。[动态 Scope 局部补跑](../engineering/facade-store.md#refresh)从 75 项缩到 7 项，同一热缓存错误仍由 `c075` 检出。
+
 - 内存 Store、索引查询、传递推导和 CSR 编解码完成 `no_std + alloc` 迁移，累计十六包。新增 `cargo xtask profile portable` 和 [Store 行为与性能对照](../engineering/store-refresh.md#cost)。
 - 保留原 73 项清单并扩展到 76 项。[离线复核工具](../../tools/meros-audit/README.md)可按实现和已审规范版本复用结果。新增 `cargo xtask smoke audit-refresh` 验证局部补跑。索引查询另由 `store-workload-check` 检查。
 
@@ -11,7 +14,7 @@
 - 五个语义包完成 `no_std + alloc` 迁移，连同首批共七包。类型注册表改用共享键的有序表，[反查与有序遍历更快，普通查找和峰值内存存在取舍](../engineering/evidence-verification.md#cost)。
 - 新增 [`meros-evidence`](../../tools/meros-evidence/README.md)，把六个目标中的 73 项具名测试纳入工程验证，支持回执导出、离线核对、批次和计划回放。修复发布信息测试拷贝构建缓存后仍检查原目录的误报。
 
-- `meros-types`、`meros-dag` 在源码工作区使用 `no_std + alloc`，保留现有 API。[交叉编译检查](../engineering/verification.md#portable)不覆盖完整 `meros` 入口或设备运行。
+- `meros-types`、`meros-dag` 在源码工作区使用 `no_std + alloc`，保留现有 API。首批[交叉编译检查](../engineering/reference-handoff.md)只覆盖两个库。
 - [文档索引](../../tools/evidence-index/README.md#handoff)使用本地 [`meros-proto`](../../tools/meros-proto/README.md) 新增 `export` 与 `read`。已有查询和状态文件格式保持不变，参考库未发布。
 
 ## v0.3.1

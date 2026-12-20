@@ -1,0 +1,6 @@
+{
+  "dynamic_cases": ["c059", "c060", "c068", "c069", "c074", "c075", "c076"],
+  "query_standard": "972854a57e9b043aab510fb820b2e0921c6d1c6dcc64671ecdd2fea035b09642",
+  "requires": ["specs/query-and-invariants.md", "specs/relation-semantics.md", "specs/object-model.md", "specs/schema/standard.md"],
+  "components": ["meros-query-indexed", "meros-store-memory", "store-consumer"]
+}

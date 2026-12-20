@@ -89,8 +89,9 @@
 //!   replacement of relation instances (relation identity is not preserved).
 //!
 //! Call [`commit()`] to return the local revision pair and a value after a
-//! successful transaction. Enable the optional `runtime` feature to submit
-//! jobs to a dedicated owner and share committed results across threads.
+//! successful transaction. The default facade uses `core` and `alloc`.
+//! On a host with `std` and thread support, enable the optional `runtime`
+//! feature to submit jobs to a dedicated owner and share committed results.
 //!
 //! ## Resource, concurrency and recovery boundaries
 //!
@@ -110,6 +111,11 @@
 //! facade's API; see the repository `docs/roadmap.md` and `meros-core` for
 //! composition and extension contracts.
 #![forbid(unsafe_code)]
+#![no_std]
+
+extern crate alloc;
+#[cfg(feature = "runtime")]
+extern crate std;
 
 pub use meros_core::*;
 pub use meros_dag as dag;

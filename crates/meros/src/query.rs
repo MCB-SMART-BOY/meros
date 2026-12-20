@@ -8,6 +8,7 @@
 //! [`BoundStore`](meros_core::BoundStore), snapshot views and any other
 //! compatible backend.
 
+use alloc::vec::Vec;
 use meros_core::{MerosError, ObjectId, Provenance, Revision, StoreRead};
 
 /// Borrowed read-only query facade over any [`StoreRead`] implementation.
@@ -161,6 +162,7 @@ pub(crate) fn binding_pair<'a>(
 #[cfg(test)]
 mod tests {
     use crate::prelude::*;
+    use alloc::vec;
 
     #[test]
     fn reads_borrow_the_store_and_pairs_match_exactly_by_name() -> Result<(), MerosError> {

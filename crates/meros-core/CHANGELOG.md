@@ -1,5 +1,9 @@
 # Changelog — meros-core
 
+## Unreleased
+
+- Build the default composition with `core` and `alloc`. Keep capability checks and `BuildError` semantics unchanged.
+
 ## 0.4.1
 
 - Select the updated relation, memory store and codec crates for the default composition.

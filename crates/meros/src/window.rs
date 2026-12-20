@@ -1,4 +1,5 @@
-use std::{collections::VecDeque, fmt};
+use alloc::collections::VecDeque;
+use core::fmt;
 
 /// One committed transition, shared by all readers of a [`ChangeWindow`].
 #[derive(Debug, PartialEq, Eq)]
@@ -18,7 +19,7 @@ impl fmt::Display for VersionMismatch {
     }
 }
 
-impl std::error::Error for VersionMismatch {}
+impl core::error::Error for VersionMismatch {}
 
 /// Bounded, process-local replay of published results. Each reader retains
 /// only its cursor. Reads borrow the same payload and never consume it.

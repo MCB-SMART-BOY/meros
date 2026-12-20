@@ -1,5 +1,7 @@
 //! Trusted local collection. Only this binary executes Cargo or visits sources.
-use meros_audit::{Basis, COMPONENTS, Capture, Inputs, LIMIT, Result, Selection, digest};
+use meros_audit::{
+    Basis, COMPONENTS, CONSUMER, Capture, DYNAMIC, Inputs, LIMIT, Result, STORE, Selection, digest,
+};
 use meros_proto::{read_object, write_json};
 use std::{
     collections::BTreeMap,
@@ -8,6 +10,9 @@ use std::{
     process::{Command, ExitCode},
 };
 use walkdir::WalkDir;
+
+const CONTROL: &str = "benchmarks/meros-equivalent-control/";
+const DYNAMIC_FILE: &str = "crates/implementations/meros-store-memory/src/dynamic.rs";
 
 fn foreign_script(file: &Path) -> bool {
     file.extension()
@@ -26,7 +31,7 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
     let mut code = BTreeMap::new();
     let mut components = BTreeMap::new();
     if selection.extended_plan() {
-        for (name, _) in COMPONENTS {
+        for name in selection.component_names() {
             components.insert(name, BTreeMap::new());
         }
     }
@@ -78,23 +83,33 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
         }
         let markdown = path.ends_with(".md");
         let indexed = markdown && (path.starts_with("docs/") || path.starts_with("specs/"));
-        let implementation = matches!(
-            path.as_str(),
-            "Cargo.toml" | "Cargo.lock" | ".cargo/config.toml" | ".cargo/config"
-        ) || ([
-            "crates/",
-            "xtask/",
-            "tools/evidence-index/",
-            "tools/meros-evidence/",
-            "tools/meros-proto/",
-            "tools/meros-audit/",
-        ]
-        .iter()
-        .any(|prefix| path.starts_with(prefix))
-            && (path.ends_with("/Cargo.toml")
-                || path.ends_with("/Cargo.lock")
-                || path.contains("/src/")
-                || path.ends_with("/build.rs")));
+        let consumer = selection.includes_store()
+            && path.strip_prefix(CONTROL).is_some_and(|p| {
+                matches!(
+                    p,
+                    "Cargo.toml" | "Cargo.lock" | "build.rs" | "examples/store_evidence.rs"
+                ) || p.starts_with("src/")
+                    || p.starts_with("examples/store_workload/")
+            });
+        let implementation = consumer
+            || matches!(
+                path.as_str(),
+                "Cargo.toml" | "Cargo.lock" | ".cargo/config.toml" | ".cargo/config"
+            )
+            || ([
+                "crates/",
+                "xtask/",
+                "tools/evidence-index/",
+                "tools/meros-evidence/",
+                "tools/meros-proto/",
+                "tools/meros-audit/",
+            ]
+            .iter()
+            .any(|prefix| path.starts_with(prefix))
+                && (path.ends_with("/Cargo.toml")
+                    || path.ends_with("/Cargo.lock")
+                    || path.contains("/src/")
+                    || path.ends_with("/build.rs")));
         let test = sources.contains(path.as_str());
         let meta = markdown
             || foreign_script(file)
@@ -126,10 +141,16 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
             documents.insert(path.clone(), version);
         }
         if implementation {
-            let group = COMPONENTS
-                .iter()
-                .find(|(_, prefix)| path.starts_with(prefix))
-                .and_then(|(name, _)| components.get_mut(name));
+            let group = if consumer {
+                components.get_mut(CONSUMER)
+            } else if selection.includes_store() && path == DYNAMIC_FILE {
+                components.get_mut(DYNAMIC)
+            } else {
+                COMPONENTS
+                    .iter()
+                    .find(|(_, prefix)| path.starts_with(prefix))
+                    .and_then(|(name, _)| components.get_mut(name))
+            };
             group
                 .unwrap_or(&mut code)
                 .insert(path.clone(), hash.clone());
@@ -150,6 +171,19 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
             Ok(Vec::new())
         }
     };
+    if selection.includes_store() {
+        selection.check_store_policy(&fs::read(root.join("tools/meros-audit/store.json"))?)?;
+        for file in [
+            "Cargo.toml",
+            "Cargo.lock",
+            "examples/store_evidence.rs",
+            "examples/store_workload/workload.rs",
+        ] {
+            if !components[CONSUMER].contains_key(&format!("{CONTROL}{file}")) {
+                return Err(format!("missing Store consumer input: {file}").into());
+            }
+        }
+    }
     let policy = selection.fingerprint(
         &fs::read(root.join("tools/meros-evidence/cases.json"))?,
         &fs::read(root.join("tools/meros-audit/obligations.json"))?,
@@ -180,17 +214,15 @@ fn inputs(root: &Path, selection: &Selection) -> Result<Inputs> {
 }
 
 fn invoke(tool: &str, args: &[&str]) -> Result<Vec<u8>> {
-    let output = Command::new("cargo")
-        .args([
-            "run",
-            "--locked",
-            "-q",
-            "--manifest-path",
-            &format!("tools/{tool}/Cargo.toml"),
-            "--",
-        ])
-        .args(args)
-        .output()?;
+    let mut cmd = Command::new("cargo");
+    cmd.args(["run", "--locked", "-q", "--manifest-path"]);
+    if tool == STORE {
+        cmd.arg(format!("{CONTROL}Cargo.toml"))
+            .args(["--example", "store_evidence"]);
+    } else {
+        cmd.arg(format!("tools/{tool}/Cargo.toml"));
+    }
+    let output = cmd.arg("--").args(args).output()?;
     if !output.status.success() {
         return Err(format!("{tool} failed: {}", String::from_utf8_lossy(&output.stderr)).into());
     }
@@ -203,10 +235,18 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
     }
     let selection = match command {
         "capture" | "current" => Selection::load()?,
+        "current-store" | "capture-store" | "verify-store" => Selection::integrated()?,
         _ => Selection::extended()?,
     };
+    let base = command == "capture73" || subset == Some("73") && selection.includes_store();
     let requested = if selection.extended_plan() && label.is_some() {
-        selection.requested(command == "capture73", subset)?
+        match subset {
+            Some("73") if selection.includes_store() => selection.requested(true, None)?,
+            Some("76") if selection.includes_store() => {
+                Selection::extended()?.requested(false, None)?
+            }
+            _ => selection.requested(base, subset)?,
+        }
     } else {
         Vec::new()
     };
@@ -227,31 +267,63 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
     };
     basis.inputs.requested = requested;
     basis.check(&selection)?;
-    let receipt = if let Some(label) = label {
+    let mut receipt = None;
+    let mut store = None;
+    if let Some(label) = label {
         let run = basis.run(label)?;
-        let mut args = vec![
-            if command == "capture76" {
-                "capture76"
-            } else {
+        let scope = &basis.inputs.requested;
+        if *scope != [STORE] {
+            let mode = if !selection.extended_plan() || base {
                 "capture"
-            },
-            &run,
-        ];
-        if let Some(ids) = subset {
-            args.push(ids);
+            } else {
+                "capture76"
+            };
+            let ids = scope
+                .iter()
+                .filter(|s| s.as_str() != STORE)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut args = vec![mode, &run];
+            if mode == "capture76" && subset.is_some() {
+                args.push(&ids);
+            }
+            let bytes = invoke("meros-evidence", &args)?;
+            receipt = Some(read_object(&bytes[..], 4 * 1024 * 1024)?);
         }
-        let bytes = invoke("meros-evidence", &args)?;
-        Some((label, read_object(&bytes[..], 4 * 1024 * 1024)?))
-    } else {
-        None
-    };
+        if scope.iter().any(|id| id == STORE) {
+            let bytes = invoke(STORE, &[&run])?;
+            store = Some(read_object(&bytes[..], 4 * 1024 * 1024)?);
+        }
+    }
     let mut end = inputs(Path::new("."), &selection)?;
     end.requested.clone_from(&basis.inputs.requested);
     if basis.inputs != end {
         return Err("inputs changed during collection; discard this observation".into());
     }
-    if let Some((label, receipt)) = receipt {
-        let capture = Capture { basis, receipt };
+    if let Some(label) = label {
+        let capture = Capture {
+            basis,
+            receipt,
+            store,
+        };
+        if command == "verify-store" {
+            let report = meros_audit::assess_current(label, &capture)?;
+            if report["complete"] != true {
+                return Err(format!(
+                    "Store audit failed: refresh={} review={} store={}",
+                    report["refresh"], report["review"], report["store"]["state"]
+                )
+                .into());
+            }
+            println!(
+                "{} tests, {} supported obligations, {} indexed reads matched",
+                report["summary"]["valid_passes"],
+                report["summary"]["supported"],
+                report["store"]["observed"]["count"]
+            );
+            return Ok(());
+        }
         capture.check(label, &selection)?;
         write_json(io::stdout().lock(), &capture, LIMIT)?;
     } else {
@@ -263,12 +335,13 @@ fn collect(command: &str, label: Option<&str>, subset: Option<&str>) -> Result<(
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
-        [cmd] if matches!(cmd.as_str(), "current" | "current76") => collect(cmd, None, None),
-        [cmd, label] if matches!(cmd.as_str(), "capture" | "capture73" | "capture76") => {
+        [cmd] if matches!(cmd.as_str(), "current" | "current76" | "current-store") => collect(cmd, None, None),
+        [cmd] if cmd == "verify-store" => collect(cmd, Some("verify"), None),
+        [cmd, label] if matches!(cmd.as_str(), "capture" | "capture73" | "capture76" | "capture-store") => {
             collect(cmd, Some(label), None)
         }
-        [cmd, label, ids] if cmd == "capture76" => collect(cmd, Some(label), Some(ids)),
-        _ => Err("usage: meros-materials capture|capture73|capture76 RUN [IDS for capture76] | current|current76".into()),
+        [cmd, label, ids] if matches!(cmd.as_str(), "capture76" | "capture-store") => collect(cmd, Some(label), Some(ids)),
+        _ => Err("usage: meros-materials capture|capture73|capture76 RUN [IDS for capture76] | capture-store RUN [73|76|IDS] | current|current76|current-store|verify-store".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

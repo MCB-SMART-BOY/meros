@@ -5,6 +5,7 @@ mod support;
 pub use reconcile::{BinaryRelation, Edge, ReconcileError, RelationChanges, TargetDiff};
 pub use support::SupportDelta;
 
+use alloc::{string::String, vec::Vec};
 use meros_core::{
     MerosError, ObjectId, Provenance, RelationId, RelationRead, TransactionWrite,
     TransactionalStore,

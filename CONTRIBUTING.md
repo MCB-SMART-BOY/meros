@@ -38,7 +38,7 @@ cargo run --locked -q -p meros --example readme_demo
 | 让同一项计算换环境或换数据来源 | 先看[可嵌入计算的设计范围](docs/proposals/libmeros.md)和[已有对照](docs/engineering/portable-computation.md) | 按[验证方法](docs/engineering/verification.md#portable)分别说明构建、执行、行为和成本。需要新包或新接口时，先比较现有写法 |
 | 让另一个独立程序使用一项输出 | 先试[已有输出](docs/guides/compose.md)，再看[本地参考实现](tools/meros-proto/README.md) | 运行 `cargo xtask run fmt-proto lint-proto proto-tests evidence-index evidence-tests verify-evidence`，按[验证指南](docs/engineering/verification.md#interop)记录拒绝用例和接入成本 |
 | 改动具名测试或观察格式 | [证据工具与两份清单](tools/meros-evidence/README.md) | `cargo xtask run verify-evidence verify-evidence-76`。保留原 73 项身份，用扩展清单核对额外 3 项 |
-| 修改已映射的规范、测试或交付 | [义务表](tools/meros-audit/obligations.json)、[扩展映射](tools/meros-audit/plan76.json)与[采集说明](tools/meros-audit/README.md) | 核对条款、实际断言和实现调用后再登记摘要。运行 `cargo xtask run fmt-audit lint-audit audit-tests` 和 `cargo xtask smoke audit-refresh` |
+| 修改已映射的规范、测试或交付 | [义务表](tools/meros-audit/obligations.json)、[扩展映射](tools/meros-audit/plan76.json)、[Store 依赖](tools/meros-audit/store.json)与[采集说明](tools/meros-audit/README.md) | 核对条款、实际断言和实现调用后再登记摘要。运行 `cargo xtask run fmt-audit lint-audit audit-tests verify-store-evidence` 和 `cargo xtask smoke audit-refresh` |
 | 补说明、修链接 | [文档目录与维护位置](docs/README.md)；改文件名前用[文档索引](tools/evidence-index/README.md)反查 `docs/`、`specs/` 里的引用，其他位置用编辑器搜索 | 从原入口跟着做一遍，核对示例、版本和链接，保留历史测量条件 |
 | 让应用更容易查数据或定位错误 | [`meros`](crates/meros/src/lib.rs) 把常用操作集中在一个入口，项目里也叫 facade。查[接口分工](docs/engineering/api-friction.md) | 运行对应示例和实际使用它的工具，检查返回值和错误信息 |
 | 修复或替换底层实现 | 从[工程架构](docs/engineering/architecture.md)定位模块，对照[兼容矩阵](docs/architecture/compatibility.md)和[架构决策 MMAS-001](docs/architecture/mmas-001-modular-architecture.md) | 用测试先复现问题，再检查依赖方向，用[同一套行为测试](crates/meros-conformance/README.md)核对不同实现 |
@@ -51,7 +51,7 @@ cargo run --locked -q -p meros --example readme_demo
 
 - **改了文档**：运行 `cargo xtask docs` 检查仓库内的链接目标。另行点开章节链接；有示例就实际运行。
 - **改了代码**：先跑能复现这次问题的测试，再用 `cargo xtask quick` 看关联功能是否仍正常。`cargo xtask smoke --list` 列出可单独运行的行为场景，`cargo xtask bench --list` 列出计时实验。
-- **底层可移植性检查**　修改[十六个可移植库](docs/engineering/store-refresh.md#portable)时，在安装了 `riscv64gc-unknown-none-elf` 的环境运行 `cargo xtask profile portable`。主机上用 `cargo xtask smoke store-workload-check` 验证四个实现。用 `cargo xtask bench store-workload` 单独计时。
+- **可移植性与主机线程**　修改[默认入口或其普通依赖](docs/engineering/facade-store.md#portable)时，安装 `riscv64gc-unknown-none-elf` 并运行 `cargo xtask profile portable`。它还会链接最小固件。有模拟器时用 `cargo xtask smoke firmware-virt` 启动。主机线程用 `cargo xtask smoke runtime` 核对。四个默认实现的综合检查和计时分别用 `cargo xtask smoke store-workload-check` 与 `cargo xtask bench store-workload`。
 - **准备交付**：`cargo xtask verify` 与 `cargo xtask ci` 运行同一套完整检查，包括独立工具。如果改动了任务组合或包版本，先运行 `cargo xtask evidence --write`，复查生成差异。
 
 命令没跑起来或测试失败时，按[验证指南](docs/engineering/verification.md)找出失败的具体任务并单独重跑。提交修改时说明原问题、改后的可见结果、实际命令与结果、未跑的检查和原因。每个 Git 提交都要用 `git commit -s` 签署贡献者证明，含义见[许可条款](#licensing-and-contributions)。与代码助手协作时另见 [AGENTS.md](AGENTS.md)。

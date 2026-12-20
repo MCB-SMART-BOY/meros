@@ -1,5 +1,9 @@
 # Changelog — meros
 
+## Unreleased
+
+- Build the default facade with `core` and `alloc`, including synchronous transactions and bounded replay. The optional `runtime` feature keeps its `std` owner thread and ticket API.
+
 ## 0.3.1
 
 - Expose `meros::dag` and add checked point edits on managed binary pairs in the memory transaction.

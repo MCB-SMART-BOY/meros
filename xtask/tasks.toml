@@ -173,9 +173,15 @@ description = "Verify the 73 named cases plus dynamic export and two transaction
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-evidence/Cargo.toml", "--", "verify76"]
 effect = "read-only"
 
+[tasks.verify-store-evidence]
+kind = "smoke"
+description = "Require all 45 obligations and independently checked incoming edges via meros-proto"
+argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--bin", "meros-materials", "--", "verify-store"]
+effect = "read-only"
+
 [tasks.audit-refresh]
 kind = "smoke"
-description = "Compare partial and full 76-case audits in isolated copies of the working tree"
+description = "Compare partial and full test and Store deliveries, including injected failures"
 argv = ["cargo", "run", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh"]
 effect = "read-only"
 
@@ -216,8 +222,8 @@ argv = ["cargo", "run", "--locked", "-q", "--manifest-path", "tools/evidence-ind
 effect = "read-only"
 
 [tasks.control-tests]
-description = "Exercise the plain Rust reference implementation without timing"
-argv = ["cargo", "test", "--locked", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml"]
+description = "Test the reference implementation and all consumer examples without timing"
+argv = ["cargo", "test", "--locked", "--manifest-path", "benchmarks/meros-equivalent-control/Cargo.toml", "--bins", "--tests", "--examples"]
 effect = "read-only"
 
 [tasks.facade-default]
@@ -225,14 +231,36 @@ description = "Check that the default facade can be consumed without Runtime"
 argv = ["cargo", "check", "--locked", "-p", "meros", "--no-default-features", "--examples"]
 effect = "read-only"
 
+[tasks.fmt-firmware]
+description = "Check the standalone firmware fixture format"
+argv = ["cargo", "fmt", "--manifest-path", "tools/meros-virt/Cargo.toml", "--", "--check"]
+effect = "read-only"
+
+[tasks.lint-firmware]
+description = "Lint the single-hart RISC-V firmware"
+argv = ["cargo", "clippy", "--locked", "--release", "--target", "riscv64gc-unknown-none-elf", "--manifest-path", "tools/meros-virt/Cargo.toml", "--", "-D", "warnings"]
+effect = "read-only"
+
+[tasks.firmware-link]
+kind = "smoke"
+description = "Link a bare-metal ELF using the default meros facade"
+argv = ["cargo", "build", "--locked", "--release", "--target", "riscv64gc-unknown-none-elf", "--manifest-path", "tools/meros-virt/Cargo.toml"]
+effect = "read-only"
+
+[tasks.firmware-virt]
+kind = "smoke"
+description = "Run the Store check on QEMU virt with a 15 second timeout"
+argv = ["cargo", "run", "--locked", "--release", "--target", "riscv64gc-unknown-none-elf", "--manifest-path", "tools/meros-virt/Cargo.toml", "--config", "tools/meros-virt/qemu.toml"]
+effect = "read-only"
+
 [tasks.build-no-std]
-description = "Cross-compile the sixteen portable crates for bare-metal RISC-V"
-argv = ["cargo", "build", "--locked", "--lib", "-p", "meros-types", "-p", "meros-dag", "-p", "meros-provenance", "-p", "meros-object", "-p", "meros-schema", "-p", "meros-relation", "-p", "meros-scope", "-p", "meros-derivation", "-p", "meros-store", "-p", "meros-query", "-p", "meros-transaction", "-p", "meros-codec", "-p", "meros-query-indexed", "-p", "meros-derivation-transitive", "-p", "meros-codec-csr", "-p", "meros-store-memory", "--no-default-features", "--target", "riscv64gc-unknown-none-elf"]
+description = "Cross-compile the eighteen portable crates for bare-metal RISC-V"
+argv = ["cargo", "build", "--locked", "--lib", "-p", "meros-types", "-p", "meros-dag", "-p", "meros-provenance", "-p", "meros-object", "-p", "meros-schema", "-p", "meros-relation", "-p", "meros-scope", "-p", "meros-derivation", "-p", "meros-store", "-p", "meros-query", "-p", "meros-transaction", "-p", "meros-codec", "-p", "meros-query-indexed", "-p", "meros-derivation-transitive", "-p", "meros-codec-csr", "-p", "meros-store-memory", "-p", "meros-core", "-p", "meros", "--no-default-features", "--target", "riscv64gc-unknown-none-elf"]
 effect = "read-only"
 
 [tasks.lint-no-std]
-description = "Lint the sixteen portable crates for bare-metal RISC-V"
-argv = ["cargo", "clippy", "--locked", "--lib", "-p", "meros-types", "-p", "meros-dag", "-p", "meros-provenance", "-p", "meros-object", "-p", "meros-schema", "-p", "meros-relation", "-p", "meros-scope", "-p", "meros-derivation", "-p", "meros-store", "-p", "meros-query", "-p", "meros-transaction", "-p", "meros-codec", "-p", "meros-query-indexed", "-p", "meros-derivation-transitive", "-p", "meros-codec-csr", "-p", "meros-store-memory", "--no-default-features", "--target", "riscv64gc-unknown-none-elf", "--", "-D", "warnings"]
+description = "Lint the eighteen portable crates for bare-metal RISC-V"
+argv = ["cargo", "clippy", "--locked", "--lib", "-p", "meros-types", "-p", "meros-dag", "-p", "meros-provenance", "-p", "meros-object", "-p", "meros-schema", "-p", "meros-relation", "-p", "meros-scope", "-p", "meros-derivation", "-p", "meros-store", "-p", "meros-query", "-p", "meros-transaction", "-p", "meros-codec", "-p", "meros-query-indexed", "-p", "meros-derivation-transitive", "-p", "meros-codec-csr", "-p", "meros-store-memory", "-p", "meros-core", "-p", "meros", "--no-default-features", "--target", "riscv64gc-unknown-none-elf", "--", "-D", "warnings"]
 effect = "read-only"
 
 [tasks.scaling-bench]
@@ -324,8 +352,8 @@ argv = ["cargo", "package", "--workspace", "--locked", "--allow-dirty", "--exclu
 effect = "artifact"
 
 [profiles.portable]
-description = "Cross-compile and lint all sixteen no_std libraries on RISC-V"
-tasks = ["build-no-std", "lint-no-std"]
+description = "Cross-compile and lint eighteen no_std libraries and link a RISC-V firmware image"
+tasks = ["build-no-std", "lint-no-std", "fmt-firmware", "lint-firmware", "firmware-link"]
 
 [profiles.quick]
 description = "Fast feedback on contracts, dependency boundaries and the live consumer"
@@ -351,6 +379,7 @@ tasks = [
     "facade-default",
     "verify-evidence",
     "verify-evidence-76",
+    "verify-store-evidence",
     "test-workspace",
     "harness-tests",
     "harness",

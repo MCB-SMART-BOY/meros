@@ -1,9 +1,10 @@
-//! Application-owned policy over two independent meros-proto deliveries.
+//! Application-owned policy over independent meros-proto deliveries.
 mod audit;
 mod plan;
+mod store;
 mod wire;
 
-pub use audit::{combine, compare};
+pub use audit::{assess_current, combine, compare};
 use meros_proto::read_json;
 pub use plan::COMPONENTS;
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
+pub use store::{CONSUMER, DYNAMIC, STORE};
 pub use wire::{Index, Receipt};
 
 pub const LIMIT: usize = 24 * 1024 * 1024;
@@ -61,6 +63,7 @@ pub struct Selection {
     cases: BTreeMap<String, Case>,
     policy: Policy,
     extension: Option<plan::Extension>,
+    store: Option<store::StorePlan>,
 }
 
 impl Selection {
@@ -71,6 +74,7 @@ impl Selection {
             cases,
             policy,
             extension: None,
+            store: None,
         }
         .validate(73)
     }
@@ -215,13 +219,17 @@ impl Basis {
 #[serde(deny_unknown_fields)]
 pub struct Capture {
     pub basis: Basis,
-    pub receipt: Receipt,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<Receipt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store: Option<Receipt>,
 }
 
 impl Capture {
     pub fn check(&self, label: &str, selection: &Selection) -> Result<()> {
         self.basis.check(selection)?;
         self.observations(label, selection)?;
+        self.store_observation(label, selection)?;
         Ok(())
     }
     fn observations<'a>(
@@ -229,14 +237,23 @@ impl Capture {
         label: &str,
         selection: &Selection,
     ) -> Result<BTreeMap<String, &'a str>> {
+        let run = self.basis.run(label)?;
+        let scope = &self.basis.inputs.requested;
+        if selection.includes_store() && *scope == [STORE] {
+            if self.receipt.is_some() {
+                return Err("unexpected tests on a Store-only run".into());
+            }
+            return Ok(BTreeMap::new());
+        }
         let rows = self
             .receipt
-            .results(&self.basis.run(label)?, &selection.cases)?;
-        if selection.extension.is_some() {
-            let scope = &self.basis.inputs.requested;
-            if scope.is_empty() || rows.keys().any(|id| scope.binary_search(id).is_err()) {
-                return Err("empty selection or observation outside the declared run".into());
-            }
+            .as_ref()
+            .ok_or("missing test receipt")?
+            .results(&run, &selection.cases)?;
+        if selection.extension.is_some()
+            && (scope.is_empty() || rows.keys().any(|id| scope.binary_search(id).is_err()))
+        {
+            return Err("empty selection or observation outside the declared run".into());
         }
         Ok(rows)
     }
@@ -250,8 +267,13 @@ fn named_basis(doc: &Value) -> bool {
 
 pub fn read_capture(input: impl Read) -> Result<Capture> {
     let data: Value = read_json(input, LIMIT)?;
-    if !data.is_object() || !named_basis(&data["basis"]) || !data["receipt"].is_object() {
-        return Err("expected a capture with a named basis and receipt".into());
+    if !data.is_object()
+        || !named_basis(&data["basis"])
+        || ["receipt", "store"]
+            .iter()
+            .any(|k| data.get(k).is_some_and(|v| !v.is_object()))
+    {
+        return Err("expected a capture with named materials and receipts".into());
     }
     Ok(serde_json::from_value(data)?)
 }

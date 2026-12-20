@@ -6,7 +6,8 @@
 //! [`StoreWrite::register_schema`] and register them unchanged; validation,
 //! idempotence and error semantics remain owned by the store backend.
 
-use std::any::Any;
+use alloc::{string::String, vec::Vec};
+use core::any::Any;
 
 use meros_core::{MerosError, Multiplicity, RoleTarget, SchemaId, StoreWrite, TypeKey};
 

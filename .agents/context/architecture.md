@@ -49,7 +49,11 @@
 
 按[组合矩阵](../../docs/architecture/compatibility.md#组合前的检查)核对类型、标准版本与必需能力，动态 Scope 等可选能力单独验证。确认公开入口实际调用了替代实现，再与默认实现运行同一套[黑盒检查](../../crates/meros-conformance/README.md)，比较结果、顺序、错误和回滚。检查 `skipped`，零失败不代表测到了该能力。
 
+[默认入口及其普通依赖](../../docs/engineering/facade-store.md#portable)使用 `no_std + alloc`。`cargo xtask profile portable` 检查十八个库。可选 `runtime` 另在支持 `std` 和线程的主机上验证。区分交叉编译、[固件链接和模拟执行](../../docs/engineering/facade-store.md#firmware)与实板验证。
+
 ## 拿到回执或快照，能确认什么？
+
+[工程证据](../../docs/engineering/facade-store.md#consumer)要核对实际调用路径。73 项和 76 项计划直接读 Store，独立消费者另经 `IndexedQuery` 读入边。用 `cargo xtask smoke verify-store-evidence` 检查联合结果。缩小补跑范围时，用 [`cargo xtask smoke audit-refresh`](../../docs/engineering/facade-store.md#refresh) 在隔离副本中与完整重跑逐项对照。
 
 - [进程内 Runtime](../../docs/engineering/runtime.md#提交和失败)按分区串行，独立分区可并行。分别核对入队、Store 提交、业务耐久、结果交付与外部效果。丢票不取消已接纳的写；响应丢失时先按业务操作 ID 查持久记录，再决定是否重试。
 - [图投影](../../docs/engineering/architecture.md#用工作区检验边界)只发布已提交的结果。业务已落盘而图更新失败时，从权威状态追赶或重建，查询标明已应用版本。进程内有界回放遇缺口取快照，重启或回退更换世代。只有确认同库、可信且覆盖完整，才能把缺失当作删除；见[旧投影不覆盖 WorkItem 的反例](../../tools/projection-prototype/docs/l2-validation.md#limitations)。

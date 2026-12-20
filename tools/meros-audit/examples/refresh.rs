@@ -87,12 +87,29 @@ impl Lab {
         Ok(serde_json::from_slice(&bytes)?)
     }
 
-    fn scenario(&self, name: &str, base: &[u8], expected: Vec<String>) -> Result<()> {
+    fn scenario(&self, name: &str, base: &[u8], mut expected: Vec<String>) -> Result<()> {
         let dir = self.out.join(name);
         fs::create_dir(&dir)?;
         fs::write(dir.join("base.json"), base)?;
-        fs::write(dir.join("current.json"), self.collect(&["current76"])?)?;
+        fs::write(dir.join("current.json"), self.collect(&["current-store"])?)?;
+        if matches!(
+            name,
+            "upgrade" | "missing" | "query" | "memory" | "consumer"
+        ) {
+            expected.push("store".to_string());
+        }
         let initial = self.combine(&dir, "initial", &["base"])?;
+        let before = match name {
+            "upgrade" | "missing" => "missing",
+            "query" | "memory" | "consumer" => "stale",
+            _ => "supported",
+        };
+        if initial["store"]["state"] != before
+            || initial["uncovered_components"] != serde_json::json!(["meros-query-indexed"])
+            || (before != "supported" && initial["complete"] != false)
+        {
+            return Err(format!("{name} credited missing or stale Store coverage").into());
+        }
         let refresh: Vec<String> = serde_json::from_value(initial["refresh"].clone())?;
         if refresh != expected {
             return Err(format!("{name} expected {expected:?}, requested {refresh:?}").into());
@@ -101,14 +118,16 @@ impl Lab {
             fs::copy(dir.join("initial.json"), dir.join("merged.json"))?;
             initial
         } else {
-            let partial = self.collect(&["capture76", "partial", &refresh.join(",")])?;
+            let partial = self.collect(&["capture-store", "partial", &refresh.join(",")])?;
             fs::write(dir.join("partial.json"), partial)?;
             self.combine(&dir, "merged", &["base", "partial"])?
         };
-        let full = self.collect(&["capture76", "full"])?;
+        let full = self.collect(&["capture-store", "full"])?;
         fs::write(dir.join("full.json"), full)?;
         let reference = self.combine(&dir, "reference", &["full"])?;
-        for key in ["observed", "summary", "refresh", "review"] {
+        for key in [
+            "observed", "summary", "refresh", "review", "store", "complete",
+        ] {
             if merged.get(key).is_none() || merged[key] != reference[key] {
                 return Err(format!("{name} disagrees with a full run on {key}").into());
             }
@@ -136,7 +155,7 @@ impl Lab {
                     format!("{name} disagrees with a full run on obligation details").into(),
                 );
             }
-            if matches!(name, "failure" | "derive" | "cache") {
+            if matches!(name, "failure" | "derive" | "cache" | "creation") {
                 let failures: Vec<_> = merged["observed"]
                     .as_object()
                     .unwrap()
@@ -145,7 +164,8 @@ impl Lab {
                     .collect();
                 if failures.is_empty()
                     || (name == "failure" && failures != ["c074"])
-                    || (name == "cache" && !failures.contains(&"c075"))
+                    || (name == "cache" && failures != ["c075"])
+                    || (name == "creation" && failures != expected)
                 {
                     return Err(format!("{name} expected a new failure, found {failures:?}").into());
                 }
@@ -156,7 +176,24 @@ impl Lab {
                 return Err(format!("{name} did not close all obligations").into());
             }
         }
+        let complete = !matches!(
+            name,
+            "query" | "failure" | "derive" | "cache" | "creation" | "spec"
+        );
+        if merged["complete"] != complete
+            || (name != "query" && merged["store"]["state"] != "supported")
+        {
+            return Err(format!("{name} incorrect combined verdict").into());
+        }
         if name == "query" {
+            let diff = &merged["store"]["observed"]["mismatches"];
+            if merged["store"]["state"] != "failed"
+                || diff.as_object().map(|m| m.len()) != Some(192)
+                || diff["64/1"] != serde_json::json!({"expected":"65,66,67","actual":"66,67"})
+                || merged["refresh"] != serde_json::json!(["store"])
+            {
+                return Err("reader missed the independent query failure".into());
+            }
             // This plan exercises the Store directly. A separate real consumer
             // must detect loss of the first indexed edge.
             let output = Command::new("cargo")
@@ -196,15 +233,31 @@ impl Lab {
                 .join("\n");
             fs::write(dir.join("control.txt"), format!("{mismatch}\n"))?;
         }
-        println!("{name}: refreshed {} {}", refresh.len(), merged["summary"]);
+        println!(
+            "{name}: refreshed {} tests, store={} state={} complete={} {}",
+            refresh.iter().filter(|id| *id != "store").count(),
+            refresh.iter().any(|id| id == "store"),
+            merged["store"]["state"],
+            merged["complete"],
+            merged["summary"]
+        );
         Ok(())
     }
 
     fn run(&self, historical: Option<PathBuf>) -> Result<()> {
-        let base73 = self.collect(&["capture73", "base"])?;
+        let base73 = self.collect(&["capture-store", "base", "73"])?;
         self.scenario("upgrade", &base73, ids(74..=76))?;
-        let base = self.collect(&["capture76", "base"])?;
+        let tests = self.collect(&["capture-store", "base", "76"])?;
+        self.scenario("missing", &tests, vec![])?;
+        let base = self.collect(&["capture-store", "base"])?;
+        let dynamic = "crates/implementations/meros-store-memory/src/dynamic.rs";
+        let dynamic_cases = ids([59, 60, 68, 69, 74, 75, 76]);
         for (name, relative, expected) in [
+            (
+                "consumer",
+                "benchmarks/meros-equivalent-control/examples/store_evidence.rs",
+                vec![],
+            ),
             ("layout", SNAPSHOT, vec![]),
             ("csr", CSR, ids([74])),
             ("transitive", TRANSITIVE, ids(24..=58)),
@@ -220,11 +273,8 @@ impl Lab {
             ),
             ("failure", CSR, ids([74])),
             ("derive", TRANSITIVE, ids(24..=58)),
-            (
-                "cache",
-                "crates/implementations/meros-store-memory/src/dynamic.rs",
-                ids((1..=76).filter(|&i| i != 73)),
-            ),
+            ("cache", dynamic, dynamic_cases.clone()),
+            ("creation", dynamic, dynamic_cases),
             ("spec", "specs/codec-and-identity.md", vec![]),
         ] {
             let file = self.source.join(relative);
@@ -236,6 +286,11 @@ impl Lab {
                     1,
                 ),
                 "cache" => original.replacen("if !self.transaction_active {", "{", 1),
+                // A tripwire in the common constructor checks the declared
+                // dynamic-scope callers against all 76 independently run cases.
+                "creation" => original.replacen(
+                    "let id = self.allocate_id();",
+                    "let id = self.allocate_id(); assert!(self.exists(id), \"dynamic creation {id:?}\");", 1),
                 "derive" => original.replacen(
                     "if plan.is_empty() {\n            return Ok(0);",
                     "if plan.is_empty() {\n            return Ok(1);",
@@ -265,7 +320,7 @@ impl Lab {
             let file = self.source.join(SNAPSHOT);
             let current = fs::read(&file)?;
             fs::copy(old, &file)?;
-            let history = self.collect(&["capture76", "base"])?;
+            let history = self.collect(&["capture-store", "base"])?;
             fs::write(file, current)?;
             self.scenario("history", &history, ids([68, 69, 72]))?;
         }

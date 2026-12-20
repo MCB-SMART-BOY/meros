@@ -4,6 +4,8 @@
 
 [第四批](store-refresh.md#plans)保留了这份清单，并用原先选集外的三项测试组成另一份 76 项计划。扩展计划覆盖全部 45 条登记义务。针对同一次规范修订，[审查过的版本规则](store-refresh.md#changes)还允许沿用其中四组快照检查。
 
+[第五批](facade-store.md#consumer)保留两份计划，另行接收索引查询的实测结果。76 项均通过时，独立消费者仍发现了故意漏掉的入边。测试对登记义务的支持和具体实现路径的覆盖需要分别核对。
+
 [组合复核](#live) · [版本变化](#versions) · [十二包交叉编译](#portable) · [编解码注册表实测](#registry) · [复跑](#verify)
 
 <a id="live"></a>
@@ -68,7 +70,7 @@
 | [meros-transaction](../../crates/mechanisms/meros-transaction/Cargo.toml) | derivation、store |
 | [meros-codec](../../crates/mechanisms/meros-codec/Cargo.toml) | derivation、store、transaction |
 
-查询和事务可以分别构建。十二包及一个直接依赖它们的外部库在 `riscv64gc-unknown-none-elf` 通过构建和 Clippy。外部库另在主机接入具体 Store，核对写入、推导、查询、事务和 CSR 恢复。目标仍需分配器及指针宽度原子操作。没有链接固件或在设备上执行。
+查询和事务可以分别构建。十二包及一个直接依赖它们的外部库在 `riscv64gc-unknown-none-elf` 通过构建和 Clippy。外部库另在主机接入具体 Store，核对写入、推导、查询、事务和 CSR 恢复。目标仍需分配器及指针宽度原子操作。第三批没有链接固件。[第五批](facade-store.md#firmware)完成链接后，在 QEMU 虚拟机中执行了最小固件。
 
 第三批结束时，完整 `meros` 在同一目标的编译首先停在四个仍用 `std` 的默认实现，分别是 `meros-store-memory`、`meros-query-indexed`、`meros-derivation-transitive`、`meros-codec-csr`。这四个库已在[第四批](store-refresh.md#portable)完成迁移。主机的 `runtime` 仍单独验证。本批未改冻结规范或增加 Core 第三方依赖。
 
@@ -101,7 +103,7 @@ Linux aarch64，Rust 1.100.1，release，固定逻辑 CPU 6。14、16、112、12
 
 ## 怎样复跑
 
-在仓库根目录执行。交叉检查需要安装对应 Rust 目标。下列命令在第三批验收时检查十二个库，现已扩展到[十六个库](store-refresh.md#verify)。`verify` 包含工具的格式、Clippy 和测试，完整的文件替换实验单独运行。
+在仓库根目录执行。交叉检查需要安装对应 Rust 目标。下列命令在第三批验收时检查十二个库，现已扩展到[十八个库](facade-store.md#verify)。`verify` 包含工具的格式、Clippy、测试和联合检查。要在隔离副本里比对局部补跑和完整重跑，另行执行 `cargo xtask smoke audit-refresh`。
 
 ```sh
 cargo xtask run build-no-std lint-no-std

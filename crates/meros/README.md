@@ -45,6 +45,18 @@ fn main() -> Result<(), MerosError> {
 
 [API reference](https://docs.rs/meros/0.3.1/meros/) · [Task planner example](examples/readme_demo.rs) · [Getting started (Chinese)](../../docs/guides/getting-started.md)
 
+## Using the workspace version without the standard library
+
+The workspace facade builds with `no_std` and `alloc` by default. The [default composition](../meros-core/README.md), DAG helpers, synchronous `commit` and `ChangeWindow` all work without a thread scheduler. Choose a target with pointer-width atomics. For a bare-metal executable, supply startup code, a global allocator and a panic handler.
+
+Keep the `runtime` feature disabled for bare-metal builds. It uses `std` for an owner thread, a bounded mailbox and ticket synchronization. From the repository root, check the portable libraries on RISC-V and exercise the owner threads on your host.
+
+```sh
+rustup target add riscv64gc-unknown-none-elf
+cargo xtask profile portable
+cargo xtask smoke runtime
+```
+
 ## Prelude
 
 `meros::prelude::*` imports common names for storage, registration, queries, transactions and errors. The [complete list](src/lib.rs) includes `BoundStore` and `CodecRegistry` for saving and restoring data. Import specialized types such as `meros::TransitiveSession` separately.

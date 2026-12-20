@@ -14,6 +14,8 @@ meros-core = { version = "0.4.0", path = "../../crates/meros-core" }
 
 [dev-dependencies]
 meros = { version = "0.3.1", path = "../../crates/meros" }
+meros-proto = { path = "../../tools/meros-proto" }
+serde = { version = "1", features = ["derive"] }
 
 [[example]]
 name = "performance_matrix"
@@ -21,4 +23,8 @@ test = true
 
 [[example]]
 name = "relation_propagation"
+test = true
+
+[[example]]
+name = "store_evidence"
 test = true

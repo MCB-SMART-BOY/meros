@@ -41,7 +41,8 @@ cargo test --locked -p meros-core --test transaction explicit_rollback_restores_
 | --- | --- | --- |
 | 改了一个链接，别的链接也换了编号 | `cargo xtask smoke relation-identity` | [被引用的关系](../../crates/meros/tests/relation_identity.rs)必须保留编号。检查整组替换遭拒后完全回滚、精确修改成功、空提交不增版本。两个存储实现还对照重建结果，核对同批增减抵消、最后一条直接引用、联合删除和漏收的更新 |
 | 测试命令成功却没有覆盖计划 | `cargo xtask run verify-evidence` | [独立测试清单](../../tools/meros-evidence/cases.json)覆盖六个集成目标共 73 项。查 `failed`、`ignored`、`missing`，按[工具说明](../../tools/meros-evidence/README.md)保存和重放回执 |
-| 已有回执，改动后哪些要重跑 | `cargo xtask smoke audit-refresh` | [隔离对照](store-refresh.md#changes)先算需要补跑的编号，再执行精确子集，与完整 76 项逐项比对。故意制造的失败也须一致 |
+| 已有回执，改动后哪些要重跑 | `cargo xtask smoke audit-refresh` | [隔离对照](facade-store.md#refresh)先算补跑范围，与完整 76 项和独立查询逐项比对。包含 13 组，另可指定历史文件 |
+| 测试全过，默认索引是否漏掉入边 | `cargo xtask smoke verify-store-evidence` | [联合复核](facade-store.md#consumer)需要 45 组义务全部有支持，并独立核对 576 组实际入边。检查 `complete`，不能只看具名测试数 |
 | 计划通过但怀疑漏掉某个实现 | `cargo xtask smoke store-workload-check` | 直接调用四个默认实现，核对入边编号、推导、事务、缓存及快照。用 `cargo xtask bench store-workload` 对同一负载计时 |
 | 文件改名后，更新旧索引和从头建索引的结果不同 | `cargo xtask smoke evidence-index` | 在[真实文档副本](../../tools/evidence-index/tests/evidence.rs)上移动目标、修复断链、重复更新。每次保存后重新加载，对比完整导入结果及未变关系的编号 |
 | 更新和重建共用同一个解析错误 | `cargo xtask smoke evidence-reference` | 用[独立解析器与关系模型](../../tools/evidence-index/examples/plain_equivalence.rs)扫描当前 `docs/`、`specs/`，检查文档、链接、反向引用、增删改和恢复 |
@@ -54,12 +55,12 @@ cargo test --locked -p meros-core --test transaction explicit_rollback_restores_
 
 ## 换环境或数据来源时，分别验证什么？
 
-在已安装 `riscv64gc-unknown-none-elf` 的稳定 Rust 工具链上验证[十六个包](store-refresh.md#portable)。`portable` 组合构建与目标 Clippy。主机 `cargo xtask verify` 同时运行原 73 项计划和按函数精确选择的 76 项计划，并检查人工核对的版本、离线判断及默认实现工作负载。真实换版实验按需单独运行，主机检查不要求安装裸机目标。
+在已安装 `riscv64gc-unknown-none-elf` 的稳定 Rust 工具链上验证[十八个库](facade-store.md#portable)。`portable` 执行目标构建和 Clippy，并[链接最小固件](../../tools/meros-virt/README.md)。只链接用 `cargo xtask smoke firmware-link`。有 `timeout` 和 `qemu-system-riscv64` 时可用 `cargo xtask smoke firmware-virt` 单独启动。主机 `cargo xtask verify` 包含两份测试计划、独立 Store 查询和联合复核，不要求安装裸机目标、模拟器或 Git 历史。
 
 ```sh
 cargo xtask profile portable
 cargo xtask run fmt-proto lint-proto proto-tests evidence-index evidence-tests verify-evidence verify-evidence-76
-cargo xtask run fmt-audit lint-audit audit-tests
+cargo xtask run fmt-audit lint-audit audit-tests verify-store-evidence
 ```
 
 [首批验收](reference-handoff.md)记录四轮回放和逐页对照。修改 [Store 试验工具](../../tools/composition-trial/src/main.rs)时另跑以下命令，再用[独立 jq 查询](joint-trial.md#replay)复算。

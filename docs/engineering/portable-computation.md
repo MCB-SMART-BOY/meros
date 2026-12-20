@@ -1,6 +1,8 @@
 # 关系计算能离开标准库和默认存储吗？
 
-**当前源码已有十六个包完成移植。** [首批](#pilot)两个基础库、[第二批](evidence-verification.md#portable)五个语义包、[第三批](obligation-audit.md#portable)五个机制包和[第四批](store-refresh.md#portable)四个默认实现已用 `no_std + alloc` 通过裸机目标编译。完整入口目前编译到 `meros-core` 仍需 `std`。下文保留早期隔离实验，含完整补丁的 18 库结果只用于检验可行性。
+**当前源码的默认应用入口和普通依赖共十八个包，均已移植到 `no_std + alloc`。** [首批](#pilot)两个基础库、[第二批](evidence-verification.md#portable)五个语义包、[第三批](obligation-audit.md#portable)五个机制包和[第四批](store-refresh.md#portable)四个默认实现就绪后，[第五批](facade-store.md#portable)依次迁移 `meros-core` 和 `meros`。可选的 `runtime` 仍由支持 `std` 的主机提供线程能力。
+
+运行 `cargo xtask profile portable` 可以复查当前源码的裸机编译、Clippy 和[最小固件链接](facade-store.md#firmware)。主机安装模拟器后可单独运行 `cargo xtask smoke firmware-virt`。实板仍需单独验证。
 
 两种注册表分别测量。[类型注册表](evidence-verification.md#cost)有两种普通查询变慢，部分规模的内存占用增加。[编解码注册表](obligation-audit.md#registry)在 512 种类型、无捕获闭包时，建表峰值从 166,792 降到 110,752 字节。同一负载下，整份快照的恢复时间在首次测量中略增，在复测中略降。
 
@@ -25,7 +27,7 @@ cargo build --locked --lib -p meros --no-default-features --target riscv64gc-unk
 | 单独以 release 模式运行[被忽略的状态机测试](../../crates/meros-core/tests/state_machine.rs#L1856) | 10,000 步逐步对照通过 |
 | 主机上为 `meros` 启用 `runtime` | 19 项通过，与默认测试有重叠 |
 
-本次只生成库，未链接固件或在设备上执行。`no_std + alloc` 仍使用[堆分配](https://doc.rust-lang.org/alloc/)，最终程序须提供分配器。[类型键](../../crates/foundation/meros-types/src/type_key.rs)等处保留了 [`Arc`](https://doc.rust-lang.org/alloc/sync/struct.Arc.html)，还要求目标支持指针宽度的原子操作。确认设备支持前，需在目标上核对链接、体积、峰值内存及分配失败时的行为。完全无堆的实现另需验证容量上限与临时空间。
+这次早期试验只生成库，未链接固件或在设备上执行。`no_std + alloc` 仍使用[堆分配](https://doc.rust-lang.org/alloc/)，最终程序须提供分配器。[类型键](../../crates/foundation/meros-types/src/type_key.rs)等处保留了 [`Arc`](https://doc.rust-lang.org/alloc/sync/struct.Arc.html)，还要求目标支持指针宽度的原子操作。确认设备支持前，需在目标上核对链接、体积、峰值内存及分配失败时的行为。完全无堆的实现另需验证容量上限与临时空间。
 
 <a id="pilot"></a>
 
@@ -35,7 +37,7 @@ cargo build --locked --lib -p meros --no-default-features --target riscv64gc-unk
 
 两个库的 `riscv64gc-unknown-none-elf` 构建和 Clippy 均通过。主机两包 11 项测试、启用 `runtime` 的 19 项、六批 73 项及 `cargo xtask verify` 的 20 项检查分别通过，覆盖范围有重叠。再次编译整个 `meros` 入口，当时的下一处 E0463 出现在 `meros-provenance`，已在[第二批](evidence-verification.md#portable)移除。此前的 18 库实验使用完整补丁，这次只验证第一步能否独立交付。
 
-先前外部 `meros-plan-lab` 的 `readiness/leaf.patch` 只用于还原当时的隔离试改。当前源码已经正式移植 [`meros-types`](../../crates/foundation/meros-types/src/lib.rs) 和 [`meros-dag`](../../crates/mechanisms/meros-dag/src/lib.rs)。两包都无条件启用 `#![no_std]`，测试中需要的宏也从 `alloc` 引用。运行 `cargo xtask profile portable` 核对当前源码，勿叠加旧补丁。仍需宿主分配器和指针宽度原子操作。见[后续顺序](../roadmap.md#refactor)。
+先前外部 `meros-plan-lab` 的 `readiness/leaf.patch` 只用于还原当时的隔离试改。当前源码已经正式移植 [`meros-types`](../../crates/foundation/meros-types/src/lib.rs) 和 [`meros-dag`](../../crates/mechanisms/meros-dag/src/lib.rs)。两包都无条件启用 `#![no_std]`，测试中需要的宏也从 `alloc` 引用。运行 `cargo xtask profile portable` 核对当前源码，勿叠加旧补丁。仍需宿主分配器和指针宽度原子操作。见[迁移顺序和后续工作](../roadmap.md#refactor)。
 
 <a id="views"></a>
 

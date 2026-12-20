@@ -14,7 +14,7 @@
 
 ## 1. 把运行环境的要求写到操作上
 
-[十六个底层库](../engineering/store-refresh.md#portable)已使用 `no_std + alloc`，包括内存 Store、索引查询、传递推导和 CSR 编解码四个默认实现。它们可以直接组合，`meros-core` 和完整应用入口仍需 `std`。下表按 Rust 运行环境划分候选能力。小写的 `core` 指 Rust 基础库，Meros 的 Core 指[已冻结的关系语义与行为](../../specs/README.md)。
+[默认应用入口及其普通依赖](../engineering/facade-store.md#portable)共十八个库，均已使用 `no_std + alloc`。使用者可以直接选择内存 Store、索引查询、传递推导和 CSR 编解码，也可以通过 `meros-core` 组合它们或直接使用 `meros`。显式启用 `runtime` 才需要 `std` 和主机线程。下表按 Rust 运行环境划分候选能力。小写的 `core` 指 Rust 基础库，Meros 的 Core 指[已冻结的关系语义与行为](../../specs/README.md)。
 
 | 可用条件 | 适合尝试的操作 | 需要向调用者说明的成本 |
 | --- | --- | --- |
@@ -22,7 +22,9 @@
 | `no_std + alloc` | 建立索引和已访问集合，验证多个绑定，维护内存 Store、回滚记录和推导计划，编解码内存中的快照 | 最终程序提供分配器。说明原子操作要求、最大工作集、临时空间和失败行为。只读计算也可能耗尽内存 |
 | 带 `std` 的宿主 | 用文件或管道交付，启动工作线程，等待子进程，接入数据库 | 谁设定资源限制，谁判断交付成功，谁负责保存和恢复。宿主可自行选择线程、异步环境或同步调用 |
 
-构建时从 [`meros` 的普通依赖](../../crates/meros/Cargo.toml)一路向下核对。[早期裸机编译](../engineering/portable-computation.md#portability)暴露了关闭线程功能后仍依赖 `std` 的注册表。迁移后，[类型注册表](../engineering/evidence-verification.md#cost)有两种查询变慢，[编解码注册表](../engineering/obligation-audit.md#registry)在 512 种类型时节省了建表内存。[四个默认实现的主机对照](../engineering/store-refresh.md#cost)核对了读写、事务、缓存和完整快照。三种图上各阶段的活跃堆申请峰值保持一致。实际设备仍须单独验证链接与内存预算。
+构建时从 [`meros` 的普通依赖](../../crates/meros/Cargo.toml)一路向下核对。[早期裸机编译](../engineering/portable-computation.md#portability)暴露了关闭线程功能后仍依赖 `std` 的注册表。迁移后，[类型注册表](../engineering/evidence-verification.md#cost)有两种查询变慢，[编解码注册表](../engineering/obligation-audit.md#registry)在 512 种类型时节省了建表内存。[四个默认实现的主机对照](../engineering/store-refresh.md#cost)核对了读写、事务、缓存和完整快照。三种图上各阶段的活跃堆申请峰值保持一致。
+
+[最小固件](../engineering/facade-store.md#firmware)把启动代码、分配器和内存布局留给最终程序，通过默认 `meros` 入口建库、写入并查询。在 QEMU 的 RISC-V 虚拟机上，按角色查询找到了写入的关系。让索引查询漏掉首条入边后，直接读取仍有结果，固件报告失败。移到实板前还须核对目标的原子操作能力、链接布局、内存预算及分配失败时的行为。
 
 若将来有设备要求**完全无堆**，先写明记录上限、可用缓冲区和空间不足的表现。例如，访问集合已满时，返回到一半的材料不能冒充完整闭包。只有调用方能给出容量、错误处理与验收负载，才有依据选择固定容量实现。
 
@@ -60,6 +62,8 @@
 ## 4. 把计算接到另一个程序
 
 本地使用时直接传值或借用视图。离开进程时，应用选择可交付的范围和领域规则。[首个 Rust 参考库](../../tools/meros-proto/README.md)负责单值读写、记录校验与引用闭包。[文档索引](../../tools/evidence-index/src/handoff.rs)在应用层把这两条路径接在一起。库内算法无需知道对方程序名、文件路径或 JSON 字段。其他语言也可以独立实现一端。
+
+[独立 Store 消费者](../engineering/facade-store.md#consumer)在主机上把入边查询结果交给另一个程序。它保留目标身份和原始编号顺序，包括没有入边的节点。接收方可以据此区分空列表、遗漏观察和漏边。对照实验中的固件直接在本地检查答案，无需把交付库链接进固件。
 
 以一次筛选为例，闭包只给出应保留的编号。要交付一份能继续筛选的结果，还要回到同一视图取回原记录，保留角色、指向和所需载荷。若只交付计数，接收方可以统计，无法继续引用某一次评审。若要恢复整个 Store，则按 [CSR 的身份与状态契约](../../specs/codec-and-identity.md)处理。
 

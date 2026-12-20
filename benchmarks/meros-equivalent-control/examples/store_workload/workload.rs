@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use meros_core::{
-    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, DefaultMerosCore,
+    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, DefaultMerosCore, MerosError,
     Multiplicity::ExactlyOne, ObjectId, Provenance, QueryEngine, RoleTarget, Store, StoreId,
 };
 
@@ -50,7 +50,7 @@ impl Graph {
         }
     }
 
-    fn build(&self) -> (DefaultMerosCore, Vec<ObjectId>, Vec<ObjectId>) {
+    pub(super) fn build(&self) -> (DefaultMerosCore, Vec<ObjectId>, Vec<ObjectId>) {
         let mut core = DefaultMerosCore::default();
         let store = core.store_mut();
         store.register_type::<u64>("node").unwrap();
@@ -92,19 +92,22 @@ impl Graph {
         (core, ids, edges)
     }
 
-    pub fn exercise(&self, meter: &mut impl Measure) -> Vec<u8> {
-        let (mut core, ids, edges) = meter.sample("build", || self.build());
-        let mut expected = vec![vec![]; ids.len()];
-        for (&(_, target), &id) in self.edges.iter().zip(&edges) {
+    // Reconstruct the expected lists from the input and insertion receipts.
+    // Neither the Store's reverse index nor the query engine is used here.
+    pub(super) fn expected(&self, edges: &[ObjectId]) -> Vec<Vec<ObjectId>> {
+        let mut expected = vec![vec![]; self.nodes];
+        for (&(_, target), &id) in self.edges.iter().zip(edges) {
             expected[target].push(id);
         }
+        expected
+    }
+
+    pub fn exercise(&self, meter: &mut impl Measure) -> Vec<u8> {
+        let (mut core, ids, edges) = meter.sample("build", || self.build());
+        let expected = self.expected(&edges);
         let incoming: Vec<_> = meter.sample("query", || {
             ids.iter()
-                .map(|id| {
-                    core.query()
-                        .involving_role(core.store(), "path", "to", *id)
-                        .unwrap()
-                })
+                .map(|&id| query_incoming(&core, id).unwrap())
                 .collect()
         });
         assert_eq!(incoming, expected);
@@ -176,6 +179,13 @@ impl Graph {
         check_cache(&mut restored, &ids, meter, &registry);
         bytes
     }
+}
+
+pub(super) fn query_incoming(
+    core: &DefaultMerosCore,
+    id: ObjectId,
+) -> Result<Vec<ObjectId>, MerosError> {
+    core.query().involving_role(core.store(), "path", "to", id)
 }
 
 fn check_writes(store: &mut Store, ids: &[ObjectId], meter: &mut impl Measure) {

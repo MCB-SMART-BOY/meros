@@ -1,4 +1,4 @@
-//! Independent readers for the two producers. Local IDs are resolved within
+//! Independent readers for the producers. Local IDs are resolved within
 //! one graph only. Neither the Store nor the test runner is a dependency.
 use crate::{Case, Result};
 use meros_proto::{Delivery, Kind, Profile, Record};
@@ -130,9 +130,9 @@ const TESTS: Profile = Profile {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
-    run: String,
-    count: usize,
-    graph: Delivery,
+    pub(crate) run: String,
+    pub(crate) count: usize,
+    pub(crate) graph: Delivery,
 }
 
 impl Receipt {
