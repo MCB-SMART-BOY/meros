@@ -251,8 +251,8 @@ impl EvidenceIndex {
     }
 
     fn endpoints(&self, relation: ObjectId) -> Result<(ObjectId, ObjectId)> {
-        Query::new(&self.store)
-            .binding_pair(relation, "source", "target")
+        DOC_LINKS
+            .endpoints(&self.store, relation)
             .map_err(map_meros)?
             .ok_or_else(|| {
                 corrupt(format!(

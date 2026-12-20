@@ -2,6 +2,12 @@
 
 ## 开发中
 
+## v0.4.1
+
+- `Links::endpoints` 从一个实例读回顺序确定的两端。相同角色名但不同关系、缺失或多出的绑定会返回 `None`。无效编号和非关系对象仍然报错。
+- `register_roles` 为两个必填角色分别指定目标约束。`schema` 和 `bindings` 让导入程序在取得本库编号前复用声明中的名字。见[任务与仓库索引的对照](../engineering/api-friction.md#links)。
+- 此次只需升级 `meros`。底层继续使用 `libmeros 0.1.0` 和 `meros-dag 0.1.1`，已有存档格式和方向查询不变。
+
 ## v0.4.0
 
 - `meros` 直接使用 `libmeros` 的 Store、编号、错误和事务。普通依赖树含自身共三个包。

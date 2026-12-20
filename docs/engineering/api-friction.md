@@ -8,12 +8,42 @@
 
 | 要做的事 | 先用什么 | 什么时候换接口 |
 | --- | --- | --- |
-| 声明两个必填数据角色 | `Links::register` | 可选、多值或引用其他关系时用 `SchemaBuilder` 或 `register_schema` |
+| 声明两个必填数据角色 | `Links::register` | 混合类型和指向另一条关系时用 `register_roles`。可选或多值时用 `SchemaBuilder` 或 `register_schema` |
 | 插入一条独立的记录 | `insert` 或事务中的 `insert_in` | 应用独占一组唯一端点对时才用 `managed` 做集合差分 |
 | 反查谁引用了 B | `sources(&db, b)`，返回每个关系编号及来源编号 | 需要查看未绑定某个角色的实例时用 `involving_role` 和 `bindings_of` |
 | 正查 A 引用了谁 | `targets(&db, a)` | 需要一次连接多个起点且只关心端点对时用 `role_join` |
 
 `Links` 借用名字，拼写和类型在注册或查询时校验。两种方向的读取都调用默认 Store 的 `related`。查询错误与没有匹配记录可以区分。要走替换的查询引擎，请显式从 `core.query()` 进入。真实程序的[迁移对照](../releases/v0.4.md#verification)检验了行为，第一次用库的人是否更容易写对仍需观察。
+
+<a id="links"></a>
+
+## 同一个关系描述在两个程序里怎么用？
+
+**先检查一条依赖是否完整。** [mcbtodo](https://github.com/MCB-SMART-BOY/mcbtodo) 有五种双角色关系。提醒的目标可以是不同种类的对象，适配器用 `register_roles` 声明目标允许的类型范围，再自行判断业务上哪些引用有效。
+
+公开的任务图读取入口允许传入调用方建的 Store。对照时构造一条只有来源、没有目标的依赖。旧版拒绝它。直接改用 `targets` 却得到了空列表，因为这个查询只返回实际绑定的目标。把结果当作前置任务列表会掩盖无效记录。
+
+因此检查外部数据时，先用 `involving_role` 枚举关系实例，再逐个调用 `links.endpoints(store, id)?`。即使存入时先写目标，也按来源、目标的顺序返回。另一种关系、缺失或额外的绑定给出 `None`，由适配器报告 `MissingRole`。不存在的编号和非关系对象仍返回原始错误。已经通过校验的视图可以直接用 `targets`。见[回归用例](../../crates/meros/tests/shared_store.rs)和[文档索引读回](../../tools/evidence-index/src/state.rs)。
+
+**先有业务键，再有本库编号。** [meros-repo-index](https://github.com/MCB-SMART-BOY/meros-repo-index) 先扫描仓库，比较新旧事实，再写入差异。四种关系、八处建立绑定的操作可以复用同一组名字。比如下面的描述既能给业务键分配角色，也能在事务中写入对应对象。
+
+```rust
+use meros::Links;
+
+let validates = Links::new("index.validates", "test", "spec");
+let keys = validates.bindings("shared_store", "object-model");
+assert_eq!(validates.schema(), "index.validates");
+assert_eq!(keys, [("test", "shared_store"), ("spec", "object-model")]);
+```
+
+`bindings` 只配对名字和值。文件解析、业务键解析、唯一性与变更比较仍由索引程序负责。
+
+### 迁移时怎样验证
+
+- mcbtodo 0.7.0 与 0.7.1 候选使用同一份样例 Vault。原有 74 项功能检查和新增的缺失目标反例通过。固定时刻导出的 8 条记录内容一致。导出器版本参与快照身份计算，更新版本后清单中的版本和快照编号随之改变。
+- 仓库索引用旧程序和候选程序分别读取历史 Meros 提交 `1de90a6`，切换到 `36805e5`，增加规范、测试引用和检查，再切回历史输入。对照五份新建或增量状态的十种查询，50 份输出以及对应的 CSR 和 JSON 均一致。旧程序能读回新存档。测试用的无效任务声明和截断存档都被拒绝。
+
+这些结果来自隔离副本和候选源码。上一轮只替换依赖的对照见 [0.4.0 升级记录](../releases/v0.4.md#verification)。这两轮的输入、旧版依赖和检查项有区别。
 
 ## 想加的功能该放在哪
 

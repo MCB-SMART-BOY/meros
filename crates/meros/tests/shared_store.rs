@@ -85,3 +85,74 @@ fn registration_delegates_all_validation() -> Result<(), MerosError> {
     ));
     Ok(())
 }
+
+#[test]
+fn one_description_names_business_keys_and_typed_endpoints() -> Result<(), MerosError> {
+    use meros::RoleTarget::{Any, Data};
+    const REFERENCES: Links<'static> = Links::new("references", "owner", "document");
+    const KEY: &str = REFERENCES.schema();
+    let keys = REFERENCES.bindings(String::from("task:1"), String::from("note:2"));
+    assert_eq!(
+        keys,
+        [("owner", "task:1".into()), ("document", "note:2".into())]
+    );
+
+    let mut db = Store::new();
+    db.register_type::<&str>("note")?;
+    db.register_type::<u32>("task")?;
+    REFERENCES.register_roles(&mut db, Any, Data("note".into()))?;
+    let task = db.insert(7u32, Declared)?;
+    let note = db.insert("release", Declared)?;
+    let rev = db.revision();
+    assert!(REFERENCES.insert(&mut db, note, task, Declared).is_err());
+    assert_eq!(db.revision(), rev);
+    let id = db.transaction(|tx| {
+        let id = tx.insert_relation(KEY, &[("document", note), ("owner", task)], Declared)?;
+        assert_eq!(REFERENCES.endpoints(tx, id)?, Some((task, note)));
+        Ok::<_, MerosError>(id)
+    })?;
+    assert_eq!(
+        REFERENCES.endpoints(&db, id.object_id())?,
+        Some((task, note))
+    );
+    Ok(())
+}
+
+#[test]
+fn strict_pair_checks_schema_and_cardinality_without_hiding_read_errors() -> Result<(), MerosError>
+{
+    use meros::{
+        Multiplicity::{ExactlyOne, ZeroOrMore},
+        RoleTarget::Any,
+    };
+    let mut db = Store::new();
+    setup(&mut db)?;
+    let a = db.insert("a", Declared)?;
+    let b = db.insert("b", Declared)?;
+    let many = Links::new("optional", "from", "to");
+    db.register_schema(
+        many.schema(),
+        [("from", Any, ExactlyOne), ("to", Any, ZeroOrMore)],
+    )?;
+    let absent = db.insert_relation(many.schema(), &[("from", a)], Declared)?;
+    assert_eq!(many.endpoints(&db, absent)?, None);
+    assert!(many.targets(&db, a)?.next().is_none());
+    let extra = db.insert_relation(
+        many.schema(),
+        &[("from", a), ("to", b), ("to", a)],
+        Declared,
+    )?;
+    assert_eq!(many.endpoints(&db, extra)?, None);
+    let pair = many.insert(&mut db, a, b, Declared)?;
+    assert_eq!(many.endpoints(&db, pair)?, Some((a, b)));
+    assert_eq!(CITES.endpoints(&db, pair)?, None);
+    let wrong_roles = Links::new(many.schema(), "from", "from");
+    assert_eq!(wrong_roles.endpoints(&db, pair)?, None);
+    assert_eq!(many.endpoints(&db, a), Err(MerosError::NotARelation(a)));
+    db.remove(pair.object_id())?;
+    assert_eq!(
+        many.endpoints(&db, pair),
+        Err(MerosError::NotFound(pair.object_id()))
+    );
+    Ok(())
+}

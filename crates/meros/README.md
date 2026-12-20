@@ -9,7 +9,7 @@ Add `meros` for the application API. It uses [libmeros](https://crates.io/crates
 ## Installation
 
 ```sh
-cargo add meros@0.4.0
+cargo add meros@0.4.1
 ```
 
 ## Quickstart
@@ -35,7 +35,11 @@ fn main() -> Result<(), MerosError> {
 }
 ```
 
-[`Links`](https://docs.rs/meros/0.4.0/meros/struct.Links.html) holds the schema name and two role names. Use `insert_in` inside a transaction. Use `Store::register_schema` directly when you need optional or repeated roles, a third role, or a reference to a relation.
+[`Links`](https://docs.rs/meros/0.4.1/meros/struct.Links.html) holds the schema name and two role names. Use `insert_in` inside a transaction. Use `register_roles` for explicit constraints such as `RoleTarget::AnyRelation`. Optional or repeated roles and three or more roles use `Store::register_schema`.
+
+If you already have the relation ID, `cites.endpoints(&db, id)?` reads exactly one pair in source-to-target order. It returns `None` for a different schema or a missing, repeated or unexpected binding. An unknown ID or a non-relation is an error. To check incomplete links, enumerate the instances with `involving_role` first. A normal `targets` query yields no pair for an unbound target.
+
+For an import, use `cites.schema()` and `cites.bindings(from_key, to_key)` to associate application keys with roles before object IDs exist. The store checks them when you write the resolved IDs.
 
 ## Using the library without the standard library
 

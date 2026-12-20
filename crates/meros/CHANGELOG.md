@@ -1,5 +1,10 @@
 # Changelog — meros
 
+## 0.4.1
+
+- Use `Links::register_roles` for explicit endpoint constraints and `Links::endpoints` to inspect an existing instance without losing missing or repeated bindings.
+- Reuse `Links::schema` and `Links::bindings` when mapping application keys to local IDs. Existing writes and directional query behavior are unchanged.
+
 ## 0.4.0
 
 - Share the registry `libmeros 0.1` types and implementations directly. Upgrade clients exposing old Meros types together.

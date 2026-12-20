@@ -1,14 +1,15 @@
 //! Reuse the same schema and two role names across registration, writes and reads.
 
 use crate::{
-    MerosError, Multiplicity, ObjectId, Provenance, RelationId, RoleTarget, SchemaId, Store,
-    StoreWrite, TransactionWrite, relations::BinaryRelation,
+    MerosError, Multiplicity, ObjectId, Provenance, RelationId, RelationRead, RoleTarget, SchemaId,
+    Store, StoreWrite, TransactionWrite, relations::BinaryRelation,
 };
 
 /// A borrowed description of two roles, independent of any particular store.
 ///
 /// Each insertion creates a distinct relation, even for identical endpoints.
 /// Only [`Self::managed`] opts into the stricter set reconciliation policy.
+/// Use [`Self::register_roles`] for scopes, relations or mixed object kinds.
 /// For optional or repeated roles use [`Store::register_schema`] and
 /// [`Store::insert_relation`] directly.
 ///
@@ -23,6 +24,7 @@ use crate::{
 /// let b = db.insert("measurements", Declared)?;
 /// let id = cites.insert(&mut db, a, b, Declared)?;
 /// assert!(cites.sources(&db, b)?.eq([(id, a)]));
+/// assert_eq!(cites.endpoints(&db, id)?, Some((a, b)));
 /// assert!(cites.targets(&db, a)?.eq([(id, b)]));
 /// # Ok(()) }
 /// ```
@@ -44,6 +46,11 @@ impl<'a> Links<'a> {
         }
     }
 
+    /// The schema key supplied to [`Self::new`].
+    pub const fn schema(self) -> &'a str {
+        self.schema
+    }
+
     /// Register two required roles, each accepting one object of its declared type.
     /// Registration and all validation belong to the selected store.
     pub fn register(
@@ -53,16 +60,42 @@ impl<'a> Links<'a> {
         target_type: &str,
     ) -> Result<SchemaId, MerosError> {
         let role = |ty: &str| RoleTarget::Data(ty.into());
+        self.register_roles(store, role(source_type), role(target_type))
+    }
+
+    /// Require exactly one endpoint per role, with explicit target constraints.
+    ///
+    /// For instance, a reminder may refer to any object. The application
+    /// decides which of those objects it can actually display or act on.
+    ///
+    /// ```
+    /// use meros::{Links, MerosError, RoleTarget, Store};
+    /// # fn main() -> Result<(), MerosError> {
+    /// let mut db = Store::new();
+    /// db.register_type::<String>("reminder")?;
+    /// let refers = Links::new("refers", "reminder", "target");
+    /// refers.register_roles(&mut db, RoleTarget::Data("reminder".into()), RoleTarget::Any)?;
+    /// # Ok(()) }
+    /// ```
+    pub fn register_roles(
+        self,
+        store: &mut impl StoreWrite,
+        source: RoleTarget,
+        target: RoleTarget,
+    ) -> Result<SchemaId, MerosError> {
         store.register_schema(
             self.schema,
             [
-                (self.source, role(source_type), Multiplicity::ExactlyOne),
-                (self.target, role(target_type), Multiplicity::ExactlyOne),
+                (self.source, source, Multiplicity::ExactlyOne),
+                (self.target, target, Multiplicity::ExactlyOne),
             ],
         )
     }
 
-    fn bindings(self, source: ObjectId, target: ObjectId) -> [(&'a str, ObjectId); 2] {
+    /// Pair the role names with values in source-to-target order, without
+    /// copying them. This also works with application keys before IDs exist.
+    /// Naming values here performs no store lookup or validation.
+    pub fn bindings<T>(self, source: T, target: T) -> [(&'a str, T); 2] {
         [(self.source, source), (self.target, target)]
     }
 
@@ -86,6 +119,28 @@ impl<'a> Links<'a> {
         provenance: Provenance,
     ) -> Result<RelationId, MerosError> {
         tx.insert_relation(self.schema, &self.bindings(source, target), provenance)
+    }
+
+    /// Read one instance as (source, target), regardless of binding order.
+    ///
+    /// Returns `None` for another schema or anything other than exactly one
+    /// binding for each of the two distinct roles. Missing IDs and non-relations
+    /// propagate the store's read error. Accepts a [`RelationId`] or [`ObjectId`].
+    pub fn endpoints(
+        self,
+        store: &impl RelationRead,
+        relation: impl Into<ObjectId>,
+    ) -> Result<Option<(ObjectId, ObjectId)>, MerosError> {
+        let id = relation.into();
+        let bindings = store.bindings_of(id)?;
+        if store.relation_schema_of(id) != Some(self.schema) {
+            return Ok(None);
+        }
+        Ok(crate::query::binding_pair(
+            bindings,
+            self.source,
+            self.target,
+        ))
     }
 
     /// Incoming links as (relation ID, source ID) in [`Store::related`] order.

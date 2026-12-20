@@ -4,7 +4,7 @@
 
 笔记 A 两次引用 B。要找反向链接，可以沿两条引用找到 A。要给第二次引用写评语，可以直接引用那条记录的编号。集合能把笔记、引用和评语放在一起。
 
-[crates.io](https://crates.io/crates/meros) · [API](https://docs.rs/meros/0.4.0/meros/) · [使用指南](docs/README.md) · [从 0.3 升级](docs/releases/v0.4.md) · [设计哲学](docs/philosophy.md) · [路线图](docs/roadmap.md)
+[crates.io](https://crates.io/crates/meros) · [API](https://docs.rs/meros/0.4.1/meros/) · [使用指南](docs/README.md) · [从 0.3 升级](docs/releases/v0.4.md) · [设计哲学](docs/philosophy.md) · [路线图](docs/roadmap.md)
 
 ## 快速开始
 
@@ -13,7 +13,7 @@
 ```sh
 cargo new meros-demo
 cd meros-demo
-cargo add meros@0.4.0
+cargo add meros@0.4.1
 ```
 
 将下面的[示例](crates/meros/examples/links.rs)保存为 `src/main.rs`，运行 `cargo run`。两次查询从不同方向找到同一条引用，断言通过时没有输出。
@@ -37,11 +37,13 @@ fn main() -> Result<(), MerosError> {
 }
 ```
 
-`Links` 只记一次关系名和角色名。`sources` 找谁引用了 B，`targets` 找 A 引用了谁。每项结果都是一对编号，分别指向这次引用和另一端的笔记。重复插入会产生新的引用编号。
+`Links` 只记一次关系名和角色名。`sources` 找谁引用了 B，`targets` 找 A 引用了谁。每项结果都是一对编号，分别指向这次引用和另一端的笔记。重复插入会产生新的引用编号。已有某次引用的编号时，`cites.endpoints(&db, id)?` 可以读回 `Some((a, b))`。
 
 **添加 `meros` 一个依赖即可。** 它直接使用 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 的 Store、类型与事务。两者默认使用 `no_std + alloc`。如果已有 `libmeros` 的 Store，可以直接传给上面的 `cites`，无需复制或转换。见[选库与互用](docs/guides/library-choice.md)。
 
 ## 进一步了解
+
+- **同一组角色名只写一次。** 任务提醒可以指向不同类型的对象。仓库索引在写入前只知道文件名和测试名。看[两个调用方的写法](docs/engineering/api-friction.md#links)，以及为什么检查依赖时要区分「没有关系」与「关系缺少目标」。
 
 - **用自己的类型。** 示例用了字符串字面量。把类型换成自己的结构体，见[任务与负责人](docs/guides/getting-started.md)和[关系建模](docs/guides/relation-modeling.md)。
 - **多笔写入共同成败。** 用 `Store::transaction` 包住一组修改。默认数据在内存中，程序退出前如何保存见[事务与恢复](docs/guides/operating-boundaries.md)。

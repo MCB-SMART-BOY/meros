@@ -13,7 +13,7 @@ This lists the selected checks, not results. Use [the verification guide](verifi
 
 | Crate | Version |
 | --- | --- |
-| `meros` | 0.4.0 |
+| `meros` | 0.4.1 |
 | `meros-conformance` | 0.4.0 |
 | `meros-core` | 0.5.0 |
 | `meros-dag` | 0.1.1 |

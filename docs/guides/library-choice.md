@@ -31,7 +31,7 @@ fn main() -> Result<(), MerosError> {
 }
 ```
 
-`Links` 保存三个名字，不持有数据库。打开旧存档时可以重新创建描述，已有的关系规则无需再次注册。合法查询没有匹配会得到空迭代器，起点不存在或角色名错误会得到错误。每个输出角色可以有多个值时用 [完整的关系声明](relation-modeling.md) 和 `Store::related`。需要看没有绑定输出的实例时，查 `involving_role` 再读绑定。
+`Links` 保存三个名字，不持有数据库。打开旧存档时可以重新创建描述，已有的关系规则无需再次注册。合法查询没有匹配会得到空迭代器，起点不存在或角色名错误会得到错误。每个输出角色可以有多个值时用 [完整的关系声明](relation-modeling.md) 和 `Store::related`。需要逐一检查实例是否完整时，先查 `involving_role`，再用 [`Links::endpoints`](../engineering/api-friction.md#links) 核对两端。此方法从 `meros 0.4.1` 开始提供。
 
 <a id="migration"></a>
 
