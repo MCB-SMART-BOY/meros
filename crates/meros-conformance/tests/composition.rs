@@ -9,7 +9,8 @@ use composition::{
     ComponentKind, CsrCodec, DecodedCodecState, DerivationInput, DerivationPlan, DerivationProduct,
     DerivationRead, Deriver, MerosCore, ModularBoundStore, Multiplicity, ObjectId, ObjectRead,
     Provenance, QueryEngine, RelationRead, RoleTarget, SchemaRead, ScopeId, ScopeRead, StateCodec,
-    Store, StoreId, StoreRead, StoreWrite, TransactionWrite, TypeKey,
+    Store, StoreId, StoreRead, StoreWrite, TransactionControl, TransactionWrite,
+    TransactionalStore, TypeKey,
 };
 use meros_conformance::{
     SnapshotStore, run_codec_conformance, run_derivation_conformance,
@@ -19,6 +20,197 @@ use meros_conformance::{
 };
 
 struct Tag;
+
+#[test]
+fn export_requires_a_settled_transaction_on_both_stores() {
+    fn exercise<S: TransactionalStore + CodecState + Default>()
+    where
+        for<'a> S::Tx<'a>: std::ops::Deref<Target = S>,
+    {
+        let id = StoreId::new("export-guard").unwrap();
+        let registry = CodecRegistry::new();
+        let encode = |s: &S| CsrCodec.encode(&id, s, s.revision(), &registry);
+        let mut store = S::default();
+        let kept = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        let revision = store.revision();
+        let mut tx = store.begin();
+        let temp = tx
+            .create_scope([kept], Provenance::Observed)
+            .unwrap()
+            .object_id();
+        assert!(tx.exists(temp));
+        assert_eq!(encode(&tx), Err(CodecError::TransactionActive));
+        assert!(tx.transaction_active());
+        tx.rollback();
+        assert!(!tx.exists(temp));
+        assert_eq!(encode(&tx), Err(CodecError::TransactionActive));
+        drop(tx);
+
+        assert!(!store.transaction_active());
+        assert_eq!(store.object_ids(), [kept]);
+        let next_id = store.next_id_raw();
+        assert!(next_id > temp.as_raw());
+        let decoded = CsrCodec
+            .decode(&encode(&store).unwrap(), &registry)
+            .unwrap();
+        assert_eq!(decoded.store_id, id);
+        assert_eq!(decoded.data.next_id, next_id);
+        let mut restored = S::from_codec_state(decoded.data, decoded.type_registry).unwrap();
+        assert!(!restored.transaction_active());
+        assert_eq!(restored.revision(), revision);
+        assert_eq!(restored.next_id_raw(), next_id);
+        assert_eq!(restored.object_ids(), [kept]);
+        assert!(!restored.exists(temp));
+        assert_eq!(
+            restored
+                .create_scope([], Provenance::Declared)
+                .unwrap()
+                .object_id()
+                .as_raw(),
+            next_id
+        );
+        let mut tx = store.begin();
+        tx.create_scope([], Provenance::Observed).unwrap();
+        tx.commit().unwrap();
+        assert!(encode(&store).is_ok());
+        let mut tx = store.begin();
+        tx.remove(kept).unwrap();
+        assert_eq!(tx.remove(kept), Err(MerosError::NotFound(kept)));
+        assert_eq!(tx.commit(), Err(MerosError::NotFound(kept)));
+        assert!(store.exists(kept));
+        assert!(encode(&store).is_ok());
+    }
+    exercise::<Store>();
+    exercise::<SnapshotStore>();
+}
+
+#[test]
+fn snapshot_rejects_unsettled_or_unwritable_decoded_state() {
+    let mut store = SnapshotStore::default();
+    let id = store
+        .create_scope([], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let mut data = composition::CodecStateData {
+        revision: store.revision(),
+        next_id: store.next_id_raw(),
+        transaction_active: true,
+        type_keys: store.type_keys(),
+        schemas: store.schema_defs(),
+        objects: store.codec_objects(),
+        lineages: store.codec_lineages(),
+    };
+    let restore = |data| SnapshotStore::from_codec_state(data, composition::TypeRegistry::new());
+    assert_eq!(
+        restore(data.clone()).err(),
+        Some(CodecError::TransactionActive)
+    );
+    data.transaction_active = false;
+    data.next_id = 0;
+    assert_eq!(restore(data.clone()).err(), Some(CodecError::InvalidNextId));
+    data.next_id = id.as_raw();
+    assert_eq!(
+        restore(data.clone()).err(),
+        Some(CodecError::ObjectIdOutOfRange(id))
+    );
+    data.next_id = u64::MAX;
+    assert_eq!(
+        restore(data.clone()).err(),
+        Some(CodecError::CounterExhausted { counter: "next_id" })
+    );
+    data.next_id -= 1;
+    data.revision = composition::Revision::from_raw(u64::MAX);
+    assert_eq!(
+        restore(data.clone()).err(),
+        Some(CodecError::CounterExhausted {
+            counter: "revision"
+        })
+    );
+    data.revision = composition::Revision::from_raw(u64::MAX - 1);
+    assert!(restore(data).is_ok());
+}
+
+#[test]
+fn scope_and_payload_validation_agree_on_both_stores() {
+    fn exercise<S: StoreWrite + Default>() {
+        let mut store = S::default();
+        store.register_type::<Tag>("tag").unwrap();
+        store.register_type::<u16>("number").unwrap();
+        let tag = store.insert(Tag, Provenance::Declared).unwrap();
+        let scope = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        let before = store.revision();
+        let missing = ObjectId::from_raw(100).unwrap();
+        let other = ObjectId::from_raw(99).unwrap();
+        assert_eq!(
+            store.create_scope([missing, other], Provenance::Declared),
+            Err(MerosError::NotFound(missing))
+        );
+        for (target, expected) in [
+            (other, MerosError::NotFound(other)),
+            (tag, MerosError::NotAScope(tag)),
+            (scope, MerosError::NotFound(missing)),
+        ] {
+            assert_eq!(store.add_member(target, missing), Err(expected.clone()));
+            assert_eq!(store.remove_member(target, missing), Err(expected));
+        }
+        assert_eq!(
+            store.update_payload(scope, 0u8, Provenance::Observed),
+            Err(MerosError::NotADataObject(scope))
+        );
+        assert!(matches!(
+            store.get::<u8>(tag),
+            Err(MerosError::UnregisteredType(_))
+        ));
+        let mismatch = MerosError::TypeMismatch {
+            object: tag,
+            role: None,
+            expected: "number".into(),
+            actual: Some("tag".into()),
+        };
+        assert_eq!(store.get::<u16>(tag), Err(mismatch.clone()));
+        assert_eq!(
+            store.update_payload(tag, 1u16, Provenance::Observed),
+            Err(mismatch)
+        );
+        assert_eq!(store.revision(), before);
+        assert_eq!(store.object_ids(), [tag, scope]);
+    }
+    exercise::<Store>();
+    exercise::<SnapshotStore>();
+}
+
+#[test]
+fn self_membership_blocks_single_removal_on_both_stores() {
+    fn exercise<S: StoreWrite + Default>() {
+        let mut store = S::default();
+        let id = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        store.add_member(id, id).unwrap();
+        let before = store.revision();
+        assert_eq!(
+            store.remove(id),
+            Err(MerosError::Referenced {
+                object: id,
+                blockers: vec![id]
+            })
+        );
+        assert_eq!(store.revision(), before);
+        assert!(store.contains_member(id, id).unwrap());
+        store.remove_member(id, id).unwrap();
+        store.remove(id).unwrap();
+        assert!(!store.exists(id));
+    }
+    exercise::<Store>();
+    exercise::<SnapshotStore>();
+}
 
 // -- Independent custom QueryEngine implementation ---------------------------
 

@@ -1154,6 +1154,26 @@ fn find_entry(objects: &[Entry], id: ObjectId) -> Option<&Entry> {
 fn find_entry_mut(objects: &mut [Entry], id: ObjectId) -> Option<&mut Entry> {
     objects.iter_mut().find(|entry| entry.id == id)
 }
+
+fn validate_payload_type<T: Any>(
+    types: &TypeRegistry,
+    id: ObjectId,
+    key: &str,
+) -> Result<(), MerosError> {
+    let expected = types
+        .key_of::<T>()
+        .ok_or_else(|| MerosError::UnregisteredType(std::any::type_name::<T>().to_owned()))?;
+    if expected.as_str() != key {
+        return Err(MerosError::TypeMismatch {
+            object: id,
+            role: None,
+            expected: expected.to_string(),
+            actual: Some(key.to_owned()),
+        });
+    }
+    Ok(())
+}
+
 fn entry_provenance(entry: &Entry) -> Option<Provenance> {
     match &entry.kind {
         EntryKind::Data { provenance, .. }
@@ -1190,9 +1210,7 @@ impl composition::ObjectRead for SnapshotStore {
         find_entry(&self.state.objects, id).is_some()
     }
     fn object_ids(&self) -> Vec<ObjectId> {
-        let mut ids: Vec<ObjectId> = self.state.objects.iter().map(|entry| entry.id).collect();
-        ids.sort();
-        ids
+        self.state.objects.iter().map(|entry| entry.id).collect()
     }
     fn kind_of(&self, id: ObjectId) -> Option<ObjectKind> {
         ObjectLookup::object_kind(self, id)
@@ -1209,13 +1227,18 @@ impl composition::ObjectRead for SnapshotStore {
     fn get<T: Any + 'static>(&self, id: ObjectId) -> Result<&T, MerosError> {
         let entry = find_entry(&self.state.objects, id).ok_or(MerosError::NotFound(id))?;
         match &entry.kind {
-            EntryKind::Data { payload, .. } => {
-                payload.downcast_ref::<T>().ok_or(MerosError::TypeMismatch {
-                    object: id,
-                    role: None,
-                    expected: std::any::type_name::<T>().to_owned(),
-                    actual: Some("different payload".to_owned()),
-                })
+            EntryKind::Data {
+                type_key, payload, ..
+            } => {
+                validate_payload_type::<T>(&self.state.types, id, type_key)?;
+                payload
+                    .downcast_ref::<T>()
+                    .ok_or_else(|| MerosError::TypeMismatch {
+                        object: id,
+                        role: None,
+                        expected: type_key.clone(),
+                        actual: Some(type_key.clone()),
+                    })
             }
             _ => Err(MerosError::NotADataObject(id)),
         }
@@ -1501,26 +1524,13 @@ impl StoreWrite for SnapshotStore {
         provenance: Provenance,
     ) -> Result<(), MerosError> {
         let entry = find_entry_mut(&mut self.state.objects, id).ok_or(MerosError::NotFound(id))?;
-        let expected = self
-            .state
-            .types
-            .key_of::<T>()
-            .ok_or_else(|| MerosError::UnregisteredType(std::any::type_name::<T>().to_owned()))?
-            .clone();
         match &mut entry.kind {
             EntryKind::Data {
                 type_key,
                 payload,
                 provenance: p,
             } => {
-                if type_key != expected.as_str() {
-                    return Err(MerosError::TypeMismatch {
-                        object: id,
-                        role: None,
-                        expected: expected.to_string(),
-                        actual: Some(type_key.clone()),
-                    });
-                }
+                validate_payload_type::<T>(&self.state.types, id, type_key)?;
                 *payload = Arc::new(value);
                 *p = provenance;
             }
@@ -1563,11 +1573,12 @@ impl StoreWrite for SnapshotStore {
         members: I,
         provenance: Provenance,
     ) -> Result<ScopeId, MerosError> {
-        let set: BTreeSet<ObjectId> = members.into_iter().collect();
-        for member in &set {
-            if !self.exists(*member) {
-                return Err(MerosError::NotFound(*member));
+        let mut set = BTreeSet::new();
+        for member in members {
+            if !self.exists(member) {
+                return Err(MerosError::NotFound(member));
             }
+            set.insert(member);
         }
         let id = self.state.allocate()?;
         self.state.objects.push(Entry {
@@ -1581,40 +1592,10 @@ impl StoreWrite for SnapshotStore {
         Ok(ScopeId::from_object_id(id))
     }
     fn add_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
-        if !self.exists(member) {
-            return Err(MerosError::NotFound(member));
-        }
-        let entry =
-            find_entry_mut(&mut self.state.objects, scope).ok_or(MerosError::NotFound(scope))?;
-        match &mut entry.kind {
-            EntryKind::Scope { members, .. } => {
-                let added = members.insert(member);
-                if added {
-                    self.state.bump();
-                }
-                Ok(())
-            }
-            EntryKind::Dynamic { .. } => Err(MerosError::PredicateDefinedMembership(scope)),
-            _ => Err(MerosError::NotAScope(scope)),
-        }
+        self.edit_members(scope, member, |members| members.insert(member))
     }
     fn remove_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
-        if !self.exists(member) {
-            return Err(MerosError::NotFound(member));
-        }
-        let entry =
-            find_entry_mut(&mut self.state.objects, scope).ok_or(MerosError::NotFound(scope))?;
-        match &mut entry.kind {
-            EntryKind::Scope { members, .. } => {
-                let removed = members.remove(&member);
-                if removed {
-                    self.state.bump();
-                }
-                Ok(())
-            }
-            EntryKind::Dynamic { .. } => Err(MerosError::PredicateDefinedMembership(scope)),
-            _ => Err(MerosError::NotAScope(scope)),
-        }
+        self.edit_members(scope, member, |members| members.remove(&member))
     }
     fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
         if !self.exists(id) {
@@ -1622,9 +1603,6 @@ impl StoreWrite for SnapshotStore {
         }
         let mut blockers = BTreeSet::new();
         for entry in &self.state.objects {
-            if entry.id == id {
-                continue;
-            }
             match &entry.kind {
                 EntryKind::Scope { members, .. } if members.contains(&id) => {
                     blockers.insert(entry.id);
@@ -1658,6 +1636,29 @@ pub struct SnapshotTx<'a> {
 }
 
 impl SnapshotStore {
+    fn edit_members(
+        &mut self,
+        scope: ObjectId,
+        member: ObjectId,
+        edit: impl FnOnce(&mut BTreeSet<ObjectId>) -> bool,
+    ) -> Result<(), MerosError> {
+        let member_exists = self.exists(member);
+        let entry =
+            find_entry_mut(&mut self.state.objects, scope).ok_or(MerosError::NotFound(scope))?;
+        let members = match &mut entry.kind {
+            EntryKind::Scope { members, .. } => members,
+            EntryKind::Dynamic { .. } => return Err(MerosError::PredicateDefinedMembership(scope)),
+            _ => return Err(MerosError::NotAScope(scope)),
+        };
+        if !member_exists {
+            return Err(MerosError::NotFound(member));
+        }
+        if edit(members) {
+            self.state.bump();
+        }
+        Ok(())
+    }
+
     fn begin_snapshot(&mut self) -> SnapshotTx<'_> {
         if self.transaction_active {
             panic!("store carries an unfinished transaction");
@@ -1932,7 +1933,7 @@ impl CodecState for SnapshotStore {
         self.state.next_id
     }
     fn transaction_active(&self) -> bool {
-        false
+        self.transaction_active
     }
     fn type_keys(&self) -> Vec<String> {
         self.state.types.keys().map(str::to_owned).collect()
@@ -1990,8 +1991,21 @@ impl CodecState for SnapshotStore {
         data: CodecStateData,
         type_registry: TypeRegistry,
     ) -> Result<Self, CodecError> {
-        if data.next_id == 0 {
-            return Err(CodecError::InvalidNextId);
+        // A third-party decoder must leave room for a new identity and commit.
+        if data.transaction_active {
+            return Err(CodecError::TransactionActive);
+        }
+        if data.revision.as_u64() == u64::MAX {
+            return Err(CodecError::CounterExhausted {
+                counter: "revision",
+            });
+        }
+        if data.next_id == u64::MAX {
+            return Err(CodecError::CounterExhausted { counter: "next_id" });
+        }
+        let next = ObjectId::from_raw(data.next_id).ok_or(CodecError::InvalidNextId)?;
+        if let Some((&id, _)) = data.objects.range(next..).next() {
+            return Err(CodecError::ObjectIdOutOfRange(id));
         }
         let mut objects = Vec::with_capacity(data.objects.len());
         for (id, object) in data.objects {
