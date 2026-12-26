@@ -29,7 +29,7 @@ use alloc::vec::Vec;
 /// assert!(cites.targets(&db, a)?.eq([(id, b)]));
 /// # Ok(()) }
 /// ```
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Links<'a> {
     schema: &'a str,
     source: &'a str,
@@ -246,6 +246,6 @@ impl<'a> Links<'a> {
     /// Opt into set reconciliation for exclusively owned, unique endpoint pairs.
     /// The reconciler rejects parallel instances instead of collapsing them.
     pub const fn managed(self, provenance: Provenance) -> BinaryRelation<'a> {
-        BinaryRelation::new(self.schema, self.source, self.target, provenance)
+        BinaryRelation::from_links(self, provenance)
     }
 }

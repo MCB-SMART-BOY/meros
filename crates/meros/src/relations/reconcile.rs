@@ -1,7 +1,7 @@
 //! Opt-in set semantics for one exclusively managed binary schema.
 
 use crate::{
-    MerosError, Multiplicity, ObjectId, Provenance, StoreRead, TransactionWrite,
+    Links, MerosError, Multiplicity, ObjectId, Provenance, StoreRead, TransactionWrite,
     query::binding_pair,
 };
 use alloc::{borrow::ToOwned, vec, vec::Vec};
@@ -78,14 +78,14 @@ impl RelationChanges {
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct BinaryRelation<'a> {
-    schema: &'a str,
-    from: &'a str,
-    to: &'a str,
+    links: Links<'a>,
     provenance: Provenance,
 }
 
 /// A failed comparison or store operation. Propagate errors out of the
 /// enclosing transaction so that any earlier writes are rolled back.
+/// All edit operations check for an aborted transaction before inspecting
+/// the request, even if the edit would not change any records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReconcileError {
     Store(MerosError),
@@ -132,26 +132,25 @@ impl core::error::Error for ReconcileError {
 
 impl<'a> BinaryRelation<'a> {
     pub const fn new(schema: &'a str, from: &'a str, to: &'a str, provenance: Provenance) -> Self {
-        Self {
-            schema,
-            from,
-            to,
-            provenance,
-        }
+        Links::new(schema, from, to).managed(provenance)
+    }
+
+    pub(crate) const fn from_links(links: Links<'a>, provenance: Provenance) -> Self {
+        Self { links, provenance }
     }
 
     /// Check the registered schema even when it has no instances.
     /// Target types and application ownership are caller policies.
     pub fn validate_schema(&self, store: &impl StoreRead) -> Result<(), ReconcileError> {
         let schema = store
-            .schema(self.schema)
-            .ok_or_else(|| MerosError::SchemaNotFound(self.schema.to_owned()))?;
+            .schema(self.links.schema())
+            .ok_or_else(|| MerosError::SchemaNotFound(self.links.schema().to_owned()))?;
         let roles = schema.roles();
-        if self.from == self.to
+        let (from, to) = (self.links.source_role(), self.links.target_role());
+        if from == to
             || roles.len() != 2
             || !roles.iter().all(|r| {
-                (r.name() == self.from || r.name() == self.to)
-                    && r.multiplicity() == Multiplicity::ExactlyOne
+                (r.name() == from || r.name() == to) && r.multiplicity() == Multiplicity::ExactlyOne
             })
         {
             return Err(ReconcileError::InvalidRoles);
@@ -164,7 +163,7 @@ impl<'a> BinaryRelation<'a> {
     /// declaration too. This point read does not search for parallel edges.
     pub fn edge(&self, store: &impl StoreRead, relation: ObjectId) -> Result<Edge, ReconcileError> {
         let edge = self.read_edge(store, relation)?;
-        if store.relation_schema_of(relation) != Some(self.schema) {
+        if store.relation_schema_of(relation) != Some(self.links.schema()) {
             return Err(ReconcileError::InvalidBindings(relation));
         }
         Ok(edge)
@@ -176,8 +175,9 @@ impl<'a> BinaryRelation<'a> {
         relation: ObjectId,
     ) -> Result<Edge, ReconcileError> {
         let (origin, bindings) = store.bindings_with_provenance(relation)?;
-        let (source, target) = binding_pair(bindings, self.from, self.to)
-            .ok_or(ReconcileError::InvalidBindings(relation))?;
+        let (source, target) =
+            binding_pair(bindings, self.links.source_role(), self.links.target_role())
+                .ok_or(ReconcileError::InvalidBindings(relation))?;
         if origin != self.provenance {
             return Err(ReconcileError::ProvenanceMismatch(relation));
         }
@@ -224,7 +224,8 @@ impl<'a> BinaryRelation<'a> {
             }
             Ok((edge.target, relation))
         };
-        let mut existing = store.involving_role(self.schema, self.from, source)?;
+        let mut existing =
+            store.involving_role(self.links.schema(), self.links.source_role(), source)?;
         let Some(first) = existing.next() else {
             return Ok(wanted);
         };
@@ -282,13 +283,18 @@ impl<'a> BinaryRelation<'a> {
         source: ObjectId,
         target: ObjectId,
     ) -> Result<Edge, ReconcileError> {
-        let bindings = [(self.from, source), (self.to, target)];
+        let bindings = self.links.bindings(source, target);
+        tx.check_write()?;
         self.validate_schema(tx)?;
-        if tx.find_equivalent(self.schema, &bindings)?.is_some() {
+        if tx
+            .find_equivalent(self.links.schema(), &bindings)?
+            .is_some()
+        {
             return Err(ReconcileError::StalePair { source, target });
         }
-        let relation = tx
-            .insert_relation(self.schema, &bindings, self.provenance)?
+        let relation = self
+            .links
+            .insert_in(tx, source, target, self.provenance)?
             .object_id();
         Ok(Edge {
             relation,
@@ -305,10 +311,11 @@ impl<'a> BinaryRelation<'a> {
         source: ObjectId,
         target: ObjectId,
     ) -> Result<Edge, ReconcileError> {
+        tx.check_write()?;
         self.validate_schema(tx)?;
         let id = {
             let mut matches =
-                tx.equivalent_instances(self.schema, &[(self.from, source), (self.to, target)])?;
+                tx.equivalent_instances(self.links.schema(), &self.links.bindings(source, target))?;
             let first = matches
                 .next()
                 .ok_or(ReconcileError::StalePair { source, target })?;
@@ -330,6 +337,7 @@ impl<'a> BinaryRelation<'a> {
         source: ObjectId,
         targets: impl IntoIterator<Item = ObjectId>,
     ) -> Result<RelationChanges, ReconcileError> {
+        tx.check_write()?;
         let mut changes = RelationChanges::default();
         self.apply(tx, source, targets, &mut changes)?;
         Ok(changes)
@@ -353,12 +361,9 @@ impl<'a> BinaryRelation<'a> {
             changes.added.reserve(add.len());
         }
         for target in add {
-            let relation = tx
-                .insert_relation(
-                    self.schema,
-                    &[(self.from, source), (self.to, target)],
-                    self.provenance,
-                )?
+            let relation = self
+                .links
+                .insert_in(tx, source, target, self.provenance)?
                 .object_id();
             changes.added.push(Edge {
                 relation,
@@ -380,6 +385,7 @@ impl<'a> BinaryRelation<'a> {
         tx: &mut impl TransactionWrite,
         declarations: impl IntoIterator<Item = (ObjectId, I)>,
     ) -> Result<RelationChanges, ReconcileError> {
+        tx.check_write()?;
         let mut declarations = declarations.into_iter();
         let Some(first) = declarations.next() else {
             return Ok(RelationChanges::default());

@@ -126,10 +126,7 @@ impl Binary {
         if roles.len() != 2 || self.links.source_role() == self.links.target_role() {
             return Err(invalid("must declare exactly two distinct roles"));
         }
-        for (role, target) in [
-            (self.links.source_role(), &self.source),
-            (self.links.target_role(), &self.target),
-        ] {
+        for (role, target) in self.links.bindings(&self.source, &self.target) {
             let spec =
                 roles
                     .iter()
@@ -294,9 +291,7 @@ impl<S: StoreWrite> Model<S> {
         if matching.next().is_some() {
             return Err(MerosError::SchemaExists(links.schema().into()).into());
         }
-        if rel.links.source_role() != links.source_role()
-            || rel.links.target_role() != links.target_role()
-        {
+        if rel.links != links {
             return Err(ModelError::Schema {
                 schema: links.schema().into(),
                 reason: "does not match the requested direction",
