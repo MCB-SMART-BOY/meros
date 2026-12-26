@@ -96,6 +96,12 @@ pub fn capture(run: &str, plan: &[Case], scope: Scope) -> Result<Receipt> {
     if meta["workspace_root"].as_str().map(Path::new) != Some(root.as_path()) {
         return Err("start at the Meros workspace root".into());
     }
+    let evidence_target = Path::new(
+        meta["target_directory"]
+            .as_str()
+            .ok_or("missing Cargo target directory")?,
+    )
+    .join("meros-evidence");
     let mut targets = BTreeMap::new();
     for [p, t, path, test] in plan {
         targets
@@ -125,27 +131,26 @@ pub fn capture(run: &str, plan: &[Case], scope: Scope) -> Result<Receipt> {
             )
             .into());
         }
-        // Keep all selected targets together in this checkout. Preserve libtest's
-        // named output even when the caller usually disables capture.
+        // Respect Cargo's configured artifact root. Keep this suite separate
+        // from regular tests and preserve libtest's named output.
         let mut command = Command::new("cargo");
-        command.env_remove("RUST_TEST_NOCAPTURE").args([
-            "test",
-            "--locked",
-            "--quiet",
-            "--target-dir",
-            "target/meros-evidence",
-            "-p",
-            package,
-            "--test",
-            target,
-            "--",
-            "--format",
-            "pretty",
-            "--color",
-            "never",
-            "--test-threads",
-            "1",
-        ]);
+        command
+            .env_remove("RUST_TEST_NOCAPTURE")
+            .args(["test", "--locked", "--quiet", "--target-dir"])
+            .arg(&evidence_target)
+            .args([
+                "-p",
+                package,
+                "--test",
+                target,
+                "--",
+                "--format",
+                "pretty",
+                "--color",
+                "never",
+                "--test-threads",
+                "1",
+            ]);
         if scope == Scope::Exact {
             command.arg("--exact").args(tests);
         }

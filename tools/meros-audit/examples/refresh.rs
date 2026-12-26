@@ -54,11 +54,13 @@ struct Lab {
 }
 impl Lab {
     fn tool(&self, name: &str) -> Command {
-        Command::new(
+        let mut command = Command::new(
             self.target
                 .join("debug")
                 .join(format!("{name}{}", env::consts::EXE_SUFFIX)),
-        )
+        );
+        command.env("CARGO_TARGET_DIR", &self.target);
+        command
     }
 }
 

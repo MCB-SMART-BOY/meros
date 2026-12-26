@@ -65,7 +65,7 @@ cargo xtask run verify-evidence-76
 
 ## 核对依据
 
-- [采集器](src/capture.rs)按 Cargo 元数据复核包名、集成目标和源码相对路径，按目标分别执行 `cargo test --locked`，使用 `target/meros-evidence` 构建目录。普通主机配置，与工作区的全特性运行分开。要求 libtest 的 `pretty` 格式、无颜色和单测试线程。原计划执行六个完整目标，要求零筛除。扩展计划按目标把所选函数全名传给 `--exact`，允许筛除选集外的用例。选定测试没有运行时，读者根据清单报告缺项。具名行、汇总和退出码必须一致。编译出错或输出格式不符合预期时停止。只对可信的本地代码运行。
+- [采集器](src/capture.rs)按 Cargo 元数据复核包名、集成目标和源码相对路径，按目标分别执行 `cargo test --locked`，使用 Cargo 报告的构建目录中的 `meros-evidence` 子目录，默认是 `target/meros-evidence`，也支持单独指定 `CARGO_TARGET_DIR`。普通主机配置，与工作区的全特性运行分开。要求 libtest 的 `pretty` 格式、无颜色和单测试线程。原计划执行六个完整目标，要求零筛除。扩展计划按目标把所选函数全名传给 `--exact`，允许筛除选集外的用例。选定测试没有运行时，读者根据清单报告缺项。具名行、汇总和退出码必须一致。编译出错或输出格式不符合预期时停止。只对可信的本地代码运行。
 - [回执](src/receipt.rs)只有 `run`、`count`、`graph` 三个字段。`run` 是非空标签，`count` 是观察数。图使用 `meros-trial/1` 和 `urn:example:meros:test-observations:1`。`pass`、`fail`、`ignored` 都是关系，每条通过 `package`、`target`、`source`、`test` 四个角色分别引用同种类的名字。每个名字最多 512 字节，同类去重，必须被引用。全图最多 365 条记录。
 - 局部编号和行序均可变。读者按四个名字精确核对身份，拒绝未知测试、重复结果、悬空引用和错误数量。运行名相同不能证明来源、时间或源码相同，离线文件只适用于所记录的一次运行。验证现在的工作树请执行 `verify`。
 - 调整测试时一并审查 `cases.json` 和 `cases-extra.json`。保持已有编号的含义，若改动计划规模，同步更新 `PLANNED`、`EXTENDED`、测试及说明。请独立审查新增、移除和重命名的原因。运行后的名单不能自行决定原本应该执行什么。

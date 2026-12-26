@@ -220,7 +220,7 @@ fn binaries(lab: &Lab) -> Result<BTreeMap<String, String>> {
                 .into_owned()
         })
         .collect::<BTreeSet<_>>();
-    for entry in walkdir::WalkDir::new(lab.source.join("target/meros-evidence/debug")) {
+    for entry in walkdir::WalkDir::new(lab.target.join("meros-evidence/debug")) {
         let entry = entry?;
         if !entry.file_type().is_file() {
             continue;
