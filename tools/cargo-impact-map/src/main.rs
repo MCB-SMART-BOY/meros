@@ -4,7 +4,6 @@ mod delta;
 mod metadata;
 
 use meros_graph::{Delivery, Kind, Profile, Record, View};
-use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
@@ -89,43 +88,6 @@ fn validate(data: &Delivery) -> Result<View<'_>> {
         return Err("empty package selection".into());
     }
     Ok(view)
-}
-
-// Serde's BTreeMap accepts repeated keys. This narrow second check keeps
-// repeated role names from silently replacing an earlier reference.
-fn decode(bytes: &[u8]) -> Result<Delivery> {
-    #[derive(Deserialize)]
-    struct Row {
-        #[serde(rename = "roles")]
-        _roles: Option<Roles>,
-    }
-    #[derive(Deserialize)]
-    struct Objects {
-        #[serde(rename = "records")]
-        _records: Vec<Row>,
-    }
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    #[serde(untagged)]
-    enum Roles {
-        Root {
-            #[serde(rename = "root")]
-            _root: String,
-        },
-        Edge {
-            #[serde(rename = "from")]
-            _from: String,
-            #[serde(rename = "to")]
-            _to: String,
-            #[serde(rename = "alias")]
-            _alias: String,
-            #[serde(rename = "target")]
-            _target: String,
-        },
-    }
-    let data: Delivery = serde_json::from_slice(bytes)?;
-    let _: Objects = serde_json::from_slice(bytes)?;
-    Ok(data)
 }
 
 fn select(view: &View<'_>, query: &str, reverse: bool) -> Result<Delivery> {
@@ -249,7 +211,7 @@ fn run() -> Result<()> {
     } else if mode == "export" {
         serde_json::to_vec(&metadata::export(&input)?)?
     } else {
-        let data = decode(&input)?;
+        let data: Delivery = serde_json::from_slice(&input)?;
         let view = validate(&data)?;
         if mode == "list" || mode == "edges" {
             table(&view, mode == "edges")?.into_bytes()

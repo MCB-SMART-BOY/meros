@@ -2,7 +2,7 @@
 
 两次解析结果各有 188 个包和 372 条依赖，升级后还需要复核哪些调用方？`cargo-deny` 从 0.22.2 升到 0.22.3 时，四条 Windows 依赖换了目标版本。`windows-sys@0.61.2` 的反向可达范围从 21 个包降为 10 个，`0.52.0` 则从 6 个增到 18 个。两个版本都一直存在。单看包名和总数会遗漏这次变化。
 
-这个命令行工具从 `cargo metadata` 导出快照，之后可以离线查依赖、找调用方、比较两个版本。使用 crates.io 的 [meros-graph 0.1.0](https://crates.io/crates/meros-graph/0.1.0) 及其 `serde` 特性，拥有独立的源码树与锁文件。主机程序使用标准库。
+这个命令行工具从 `cargo metadata` 导出快照，之后可以离线查依赖、找调用方、比较两个版本。使用 crates.io 的 [meros-graph 0.1.1](https://crates.io/crates/meros-graph/0.1.1) 及其 `serde` 特性，拥有独立的源码树与锁文件。主机程序使用标准库。
 
 ## 安装与升级
 

@@ -1,8 +1,8 @@
 //! Compare the *observed* packages and relation instances in two snapshots.
 //! The sender must establish common package sources and comparable scopes.
 //! Local record IDs never leave the view in which they were resolved.
-use crate::{MAX_BYTES, Result, SNAPSHOT, decode, named, validate};
-use meros_graph::View;
+use crate::{MAX_BYTES, Result, SNAPSHOT, named, validate};
+use meros_graph::{Delivery, View};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -240,7 +240,7 @@ impl Write for Buffer {
 }
 
 pub fn compare(bytes: &[u8], query: &str) -> Result<Vec<u8>> {
-    // Preserve raw keys for decode's duplicate-role checks on both sides.
+    // Preserve raw keys for the graph decoder on both sides.
     let mut values =
         serde_json::Deserializer::from_slice(bytes).into_iter::<serde::de::IgnoredAny>();
     values.next().ok_or("expected old and new snapshots")??;
@@ -248,7 +248,7 @@ pub fn compare(bytes: &[u8], query: &str) -> Result<Vec<u8>> {
     if a.len() > MAX_BYTES as usize || b.trim_ascii_start().len() > MAX_BYTES as usize {
         return Err("snapshot exceeds 64 MiB".into());
     }
-    let (a, b) = (decode(a)?, decode(b)?);
+    let (a, b): (Delivery, Delivery) = (serde_json::from_slice(a)?, serde_json::from_slice(b)?);
     if a.contract != SNAPSHOT.contract || b.contract != SNAPSHOT.contract {
         return Err("diff requires two full snapshots".into());
     }
