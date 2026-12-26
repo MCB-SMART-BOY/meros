@@ -4,14 +4,26 @@
 //! (offline; never publishes).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use anyhow::{Context, ensure};
 use flate2::read::GzDecoder;
+use semver::Version;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use tar::Archive;
 
 use super::{Member, publishable_members};
+
+// Cargo's current and previous crates.io sparse index IDs and the Git index.
+// A registry mirror can have packages of the same name and version.
+const CRATES_IO: [&str; 3] = [
+    "index.crates.io-1949cf8c6b5b557f",
+    "index.crates.io-6f17d22bba15001f",
+    "github.com-1ecc6299db9ec823",
+];
 
 pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     let mut versions_only = false;
@@ -38,44 +50,41 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
         }
     }
 
-    let members = publishable_members(root)?;
-    let index_caches = registry_index_caches();
-    let cache_dirs = registry_cache_dirs();
+    audit(
+        &publishable_members(root)?,
+        &cargo_home().join("registry"),
+        &archive_dirs,
+        versions_only,
+    )
+}
+
+fn audit(
+    members: &[Member],
+    registry: &Path,
+    archive_dirs: &[PathBuf],
+    versions_only: bool,
+) -> Result<(), String> {
+    let cache_dirs = CRATES_IO.map(|id| registry.join("cache").join(id));
     let mut version_mismatches = 0usize;
     let mut versions_checked = 0usize;
     let mut drifted = 0usize;
     let mut checked = 0usize;
     let mut unverified = 0usize;
 
-    for member in &members {
-        let versions = published_versions(&member.name, &index_caches);
-        match versions {
-            None => println!(
-                "VERSION?   {} {}: local registry index cache missing",
-                member.name, member.version
-            ),
-            Some(versions) => {
-                versions_checked += 1;
-                if !versions.contains(&member.version) {
-                    version_mismatches += 1;
-                    println!(
-                        "VERSION!  {} {}: not in published versions {:?}",
-                        member.name, member.version, versions
-                    );
-                } else if versions.iter().max_by_key(|v| version_key(v)) != Some(&member.version) {
-                    version_mismatches += 1;
-                    println!(
-                        "VERSION!  {} {}: a newer published version exists",
-                        member.name, member.version
-                    );
-                } else {
-                    println!(
-                        "VERSION_OK {} {} (latest published)",
-                        member.name, member.version
-                    );
-                }
+    for member in members {
+        let checksum = match check_release(member, registry) {
+            Ok(checksum) => checksum,
+            Err(error) => {
+                version_mismatches += 1;
+                println!("VERSION!   {} {}: {error:#}", member.name, member.version);
+                continue;
             }
-        }
+        };
+        versions_checked += 1;
+        println!(
+            "VERSION_OK {} {} (latest non-yanked stable in crates.io cache)",
+            member.name, member.version
+        );
 
         if versions_only {
             continue;
@@ -95,7 +104,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
             continue;
         };
         checked += 1;
-        let differences = compare_crate(member, &archive)?;
+        let differences = compare_crate(member, &archive, &checksum)?;
         if differences.is_empty() {
             println!("OK         {} {}", member.name, member.version);
         } else {
@@ -108,11 +117,11 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     }
 
     println!(
-        "summary: {versions_checked} versions checked, {version_mismatches} version mismatches; archives: {checked} checked, {drifted} drifted, {unverified} unverified (local registry cache; no network)"
+        "summary: {versions_checked} versions verified, {version_mismatches} version errors; archives: {checked} checked, {drifted} drifted, {unverified} unverified (local crates.io cache; no network)"
     );
-    if version_mismatches > 0 || (!versions_only && drifted > 0) {
+    if version_mismatches > 0 || drifted > 0 || unverified > 0 {
         return Err(format!(
-            "published audit found {version_mismatches} version mismatch(es) and {drifted} source archive drift(s)"
+            "published audit found {version_mismatches} version error(s), {drifted} source drift(s), {unverified} missing archive(s)"
         ));
     }
     Ok(())
@@ -126,80 +135,98 @@ fn cargo_home() -> PathBuf {
     PathBuf::from(home).join(".cargo")
 }
 
-fn subdirs(path: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(path) else {
-        return Vec::new();
-    };
-    entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .collect()
+#[derive(Deserialize, PartialEq)]
+struct IndexEntry {
+    name: String,
+    vers: String,
+    yanked: bool,
+    cksum: String,
 }
 
-fn registry_cache_dirs() -> Vec<PathBuf> {
-    subdirs(&cargo_home().join("registry").join("cache"))
-}
-
-fn registry_index_caches() -> Vec<PathBuf> {
-    subdirs(&cargo_home().join("registry").join("index"))
-        .into_iter()
-        .map(|dir| dir.join(".cache"))
-        .filter(|path| path.is_dir())
-        .collect()
-}
-
-fn published_versions(name: &str, caches: &[PathBuf]) -> Option<Vec<String>> {
-    if name.len() < 4 {
-        return None;
+// Cargo cache v3 has a five-byte header, a NUL-terminated revision, then
+// alternating NUL-terminated version strings and JSON index entries.
+fn read_cache(
+    raw: &[u8],
+    name: &str,
+    releases: &mut BTreeMap<Version, IndexEntry>,
+) -> anyhow::Result<()> {
+    ensure!(raw.first() == Some(&3), "unsupported Cargo index cache");
+    let records = raw
+        .get(5..)
+        .and_then(|bytes| bytes.strip_suffix(&[0]))
+        .context("truncated Cargo index cache")?;
+    let mut fields = records.split(|&b| b == 0).skip(1).peekable();
+    ensure!(fields.peek().is_some(), "empty Cargo index cache");
+    while let Some(version) = fields.next() {
+        let entry: IndexEntry =
+            serde_json::from_slice(fields.next().context("missing index entry")?)?;
+        ensure!(
+            entry.name == name && entry.vers.as_bytes() == version,
+            "index name or version mismatch"
+        );
+        ensure!(
+            entry.cksum.len() == 64 && entry.cksum.bytes().all(|b| b.is_ascii_hexdigit()),
+            "invalid index checksum"
+        );
+        let version = Version::parse(&entry.vers)?;
+        ensure!(
+            releases.get(&version).is_none_or(|old| old == &entry),
+            "conflicting cached entries for {name} {version}"
+        );
+        releases.insert(version, entry);
     }
+    Ok(())
+}
+
+fn check_release(member: &Member, registry: &Path) -> anyhow::Result<String> {
+    let name = &member.name;
+    ensure!(
+        name.is_ascii() && name.len() >= 4,
+        "unsupported release name"
+    );
     let relative = Path::new(&name[..2]).join(&name[2..4]).join(name);
-    for cache in caches {
-        let path = cache.join(&relative);
-        let Ok(raw) = fs::read(&path) else {
-            continue;
-        };
-        let needle = b"\"vers\":\"";
-        let mut versions = Vec::new();
-        let mut index = 0usize;
-        while let Some(offset) = raw[index..]
-            .windows(needle.len())
-            .position(|window| window == needle)
-        {
-            let start = index + offset + needle.len();
-            let Some(end) = raw[start..].iter().position(|&byte| byte == b'"') else {
-                break;
-            };
-            if let Ok(version) = std::str::from_utf8(&raw[start..start + end]) {
-                versions.push(version.to_owned());
-            }
-            index = start + end + 1;
+    let mut releases = BTreeMap::new();
+    for id in CRATES_IO {
+        let path = registry
+            .join("index")
+            .join(id)
+            .join(".cache")
+            .join(&relative);
+        match fs::read(&path) {
+            Ok(raw) => read_cache(&raw, name, &mut releases)
+                .with_context(|| format!("parse {}", path.display()))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
         }
-        if !versions.is_empty() {
-            return Some(versions);
-        }
-        return None;
     }
-    None
+    ensure!(!releases.is_empty(), "crates.io index cache missing");
+    let (_, latest) = releases
+        .into_iter()
+        .filter(|(v, entry)| v.pre.is_empty() && !entry.yanked)
+        .max_by(|(a, _), (b, _)| a.cmp_precedence(b))
+        .context("no non-yanked stable release in crates.io cache")?;
+    ensure!(
+        member.version == latest.vers,
+        "expected latest non-yanked stable release {} from crates.io cache",
+        latest.vers
+    );
+    Ok(latest.cksum)
 }
 
-fn version_key(version: &str) -> Vec<u64> {
-    version
-        .split('.')
-        .map(|part| {
-            part.chars()
-                .take_while(|ch| ch.is_ascii_digit())
-                .collect::<String>()
-                .parse::<u64>()
-                .unwrap_or(0)
-        })
-        .collect()
-}
-
-fn compare_crate(member: &Member, archive_path: &Path) -> Result<Vec<String>, String> {
-    let file = File::open(archive_path)
-        .map_err(|error| format!("open {}: {error}", archive_path.display()))?;
-    let decoder = GzDecoder::new(file);
+fn compare_crate(
+    member: &Member,
+    archive_path: &Path,
+    checksum: &str,
+) -> Result<Vec<String>, String> {
+    let bytes = fs::read(archive_path)
+        .map_err(|error| format!("read {}: {error}", archive_path.display()))?;
+    if !format!("{:x}", Sha256::digest(&bytes)).eq_ignore_ascii_case(checksum) {
+        return Err(format!(
+            "SHA-256 differs from crates.io index for {}",
+            archive_path.display()
+        ));
+    }
+    let decoder = GzDecoder::new(bytes.as_slice());
     let mut archive = Archive::new(decoder);
     let top = format!("{}-{}", member.name, member.version);
     let mut archived: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
@@ -276,4 +303,112 @@ fn collect_rust_files(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::{Compression, write::GzEncoder};
+
+    fn graph(dir: &Path, version: &str) -> Member {
+        Member {
+            name: "meros-graph".into(),
+            version: version.into(),
+            dir: dir.to_owned(),
+        }
+    }
+
+    fn index(dir: &Path, id: &str, versions: &[(&str, bool)], checksum: &str) -> PathBuf {
+        let path = dir.join("index").join(id).join(".cache/me/ro/meros-graph");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut cache = b"\x03\x02\0\0\0etag: test\0".to_vec();
+        for (version, yanked) in versions {
+            cache.extend_from_slice(version.as_bytes());
+            cache.push(0);
+            let entry = serde_json::json!({
+                "name": "meros-graph", "vers": version, "yanked": yanked, "cksum": checksum,
+                "deps": [{"name": "other", "vers": "99.0.0"}]
+            });
+            serde_json::to_writer(&mut cache, &entry).unwrap();
+            cache.push(0);
+        }
+        fs::write(&path, cache).unwrap();
+        path
+    }
+
+    #[test]
+    fn compare_stable_semver_across_official_caches_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let checksum = "a".repeat(64);
+        index(dir, "unrelated", &[("5.0.0", false)], &checksum);
+        assert!(audit(&[graph(dir, "5.0.0")], dir, &[], true).is_err());
+        index(dir, CRATES_IO[0], &[("0.1.9", false)], &checksum);
+        index(
+            dir,
+            CRATES_IO[1],
+            &[
+                ("0.1.10", false),
+                ("0.1.10-rc.1", false),
+                ("0.1.11", true),
+                ("2.0.0-alpha", false),
+            ],
+            &checksum,
+        );
+        audit(&[graph(dir, "0.1.10")], dir, &[], true).unwrap();
+        for v in ["0.1.9", "0.1.11", "2.0.0-alpha", "0.1.12"] {
+            assert!(audit(&[graph(dir, v)], dir, &[], true).is_err(), "{v}");
+        }
+    }
+
+    #[test]
+    fn missing_truncated_or_conflicting_evidence_cannot_pass() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let members = [graph(dir, "0.1.1")];
+        let checksum = "a".repeat(64);
+        assert!(audit(&members, dir, &[], true).is_err());
+        index(dir, CRATES_IO[0], &[("0.1.1", false)], &checksum);
+        audit(&members, dir, &[], true).unwrap();
+        assert!(audit(&members, dir, &[], false).is_err());
+        let path = index(dir, CRATES_IO[1], &[("0.1.1", true)], &checksum);
+        assert!(audit(&members, dir, &[], true).is_err());
+        fs::write(path, b"\x03\x02\0\0\0etag: test\x000.1.1\0{").unwrap();
+        assert!(audit(&members, dir, &[], true).is_err());
+    }
+
+    #[test]
+    fn require_matching_archive_checksum_and_local_sources() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let members = [graph(dir, "0.1.1")];
+        let source = b"pub struct Graph;\n";
+        fs::create_dir(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), source).unwrap();
+        let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(source.len() as u64);
+        archive
+            .append_data(&mut header, "meros-graph-0.1.1/src/lib.rs", &source[..])
+            .unwrap();
+        let bytes = archive.into_inner().unwrap().finish().unwrap();
+        let checksum = format!("{:x}", Sha256::digest(&bytes));
+        index(dir, CRATES_IO[0], &[("0.1.1", false)], &checksum);
+        let archives = [dir.to_owned()];
+        let path = dir.join("meros-graph-0.1.1.crate");
+        fs::write(&path, bytes).unwrap();
+        audit(&members, dir, &archives, false).unwrap();
+        fs::write(dir.join("src/lib.rs"), b"").unwrap();
+        assert!(
+            audit(&members, dir, &archives, false)
+                .unwrap_err()
+                .contains("1 source drift")
+        );
+        fs::write(path, b"different archive").unwrap();
+        assert!(
+            audit(&members, dir, &archives, false)
+                .unwrap_err()
+                .contains("SHA-256")
+        );
+    }
 }

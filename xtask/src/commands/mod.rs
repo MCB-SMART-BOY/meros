@@ -26,10 +26,13 @@ fn publishable_members(root: &Path) -> Result<Vec<Member>, String> {
         .and_then(toml::Value::as_array)
         .ok_or_else(|| "workspace.members missing from root Cargo.toml".to_string())?;
     let mut out = Vec::new();
+    // The graph crate ships independently of the root Cargo workspace.
+    let members = members
+        .iter()
+        .map(|m| m.as_str())
+        .chain([Some("tools/meros-proto/graph")]);
     for member in members {
-        let member = member
-            .as_str()
-            .ok_or_else(|| "workspace member must be a string".to_string())?;
+        let member = member.ok_or_else(|| "workspace member must be a string".to_string())?;
         let dir = root.join(member);
         let manifest: toml::Value = toml::from_str(
             &fs::read_to_string(dir.join("Cargo.toml"))

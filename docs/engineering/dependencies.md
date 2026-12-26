@@ -42,7 +42,7 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 [持续失败固件](../../tools/meros-virt/README.md#endurance)的 `endurance` 依赖 `joint`。`cargo xtask smoke firmware-endurance` 另用 RISC-V 指令计数器和 QEMU `-icount`，常规计算库不读取这些计数。
 
-[libmeros 的 CI](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.2/.github/workflows/ci.yml)和发行版本由独立仓库维护。本工作区的 `xtask` 通过使用方验证实际选中的版本。修改另一份本地 `libmeros` 源码不会改变本仓库的依赖。要试用两份库的本地改动，在升级调用方的锁文件前运行[候选版本验证](verification.md#candidates)。临时目录、Cargo 构建消息解析和错误上下文由 `xtask` 的 `tempfile`、`serde_json` 与 `anyhow` 提供。两种使用入口见[选库指南](../guides/library-choice.md)。
+[libmeros 的 CI](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.2/.github/workflows/ci.yml)和发行版本由独立仓库维护。本工作区的 `xtask` 通过使用方验证实际选中的版本。修改另一份本地 `libmeros` 源码不会改变本仓库的依赖。要试用两份库的本地改动，在升级调用方的锁文件前运行[候选版本验证](verification.md#candidates)。临时目录、Cargo 构建消息解析和错误上下文由 `xtask` 的 `tempfile`、`serde_json` 与 `anyhow` 提供。离线发行核对只在 `xtask` 引入 `semver` 和 `sha2`，分别用于稳定版本排序和校验归档。两种使用入口见[选库指南](../guides/library-choice.md)。
 
 在[更小的只读接口提案](../proposals/libmeros.md#host)中，借用式操作先检查能否只用 Rust `core`，需要动态内存的实现再使用 `alloc`。带 `std` 的宿主按需接入工作线程、文件、管道和其他系统能力。先分别编译和测试这些组合，避免宿主或测试依赖掩盖计算库对 `std` 的需求。
 

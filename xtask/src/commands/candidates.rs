@@ -12,7 +12,7 @@ use std::{
 
 const HELP: &str = "cargo xtask candidates --projects DIR --before REF --after REF [--dry-run]
   Compare three trusted consumer checkouts using their locked registry dependencies
-  and local libmeros + meros. Use two Meros revisions with conflicting version facts.
+  and local libmeros + meros + meros-dag. Use two Meros revisions with conflicting version facts.
   Linux only. Source checkouts and their lockfiles are never patched.";
 const APPS: [&str; 3] = ["meros-repo-index", "meros-collections", "mcbtodo"];
 const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
@@ -66,7 +66,8 @@ fn cargo(dir: &Path) -> Command {
     cmd
 }
 
-// Allow only the two proposed version changes and the necessary DAG source change.
+// Erase only the version and source of the three candidate packages.
+// Dependency lists (including those of the candidates) must still agree.
 fn invariant_lock(text: &str, local: bool) -> Result<toml::Value> {
     let mut lock: toml::Value = toml::from_str(text)?;
     let packages = lock
@@ -90,9 +91,8 @@ fn invariant_lock(text: &str, local: bool) -> Result<toml::Value> {
                 "{name} not locked to crates.io"
             );
         }
-        if name != "meros-dag" {
-            entry.remove("version");
-        }
+        let version = entry.remove("version").context("missing locked version")?;
+        semver::Version::parse(version.as_str().context("invalid locked version")?)?;
     }
     Ok(lock)
 }
@@ -114,7 +114,7 @@ fn patch(dir: &Path, sources: &Sources) -> Result<()> {
     run_checked(&mut update)?;
     ensure!(
         invariant_lock(&fs::read_to_string(lock)?, true)? == original,
-        "dependencies changed outside the two candidates and the DAG source"
+        "dependencies changed outside the three candidate versions and sources"
     );
     Ok(())
 }
@@ -136,7 +136,7 @@ struct Target {
 struct Build {
     bin: PathBuf,
     settings: BTreeMap<String, (String, Vec<String>)>,
-    dag: PathBuf,
+    paths: BTreeMap<String, PathBuf>,
 }
 
 fn build(app: &str, dir: &Path, target: &Path, local: Option<&Sources>) -> Result<Build> {
@@ -165,7 +165,7 @@ fn build(app: &str, dir: &Path, target: &Path, local: Option<&Sources>) -> Resul
     )?;
     let mut settings = BTreeMap::new();
     let mut executable = None;
-    let mut dag = None;
+    let mut paths = BTreeMap::new();
     for line in stream.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
         let message: serde_json::Value = serde_json::from_slice(line)?;
         if message["reason"] != "compiler-artifact" {
@@ -198,9 +198,7 @@ fn build(app: &str, dir: &Path, target: &Path, local: Option<&Sources>) -> Resul
                 item.package_id
             );
         }
-        if name == "meros-dag" {
-            dag = Some(path);
-        }
+        paths.insert(name.clone(), path);
         println!("{app}: {} features={:?}", item.package_id, item.features);
         ensure!(
             settings
@@ -213,8 +211,55 @@ fn build(app: &str, dir: &Path, target: &Path, local: Option<&Sources>) -> Resul
     Ok(Build {
         bin: executable.context("missing executable")?,
         settings,
-        dag: dag.context("missing DAG")?,
+        paths,
     })
+}
+
+// A version bump alone is not evidence of a new implementation. Compare
+// just the actual library source trees and report that scope explicitly.
+fn report_change(name: &str, registry: &Path, local: &Path) -> Result<()> {
+    let version = |dir: &Path| -> Result<semver::Version> {
+        ensure!(
+            !dir.join("build.rs").try_exists()?,
+            "unexpected {name} build script"
+        );
+        let manifest: toml::Value = toml::from_str(&fs::read_to_string(dir.join("Cargo.toml"))?)?;
+        let pkg = manifest.get("package").context("missing package")?;
+        ensure!(
+            pkg.get("name").and_then(toml::Value::as_str) == Some(name),
+            "wrong candidate for {name}"
+        );
+        Ok(pkg
+            .get("version")
+            .and_then(toml::Value::as_str)
+            .context("missing package version")?
+            .parse()?)
+    };
+    let (old, new) = (version(registry)?, version(local)?);
+    ensure!(
+        !new.cmp_precedence(&old).is_lt(),
+        "{name} downgrade: {old} -> {new}"
+    );
+    let status = Command::new("git")
+        .args(["diff", "--no-index", "--no-ext-diff", "--quiet", "--"])
+        .arg(registry.join("src"))
+        .arg(local.join("src"))
+        .status()?;
+    let changed = match status.code() {
+        Some(0) => false,
+        Some(1) => true,
+        _ => bail!("cannot compare {name} sources: {status}"),
+    };
+    println!("{name}: {old} -> {new}, src/ changed={changed}");
+    if name == "meros-dag" && old == new {
+        ensure!(
+            !changed
+                && fs::read(local.join("Cargo.toml"))?
+                    == fs::read(registry.join("Cargo.toml.orig"))?,
+            "same-version DAG differs from registry, bump meros-dag to test a new implementation"
+        );
+    }
+    Ok(())
 }
 
 fn compare(
@@ -230,22 +275,9 @@ fn compare(
     let dir = work.join("consumer");
     snapshot(&repo, &dir)?;
     let registry = build(app, &dir, &work.join("registry"), None)?;
-    let dag = &sources["meros-dag"];
-    ensure!(
-        !dag.join("build.rs").try_exists()? && !registry.dag.join("build.rs").try_exists()?,
-        "unexpected DAG build script"
-    );
-    // The local facade depends on meros-dag by path. Keep this control fixed.
-    ensure!(
-        fs::read(dag.join("Cargo.toml"))? == fs::read(registry.dag.join("Cargo.toml.orig"))?,
-        "DAG manifest differs from registry"
-    );
-    run_checked(
-        Command::new("git")
-            .args(["diff", "--no-index", "--exit-code", "--"])
-            .arg(registry.dag.join("src"))
-            .arg(dag.join("src")),
-    )?;
+    for (&name, local) in sources {
+        report_change(name, &registry.paths[name], local)?;
+    }
     patch(&dir, sources)?;
     let candidate = build(app, &dir, &work.join("candidate"), Some(sources))?;
     ensure!(
@@ -365,7 +397,7 @@ mod tests {
     fn lock(local: bool) -> String {
         let mut text = "version = 4\n".to_owned();
         for name in ["meros", "libmeros", "meros-dag", "unrelated"] {
-            let version = if local && matches!(name, "meros" | "libmeros") {
+            let version = if local && name != "unrelated" {
                 "1.0.1"
             } else {
                 "1.0.0"
@@ -383,13 +415,45 @@ mod tests {
         let expected = invariant_lock(&lock(false), false).unwrap();
         let proposed = lock(true);
         assert_eq!(invariant_lock(&proposed, true).unwrap(), expected);
-        for name in ["unrelated", "meros-dag"] {
-            let drift = proposed.replace(
-                &format!("'{name}'\nversion = '1.0.0'"),
-                &format!("'{name}'\nversion = '1.0.2'"),
-            );
-            assert_ne!(invariant_lock(&drift, true).unwrap(), expected);
+        let drift = proposed.replace(
+            "'unrelated'\nversion = '1.0.0'",
+            "'unrelated'\nversion = '1.0.2'",
+        );
+        assert_ne!(invariant_lock(&drift, true).unwrap(), expected);
+        let new_dep = proposed.replace(
+            "name = 'meros-dag'",
+            "name = 'meros-dag'\ndependencies = ['unrelated']",
+        );
+        assert_ne!(invariant_lock(&new_dep, true).unwrap(), expected);
+    }
+
+    #[test]
+    fn dag_source_changes_require_a_new_candidate_version() {
+        let registry = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+        let manifest = "[package]\nname = 'meros-dag'\nversion = '0.1.1'\n";
+        for dir in [registry.path(), local.path()] {
+            fs::create_dir(dir.join("src")).unwrap();
+            fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+            fs::write(dir.join("src/lib.rs"), "pub fn old() {}").unwrap();
         }
+        fs::write(registry.path().join("Cargo.toml.orig"), manifest).unwrap();
+        let check = || report_change("meros-dag", registry.path(), local.path());
+        check().unwrap();
+        fs::write(local.path().join("src/lib.rs"), "pub fn new() {}").unwrap();
+        assert!(check().is_err());
+        fs::write(
+            local.path().join("Cargo.toml"),
+            manifest.replace("0.1.1", "0.1.2"),
+        )
+        .unwrap();
+        check().unwrap();
+        fs::write(
+            local.path().join("Cargo.toml"),
+            manifest.replace("0.1.1", "0.1.0"),
+        )
+        .unwrap();
+        assert!(check().is_err());
     }
 
     #[test]

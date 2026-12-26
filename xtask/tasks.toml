@@ -95,6 +95,11 @@ description = "Test the offline obligation audit and collection tools"
 argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--all-targets"]
 effect = "read-only"
 
+[tasks.shared-membership]
+description = "Check managed writes, overlapping scopes and queued withdrawal"
+argv = ["cargo", "test", "--locked", "-p", "meros", "--features", "runtime", "--test", "shared_membership", "--test", "managed_writes"]
+effect = "read-only"
+
 [tasks.core-dependency-boundary]
 description = "Verify licenses, trademark policy and the shared crates.io libmeros dependency"
 argv = ["cargo", "test", "--locked", "-q", "-p", "xtask", "--test", "boundaries"]
@@ -566,6 +571,21 @@ description = "Test meros-graph without the host facade, including its published
 argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-proto/graph/Cargo.toml"]
 effect = "read-only"
 
+[tasks.graph-serde]
+description = "Test standalone graph with serialization and no std feature"
+argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-proto/graph/Cargo.toml", "--features", "serde"]
+effect = "read-only"
+
+[tasks.graph-std]
+description = "Test standalone graph with std and no serialization feature"
+argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-proto/graph/Cargo.toml", "--features", "std"]
+effect = "read-only"
+
+[tasks.graph-all]
+description = "Test the complete standalone graph feature set"
+argv = ["cargo", "test", "--locked", "--manifest-path", "tools/meros-proto/graph/Cargo.toml", "--all-features"]
+effect = "read-only"
+
 [tasks.package-graph]
 description = "Verify the independent meros-graph archive without uploading it"
 argv = ["cargo", "package", "--locked", "--allow-dirty", "--manifest-path", "tools/meros-proto/graph/Cargo.toml"]
@@ -581,7 +601,7 @@ tasks = ["model-contracts", "example-keyed", "example-handoff", "example-recover
 
 [profiles.quick]
 description = "Fast feedback on contracts, dependency boundaries and the live consumer"
-tasks = ["format", "core-dependency-boundary", "dependency-graph", "relation-identity", "dag-edits", "derivation-reference", "evidence-index"]
+tasks = ["format", "core-dependency-boundary", "dependency-graph", "shared-membership", "relation-identity", "dag-edits", "derivation-reference", "evidence-index"]
 
 [profiles.ci]
 description = "Complete behavior, module, consumer and engineering checks"
@@ -616,6 +636,9 @@ tasks = [
     "harness",
     "proto-tests",
     "graph-tests",
+    "graph-serde",
+    "graph-std",
+    "graph-all",
     "fallible-store-tests",
     "evidence-tests",
     "audit-tests",

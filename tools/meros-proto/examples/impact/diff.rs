@@ -7,7 +7,7 @@ use std::{fs, path::PathBuf};
 pub(super) fn check() -> Result<()> {
     let app = PathBuf::from(
         std::env::var_os("CARGO_IMPACT_MAP_DIR")
-            .ok_or("point CARGO_IMPACT_MAP_DIR at the extracted cargo-impact-map 0.2.0 source")?,
+            .ok_or("point CARGO_IMPACT_MAP_DIR at the extracted cargo-impact-map 0.2.x source")?,
     );
     for (old, new, platform, versions, retained) in [
         ("0.20.2", "0.21.0", "", 112, 129),

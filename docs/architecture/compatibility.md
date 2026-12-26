@@ -6,7 +6,7 @@
 
 如果只想在自己的程序里查任务，用 [meros](../../crates/meros/README.md) 就够了，按[入门练习](../guides/getting-started.md)跑一遍。本页给要替换组件、核对版本或判断测试覆盖范围的人用。看懂上面的例子就可以开始查表；实现新组件需要熟悉 Rust 的接口（trait）和泛型。
 
-[当前包版本](#当前源码中的包版本)列出根工作区的四个公开包。[锁文件](../../Cargo.lock)中还有一个由独立仓库发布的计算库 [`libmeros 0.1.2`](https://crates.io/crates/libmeros/0.1.2)。应用入口、兼容入口和一致性测试共用它的存储、编号、错误和接口。选依赖见[选库指南](../guides/library-choice.md)，设计依据见[模块取舍](../engineering/architecture.md#modules)。
+[当前包版本](#当前源码中的包版本)列出根工作区的四个公开包和独立发布的图包。[锁文件](../../Cargo.lock)中还有一个由独立仓库发布的计算库 [`libmeros 0.1.2`](https://crates.io/crates/libmeros/0.1.2)。应用入口、兼容入口和一致性测试共用它的存储、编号、错误和接口。选依赖见[选库指南](../guides/library-choice.md)，设计依据见[模块取舍](../engineering/architecture.md#modules)。
 
 **这里的兼容性指库内组件。** 模块可以替换、库能在某个平台运行、两个程序能互读，分别需要不同证据。
 
@@ -165,6 +165,7 @@ cargo test --locked -p meros-conformance --test composition
 | `meros-core` | 0.5.0 | Composition 1.0 | `composition.default` |
 | `meros-conformance` | 0.4.0 | Conformance 1.0 | `conformance.store`, `conformance.module` |
 | `meros` | 0.4.5 | Facade 1.0 | `facade.default` |
+| `meros-graph` | 0.1.0 | 具名记录与引用闭包，独立图包 | 默认 `no_std + alloc`，可选 `std`、`serde` |
 
 ### 从旧接口升级时查什么？
 

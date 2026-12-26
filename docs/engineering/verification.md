@@ -57,7 +57,7 @@ cargo xtask replay --projects .. --before v0.4.2 --after v0.4.3 \
 <a id="candidates"></a>
 ## 发布前用三个调用方验证本地库
 
-在**升级下游锁文件之前**运行。基线取自每个调用方当前的 `Cargo.lock`。先用同一份应用源码构建锁定的 crates.io 版本，再换入本地 `libmeros` 和 `meros`。无需预先安装旧版程序。
+在**升级下游锁文件之前**运行。基线取自每个调用方当前的 `Cargo.lock`。先用同一份应用源码构建锁定的 crates.io 版本，再换入本地 `libmeros`、`meros` 和 `meros-dag`。无需预先安装旧版程序。
 
 在 Linux 上准备 Rust、Git、tar 及各应用的构建依赖。使用可信的五个 Git 工作区，目录并列，保留 Meros 的这两个标签。使用带有回放入口的 [索引工具 0.2.3](https://github.com/MCB-SMART-BOY/meros-repo-index/tree/v0.2.3)、[集合工具 0.1.2](https://github.com/MCB-SMART-BOY/meros-collections/tree/v0.1.2)、[mcbtodo 0.7.4](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.7.4) 或兼容源码。进入 `meros`，将 `--projects` 指向包含另四个目录的父目录。
 
@@ -67,7 +67,7 @@ cargo xtask candidates --projects .. --before v0.4.2 --after v0.4.3
 
 - `--before` 和 `--after` 指定两个工具要读取的 Git 数据。任务先把它们固定为不同的提交。选择有同键事实冲突的版本，才能验证拒绝错误合并。加 `--dry-run` 只检查输入路径和引用。
 - [任务实现](../../xtask/src/commands/candidates.rs)逐个复制调用方已跟踪和未被忽略的未跟踪文件。运行期间保持源码不变。两个构建各用独立的目标目录，只有临时副本会追加 `[patch.crates-io]` 并离线更新锁文件。候选版本必须满足现有版本约束，所需依赖应已缓存。
-- 本地 `meros` 通过路径引用 `meros-dag`，mcbtodo 也直接使用它。先核对已发行 DAG 的原始清单和源码，再让两者使用同一份本地 DAG。DAG 版本不变。任务读取 Cargo 的实际构建消息，核对二进制用到的这三个库的来源、Rust 版次和特性。发现重复版本、未生效的补丁、无关的锁文件变动或三个库的构建特性变化时，任务会报错。
+- 本地 `meros` 通过路径引用 `meros-dag`，mcbtodo 也直接使用它。两者必须使用同一份本地 DAG。任务分别报告三个库的锁定版本、候选版本和 `src/` 目录是否有变化。拒绝降级。DAG 同版时仍须核对原始清单和源码，测试修改过的 DAG 要先提高包版本。只有版本号变化时，按同一实现复跑记录。任务读取 Cargo 的实际构建消息，核对二进制用到的这三个库的来源、Rust 版次和特性。发现重复版本、未生效的补丁、无关的锁文件变动或三个库的构建特性变化时，任务会报错。
 - 两侧都运行调用方测试，再把构建出的程序交给各自的 `xtask replay`。索引和集合工具通过 `--bin` 选择程序，索引还用 `--out` 导出文件。mcbtodo 在隔离目录中分别运行两份程序。
 
 ### 首次对照结果
@@ -234,6 +234,8 @@ Cargo 把一起构建和测试的一组包叫作工作区。[根工作区](../..
 
 [v0.3.0 的 CI](https://github.com/MCB-SMART-BOY/meros/actions/runs/50301927587)对应发布提交 `96ba0c6`。发布核验中，全特性工作区有 250 项通过、4 项默认忽略，后者另在 release 模式通过。复查时以当前提交、特性和命令为准。
 
-`cargo xtask published-audit --versions-only` 使用本地 registry 索引。比较源文件要有对应版本的归档，必要时通过 `--archive-dir` 提供已校验的文件。2026-12-17 对旧发布包的比较得到 11 项相同、7 项差异，彼时 `meros 0.2.0` 尚无新的 prelude。该结果只适用于当时的源码与归档。
+`cargo xtask published-audit --versions-only` 在本地 crates.io 索引缓存中核对五个包的最新稳定版本，忽略预发行和已撤下版本。完整的 `cargo xtask published-audit` 还会按索引里的 SHA-256 核对各个 `.crate` 文件，再逐字节比较 `src/` 下的 Rust 源文件。可用 `--archive-dir` 提供下载的归档。缺少所需索引或归档、条目冲突或内容不同都会报错。这项离线检查适合在发布后刷新官方索引并下载归档后执行。它无法证明缓存新鲜，也不比较清单、说明和示例。
+
+2026-12-17 对旧发布包的比较得到 11 项相同、7 项差异，彼时 `meros 0.2.0` 尚无新的 prelude。该结果只适用于当时的源码与归档。
 
 [CI 定义](../../.github/workflows/ci.yml) · [早期发布验收](../archive/evidence/v0.1-release-gate.md) · [跨领域验证](../archive/evidence/m-009-cross-domain-validation.md) · [文档目录](../README.md)

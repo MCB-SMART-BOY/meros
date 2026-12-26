@@ -39,12 +39,13 @@ struct Node {
 }
 
 fn invoke(args: &[&str], bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut child = Command::new("cargo-impact-map")
+    let bin = std::env::var_os("CARGO_IMPACT_MAP_BIN").unwrap_or_else(|| "cargo-impact-map".into());
+    let mut child = Command::new(&bin)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("install cargo-impact-map on PATH for this experiment: {e}"))?;
+        .map_err(|e| format!("cannot run {bin:?} (set CARGO_IMPACT_MAP_BIN or PATH): {e}"))?;
     let sent = child.stdin.take().unwrap().write_all(bytes);
     let output = child.wait_with_output()?;
     sent?;
