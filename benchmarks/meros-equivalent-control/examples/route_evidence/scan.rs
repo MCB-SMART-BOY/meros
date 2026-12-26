@@ -152,16 +152,20 @@ impl<S: StoreRead + ?Sized> QueryEngine<S> for ScanQuery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meros_conformance::{SnapshotStore, run_query_conformance};
+    use meros_conformance::{SnapshotStore, run_declared_query_conformance};
     use meros_core::{Multiplicity, Provenance, RoleTarget, Store};
 
     #[test]
     fn replacement_passes_the_public_suite_on_two_backends() {
         for report in [
-            run_query_conformance::<Store, ScanQuery>(),
-            run_query_conformance::<SnapshotStore, ScanQuery>(),
+            run_declared_query_conformance::<Store, ScanQuery>(),
+            run_declared_query_conformance::<SnapshotStore, ScanQuery>(),
         ] {
-            assert!(report.is_success(), "{:?}", report.failed);
+            assert!(
+                report.passed_all(&["query_contract_and_error_ordering"]),
+                "{report:?}"
+            );
+            assert!(report.skipped.is_empty());
             assert_eq!(report.passed, ["query_contract_and_error_ordering"]);
         }
     }

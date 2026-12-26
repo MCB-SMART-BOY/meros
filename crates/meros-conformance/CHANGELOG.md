@@ -1,5 +1,12 @@
 # Changelog — meros-conformance
 
+## 0.4.1
+
+- Keep the 0.4 report fields and existing suite signatures. `implementation` now names the selected Rust type and its backend where applicable. `skipped` lists omitted checks with reasons. Empty and contradictory reports fail. Use `passed_all` with a fixed check list for CI.
+- Add `run_declared_query_conformance` to validate a query engine's own declaration. The original entry point still accepts engines without `CapabilityProvider`. The transitive derivation suite rejects missing profiles and premature errors.
+- Check parallel incoming relations, both derivation inputs, rollback of products and lineage, hot and cold dynamic scopes, failed commits and codec export guards. The Store and Transaction reports gain a first-error check. The Codec report gains an export guard check.
+- Fix `SnapshotStore` transaction visibility, counter exhaustion, recovery bounds, typed access, scope validation and self-reference blocking. The snapshot format stays at CSR v1. Use `libmeros` 0.1.3 or later in the 0.1 line for closure transactions that preserve the first write error.
+
 ## 0.4.0
 
 - Use the same registry `libmeros 0.1` traits as meros 0.4 and meros-core 0.5. Keep the independent snapshot test backend.

@@ -9,25 +9,220 @@ use composition::{
     ComponentKind, CsrCodec, DecodedCodecState, DerivationInput, DerivationPlan, DerivationProduct,
     DerivationRead, Deriver, MerosCore, ModularBoundStore, Multiplicity, ObjectId, ObjectRead,
     Provenance, QueryEngine, RelationRead, RoleTarget, SchemaRead, ScopeId, ScopeRead, StateCodec,
-    Store, StoreId, StoreRead, StoreWrite, TransactionWrite, TypeKey,
+    Store, StoreId, StoreRead, StoreWrite, TransactionControl, TransactionWrite,
+    TransactionalStore, TypeKey,
 };
 use meros_conformance::{
-    SnapshotStore, run_codec_conformance, run_derivation_conformance,
-    run_dynamic_scope_conformance, run_object_conformance, run_provenance_conformance,
-    run_query_conformance, run_relation_conformance, run_schema_conformance, run_scope_conformance,
-    run_store_conformance, run_transaction_conformance,
+    ConformanceReport, SnapshotStore, run_codec_conformance, run_declared_query_conformance,
+    run_derivation_conformance, run_dynamic_scope_conformance, run_object_conformance,
+    run_provenance_conformance, run_query_conformance, run_relation_conformance,
+    run_schema_conformance, run_scope_conformance, run_store_conformance,
+    run_transaction_conformance,
 };
 
 struct Tag;
 
+#[test]
+fn export_requires_a_settled_transaction_on_both_stores() {
+    fn exercise<S: TransactionalStore + CodecState + Default>()
+    where
+        for<'a> S::Tx<'a>: std::ops::Deref<Target = S>,
+    {
+        let id = StoreId::new("export-guard").unwrap();
+        let registry = CodecRegistry::new();
+        let encode = |s: &S| CsrCodec.encode(&id, s, s.revision(), &registry);
+        let mut store = S::default();
+        let kept = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        let revision = store.revision();
+        let mut tx = store.begin();
+        let temp = tx
+            .create_scope([kept], Provenance::Observed)
+            .unwrap()
+            .object_id();
+        assert!(tx.exists(temp));
+        assert_eq!(encode(&tx), Err(CodecError::TransactionActive));
+        assert!(tx.transaction_active());
+        tx.rollback();
+        assert!(!tx.exists(temp));
+        assert_eq!(encode(&tx), Err(CodecError::TransactionActive));
+        drop(tx);
+
+        assert!(!store.transaction_active());
+        assert_eq!(store.object_ids(), [kept]);
+        let next_id = store.next_id_raw();
+        assert!(next_id > temp.as_raw());
+        let decoded = CsrCodec
+            .decode(&encode(&store).unwrap(), &registry)
+            .unwrap();
+        assert_eq!(decoded.store_id, id);
+        assert_eq!(decoded.data.next_id, next_id);
+        let mut restored = S::from_codec_state(decoded.data, decoded.type_registry).unwrap();
+        assert!(!restored.transaction_active());
+        assert_eq!(restored.revision(), revision);
+        assert_eq!(restored.next_id_raw(), next_id);
+        assert_eq!(restored.object_ids(), [kept]);
+        assert!(!restored.exists(temp));
+        assert_eq!(
+            restored
+                .create_scope([], Provenance::Declared)
+                .unwrap()
+                .object_id()
+                .as_raw(),
+            next_id
+        );
+        let mut tx = store.begin();
+        tx.create_scope([], Provenance::Observed).unwrap();
+        tx.commit().unwrap();
+        assert!(encode(&store).is_ok());
+        let mut tx = store.begin();
+        tx.remove(kept).unwrap();
+        assert_eq!(tx.remove(kept), Err(MerosError::NotFound(kept)));
+        assert_eq!(tx.commit(), Err(MerosError::NotFound(kept)));
+        assert!(store.exists(kept));
+        assert!(encode(&store).is_ok());
+    }
+    exercise::<Store>();
+    exercise::<SnapshotStore>();
+}
+
+#[test]
+fn snapshot_rejects_unsettled_or_unwritable_decoded_state() {
+    let mut store = SnapshotStore::default();
+    let id = store
+        .create_scope([], Provenance::Declared)
+        .unwrap()
+        .object_id();
+    let mut data = composition::CodecStateData {
+        revision: store.revision(),
+        next_id: store.next_id_raw(),
+        transaction_active: true,
+        type_keys: store.type_keys(),
+        schemas: store.schema_defs(),
+        objects: store.codec_objects(),
+        lineages: store.codec_lineages(),
+    };
+    let restore = |data| SnapshotStore::from_codec_state(data, composition::TypeRegistry::new());
+    assert_eq!(
+        restore(data.clone()).err(),
+        Some(CodecError::TransactionActive)
+    );
+    data.transaction_active = false;
+    data.next_id = 0;
+    assert_eq!(restore(data.clone()).err(), Some(CodecError::InvalidNextId));
+    data.next_id = id.as_raw();
+    assert_eq!(
+        restore(data.clone()).err(),
+        Some(CodecError::ObjectIdOutOfRange(id))
+    );
+    data.next_id = u64::MAX;
+    assert_eq!(
+        restore(data.clone()).err(),
+        Some(CodecError::CounterExhausted { counter: "next_id" })
+    );
+    data.next_id -= 1;
+    data.revision = composition::Revision::from_raw(u64::MAX);
+    assert_eq!(
+        restore(data.clone()).err(),
+        Some(CodecError::CounterExhausted {
+            counter: "revision"
+        })
+    );
+    data.revision = composition::Revision::from_raw(u64::MAX - 1);
+    assert!(restore(data).is_ok());
+}
+
+#[test]
+fn scope_and_payload_validation_agree_on_both_stores() {
+    fn exercise<S: StoreWrite + Default>() {
+        let mut store = S::default();
+        store.register_type::<Tag>("tag").unwrap();
+        store.register_type::<u16>("number").unwrap();
+        let tag = store.insert(Tag, Provenance::Declared).unwrap();
+        let scope = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        let before = store.revision();
+        let missing = ObjectId::from_raw(100).unwrap();
+        let other = ObjectId::from_raw(99).unwrap();
+        assert_eq!(
+            store.create_scope([missing, other], Provenance::Declared),
+            Err(MerosError::NotFound(missing))
+        );
+        for (target, expected) in [
+            (other, MerosError::NotFound(other)),
+            (tag, MerosError::NotAScope(tag)),
+            (scope, MerosError::NotFound(missing)),
+        ] {
+            assert_eq!(store.add_member(target, missing), Err(expected.clone()));
+            assert_eq!(store.remove_member(target, missing), Err(expected));
+        }
+        assert_eq!(
+            store.update_payload(scope, 0u8, Provenance::Observed),
+            Err(MerosError::NotADataObject(scope))
+        );
+        assert!(matches!(
+            store.get::<u8>(tag),
+            Err(MerosError::UnregisteredType(_))
+        ));
+        let mismatch = MerosError::TypeMismatch {
+            object: tag,
+            role: None,
+            expected: "number".into(),
+            actual: Some("tag".into()),
+        };
+        assert_eq!(store.get::<u16>(tag), Err(mismatch.clone()));
+        assert_eq!(
+            store.update_payload(tag, 1u16, Provenance::Observed),
+            Err(mismatch)
+        );
+        assert_eq!(store.revision(), before);
+        assert_eq!(store.object_ids(), [tag, scope]);
+    }
+    exercise::<Store>();
+    exercise::<SnapshotStore>();
+}
+
+#[test]
+fn self_membership_blocks_single_removal_on_both_stores() {
+    fn exercise<S: StoreWrite + Default>() {
+        let mut store = S::default();
+        let id = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        store.add_member(id, id).unwrap();
+        let before = store.revision();
+        assert_eq!(
+            store.remove(id),
+            Err(MerosError::Referenced {
+                object: id,
+                blockers: vec![id]
+            })
+        );
+        assert_eq!(store.revision(), before);
+        assert!(store.contains_member(id, id).unwrap());
+        store.remove_member(id, id).unwrap();
+        store.remove(id).unwrap();
+        assert!(!store.exists(id));
+    }
+    exercise::<Store>();
+    exercise::<SnapshotStore>();
+}
+
 // -- Independent custom QueryEngine implementation ---------------------------
 
 #[derive(Default)]
-struct CustomQuery {
+struct CustomQuery<const DROP_INCOMING: bool = false> {
     reverse_types: bool,
 }
 
-impl<S: StoreRead + ?Sized> QueryEngine<S> for CustomQuery {
+impl<S: StoreRead + ?Sized, const DROP_INCOMING: bool> QueryEngine<S>
+    for CustomQuery<DROP_INCOMING>
+{
     fn relations_of(&self, store: &S, schema_key: &str) -> Result<Vec<ObjectId>, MerosError> {
         Ok(store.relations_of(schema_key)?.collect())
     }
@@ -68,7 +263,11 @@ impl<S: StoreRead + ?Sized> QueryEngine<S> for CustomQuery {
         if !store.exists(object) {
             return Err(MerosError::NotFound(object));
         }
-        Ok(store.involving_role(schema_key, role, object)?.collect())
+        let mut incoming: Vec<_> = store.involving_role(schema_key, role, object)?.collect();
+        if DROP_INCOMING && incoming.len() > 1 {
+            incoming.pop();
+        }
+        Ok(incoming)
     }
     fn involving_any(
         &self,
@@ -136,7 +335,7 @@ impl<S: StoreRead + ?Sized> QueryEngine<S> for CustomQuery {
     }
 }
 
-impl CapabilityProvider for CustomQuery {
+impl<const DROP_INCOMING: bool> CapabilityProvider for CustomQuery<DROP_INCOMING> {
     fn capability() -> Capability {
         Capability {
             standard: "Meros Query Standard",
@@ -192,6 +391,7 @@ impl CapabilityProvider for SpoofedQuery {
     }
 }
 
+#[derive(Default)]
 struct EmptyQuery;
 impl<S: StoreRead + ?Sized> QueryEngine<S> for EmptyQuery {
     fn relations_of(&self, _: &S, _: &str) -> Result<Vec<ObjectId>, MerosError> {
@@ -482,7 +682,7 @@ fn custom_store_query_deriver_and_codec_replace_defaults() {
     };
     let built = MerosCore::builder()
         .store(SnapshotStore::default())
-        .query(CustomQuery {
+        .query(CustomQuery::<false> {
             reverse_types: true,
         })
         .derivation(CustomDeriver)
@@ -699,6 +899,7 @@ fn builder_validates_component_standards_and_profiles() {
     ));
 }
 
+#[derive(Default)]
 struct WrongVersionQuery;
 impl<S: StoreRead + ?Sized> QueryEngine<S> for WrongVersionQuery {
     fn relations_of(&self, s: &S, k: &str) -> Result<Vec<ObjectId>, MerosError> {
@@ -744,6 +945,7 @@ impl CapabilityProvider for WrongVersionQuery {
     }
 }
 
+#[derive(Default)]
 struct WrongStandardDeriver;
 impl Deriver for WrongStandardDeriver {
     fn plan<R: DerivationRead + ?Sized>(&self, _: &R) -> Result<DerivationPlan, MerosError> {
@@ -760,6 +962,7 @@ impl CapabilityProvider for WrongStandardDeriver {
     }
 }
 
+#[derive(Default)]
 struct WrongStandardQuery;
 impl<S: StoreRead + ?Sized> QueryEngine<S> for WrongStandardQuery {
     fn relations_of(&self, s: &S, k: &str) -> Result<Vec<ObjectId>, MerosError> {
@@ -806,44 +1009,226 @@ impl CapabilityProvider for WrongStandardQuery {
 }
 
 #[test]
-fn memory_and_snapshot_stores_share_the_same_conformance_suite() {
-    let memory = run_store_conformance::<Store>();
-    assert!(memory.is_success(), "{memory:?}");
-    let snapshot = run_store_conformance::<SnapshotStore>();
-    assert!(snapshot.is_success(), "{snapshot:?}");
-    assert_eq!(memory.passed.len(), snapshot.passed.len());
-
+fn a_missing_parallel_incoming_relation_fails_on_both_stores() {
     for report in [
-        run_object_conformance::<Store>(),
-        run_schema_conformance::<Store>(),
-        run_scope_conformance::<Store>(),
-        run_relation_conformance::<Store>(),
-        run_provenance_conformance::<Store>(),
-        run_transaction_conformance::<Store>(),
-        run_query_conformance::<Store, CustomQuery>(),
-        run_derivation_conformance::<Store, CustomDeriver>(),
-        run_codec_conformance::<CsrCodec>(),
-        run_dynamic_scope_conformance::<Store>(),
+        run_query_conformance::<Store, CustomQuery<true>>(),
+        run_query_conformance::<SnapshotStore, CustomQuery<true>>(),
     ] {
-        assert!(report.is_success(), "{report:?}");
-    }
-    for report in [
-        run_object_conformance::<SnapshotStore>(),
-        run_schema_conformance::<SnapshotStore>(),
-        run_scope_conformance::<SnapshotStore>(),
-        run_relation_conformance::<SnapshotStore>(),
-        run_provenance_conformance::<SnapshotStore>(),
-        run_transaction_conformance::<SnapshotStore>(),
-        run_query_conformance::<SnapshotStore, CustomQuery>(),
-        run_derivation_conformance::<SnapshotStore, CustomDeriver>(),
-        run_dynamic_scope_conformance::<SnapshotStore>(),
-    ] {
-        assert!(report.is_success(), "{report:?}");
+        assert!(!report.is_success(), "{report:?}");
+        assert!(report.failed[0].contains("involving_role"), "{report:?}");
     }
 }
 
-// A wrapper that intentionally omits the optional scope.dynamic capability,
-// proving composition validation rejects the missing required profile.
+#[test]
+fn reports_identify_the_engine_and_the_store_separately() {
+    let report = run_query_conformance::<SnapshotStore, CustomQuery>();
+    assert!(report.passed_all(&["query_contract_and_error_ordering"]));
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|s| s.starts_with("query.capability:"))
+    );
+    assert!(report.implementation.contains("CustomQuery"), "{report:?}");
+    assert!(
+        report.implementation.contains("SnapshotStore"),
+        "{report:?}"
+    );
+    assert!(
+        report.implementation.contains("Meros Query Standard"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn rollback_check_requires_a_successful_derivation_before_abort() {
+    #[derive(Default)]
+    struct FailsOnExtension;
+    impl CapabilityProvider for FailsOnExtension {
+        fn capability() -> Capability {
+            CustomDeriver::capability()
+        }
+    }
+    impl Deriver for FailsOnExtension {
+        fn plan<R: DerivationRead + ?Sized>(
+            &self,
+            store: &R,
+        ) -> Result<DerivationPlan, MerosError> {
+            let plan = CustomDeriver.plan(store)?;
+            if plan.len() > 1 {
+                return Err(MerosError::InvalidDerivationPlan);
+            }
+            Ok(plan)
+        }
+    }
+    for report in [
+        run_derivation_conformance::<Store, FailsOnExtension>(),
+        run_derivation_conformance::<SnapshotStore, FailsOnExtension>(),
+    ] {
+        assert!(!report.is_success(), "{report:?}");
+        assert!(report.failed[0].contains("rollback"), "{report:?}");
+    }
+}
+
+#[test]
+fn an_incomplete_deriver_cannot_pass_the_transitive_suite() {
+    let report = run_derivation_conformance::<Store, BaseOnly>();
+    assert!(!report.is_success(), "{report:?}");
+    assert!(
+        report
+            .failed
+            .iter()
+            .any(|f| f.contains("derivation.transitive"))
+    );
+    assert!(report.passed.is_empty());
+}
+
+#[derive(Default)]
+struct BaseOnly;
+impl CapabilityProvider for BaseOnly {
+    fn capability() -> Capability {
+        Capability {
+            standard: composition::DERIVATION_STANDARD,
+            version: "1.0",
+            profiles: &["derivation.base"],
+        }
+    }
+}
+impl Deriver for BaseOnly {
+    fn plan<R: DerivationRead + ?Sized>(&self, _: &R) -> Result<DerivationPlan, MerosError> {
+        Ok(DerivationPlan::default())
+    }
+}
+
+#[test]
+fn coverage_requires_every_expected_check_without_skips() {
+    let mut report = run_store_conformance::<SnapshotStore>();
+    let required = [
+        "scope_membership_and_set_laws",
+        "transaction_first_error_and_failed_commit",
+    ];
+    assert!(report.passed_all(&required));
+    assert!(!report.passed_all(&[]));
+    assert!(!report.passed_all(&["scope.dynamic"]));
+    report.passed.push(required[1].to_owned());
+    assert!(!report.passed_all(&required));
+    report.passed.retain(|name| name != required[1]);
+    assert!(!report.passed_all(&required));
+    report
+        .skipped
+        .push(format!("{}: backend unavailable", required[1]));
+    assert!(!report.passed_all(&required));
+    report.passed.push(required[1].to_owned());
+    assert!(!report.passed_all(&required));
+    assert!(!report.is_success());
+    assert!(!ConformanceReport::default().is_success());
+}
+
+#[test]
+fn invalid_declarations_fail_before_running_behavior() {
+    for (report, reason) in [
+        (
+            run_declared_query_conformance::<Store, EmptyQuery>(),
+            "query.base",
+        ),
+        (
+            run_declared_query_conformance::<Store, SpoofedQuery>(),
+            "store.base",
+        ),
+        (
+            run_declared_query_conformance::<Store, WrongVersionQuery>(),
+            "2.0",
+        ),
+        (
+            run_declared_query_conformance::<Store, WrongStandardQuery>(),
+            "Meros Store Standard",
+        ),
+        (
+            run_derivation_conformance::<SnapshotStore, WrongStandardDeriver>(),
+            "Meros Query Standard",
+        ),
+    ] {
+        println!("{report:?}");
+        assert!(!report.is_success());
+        assert!(report.passed.is_empty());
+        assert!(report.failed[0].contains(reason), "{report:?}");
+        assert!(
+            report.skipped.iter().any(|s| s.contains(reason)),
+            "{report:?}"
+        );
+    }
+}
+
+#[test]
+fn memory_and_snapshot_stores_share_the_same_conformance_suite() {
+    // Keep the acceptance list independent of the implementation's dispatch.
+    const STORE: &[&str] = &[
+        "object_identity_registry_and_metadata",
+        "schema_declarations_and_validation",
+        "scope_membership_and_set_laws",
+        "relation_bindings_and_validation",
+        "provenance_all_object_kinds",
+        "transaction_cross_module_commit_and_rollback",
+        "transaction_first_error_and_failed_commit",
+        "failed_write_leaves_no_partial_state",
+    ];
+    fn verify(report: ConformanceReport, checks: &[&str]) {
+        println!("{report:?}");
+        assert!(report.passed_all(checks), "{report:?}");
+        assert_eq!(report.passed, checks);
+        assert!(report.implementation.contains("version=1.0"));
+        assert!(report.implementation.contains("profiles=["));
+        assert!(report.skipped.iter().all(|s| s.contains(": ")));
+    }
+    fn exercise<
+        S: TransactionalStore + composition::DynamicScopeWrite + CapabilityProvider + Default,
+    >() {
+        verify(run_store_conformance::<S>(), STORE);
+        verify(run_object_conformance::<S>(), &STORE[0..1]);
+        verify(run_schema_conformance::<S>(), &STORE[1..2]);
+        verify(run_scope_conformance::<S>(), &STORE[2..3]);
+        verify(run_relation_conformance::<S>(), &STORE[3..4]);
+        verify(run_provenance_conformance::<S>(), &STORE[4..5]);
+        verify(run_transaction_conformance::<S>(), &STORE[5..]);
+        verify(
+            run_dynamic_scope_conformance::<S>(),
+            &["dynamic_scope_predicate_cache_and_cycle"],
+        );
+        for report in [
+            run_declared_query_conformance::<S, composition::IndexedQuery>(),
+            run_declared_query_conformance::<S, CustomQuery>(),
+        ] {
+            assert!(report.implementation.contains("query.base"));
+            assert!(report.implementation.contains(std::any::type_name::<S>()));
+            verify(report, &["query_contract_and_error_ordering"]);
+        }
+        for report in [
+            run_derivation_conformance::<S, composition::TransitiveDeriver>(),
+            run_derivation_conformance::<S, CustomDeriver>(),
+        ] {
+            assert!(report.implementation.contains("derivation.transitive"));
+            assert!(report.implementation.contains(std::any::type_name::<S>()));
+            verify(report, &["derivation_plan_apply_and_rollback"]);
+        }
+    }
+    exercise::<Store>();
+    exercise::<SnapshotStore>();
+    for report in [
+        run_codec_conformance::<CsrCodec>(),
+        run_codec_conformance::<CustomCodec>(),
+    ] {
+        verify(
+            report,
+            &[
+                "codec_roundtrip_and_validation_boundary",
+                "codec_export_guards",
+            ],
+        );
+    }
+}
+
+// Composition accepts a transactional store without the optional scope.dynamic profile.
+#[derive(Default)]
 struct NoDynamicStore(SnapshotStore);
 
 impl CapabilityProvider for NoDynamicStore {
@@ -1028,6 +1413,9 @@ impl composition::TransactionalStore for NoDynamicStore {
 
 #[test]
 fn builder_allows_store_without_optional_scope_dynamic_profile() {
+    let report = run_store_conformance::<NoDynamicStore>();
+    assert!(report.is_success(), "{report:?}");
+    assert!(!report.passed_all(&["scope.dynamic"]));
     let mut core = MerosCore::builder()
         .store(NoDynamicStore(SnapshotStore::default()))
         .build()

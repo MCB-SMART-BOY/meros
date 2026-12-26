@@ -95,7 +95,7 @@ cargo test --locked -p meros-conformance --test composition
 **下表中的「两种存储」怎样撤销修改？** 只改一个任务时，两者为回滚保存的内容不同。
 
 - [对象模型的「变更原子性」](../../specs/object-model.md#变更原子性)对原 `Store` 明确要求增量撤销，「禁止每笔事务全库深拷贝」。[默认内存实现](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.2/src/memory/transaction.rs)只为实际改动的记录和索引键保存撤销信息，回滚时逆序重放。
-- `SnapshotStore` 是[替换实验用的对照实现](mmas-001-modular-architecture.md#161-已落地结构)。它在[事务开始时](../../crates/meros-conformance/src/lib.rs#L1659-L1673)保存整份状态的快照，回滚时恢复记录和修订号。即使只改一个任务，也会复制对象列表等结构，但[应用数据通过 `Arc` 共享](../../crates/meros-conformance/src/lib.rs#L1074-L1110)，无需深拷贝每个任务的内容。
+- `SnapshotStore` 是[替换实验用的对照实现](mmas-001-modular-architecture.md#161-已落地结构)。它在[事务开始时](../../crates/meros-conformance/src/lib.rs#L1872-L1886)保存整份状态的快照，回滚时恢复记录和修订号。即使只改一个任务，也会复制对象列表等结构，但[应用数据通过 `Arc` 共享](../../crates/meros-conformance/src/lib.rs#L1265-L1325)，无需深拷贝每个任务的内容。
 
 [Transaction 标准](../../specs/transaction/standard.md#state)列出这两种机制。按[互操作要求](../../specs/transaction/standard.md#interoperability)和 MMAS-001 的[回滚分工](mmas-001-modular-architecture.md#82-权责矩阵)、[事务生命周期](mmas-001-modular-architecture.md#84-活动事务生命周期与调用者边界)，替代后端可以用不同机制，但必须保证原子提交和回滚，对外行为与安全边界一致。例如，事务内能读到刚创建的任务；回滚后任务消失，修订号不变，已发的编号也不复用。
 
@@ -111,17 +111,20 @@ cargo test --locked -p meros-conformance --test composition
 | `run_relation_conformance` | `RelationRead`：角色指向谁、读取顺序、无效写入 | 两种存储 |
 | `run_provenance_conformance` | 各类对象的来源标记 | 两种存储 |
 | `run_transaction_conformance` | `TransactionalStore`、`TransactionWrite`：提交、撤销、编号不复用 | 两种存储 |
-| `run_query_conformance` | `QueryEngine<S>`：筛选、顺序、去重、错误 | `CustomQuery` 分别配两种存储 |
-| `run_derivation_conformance` | `Deriver`：只读计划；声明传递能力时还测写入和回滚 | `CustomDeriver` 分别配两种存储 |
-| `run_codec_conformance` | `StateCodec`：导出再读回、截断数据与缺失类型 | `CsrCodec`，用 `SnapshotStore` 提供 `CodecState` |
+| `run_query_conformance` | 只测 `QueryEngine<S>` 的筛选、顺序、平行关系与错误。声明检查列为跳过 | `CustomQuery` 与负例 |
+| `run_declared_query_conformance` | 另核对标准、版本和 `query.base` 声明 | `IndexedQuery`、`CustomQuery` 分别配两种存储 |
+| `run_derivation_conformance` | 要求 `derivation.base` 和 `derivation.transitive`，核对计划、写入和回滚 | `TransitiveDeriver`、`CustomDeriver` 分别配两种存储 |
+| `run_codec_conformance` | 快照往返、活动事务、截断数据、缺失类型和恢复后的下一个编号 | `CsrCodec`、`CustomCodec`，用 `SnapshotStore` 提供 `CodecState` |
 
-看 `ConformanceReport` 时先核对 `passed` 里有哪些检查，再看 `failed` 和 `skipped`。`is_success()` 只说明 `failed` 为空。当前报告还会把实现的能力说明放进 `skipped`。例如，`run_store_conformance` 通过并不表示测过动态集合。要验证事务中的缓存行为，再看[读一致性测试](../../crates/meros-core/tests/read_consistency.rs)。
+[一致性报告](../../crates/meros-conformance/src/report.rs)用 `implementation` 标明实现和适用的能力声明，`skipped` 列出没有运行的检查和原因。`is_success()` 要求至少一项通过、没有失败，且通过项与跳过项没有重名。要在持续集成中强制覆盖一组行为，给 `passed_all(&[...])` 传入非空清单。每项都必须恰好通过一次。
+
+例如，`run_store_conformance` 通过后还要单独验证动态集合。查询结果正确也无法证明用过索引。要验证事务中的缓存行为，再看[读一致性测试](../../crates/meros-core/tests/read_consistency.rs)。
 
 [组合测试](../../crates/meros-conformance/tests/composition.rs)还单独检查默认 `IndexedQuery` 的查询结果、默认组合以及自定义 `StateCodec` 包装器是否真的被调用。其中有个测试特意让 `CustomQuery` 倒序返回对象编号，用来确认请求送到了替换后的引擎。这个倒序结果不能当作标准要求的顺序。默认 `TransitiveDeriver` 另有[独立算法对照](../../crates/meros-core/tests/derivation_reference.rs)。
 
 [76 项计划](../engineering/store-refresh.md#plans)只覆盖选入的函数。它直接查 Store，在 `IndexedQuery::involving_role` 漏掉首条入边时仍可全部通过。[独立消费者](../engineering/facade-store.md#consumer)走所选的查询引擎，对两棵树的 576 个节点逐一核对入边。这个反例说明，判断替换是否成功，先要确认调用实际经过哪一个实现。
 
-[`ScanQuery`](../../benchmarks/meros-equivalent-control/examples/route_evidence/scan.rs) 给出了只声明 `query.base` 的替代实现。它扫描关系绑定来查入边。`cargo xtask run control-tests` 会让它分别配合 `Store` 和 `SnapshotStore` 运行 `run_query_conformance`。还要核对[调用方的实际读取入口](../engineering/budgets-routes.md#routes)。让链的调用方绕过引擎直接读 Store，32 次读取的答案都正确，两个引擎的调用次数却都是零。
+[`ScanQuery`](../../benchmarks/meros-equivalent-control/examples/route_evidence/scan.rs) 给出了只声明 `query.base` 的替代实现。它扫描关系绑定来查入边。`cargo xtask run control-tests` 会让它分别配合 `Store` 和 `SnapshotStore` 运行 `run_declared_query_conformance`，核对声明并要求指定的行为检查恰好通过一次。还要核对[调用方的实际读取入口](../engineering/budgets-routes.md#routes)。让链的调用方绕过引擎直接读 Store，32 次读取的答案都正确，两个引擎的调用次数却都是零。
 
 **确认检查范围。** 对照[可执行程序的调用方清单](../engineering/admission-coverage.md#discovery)和[登记的路径](../../tools/meros-audit/routes.json)。临时加进分派表的星形图调用方即使读对了全部入边，也要补登记才能通过。另一个调用方按输入条件分流时，逐入口计数能发现只有部分读取经过了指定实现。[扩大补跑](../engineering/admission-coverage.md#refresh)用于查明受影响的范围，已有模块的一致性检查仍需保留。
 
@@ -163,13 +166,13 @@ cargo test --locked -p meros-conformance --test composition
 | --- | --- | --- | --- |
 | `meros-dag` | 0.1.2 | DAG utility 1.0 | `dag.ordered` |
 | `meros-core` | 0.5.1 | Composition 1.0 | `composition.default` |
-| `meros-conformance` | 0.4.0 | Conformance 1.0 | `conformance.store`, `conformance.module` |
+| `meros-conformance` | 0.4.1 | Conformance 1.0 | `conformance.store`, `conformance.module` |
 | `meros` | 0.4.6 | Facade 1.0 | `facade.default` |
 | `meros-graph` | 0.1.1 | 具名记录与引用闭包，独立图包 | 默认 `no_std + alloc`，可选 `std`、`serde` |
 
 ### 从旧接口升级时查什么？
 
-- `meros 0.4.6` 依赖 crates.io 的 `libmeros = "0.1.2"`，`meros-core 0.5.1` 和 `meros-conformance 0.4.0` 的兼容范围仍从 0.1.0 起。旧的分包导入可改用 `meros::composition` 或 `libmeros::composition`。例如，把 `use meros_store::StoreRead` 改为 `use meros::composition::StoreRead`。可恢复写入改由 `meros/fallible-writes` 启用。
+- `meros 0.4.6` 依赖 crates.io 的 `libmeros = "0.1.2"`，`meros-core 0.5.1` 和 `meros-conformance 0.4.1` 的兼容范围仍从 0.1.0 起。旧的分包导入可改用 `meros::composition` 或 `libmeros::composition`。例如，把 `use meros_store::StoreRead` 改为 `use meros::composition::StoreRead`。可恢复写入改由 `meros/fallible-writes` 启用。
 - [同一份 Store 的测试](../../crates/meros/tests/shared_store.rs)让两个入口在同一笔事务里读写并验证回滚。前提是 Cargo 只解析出一份相同来源和版本的 `libmeros`。旧版分包或不同来源的同名类型仍须迁移。两个存储实例中的编号即使类型、数值都相同，也不能据此认定对象相同。
 - 单独使用第八批图包预览的程序改用 Cargo 包名 `meros-graph` 和 Rust 名 `meros_graph`。通过 `meros-proto` 使用图类型的程序仍可用 `meros_proto::Delivery`。若两种方式并用，须[核对版本和依赖来源](../../tools/meros-proto/README.md#选择依赖)。
 - `meros 0.3.1` 提供了只增删有变化的关系、按目标统计直接支持数的净变化，以及在进程内按版本回放近期变化的工具。`RelationRead::bindings_with_provenance` 允许存储用一次查找同时取得角色指向的对象和来源标记。标准版本和快照格式没有随之改变。

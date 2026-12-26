@@ -24,7 +24,7 @@ standard-version = "1.0"
 profiles = ["facade.default"]
 
 [dev-dependencies]
-meros-conformance = { version = "0.4.0", path = "../meros-conformance" }
+meros-conformance = { version = "0.4.1", path = "../meros-conformance" }
 
 [[bench]]
 name = "runtime_cost"
