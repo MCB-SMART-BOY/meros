@@ -71,3 +71,25 @@ fn point_edits_on_aborted_transactions_do_not_report_stale_membership() {
         USES.strict_edges(&db).unwrap()[0]
     );
 }
+
+#[test]
+fn a_later_closure_error_cannot_mask_a_failed_write() {
+    fn check<S: TransactionalStore + Default>() {
+        let mut store = S::default();
+        let revision = store.revision();
+        let missing = ObjectId::from_raw(999).unwrap();
+        let mut issued = None;
+        let result = store.transaction(|tx| {
+            issued = Some(tx.create_scope([], Declared)?.object_id());
+            assert_eq!(tx.remove(missing), Err(MerosError::NotFound(missing)));
+            Err::<(), _>(MerosError::SchemaNotFound("later".to_owned()))
+        });
+        assert_eq!(result, Err(MerosError::NotFound(missing)));
+        assert_eq!(store.revision(), revision);
+        let id = issued.unwrap();
+        assert!(!store.exists(id));
+        assert!(store.create_scope([], Declared).unwrap().object_id() > id);
+    }
+    check::<Store>();
+    check::<SnapshotStore>();
+}

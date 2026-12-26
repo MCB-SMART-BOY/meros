@@ -13,7 +13,7 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 | 解析 JSON、TOML 或其他文件语法 | 独立工具、基准或应用 | 可以复用成熟 Rust 库。例如负责运行仓库任务的 [`xtask`](../../xtask/Cargo.toml) 用 `serde` 和 `toml` 读取配置 |
 | 写文件或数据库、远程传输 | 独立存储实现或应用 | 应用决定怎样可靠保存、出错后怎样恢复以及谁能访问。Meros 的快照字节格式（CSR）单独版本化 |
 
-[根工作区](../../Cargo.toml)包含四个公开包和不发布的 `xtask`。应用入口 `meros` 需要 `libmeros = "0.1.2"`，`meros-core` 和 `meros-conformance` 的兼容范围仍从 0.1.0 起。三个包由同一份[锁文件](../../Cargo.lock)解析到 crates.io 的 `libmeros 0.1.2`。
+[根工作区](../../Cargo.toml)包含四个公开包和不发布的 `xtask`。应用入口 `meros`、`meros-core` 和 `meros-conformance` 都需要 `libmeros = "0.1.3"`。三个包由同一份[锁文件](../../Cargo.lock)解析到 crates.io 的 `libmeros 0.1.3`。
 
 | 包 | 普通依赖 | 用途 |
 | --- | --- | --- |

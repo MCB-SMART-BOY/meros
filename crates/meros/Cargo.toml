@@ -13,7 +13,7 @@ fallible-writes = ["libmeros/fallible-writes"]
 
 [dependencies]
 meros-dag = { version = "0.1.2", path = "../mechanisms/meros-dag" }
-libmeros = "0.1.2"
+libmeros = "0.1.3"
 
 [lints]
 workspace = true

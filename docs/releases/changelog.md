@@ -4,6 +4,7 @@
 
 ## v0.4.6
 
+- 三个使用计算库的包统一要求 `libmeros 0.1.3`。默认事务中，后续闭包错误不再覆盖首个写入错误。快照恢复会拒绝与已有编号冲突的计数器。
 - `meros-conformance 0.4.1` 拒绝空的成功报告，用 `passed_all` 检查指定覆盖项。快照存储提前检查修订号是否耗尽，同一事务只在提交时推进一次。见[兼容矩阵](../architecture/compatibility.md#public-conformance-suites)。
 - [cargo-impact-map 0.2.1](../../tools/cargo-impact-map/README.md) 现在随仓库维护，保留独立依赖和旧版样本。用 `cargo xtask impact-app` 验证源码与主机二进制附件。
 - `meros-core 0.5.1` 保留组合层导入路径，新增共享类型、回滚身份和环形收录回归检查。

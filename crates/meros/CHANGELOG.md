@@ -2,6 +2,7 @@
 
 ## 0.4.6
 
+- Require libmeros 0.1.3 for first-error handling even if a transaction closure returns a different error.
 - Report the first failed write before planning any managed link edit, including an empty batch, an unchanged target set or a stale pair.
 - Reuse named `Links` in model validation and managed relation edits. Both constructors remain available. CSR v1 and general relation identity are unchanged.
 - Verify shared membership, explicit management relations, business keys and replay across two backends and the optional runtime.

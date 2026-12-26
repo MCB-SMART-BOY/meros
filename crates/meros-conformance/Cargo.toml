@@ -8,7 +8,7 @@ description = "Meros standard conformance suites and reports"
 readme = "README.md"
 
 [dependencies]
-libmeros = "0.1.0"
+libmeros = "0.1.3"
 
 [lints]
 workspace = true

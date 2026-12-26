@@ -6,7 +6,7 @@
 
 如果只想在自己的程序里查任务，用 [meros](../../crates/meros/README.md) 就够了，按[入门练习](../guides/getting-started.md)跑一遍。本页给要替换组件、核对版本或判断测试覆盖范围的人用。看懂上面的例子就可以开始查表；实现新组件需要熟悉 Rust 的接口（trait）和泛型。
 
-[当前包版本](#当前源码中的包版本)列出根工作区的四个公开包和独立发布的图包。[锁文件](../../Cargo.lock)中还有一个由独立仓库发布的计算库 [`libmeros 0.1.2`](https://crates.io/crates/libmeros/0.1.2)。应用入口、兼容入口和一致性测试共用它的存储、编号、错误和接口。选依赖见[选库指南](../guides/library-choice.md)，设计依据见[模块取舍](../engineering/architecture.md#modules)。
+[当前包版本](#当前源码中的包版本)列出根工作区的四个公开包和独立发布的图包。[锁文件](../../Cargo.lock)中还有一个由独立仓库发布的计算库 [`libmeros 0.1.3`](https://crates.io/crates/libmeros/0.1.3)。应用入口、兼容入口和一致性测试共用它的存储、编号、错误和接口。选依赖见[选库指南](../guides/library-choice.md)，设计依据见[模块取舍](../engineering/architecture.md#modules)。
 
 **这里的兼容性指库内组件。** 模块可以替换、库能在某个平台运行、两个程序能互读，分别需要不同证据。
 
@@ -158,7 +158,7 @@ cargo test --locked -p meros-conformance --test composition
 
 ## 当前源码中的包版本
 
-例如，本次[锁定的计算库](../../Cargo.lock)版本是 `libmeros 0.1.2`，其默认编解码器遵循 Codec 1.0，使用 CSR v1 快照格式。应用把任务内容写成字节的方式还可以有自己的版本。升级前分别核对，不能从标准号推断旧 Rust 接口或旧文件一定可用。
+例如，本次[锁定的计算库](../../Cargo.lock)版本是 `libmeros 0.1.3`，其默认编解码器遵循 Codec 1.0，使用 CSR v1 快照格式。应用把任务内容写成字节的方式还可以有自己的版本。升级前分别核对，不能从标准号推断旧 Rust 接口或旧文件一定可用。
 
 标准中不兼容的行为变化升主版本，兼容扩展或新能力升次版本，文字澄清升补丁版本。下表的包版本取自各包的 `Cargo.toml`。已发布版本和破坏性接口变更另查[发布记录](../releases/changelog.md)。
 
@@ -172,7 +172,7 @@ cargo test --locked -p meros-conformance --test composition
 
 ### 从旧接口升级时查什么？
 
-- `meros 0.4.6` 依赖 crates.io 的 `libmeros = "0.1.2"`，`meros-core 0.5.1` 和 `meros-conformance 0.4.1` 的兼容范围仍从 0.1.0 起。旧的分包导入可改用 `meros::composition` 或 `libmeros::composition`。例如，把 `use meros_store::StoreRead` 改为 `use meros::composition::StoreRead`。可恢复写入改由 `meros/fallible-writes` 启用。
+- `meros 0.4.6`、`meros-core 0.5.1` 和 `meros-conformance 0.4.1` 共同依赖 crates.io 的 `libmeros = "0.1.3"`。旧的分包导入可改用 `meros::composition` 或 `libmeros::composition`。例如，把 `use meros_store::StoreRead` 改为 `use meros::composition::StoreRead`。可恢复写入改由 `meros/fallible-writes` 启用。
 - [同一份 Store 的测试](../../crates/meros/tests/shared_store.rs)让两个入口在同一笔事务里读写并验证回滚。前提是 Cargo 只解析出一份相同来源和版本的 `libmeros`。旧版分包或不同来源的同名类型仍须迁移。两个存储实例中的编号即使类型、数值都相同，也不能据此认定对象相同。
 - 单独使用第八批图包预览的程序改用 Cargo 包名 `meros-graph` 和 Rust 名 `meros_graph`。通过 `meros-proto` 使用图类型的程序仍可用 `meros_proto::Delivery`。若两种方式并用，须[核对版本和依赖来源](../../tools/meros-proto/README.md#选择依赖)。
 - `meros 0.3.1` 提供了只增删有变化的关系、按目标统计直接支持数的净变化，以及在进程内按版本回放近期变化的工具。`RelationRead::bindings_with_provenance` 允许存储用一次查找同时取得角色指向的对象和来源标记。标准版本和快照格式没有随之改变。
