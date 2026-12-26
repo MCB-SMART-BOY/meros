@@ -195,6 +195,9 @@ impl<K: Copy + Ord> Dag<K> {
         })
     }
 
+    /// Minimum-ready-key order over every node, including isolates.
+    /// Filtering this slice can give a different order from rebuilding
+    /// just the selected nodes with their internal edges.
     pub fn order(&self) -> &[K] {
         &self.order
     }
@@ -324,6 +327,9 @@ impl<K: Copy + Ord> Dag<K> {
         Ok(plan)
     }
 
+    /// Install a plan only on its original graph state, even for an empty edit.
+    /// A rejection or successful empty edit preserves all current plans.
+    /// Any effective change invalidates them, even if the order stays the same.
     pub fn apply(&mut self, plan: &Plan<K>) -> Result<(), DagError<K>> {
         if !Arc::ptr_eq(&self.base, &plan.base) {
             return Err(DagError::StalePlan);
@@ -342,14 +348,25 @@ impl<K: Copy + Ord> Dag<K> {
             self.add_successor(from, to);
         }
         if let Some(range) = plan.reordered() {
-            let check = range.start.saturating_sub(1)..(range.end + 1).min(self.order.len());
-            self.descents -= descents(&self.order[check.clone()]);
+            self.descents -= self.local_descents(range.clone());
             self.order[range.clone()].copy_from_slice(&plan.replacement);
-            self.descents += descents(&self.order[check]);
+            self.descents += self.local_descents(range.clone());
             self.reindex(range);
         }
-        self.base = Arc::new(());
+        self.invalidate_plans();
         Ok(())
+    }
+
+    fn invalidate_plans(&mut self) {
+        // Detach from all live plans. With no plans pinning the token,
+        // a leaf edit can reuse its allocation.
+        Arc::make_mut(&mut self.base);
+    }
+
+    // Count adjacent pairs touching the edit, including both boundaries.
+    // An empty range covers just the pair split by insertion or joined by removal.
+    fn local_descents(&self, range: Range<usize>) -> usize {
+        descents(&self.order[range.start.saturating_sub(1)..(range.end + 1).min(self.order.len())])
     }
 
     fn add_successor(&mut self, from: K, to: K) {
@@ -358,8 +375,17 @@ impl<K: Copy + Ord> Dag<K> {
     }
 
     fn reindex(&mut self, range: Range<usize>) {
-        for i in range {
-            self.nodes.get_mut(&self.order[i]).unwrap().rank = i;
+        if self.descents == 0 && !range.is_empty() {
+            // Map order and rank order coincide. Seek once, then visit only
+            // the changed ranks, even when a leaf shifted a long suffix.
+            let nodes = self.nodes.range_mut(self.order[range.start]..);
+            for (rank, (_, node)) in range.zip(nodes) {
+                node.rank = rank;
+            }
+        } else {
+            for i in range {
+                self.nodes.get_mut(&self.order[i]).unwrap().rank = i;
+            }
         }
     }
 
@@ -384,10 +410,22 @@ impl<K: Copy + Ord> Dag<K> {
         for &dep in &incoming {
             self.add_successor(dep, id);
         }
-        let rank = self.order[ready..]
-            .iter()
-            .position(|&x| x > id)
-            .map_or(self.order.len(), |i| ready + i);
+        let suffix = &self.order[ready..];
+        let rank = if self.descents == 0 {
+            ready + suffix.partition_point(|&x| x < id)
+        } else if self
+            .nodes
+            .last_key_value()
+            .is_some_and(|(&max, _)| max < id)
+        {
+            self.order.len()
+        } else {
+            // A non-monotone suffix can have a larger key before a smaller one.
+            suffix
+                .iter()
+                .position(|&x| x > id)
+                .map_or(self.order.len(), |i| ready + i)
+        };
         self.nodes.insert(
             id,
             Node {
@@ -396,10 +434,11 @@ impl<K: Copy + Ord> Dag<K> {
                 rank,
             },
         );
+        self.descents -= self.local_descents(rank..rank);
         self.order.insert(rank, id);
+        self.descents += self.local_descents(rank..rank + 1);
         self.reindex(rank + 1..self.order.len());
-        self.descents = descents(&self.order);
-        self.base = Arc::new(());
+        self.invalidate_plans();
         true
     }
 
@@ -413,10 +452,11 @@ impl<K: Copy + Ord> Dag<K> {
             let out = &mut self.nodes.get_mut(&dep).unwrap().outgoing;
             out.remove(out.binary_search(&id).unwrap());
         }
+        self.descents -= self.local_descents(node.rank..node.rank + 1);
         self.order.remove(node.rank);
+        self.descents += self.local_descents(node.rank..node.rank);
         self.reindex(node.rank..self.order.len());
-        self.descents = descents(&self.order);
-        self.base = Arc::new(());
+        self.invalidate_plans();
         true
     }
 }

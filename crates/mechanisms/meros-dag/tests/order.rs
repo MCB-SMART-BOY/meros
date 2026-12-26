@@ -66,7 +66,8 @@ fn step(graph: &mut Dag<usize>, old: &[Row], candidate: &[Row]) -> bool {
                 .map(|&p| (p, *k)),
         );
     }
-    let r = graph.plan(rows);
+    let mut by_row = Dag::build(old.to_vec()).unwrap();
+    let r = by_row.plan(rows);
     let exact = graph.plan_changes(removed.iter().copied().rev(), added.iter().copied().rev());
     match oracle(candidate) {
         Ok(order) => {
@@ -79,15 +80,17 @@ fn step(graph: &mut Dag<usize>, old: &[Row], candidate: &[Row]) -> bool {
             assert_eq!(r.removed(), exact.removed());
             assert_eq!(r.reordered(), range);
             assert_eq!(exact.reordered(), range);
+            by_row.apply(&r).unwrap();
             graph.apply(&exact).unwrap();
             assert_eq!(graph.order(), order);
+            assert_eq!(graph, &by_row);
             assert_eq!(graph, &Dag::build(candidate.to_vec()).unwrap());
             true
         }
         Err(e) => {
             assert_eq!(r.unwrap_err(), e);
             assert_eq!(exact.unwrap_err(), e);
-            assert_eq!(graph, &Dag::build(old.to_vec()).unwrap());
+            assert_eq!(graph, &by_row);
             false
         }
     }
@@ -96,6 +99,8 @@ fn step(graph: &mut Dag<usize>, old: &[Row], candidate: &[Row]) -> bool {
 #[test]
 fn every_four_node_graph_and_every_edge_toggle() {
     let mut accepted = 0;
+    let mut toggles = 0;
+    let mut leaves = 0;
     for bits in 0_u16..4096 {
         let mut i = 0;
         let rows: Vec<Row> = (0..4)
@@ -119,6 +124,22 @@ fn every_four_node_graph_and_every_edge_toggle() {
         let mut graph = built.unwrap();
         check(&graph, &rows);
         for id in 0..4 {
+            let leaf = rows.iter().all(|(_, deps)| !deps.contains(&id));
+            let prior = graph.plan_changes([], []).unwrap();
+            assert_eq!(graph.try_remove_leaf(id), leaf);
+            if leaf {
+                leaves += 1;
+                let remaining = rows.iter().filter(|(k, _)| *k != id).cloned();
+                assert_eq!(graph, Dag::build(remaining).unwrap());
+                assert_eq!(graph.apply(&prior), Err(DagError::StalePlan));
+                let smaller = graph.plan_changes([], []).unwrap();
+                assert!(graph.try_insert_leaf(id, rows[id].1.iter().copied().rev()));
+                assert_eq!(graph.apply(&smaller), Err(DagError::StalePlan));
+                assert_eq!(graph.apply(&prior), Err(DagError::StalePlan));
+            } else {
+                graph.apply(&prior).unwrap();
+            }
+            assert_eq!(graph, Dag::build(rows.clone()).unwrap());
             for dep in 0..4 {
                 let mut candidate = rows.clone();
                 let edges = &mut candidate[id].1;
@@ -129,12 +150,84 @@ fn every_four_node_graph_and_every_edge_toggle() {
                     Err(i) => edges.insert(i, dep),
                 }
                 if step(&mut graph, &rows, &candidate) {
+                    toggles += 1;
                     assert!(step(&mut graph, &candidate, &rows));
                 }
             }
         }
     }
     assert_eq!(accepted, 543);
+    assert_eq!(leaves, 800);
+    assert_eq!(toggles, 4032); // Each accepted graph also tries four self-loops.
+}
+
+#[test]
+fn inserting_and_removing_the_only_leaf_preserves_an_empty_graph() {
+    let empty = || Dag::build(std::iter::empty::<(u8, [u8; 0])>()).unwrap();
+    let mut graph = empty();
+    let before = graph.plan_changes([], []).unwrap();
+    assert!(!graph.try_insert_leaf(1, [1]));
+    graph.apply(&before).unwrap();
+    assert!(graph.try_insert_leaf(1, []));
+    assert_eq!(graph, Dag::build([(1, [])]).unwrap());
+    assert_eq!(graph.apply(&before), Err(DagError::StalePlan));
+    assert!(graph.try_remove_leaf(1));
+    assert_eq!(graph, empty());
+    assert_eq!(graph.apply(&before), Err(DagError::StalePlan));
+}
+
+#[test]
+fn filtering_the_full_order_preserves_unselected_prerequisites() {
+    let mut graph = Dag::build([(2, vec![4]), (3, vec![]), (4, vec![])]).unwrap();
+    assert_eq!(graph.order(), [3, 4, 2]);
+    let selected: Vec<_> = graph.order().iter().copied().filter(|&k| k != 4).collect();
+    assert_eq!(selected, [3, 2]);
+    let induced = Dag::build([(2, []), (3, [])]).unwrap();
+    assert_eq!(induced.order(), [2, 3]);
+
+    // Releasing 2 in the full graph makes it win the very first slot.
+    let release = graph.plan_changes([(4, 2)], []).unwrap();
+    graph.apply(&release).unwrap();
+    assert_eq!(graph.order(), [2, 3, 4]);
+}
+
+#[test]
+fn reverting_an_edge_without_reordering_never_revives_old_plans() {
+    let fresh = || Dag::build([(0, []), (1, []), (2, [])]).unwrap();
+    let mut graph = fresh();
+    let old = graph.plan_changes([], [(2, 0)]).unwrap();
+    let empty = graph.plan_changes([], []).unwrap();
+    let add = graph.plan_changes([], [(0, 1)]).unwrap();
+    assert_eq!(add.reordered(), None);
+    graph.apply(&add).unwrap();
+    assert_eq!(graph.apply(&old), Err(DagError::StalePlan));
+    let remove = graph.plan_changes([(0, 1)], []).unwrap();
+    assert_eq!(remove.reordered(), None);
+    graph.apply(&remove).unwrap();
+    assert_eq!(graph.apply(&remove), Err(DagError::StalePlan));
+    assert_eq!(graph, fresh());
+
+    // Equality of the graph contents alone cannot prove that rejection
+    // preserves the current state token. Keep a live proposal as a witness.
+    let current = graph.plan_changes([], [(1, 0)]).unwrap();
+    let foreign = fresh().plan_changes([], []).unwrap();
+    for rejected in [old.clone(), old, empty, foreign] {
+        assert_eq!(graph.apply(&rejected), Err(DagError::StalePlan));
+    }
+    assert!(!graph.try_insert_leaf(0, []));
+    assert!(!graph.try_insert_leaf(3, [0, 9]));
+    assert!(!graph.try_insert_leaf(3, [1, 1]));
+    assert!(!graph.try_remove_leaf(9));
+    assert_eq!(
+        graph.plan_changes([], [(0, 1), (1, 0)]).unwrap_err(),
+        DagError::Cycle(0)
+    );
+    assert_eq!(graph, fresh());
+    graph.apply(&current).unwrap();
+    assert_eq!(
+        graph,
+        Dag::build([(0, vec![1]), (1, vec![]), (2, vec![])]).unwrap()
+    );
 }
 
 #[test]
@@ -280,5 +373,49 @@ fn known_edits_skip_complete_rows_and_keep_small_repairs_local() {
         assert_eq!(edit.work().compared, 0);
         assert!(edit.work().visited + edit.work().traversed <= 3);
         assert_eq!(full.work().compared, 4095);
+    }
+}
+
+#[test]
+fn leaf_edits_reuse_key_order_when_locating_and_reindexing() {
+    use std::cmp::Ordering;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    static COMPARISONS: AtomicUsize = AtomicUsize::new(0);
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    struct Key(usize);
+    impl Ord for Key {
+        fn cmp(&self, other: &Self) -> Ordering {
+            COMPARISONS.fetch_add(1, Relaxed);
+            self.0.cmp(&other.0)
+        }
+    }
+    impl PartialOrd for Key {
+        fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+
+    // Allow ample room for B-tree lookups even when half the ranks shift. A single
+    // full pass over adjacent keys alone would cost 4,095 comparisons.
+    for (inverted, key) in [(false, 8189), (true, 8192), (false, 4095)] {
+        let mut graph =
+            Dag::build((0..4096).map(|n| (Key(2 * n), (inverted && n == 0).then_some(Key(2)))))
+                .unwrap();
+        COMPARISONS.store(0, Relaxed);
+        assert!(graph.try_insert_leaf(Key(key), []));
+        let insert = COMPARISONS.swap(0, Relaxed);
+        assert_eq!(
+            graph.position(Key(8190)),
+            Some(if inverted { 4095 } else { 4096 })
+        );
+        COMPARISONS.store(0, Relaxed);
+        assert!(graph.try_remove_leaf(Key(key)));
+        let remove = COMPARISONS.load(Relaxed);
+        assert_eq!(graph.position(Key(8190)), Some(4095));
+        assert!(
+            insert < 512 && remove < 512,
+            "insert {insert}, remove {remove}"
+        );
     }
 }
