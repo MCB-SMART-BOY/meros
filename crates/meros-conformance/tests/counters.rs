@@ -80,3 +80,35 @@ fn exhausted_commit_restores_references_but_keeps_issued_ids_consumed() {
     exercise::<Store>();
     exercise::<SnapshotStore>();
 }
+
+#[test]
+fn exhausted_ids_cannot_advance_revision_or_reuse_a_live_id() {
+    fn exercise<S: CodecState + StoreWrite + Default>() {
+        let source = S::default();
+        let data = CodecStateData {
+            revision: source.revision(),
+            next_id: u64::MAX - 1,
+            transaction_active: false,
+            type_keys: source.type_keys(),
+            schemas: source.schema_defs(),
+            objects: source.codec_objects(),
+            lineages: source.codec_lineages(),
+        };
+        let mut store = S::from_codec_state(data, TypeRegistry::new()).unwrap();
+        let id = store
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        assert_eq!(id.as_raw(), u64::MAX - 1);
+        let before = store.revision();
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            store.create_scope([], Provenance::Declared)
+        }));
+        assert!(result.is_err());
+        assert_eq!(store.object_ids(), [id]);
+        assert_eq!(store.next_id_raw(), u64::MAX);
+        assert_eq!(store.revision(), before);
+    }
+    exercise::<Store>();
+    exercise::<SnapshotStore>();
+}

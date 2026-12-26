@@ -1,4 +1,19 @@
 //! Public Meros conformance suites and reports.
+//!
+//! Select the expected checks independently of the report. For example,
+//! require the same query evidence on two backends.
+//!
+//! ```
+//! use libmeros::composition::{IndexedQuery, Store};
+//! use meros_conformance::{SnapshotStore, run_declared_query_conformance};
+//!
+//! for report in [
+//!     run_declared_query_conformance::<Store, IndexedQuery>(),
+//!     run_declared_query_conformance::<SnapshotStore, IndexedQuery>(),
+//! ] {
+//!     assert!(report.passed_all(&["query_contract_and_error_ordering"]), "{report:?}");
+//! }
+//! ```
 #![forbid(unsafe_code)]
 
 use libmeros::composition;
@@ -8,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::sync::Arc;
 
+use composition::ComponentKind;
 use composition::Provenance;
 use composition::QueryEngine;
 use composition::RelationRead;
@@ -18,7 +34,7 @@ use composition::{
     StoreId, TypeKey,
 };
 use composition::{CodecError, CodecObject, CodecRegistry, CodecState, CodecStateData, StateCodec};
-use composition::{DerivationRead, Deriver, Lineage};
+use composition::{DerivationRead, Deriver, Lineage, LineageRead};
 use composition::{DynamicScopeWrite, ScopeRead, ScopeView};
 use composition::{ObjectKind, ObjectLookup, ObjectRead, TypeRegistry};
 use composition::{StoreRead, StoreWrite};
@@ -26,102 +42,41 @@ use composition::{
     TransactionControl, TransactionWrite, TransactionalStore, apply_derivation_plan,
 };
 
-/// Capability profile declared by an implementation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CapabilityProfile {
-    /// Standard module name.
-    pub standard: String,
-    /// Standard version implemented.
-    pub version: String,
-    /// Supported profiles.
-    pub profiles: Vec<String>,
-}
+mod report;
+pub use report::{CapabilityProfile, ConformanceReport};
 
-/// Result report for a conformance run.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ConformanceReport {
-    /// Implementation name.
-    pub implementation: String,
-    /// Named suites passed.
-    pub passed: Vec<String>,
-    /// Named suites failed.
-    pub failed: Vec<String>,
-    /// Named suites skipped with reason.
-    pub skipped: Vec<String>,
-}
+const OBJECT: &str = "object_identity_registry_and_metadata";
+const SCHEMA: &str = "schema_declarations_and_validation";
+const SCOPE: &str = "scope_membership_and_set_laws";
+const RELATION: &str = "relation_bindings_and_validation";
+const PROVENANCE: &str = "provenance_all_object_kinds";
+const TRANSACTION: &str = "transaction_cross_module_commit_and_rollback";
+const ABORT: &str = "transaction_first_error_and_failed_commit";
+const ATOMIC: &str = "failed_write_leaves_no_partial_state";
+const QUERY: &str = "query_contract_and_error_ordering";
 
-impl ConformanceReport {
-    /// Whether all selected suites passed.
-    pub fn is_success(&self) -> bool {
-        self.failed.is_empty()
-    }
-}
-
-fn check(name: &str, result: Result<(), String>, report: &mut ConformanceReport) {
-    match result {
-        Ok(()) => report.passed.push(name.to_owned()),
-        Err(error) => report.failed.push(format!("{name}: {error}")),
-    }
-}
-
-fn report_for(standard: &str, cap: Option<Capability>) -> ConformanceReport {
-    let mut report = ConformanceReport {
-        implementation: standard.to_owned(),
-        ..ConformanceReport::default()
-    };
-    if let Some(cap) = cap {
-        report.skipped.push(format!(
-            "implementation={} standard={}@{}",
-            cap.standard,
-            cap.version,
-            cap.profiles.join(",")
-        ));
-    }
-    report
-}
-
-/// Run the shared Store conformance suite against any implementation of the
-/// public `meros-store`/`meros-transaction` contracts.
+/// Run the shared Store checks. Dynamic scopes have a separate optional suite.
 pub fn run_store_conformance<S>() -> ConformanceReport
 where
     S: StoreWrite + TransactionalStore + Default + CapabilityProvider,
 {
-    let mut report = report_for(S::capability().standard, Some(S::capability()));
-    check(
-        "object_identity_registry_and_metadata",
-        object_suite::<S>(),
-        &mut report,
-    );
-    check(
-        "schema_declarations_and_validation",
-        schema_suite::<S>(),
-        &mut report,
-    );
-    check(
-        "scope_membership_and_set_laws",
-        scope_suite::<S>(),
-        &mut report,
-    );
-    check(
-        "relation_bindings_and_validation",
-        relation_suite::<S>(),
-        &mut report,
-    );
-    check(
-        "provenance_all_object_kinds",
-        provenance_suite::<S>(),
-        &mut report,
-    );
-    check(
-        "transaction_cross_module_commit_and_rollback",
-        transaction_cross_module::<S>(),
-        &mut report,
-    );
-    check(
-        "failed_write_leaves_no_partial_state",
-        failed_write_is_atomic::<S>(),
-        &mut report,
-    );
+    let mut report = ConformanceReport::declared::<S>(
+        ComponentKind::Store,
+        &["store.base", "store.transactional"],
+    )
+    .run(&[
+        (OBJECT, object_suite::<S>),
+        (SCHEMA, schema_suite::<S>),
+        (SCOPE, scope_suite::<S>),
+        (RELATION, relation_suite::<S>),
+        (PROVENANCE, provenance_suite::<S>),
+        (TRANSACTION, transaction_cross_module::<S>),
+        (ABORT, transaction_abort::<S>),
+        (ATOMIC, failed_write_is_atomic::<S>),
+    ]);
+    report
+        .skipped
+        .push("scope.dynamic: separate run_dynamic_scope_conformance suite".into());
     report
 }
 
@@ -130,13 +85,8 @@ pub fn run_object_conformance<S>() -> ConformanceReport
 where
     S: StoreWrite + Default + CapabilityProvider,
 {
-    let mut report = report_for(S::capability().standard, Some(S::capability()));
-    check(
-        "object_identity_registry_and_metadata",
-        object_suite::<S>(),
-        &mut report,
-    );
-    report
+    ConformanceReport::declared::<S>(ComponentKind::Store, &["store.base"])
+        .run(&[(OBJECT, object_suite::<S>)])
 }
 
 /// Run the Schema standard suite (declarations, roles, targets, validation).
@@ -144,13 +94,8 @@ pub fn run_schema_conformance<S>() -> ConformanceReport
 where
     S: StoreWrite + Default + CapabilityProvider,
 {
-    let mut report = report_for(S::capability().standard, Some(S::capability()));
-    check(
-        "schema_declarations_and_validation",
-        schema_suite::<S>(),
-        &mut report,
-    );
-    report
+    ConformanceReport::declared::<S>(ComponentKind::Store, &["store.base"])
+        .run(&[(SCHEMA, schema_suite::<S>)])
 }
 
 /// Run the Scope standard suite (explicit membership, view algebra, cycles).
@@ -158,27 +103,23 @@ pub fn run_scope_conformance<S>() -> ConformanceReport
 where
     S: StoreWrite + Default + CapabilityProvider,
 {
-    let mut report = report_for(S::capability().standard, Some(S::capability()));
-    check(
-        "scope_membership_and_set_laws",
-        scope_suite::<S>(),
-        &mut report,
-    );
-    report
+    ConformanceReport::declared::<S>(ComponentKind::Store, &["store.base"])
+        .run(&[(SCOPE, scope_suite::<S>)])
 }
 
-/// Run the optional `scope.dynamic` conformance suite.
+/// Run the optional `scope.dynamic` suite, requiring that profile when selected.
 pub fn run_dynamic_scope_conformance<S>() -> ConformanceReport
 where
     S: StoreWrite + TransactionalStore + DynamicScopeWrite + Default + CapabilityProvider,
 {
-    let mut report = report_for(S::capability().standard, Some(S::capability()));
-    check(
+    ConformanceReport::declared::<S>(
+        ComponentKind::Store,
+        &["store.base", "store.transactional", "scope.dynamic"],
+    )
+    .run(&[(
         "dynamic_scope_predicate_cache_and_cycle",
-        dynamic_scope_suite::<S>(),
-        &mut report,
-    );
-    report
+        dynamic_scope_suite::<S>,
+    )])
 }
 
 /// Run the Relation standard suite (binding order, records, validation).
@@ -186,13 +127,8 @@ pub fn run_relation_conformance<S>() -> ConformanceReport
 where
     S: StoreWrite + Default + CapabilityProvider,
 {
-    let mut report = report_for(S::capability().standard, Some(S::capability()));
-    check(
-        "relation_bindings_and_validation",
-        relation_suite::<S>(),
-        &mut report,
-    );
-    report
+    ConformanceReport::declared::<S>(ComponentKind::Store, &["store.base"])
+        .run(&[(RELATION, relation_suite::<S>)])
 }
 
 /// Run the Provenance standard suite (explicit tags for every object kind).
@@ -200,13 +136,8 @@ pub fn run_provenance_conformance<S>() -> ConformanceReport
 where
     S: StoreWrite + Default + CapabilityProvider,
 {
-    let mut report = report_for(S::capability().standard, Some(S::capability()));
-    check(
-        "provenance_all_object_kinds",
-        provenance_suite::<S>(),
-        &mut report,
-    );
-    report
+    ConformanceReport::declared::<S>(ComponentKind::Store, &["store.base"])
+        .run(&[(PROVENANCE, provenance_suite::<S>)])
 }
 
 /// Run the Transaction standard suite (commit, rollback, RYOW, id non-reuse).
@@ -214,63 +145,78 @@ pub fn run_transaction_conformance<S>() -> ConformanceReport
 where
     S: TransactionalStore + Default + CapabilityProvider,
 {
-    let mut report = report_for(S::capability().standard, Some(S::capability()));
-    check(
-        "transaction_cross_module_commit_and_rollback",
-        transaction_cross_module::<S>(),
-        &mut report,
-    );
-    check(
-        "failed_write_leaves_no_partial_state",
-        failed_write_is_atomic::<S>(),
-        &mut report,
-    );
-    report
+    ConformanceReport::declared::<S>(ComponentKind::Store, &["store.base", "store.transactional"])
+        .run(&[
+            (TRANSACTION, transaction_cross_module::<S>),
+            (ABORT, transaction_abort::<S>),
+            (ATOMIC, failed_write_is_atomic::<S>),
+        ])
 }
 
-/// Run the Query standard suite against any QueryEngine implementation.
+/// Check query behavior even for engines without a capability declaration.
+/// For composition, use [`run_declared_query_conformance`] to validate it too.
 pub fn run_query_conformance<S, Q>() -> ConformanceReport
 where
     S: StoreWrite + Default + CapabilityProvider,
     Q: QueryEngine<S> + Default,
 {
-    let mut report = report_for(S::capability().standard, Some(S::capability()));
-    check(
-        "query_contract_and_error_ordering",
-        query_suite::<S, Q>(),
-        &mut report,
-    );
-    report
+    ConformanceReport {
+        implementation: format!(
+            "{} target={} version=1.0 profiles=unchecked",
+            std::any::type_name::<Q>(),
+            composition::QUERY_STANDARD
+        ),
+        skipped: vec![
+            "query.capability: behavior only, use run_declared_query_conformance for declarations"
+                .into(),
+        ],
+        ..ConformanceReport::default()
+    }
+    .on::<S>()
+    .run(&[(QUERY, query_suite::<S, Q>)])
 }
 
-/// Run the Derivation standard suite against any Deriver implementation.
+/// Validate the query engine's standard, version and required `query.base`
+/// declaration, then run the same behavioral checks as [`run_query_conformance`].
+pub fn run_declared_query_conformance<S, Q>() -> ConformanceReport
+where
+    S: StoreWrite + Default + CapabilityProvider,
+    Q: QueryEngine<S> + CapabilityProvider + Default,
+{
+    ConformanceReport::declared::<Q>(ComponentKind::Query, &["query.base"])
+        .on::<S>()
+        .run(&[(QUERY, query_suite::<S, Q>)])
+}
+
+/// Check transitive planning, application and rollback. Both composition
+/// profiles, `derivation.base` and `derivation.transitive`, are required.
 pub fn run_derivation_conformance<S, D>() -> ConformanceReport
 where
     S: StoreWrite + TransactionalStore + Default + CapabilityProvider,
     D: Deriver + CapabilityProvider + Default,
 {
-    let mut report = report_for(D::capability().standard, Some(D::capability()));
-    check(
+    ConformanceReport::declared::<D>(
+        ComponentKind::Derivation,
+        &["derivation.base", "derivation.transitive"],
+    )
+    .on::<S>()
+    .run(&[(
         "derivation_plan_apply_and_rollback",
-        derivation_suite::<S, D>(),
-        &mut report,
-    );
-    report
+        derivation_suite::<S, D>,
+    )])
 }
 
-/// Run the Codec standard suite against any StateCodec implementation using the
-/// independent SnapshotStore fixture as state provider.
+/// Run the Codec standard suite using the independent SnapshotStore fixture.
 pub fn run_codec_conformance<C>() -> ConformanceReport
 where
     C: StateCodec + CapabilityProvider + Default,
 {
-    let mut report = report_for(C::capability().standard, Some(C::capability()));
-    check(
-        "codec_roundtrip_and_validation_boundary",
-        codec_suite::<C>(),
-        &mut report,
-    );
-    report
+    ConformanceReport::declared::<C>(ComponentKind::Codec, &["codec.base"])
+        .on::<SnapshotStore>()
+        .run(&[
+            ("codec_roundtrip_and_validation_boundary", codec_suite::<C>),
+            ("codec_export_guards", codec_export_guards::<C>),
+        ])
 }
 
 struct Item(u32);
@@ -358,75 +304,114 @@ fn transaction_cross_module<S: StoreWrite + TransactionalStore + Default>() -> R
             return Err("StoreTransaction session must observe committed revision".into());
         }
     }
-    let before_next = store
-        .insert(Item(7), Provenance::Declared)
-        .map_err(|e| e.to_string())?;
-    let _ = before_next;
-    let revision_before_tx = store.revision();
-
-    let mut rolled_object = None;
-    let mut rolled_scope = None;
-    let mut rolled_relation = None;
+    let before_ids = store.object_ids();
+    let mut rolled = None;
+    let abort = MerosError::NotFound(existing);
     let result = store.transaction(|tx| {
         let object = tx.insert(Item(10), Provenance::Declared)?;
-        tx.exists(object)
-            .then_some(())
-            .ok_or(MerosError::NotFound(object))?;
-        rolled_object = Some(object);
-        let scope = tx.create_scope([existing, object], Provenance::Declared)?;
-        rolled_scope = Some(scope.object_id());
-        let relation = tx.insert_relation(
-            "conformance.tx",
-            &[("member", object)],
-            Provenance::Declared,
-        )?;
-        rolled_relation = Some(relation.object_id());
-        Err::<(), MerosError>(MerosError::NotFound(existing))
-    });
-    if result.is_ok() {
-        return Err("inner Err must abort transaction".into());
-    }
-    if store.revision() != revision_before_tx
-        || store.revision().as_u64() != before_revision.as_u64() + 1
-    {
-        return Err("failed transaction must not advance revision".into());
-    }
-    for id in [rolled_object, rolled_scope, rolled_relation]
-        .into_iter()
-        .flatten()
-    {
-        if store.exists(id) {
-            return Err("failed transaction left a visible object".into());
+        let scope = tx
+            .create_scope([existing, object], Provenance::Declared)?
+            .object_id();
+        let relation = tx
+            .insert_relation(
+                "conformance.tx",
+                &[("member", object)],
+                Provenance::Declared,
+            )?
+            .object_id();
+        if tx.revision() == before_revision
+            && tx.exists(object)
+            && tx.contains_member(scope, object)?
+            && tx
+                .involving_role("conformance.tx", "member", object)?
+                .eq([relation])
+        {
+            rolled = Some([object, scope, relation]);
         }
+        Err::<(), _>(abort.clone())
+    });
+    let rolled = rolled
+        .ok_or_else(|| format!("rollback did not reach all read-your-writes checks: {result:?}"))?;
+    if result != Err(abort)
+        || store.revision() != before_revision
+        || store.object_ids() != before_ids
+        || rolled.iter().any(|id| store.exists(*id))
+        || store
+            .relations_of("conformance.tx")
+            .map_err(|e| e.to_string())?
+            .next()
+            .is_some()
+    {
+        return Err(format!(
+            "rollback must restore all records, indexes and revision: {result:?}"
+        ));
     }
     let after_rollback = store
         .insert(Item(11), Provenance::Declared)
         .map_err(|e| e.to_string())?;
-    if rolled_object.is_some_and(|id| after_rollback.as_raw() <= id.as_raw()) {
-        return Err("rolled-back ids must never be reused".into());
+    if rolled.iter().any(|id| after_rollback <= *id) {
+        return Err("rolled-back object, scope and relation ids must never be reused".into());
     }
 
-    let mut id_in_tx = None;
     let revision_before_commit = store.revision();
     let previous_payload = store.get::<Item>(existing).map_err(|e| e.to_string())?.0;
-    store
+    let (id, scope, relation) = store
         .transaction(|tx| {
             let id = tx.insert(Item(20), Provenance::Observed)?;
-            id_in_tx = Some(id);
-            tx.create_scope([existing, id], Provenance::Declared)?;
-            tx.insert_relation("conformance.tx", &[("member", id)], Provenance::Declared)?;
+            let scope = tx.create_scope([existing, id], Provenance::Declared)?;
+            let relation =
+                tx.insert_relation("conformance.tx", &[("member", id)], Provenance::Declared)?;
             tx.update_payload(existing, Item(previous_payload + 1), Provenance::Declared)?;
-            Ok(())
+            Ok((id, scope.object_id(), relation.object_id()))
         })
         .map_err(|e| format!("commit transaction: {e}"))?;
     if store.revision().as_u64() != revision_before_commit.as_u64() + 1 {
         return Err("committed transaction must advance revision exactly once".into());
     }
-    if !id_in_tx.is_some_and(|id| store.exists(id)) {
-        return Err("committed object must exist".into());
+    if !store.exists(id)
+        || !store
+            .contains_member(scope, id)
+            .map_err(|e| e.to_string())?
+        || !store
+            .involving_role("conformance.tx", "member", id)
+            .map_err(|e| e.to_string())?
+            .eq([relation])
+    {
+        return Err("committed object, scope and relation must be visible together".into());
     }
     if !matches!(store.get::<Item>(existing), Ok(item) if item.0 == previous_payload + 1) {
         return Err("committed payload update must be visible".into());
+    }
+    Ok(())
+}
+
+fn transaction_abort<S: TransactionalStore + Default>() -> Result<(), String> {
+    let (mut store, existing) = setup::<S>()?;
+    let revision = store.revision();
+    let mut tx = store.begin();
+    let added = tx
+        .insert(Item(2), Provenance::Declared)
+        .map_err(|e| e.to_string())?;
+    let first = MerosError::NotAScope(existing);
+    if tx.revision() != revision
+        || tx.add_member(existing, added) != Err(first.clone())
+        || tx.check_write() != Err(first.clone())
+        || tx.remove(existing) != Err(first.clone())
+        || tx.commit() != Err(first)
+    {
+        return Err(
+            "the first failed write must abort later writes and commit with the same error".into(),
+        );
+    }
+    if store.revision() != revision || store.object_ids() != [existing] || store.exists(added) {
+        return Err("failed commit must restore the original revision and objects".into());
+    }
+    if store
+        .insert(Item(3), Provenance::Declared)
+        .map_err(|e| e.to_string())?
+        <= added
+    {
+        return Err("failed commit must preserve issued ids".into());
     }
     Ok(())
 }
@@ -448,9 +433,6 @@ fn object_suite<S: StoreWrite + Default>() -> Result<(), String> {
     if meta.id != id || meta.kind != ObjectKind::Data || meta.provenance != Provenance::Declared {
         return Err("object_meta mismatch".into());
     }
-    if store.object_ids().windows(2).any(|w| w[0] >= w[1]) {
-        return Err("object_ids must be strictly ascending".into());
-    }
     let rev = store.revision();
     store
         .update_payload(id, Item(2), Provenance::Observed)
@@ -464,8 +446,34 @@ fn object_suite<S: StoreWrite + Default>() -> Result<(), String> {
     let next = store
         .insert(Item(3), Provenance::Declared)
         .map_err(|e| format!("second insert: {e}"))?;
-    if next.as_raw() <= id.as_raw() {
-        return Err("object ids must increase monotonically".into());
+    if next <= id || store.object_ids() != [id, next] {
+        return Err("object ids must be issued and enumerated in ascending order".into());
+    }
+    let scope = store
+        .create_scope([], Provenance::Declared)
+        .map_err(|e| e.to_string())?
+        .object_id();
+    let before = store.revision();
+    if !matches!(store.get::<Item>(id), Ok(Item(2)))
+        || store.get::<Other>(scope).err() != Some(MerosError::NotADataObject(scope))
+        || store.update_payload(scope, Other, Provenance::Declared)
+            != Err(MerosError::NotADataObject(scope))
+        || !matches!(store.get::<Other>(id), Err(MerosError::UnregisteredType(_)))
+        || store.revision() != before
+    {
+        return Err("typed access must check the object kind before the type registry".into());
+    }
+    store
+        .register_type::<Other>("conformance.other")
+        .map_err(|e| e.to_string())?;
+    if !matches!(store.get::<Other>(id), Err(MerosError::TypeMismatch { .. })) {
+        return Err("typed access must reject mismatched registered types".into());
+    }
+    store.remove(next).map_err(|e| e.to_string())?;
+    if store.get::<Item>(next).err() != Some(MerosError::NotFound(next))
+        || store.object_ids() != [id, scope]
+    {
+        return Err("removed objects must be absent from reads and enumeration".into());
     }
     Ok(())
 }
@@ -604,6 +612,28 @@ fn scope_suite<S: StoreWrite + Default>() -> Result<(), String> {
     {
         return Err("scope with missing member must be rejected".into());
     }
+    let single = store
+        .create_scope([], Provenance::Declared)
+        .map_err(|e| e.to_string())?
+        .object_id();
+    store
+        .add_member(single, single)
+        .map_err(|e| e.to_string())?;
+    let revision = store.revision();
+    if store.remove(single)
+        != Err(MerosError::Referenced {
+            object: single,
+            blockers: vec![single],
+        })
+        || store.revision() != revision
+        || store.scope_members(single).map_err(|e| e.to_string())? != [single]
+    {
+        return Err("a self-member scope must block its own removal".into());
+    }
+    store
+        .remove_member(single, single)
+        .map_err(|e| e.to_string())?;
+    store.remove(single).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -618,9 +648,9 @@ where
     let other = store
         .insert(Other, Provenance::Observed)
         .map_err(|e| e.to_string())?;
-    let dynamic = store.create_dynamic_scope(move |store: &S, id| {
-        id == item || (store.exists(id) && store.kind_of(id) == Some(ObjectKind::Relation))
-    });
+    let predicate = |store: &S, id| store.type_key_of(id) == Some("conformance.item");
+    let dynamic = store.create_dynamic_scope(predicate);
+    let cold = store.create_dynamic_scope(predicate);
     if !store
         .is_dynamic_scope(dynamic.object_id())
         .map_err(|e| e.to_string())?
@@ -630,11 +660,47 @@ where
     let members = store
         .scope_members(dynamic.object_id())
         .map_err(|e| e.to_string())?;
-    if !members.contains(&item) || members.contains(&other) {
+    if members != [item] {
         return Err("dynamic predicate resolution mismatch".into());
     }
-    if store.add_member(dynamic.object_id(), other).is_ok() {
+    let hot = dynamic.object_id();
+    let cold = cold.object_id();
+    if store.add_member(hot, other) != Err(MerosError::PredicateDefinedMembership(hot)) {
         return Err("dynamic scope membership mutation must be rejected".into());
+    }
+    let before = store.revision();
+    {
+        let mut tx = store.begin();
+        let temp = tx
+            .insert(Item(3), Provenance::Declared)
+            .map_err(|e| e.to_string())?;
+        for scope in [hot, cold] {
+            if tx.scope_members(scope).map_err(|e| e.to_string())? != [item, temp] {
+                return Err("hot and cold dynamic scopes must read transaction writes".into());
+            }
+        }
+    }
+    if store.revision() != before {
+        return Err("dropping a transaction must preserve the committed revision".into());
+    }
+    for scope in [hot, cold] {
+        if store.scope_members(scope).map_err(|e| e.to_string())? != [item] {
+            return Err("uncommitted members leaked into the shared cache".into());
+        }
+    }
+    let added = store
+        .transaction(|tx| tx.insert(Item(4), Provenance::Observed))
+        .map_err(|e| e.to_string())?;
+    if store.scope_members(hot).map_err(|e| e.to_string())? != [item, added] {
+        return Err("commit must invalidate cached membership".into());
+    }
+    // A cycle of members is legal. The predicate itself never recurses.
+    let cyclic = store.create_dynamic_scope(|s: &S, id| s.kind_of(id) == Some(ObjectKind::Scope));
+    let reachable = store
+        .reachable(cyclic.object_id())
+        .map_err(|e| e.to_string())?;
+    if reachable != BTreeSet::from([item, added, hot, cold, cyclic.object_id()]) {
+        return Err("dynamic scope reachability must terminate through a self-member".into());
     }
     Ok(())
 }
@@ -816,21 +882,34 @@ where
         )
         .map_err(|e| e.to_string())?
         .object_id();
+    // Equal endpoints still name two independent incoming relation instances.
+    let third = store
+        .insert_relation(
+            "conformance.query",
+            &[("a", other), ("b", item)],
+            Provenance::Declared,
+        )
+        .map_err(|e| e.to_string())?
+        .object_id();
+    let unlinked = store
+        .insert(Item(2), Provenance::Declared)
+        .map_err(|e| e.to_string())?;
+    let revision = store.revision();
     let query = Q::default();
     let items = query.objects_of_type(&store, "conformance.item");
-    if items != vec![item] {
+    if items != [item, unlinked] {
         return Err("objects_of_type mismatch".into());
     }
     let rels = query
         .relations_of(&store, "conformance.query")
         .map_err(|e| e.to_string())?;
-    if rels != vec![first, second] {
+    if rels != [first, second, third] {
         return Err("relations_of must be deterministic ascending".into());
     }
     let inv = query
         .involving(&store, "conformance.query", item)
         .map_err(|e| e.to_string())?;
-    if inv != vec![first, second] {
+    if inv != [first, second, third] {
         return Err("involving mismatch".into());
     }
     let role = query
@@ -842,35 +921,50 @@ where
     let role_b = query
         .involving_role(&store, "conformance.query", "b", item)
         .map_err(|e| e.to_string())?;
-    if role_b != vec![second] {
-        return Err("involving_role b mismatch".into());
+    if role_b != [second, third] {
+        return Err(format!(
+            "involving_role b expected incoming [{second:?}, {third:?}], got {role_b:?}"
+        ));
     }
     let any = query
         .involving_any(&store, "conformance.query", &[item, other])
         .map_err(|e| e.to_string())?;
-    if any != vec![first, second] {
+    if any != [first, second, third] {
         return Err("involving_any must deduplicate ascending".into());
     }
     let eq = query
         .find_equivalent(&store, "conformance.query", &[("b", other), ("a", item)])
         .map_err(|e| e.to_string())?;
-    if eq != Some(first) {
+    let parallel = query
+        .find_equivalent(&store, "conformance.query", &[("a", other), ("b", item)])
+        .map_err(|e| e.to_string())?;
+    if eq != Some(first) || parallel != Some(second) {
         return Err("find_equivalent must return first content-equivalent id".into());
     }
-    if query
-        .involving_role(&store, "conformance.query", "absent", item)
-        .is_ok()
+    let missing = ObjectId::from_raw(9999).unwrap();
+    if !matches!(
+        query.involving_role(&store, "absent", "absent", missing),
+        Err(MerosError::SchemaNotFound(_))
+    ) || !matches!(
+        query.involving_role(&store, "conformance.query", "absent", missing),
+        Err(MerosError::UnknownRole { .. })
+    ) || query.involving_role(&store, "conformance.query", "a", missing)
+        != Err(MerosError::NotFound(missing))
+        || !matches!(
+            query.relations_of(&store, "conformance.absent"),
+            Err(MerosError::SchemaNotFound(_))
+        )
     {
-        return Err("unknown role must be rejected".into());
-    }
-    if query.relations_of(&store, "conformance.absent").is_ok() {
-        return Err("unregistered schema must be rejected".into());
+        return Err("query errors must prioritize schema, then role, then object".into());
     }
     let bindings = query
         .bindings_of(&store, second)
         .map_err(|e| e.to_string())?;
     if bindings != vec![("b".to_owned(), item), ("a".to_owned(), other)] {
         return Err("bindings_of order mismatch".into());
+    }
+    if store.revision() != revision {
+        return Err("query reads must preserve the revision".into());
     }
     Ok(())
 }
@@ -914,7 +1008,7 @@ where
         )
         .map_err(|e| e.to_string())?
         .object_id();
-    let _i2 = store
+    let i2 = store
         .insert_relation(
             "conformance.derive",
             &[("src", b), ("dst", c)],
@@ -928,11 +1022,15 @@ where
     if store.revision() != before {
         return Err("planning must be read-only".into());
     }
-    if !D::capability().profiles.contains(&"derivation.transitive") {
-        return Ok(());
-    }
-    if plan.len() != 1 {
+    let [product] = plan.products() else {
         return Err(format!("expected one planned product, got {}", plan.len()));
+    };
+    if product.schema_key.as_str() != "conformance.derive"
+        || product.endpoints != [a, c]
+        || product.rule != annotation
+        || product.inputs != [i1, i2].map(composition::DerivationInput::Existing)
+    {
+        return Err("expected a → c from the two original inputs in path order".into());
     }
     let applied = store
         .transaction(|tx| apply_derivation_plan(tx, &plan))
@@ -951,8 +1049,11 @@ where
     let p = products[0];
     let lineage = store.lineage_of(p).ok_or("product must carry lineage")?;
     if lineage.rule() != &annotation
-        || !lineage.inputs().contains(&i1)
-        || lineage.inputs().len() != 2
+        || lineage.inputs() != &BTreeSet::from([i1, i2])
+        || !store
+            .bindings_of(p)
+            .map_err(|e| e.to_string())?
+            .eq([("src", a), ("dst", c)])
     {
         return Err("lineage metadata mismatch".into());
     }
@@ -964,6 +1065,9 @@ where
         return Err("second plan on closed state must be empty".into());
     }
     let rev = store.revision();
+    let before_ids = store.object_ids();
+    let mut applied_products = Vec::new();
+    let mut intentional_abort = None;
     let rollback = store.transaction(|tx| {
         let d = tx.insert(Item(4), Provenance::Declared)?;
         tx.insert_relation(
@@ -972,19 +1076,42 @@ where
             Provenance::Declared,
         )?;
         let plan = D::default().plan(&*tx)?;
-        apply_derivation_plan(tx, &plan)?;
-        Err::<(), MerosError>(MerosError::NotFound(d))
+        let pairs: BTreeSet<_> = plan
+            .products()
+            .iter()
+            .map(|product| product.endpoints)
+            .collect();
+        if plan.len() != 2 || pairs != BTreeSet::from([[a, d], [b, d]]) {
+            return Err(MerosError::InvalidDerivationPlan);
+        }
+        let count = apply_derivation_plan(tx, &plan)?;
+        applied_products = tx
+            .relations_of("conformance.derive")?
+            .filter(|&id| id != p && tx.provenance_of(id) == Some(Provenance::Derived))
+            .collect();
+        if count == 2
+            && applied_products.len() == 2
+            && applied_products
+                .iter()
+                .all(|&id| tx.lineage_of(id).is_some())
+        {
+            intentional_abort = Some(MerosError::NotFound(d));
+        }
+        Err::<(), _>(MerosError::NotFound(d))
     });
-    if rollback.is_ok() || store.revision() != rev {
-        return Err("derivation rollback must restore revision".into());
+    if intentional_abort.is_none() || rollback.as_ref().err() != intentional_abort.as_ref() {
+        return Err(format!(
+            "rollback must follow two new products with lineage, got {applied_products:?}, {rollback:?}"
+        ));
     }
-    if store
-        .object_ids()
-        .into_iter()
-        .filter(|id| store.provenance_of(*id) == Some(Provenance::Derived))
-        .any(|id| store.lineage_of(id).is_none())
+    if store.revision() != rev
+        || store.object_ids() != before_ids
+        || store.lineage_of(p).as_ref() != Some(&lineage)
+        || applied_products
+            .iter()
+            .any(|&id| store.exists(id) || store.lineage_of(id).is_some())
     {
-        return Err("rolled back derivation left lineage residue".into());
+        return Err("derivation rollback must restore objects, lineage and revision".into());
     }
     Ok(())
 }
@@ -997,6 +1124,45 @@ fn decode_item(bytes: &[u8]) -> Result<Item, CodecError> {
         .try_into()
         .map_err(|_| CodecError::Payload("bad Item bytes".into()))?;
     Ok(Item(u32::from_le_bytes(raw)))
+}
+
+fn codec_export_guards<C: StateCodec + Default>() -> Result<(), String> {
+    let id = StoreId::new("guard").map_err(|e| e.to_string())?;
+    let codec = C::default();
+    let registry = CodecRegistry::new();
+    let encode = |s: &SnapshotStore| codec.encode(&id, s, s.revision(), &registry);
+    let mut store = SnapshotStore::default();
+    let mut tx = store.begin();
+    let temp = tx
+        .create_scope([], Provenance::Observed)
+        .map_err(|e| e.to_string())?
+        .object_id();
+    if encode(&tx) != Err(CodecError::TransactionActive) {
+        return Err("encoding a transaction must return TransactionActive".into());
+    }
+    tx.rollback();
+    if encode(&tx) != Err(CodecError::TransactionActive) {
+        return Err("an explicitly rolled back handle is still active".into());
+    }
+    drop(tx);
+    let bytes = encode(&store).map_err(|e| format!("encode after rollback: {e}"))?;
+    let decoded = codec.decode(&bytes, &registry).map_err(|e| e.to_string())?;
+    if decoded.store_id != id
+        || decoded.data.transaction_active
+        || decoded.data.revision != store.revision()
+        || !decoded.data.objects.is_empty()
+        || decoded.data.next_id != store.next_id_raw()
+        || decoded.data.next_id <= temp.as_raw()
+    {
+        return Err(
+            "rollback must erase temporary state and preserve the id high-water mark".into(),
+        );
+    }
+    let dynamic = store.create_dynamic_scope(|_: &SnapshotStore, _| false);
+    if encode(&store) != Err(CodecError::DynamicScopeNotPersistable(dynamic.object_id())) {
+        return Err("dynamic scopes must be rejected on export".into());
+    }
+    Ok(())
 }
 
 fn codec_suite<C>() -> Result<(), String>
@@ -1032,17 +1198,35 @@ where
     let bytes = codec
         .encode(&store_id, &store, store.revision(), &registry)
         .map_err(|e| e.to_string())?;
+    if codec
+        .encode(&store_id, &store, store.revision(), &registry)
+        .map_err(|e| e.to_string())?
+        != bytes
+    {
+        return Err("encoding identical state must be deterministic".into());
+    }
     let decoded = codec.decode(&bytes, &registry).map_err(|e| e.to_string())?;
     if decoded.store_id != store_id {
         return Err("decoded StoreId mismatch".into());
     }
     if decoded.data.revision != store.revision()
+        || decoded.data.next_id != store.next_id_raw()
+        || decoded.data.transaction_active
         || decoded.data.objects.len() != store.object_ids().len()
     {
         return Err("decoded state summary mismatch".into());
     }
     let restored = SnapshotStore::from_codec_state(decoded.data, decoded.type_registry)
         .map_err(|e| e.to_string())?;
+    if !matches!(restored.get::<Item>(id), Ok(Item(7)))
+        || !restored
+            .bindings_of(rel)
+            .map_err(|e| e.to_string())?
+            .eq([("any", id)])
+        || restored.provenance_of(scope.object_id()) != Some(Provenance::Observed)
+    {
+        return Err("restored payload, relation or scope provenance mismatch".into());
+    }
     if restored
         .scope_members(scope.object_id())
         .map_err(|e| e.to_string())?
@@ -1060,6 +1244,11 @@ where
     }
     if codec.decode(&bytes, &CodecRegistry::new()).is_ok() {
         return Err("missing host type binding must be rejected".into());
+    }
+    let mut trailing = bytes;
+    trailing.push(0);
+    if codec.decode(&trailing, &registry).is_ok() {
+        return Err("trailing bytes must be rejected".into());
     }
     Ok(())
 }
@@ -1150,14 +1339,12 @@ impl SnapshotState {
             lineages: BTreeMap::new(),
         }
     }
-    fn allocate(&mut self) -> Result<ObjectId, MerosError> {
+    fn allocate(&mut self) -> ObjectId {
         let raw = self.next_id;
-        let next = raw
-            .checked_add(1)
-            .ok_or(MerosError::EmptyKey("object id space"))?;
+        let next = raw.checked_add(1).expect("object id space exhausted");
         self.revision.record_write();
         self.next_id = next;
-        Ok(ObjectId::from_raw(raw).expect("positive next id"))
+        ObjectId::from_raw(raw).expect("positive next id")
     }
 }
 
@@ -1527,7 +1714,7 @@ impl StoreWrite for SnapshotStore {
             .ok_or_else(|| MerosError::UnregisteredType(std::any::type_name::<T>().to_owned()))?
             .as_str()
             .to_owned();
-        let id = self.state.allocate()?;
+        let id = self.state.allocate();
         self.state.objects.push(Entry {
             id,
             kind: EntryKind::Data {
@@ -1573,7 +1760,7 @@ impl StoreWrite for SnapshotStore {
             .cloned()
             .ok_or_else(|| MerosError::SchemaNotFound(schema_key.to_owned()))?;
         schema.validate(bindings, self, &self.state.schemas)?;
-        let id = self.state.allocate()?;
+        let id = self.state.allocate();
         let stored: Vec<(String, ObjectId)> = bindings
             .iter()
             .map(|(r, o)| ((*r).to_owned(), *o))
@@ -1600,7 +1787,7 @@ impl StoreWrite for SnapshotStore {
             }
             set.insert(member);
         }
-        let id = self.state.allocate()?;
+        let id = self.state.allocate();
         self.state.objects.push(Entry {
             id,
             kind: EntryKind::Scope {
@@ -1905,24 +2092,6 @@ impl Drop for SnapshotTx<'_> {
     }
 }
 
-#[test]
-fn snapshot_transaction_replays_first_error_and_rolls_back_on_commit() {
-    let (mut store, existing) = setup::<SnapshotStore>().unwrap();
-    let revision = store.revision();
-    let mut tx = store.begin();
-    let added = tx.insert(Item(2), Provenance::Declared).unwrap();
-    assert_eq!(tx.revision(), revision);
-    let first = tx.add_member(existing, added).unwrap_err();
-    assert_eq!(first, MerosError::NotAScope(existing));
-    assert_eq!(tx.check_write(), Err(first.clone()));
-    assert_eq!(tx.remove(existing), Err(first.clone()));
-    assert_eq!(tx.commit(), Err(first));
-    assert_eq!(store.revision(), revision);
-    assert!(store.exists(existing));
-    assert!(!store.exists(added));
-    assert!(store.insert(Item(3), Provenance::Declared).unwrap() > added);
-}
-
 impl composition::StoreTransaction for SnapshotStore {
     type Session<'a>
         = SnapshotTx<'a>
@@ -2104,7 +2273,7 @@ impl composition::DynamicScopeWrite for SnapshotStore {
         let predicate =
             Arc::new(move |store: &SnapshotStore, id: ObjectId| predicate.matches(store, id))
                 as Arc<dyn Fn(&SnapshotStore, ObjectId) -> bool + Send + Sync>;
-        let id = self.state.allocate().expect("object id space");
+        let id = self.state.allocate();
         self.state.objects.push(Entry {
             id,
             kind: EntryKind::Dynamic { predicate },
