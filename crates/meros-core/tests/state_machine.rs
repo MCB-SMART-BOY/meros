@@ -1874,12 +1874,10 @@ fn gated_ten_thousand_steps_per_tick_identity() {
     );
 }
 
-/// Transaction-aware fuzz isolated from the mixed operation stream: a run of
-/// random atomic transactions where every third one is forced to fail, so the
-/// failing ratio is ≥30% by construction. Each transaction takes a reference
-/// snapshot first; a rollback or abort must restore 100% (verified inside
-/// `run_random_transaction`), and the final store state must still equal the
-/// reference model after the whole sequence.
+/// Run random atomic transactions in isolation from the mixed operation stream.
+/// Two out of three include a failing step. Each transaction takes a reference
+/// snapshot first. `run_random_transaction` checks full restoration on rollback
+/// or abort, and the final store must still match the reference model.
 #[test]
 fn transaction_aware_fuzz_snapshot_vs_rollback() {
     let (mut store, models) = setup();

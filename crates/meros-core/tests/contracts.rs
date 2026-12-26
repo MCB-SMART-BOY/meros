@@ -1,8 +1,10 @@
 //! Contract tests mapped to the acceptance criteria in Bootstrap §15 and
 //! `specs/query-and-invariants.md`. AC-04 (set laws) is exhaustively covered
-//! by `set_laws.rs`; AC-10/AC-14 are structural facts of a dependency-free,
-//! domain-free core, reinforced here by the extensibility tests.
+//! by `set_laws.rs`. For AC-10/AC-14, libmeros provides the domain-neutral
+//! implementation with no ordinary dependencies. These tests exercise it
+//! through the public meros-core compatibility imports.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use meros_core::{
@@ -98,36 +100,34 @@ fn ac02_recursive_composition_and_terminating_traversal() {
         .create_scope([link], Provenance::Declared)
         .unwrap()
         .object_id();
-    let reached = store.reachable(holder).unwrap();
-    assert!(reached.contains(&link));
+    assert_eq!(store.reachable(holder).unwrap(), BTreeSet::from([link]));
 
-    // Cycles terminate. P0 has no in-place member mutation, so a cycle is
-    // built structurally: create s2 first as empty, then… members cannot be
-    // added after creation either. The honest P0 cycle test therefore uses
-    // self-membership, which create_scope allows only if the scope already
-    // exists — it does not. Verify what the model actually guarantees:
-    // reachability on deep nesting terminates and is exact.
-    let mut deep = Store::new();
-    deep.register_type::<Zibble>("arb.zibble").unwrap();
-    let leaf = deep.insert(Zibble(0), Provenance::Declared).unwrap();
-    let mut current = leaf;
-    for _ in 0..100 {
-        current = deep
+    // Extend the two nested scopes to a chain of 100. Record each expected
+    // member so an unrelated object cannot substitute for a missing one.
+    let mut expected = BTreeSet::from([leaf, inner]);
+    let mut current = outer;
+    for _ in 2..100 {
+        expected.insert(current);
+        current = store
             .create_scope([current], Provenance::Declared)
             .unwrap()
             .object_id();
     }
-    let reached = deep.reachable(current).unwrap();
-    // The start scope is excluded (no cycle): 99 intermediate scopes + leaf.
-    assert_eq!(reached.len(), 100, "99 intermediate scopes + the leaf");
+    assert_eq!(expected.len(), 100, "99 intermediate scopes + the leaf");
+    assert_eq!(store.reachable(current).unwrap(), expected);
 
-    // Self-membership: create_scope validates existence, and a scope cannot
-    // contain itself at creation time. Cycles therefore arise only when a
-    // scope is added as a member of another scope that (transitively) contains
-    // it — impossible under P0's append-only membership. The visited-set
-    // traversal still guarantees termination for any structure presented to
-    // it, which the deep chain above exercises without cycles.
-    let _ = leaf;
+    // Only a nonempty path back to the start makes it reachable from itself.
+    // The back edge changes the innermost scope's direct members only.
+    store.add_member(inner, current).unwrap();
+    expected.insert(current);
+    assert_eq!(store.reachable(current).unwrap(), expected);
+    assert!(!store.contains_member(current, current).unwrap());
+    assert!(store.contains_member(inner, current).unwrap());
+
+    store.remove_member(inner, current).unwrap();
+    expected.remove(&current);
+    assert_eq!(store.reachable(current).unwrap(), expected);
+    assert!(store.members(inner).unwrap().eq([leaf]));
 }
 
 // -- AC-03 shared identity ---------------------------------------------------

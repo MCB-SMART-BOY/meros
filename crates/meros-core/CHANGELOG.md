@@ -1,5 +1,11 @@
 # Changelog — meros-core
 
+## 0.5.1
+
+- Keep the existing imports and both bound-store aliases. Show how to share a store with `libmeros` and verify that all consumers resolve the same package.
+- Check cross-process snapshot recovery through both import paths, including an ID consumed by a rolled-back transaction. Exercise a 100-scope cycle before and after removing its back edge.
+- For backends using the default `TransactionalStore::transaction`, use `libmeros` 0.1.3 to preserve the first write error when the closure returns a later error. The public types and CSR format are unchanged.
+
 ## 0.5.0
 
 - Re-export `libmeros::composition` and preserve both legacy BoundStore aliases. The pre-0.5 package family defines different types.

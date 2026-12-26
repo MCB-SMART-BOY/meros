@@ -8,10 +8,6 @@ fn sid(value: &str) -> StoreId {
     StoreId::new(value.as_bytes()).unwrap()
 }
 
-fn empty_codec_bytes(store: &BoundStore, registry: &CodecRegistry) -> Vec<u8> {
-    store.export(registry).unwrap()
-}
-
 #[test]
 fn bound_store_mutations_forward_without_exposing_store_replacement() {
     let mut store = BoundStore::new(sid("bound"));
@@ -89,7 +85,7 @@ fn object_ref_resolution_checks_namespace_and_liveness() {
 fn codec_rejects_exhausted_counter_snapshots() {
     let registry = CodecRegistry::new();
     let store = BoundStore::new(sid("exhaust"));
-    let bytes = empty_codec_bytes(&store, &registry);
+    let bytes = store.export(&registry).unwrap();
     let id_len = store.store_id().as_bytes().len();
     let revision_offset = 8 + 4 + 4 + id_len;
     let next_id_offset = revision_offset + 8;

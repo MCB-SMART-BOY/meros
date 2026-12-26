@@ -1,14 +1,12 @@
-//! New-process Codec acceptance: save CSR bytes to a file, recover them in a
-//! freshly spawned OS process (the same test binary invoked with a child env
-//! marker), mutate there, save again, and recover the child's output back in
-//! the parent. Covers genuine cross-process persistence of owned payloads,
-//! identity, Revision, next_id and derived lineage.
+//! Write through the compatibility API, open and edit with libmeros in a
+//! child process, then read back through the generic compatibility alias.
+//! The CSR must preserve identity, revision, the ID high-water mark and lineage.
 
 use std::path::PathBuf;
 
 use meros_core::{
-    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, DeriveExt, Multiplicity, ObjectId,
-    Provenance, RoleTarget, StoreId,
+    AlgebraicAnnotation, BoundStore, CodecError, CodecRegistry, CsrCodec, DefaultBoundStore,
+    DeriveExt, GenericBoundStore, Multiplicity, ObjectId, Provenance, RoleTarget, Store, StoreId,
 };
 
 const CHILD_ENV: &str = "MEROS_CODEC_FILE_CHILD";
@@ -54,8 +52,8 @@ fn registry() -> CodecRegistry {
     registry
 }
 
-fn build_store() -> BoundStore {
-    let mut store = BoundStore::new(StoreId::new(STORE_ID).unwrap());
+fn build_store() -> DefaultBoundStore {
+    let mut store = DefaultBoundStore::new(StoreId::new(STORE_ID).unwrap());
     store.register_type::<Entry>("file.entry").unwrap();
     store
         .register_schema(
@@ -154,8 +152,9 @@ fn new_process_codec_recovery_round_trip() {
         let bytes = std::fs::read(in_path).expect("read input CSR");
         let registry = registry();
         let expected_id = StoreId::new(STORE_ID).unwrap();
-        let mut recovered = BoundStore::recover(&bytes, &expected_id, &registry).unwrap();
+        let mut recovered = libmeros::BoundStore::recover(&bytes, &expected_id, &registry).unwrap();
         assert_eq!(recovered.store_id(), &expected_id);
+        assert_eq!(recovered.export(&registry).unwrap(), bytes);
         assert_eq!(
             entry_names(&recovered),
             vec!["alpha".to_owned(), "beta".to_owned(), "gamma".to_owned()]
@@ -168,11 +167,6 @@ fn new_process_codec_recovery_round_trip() {
         assert_eq!(derived.len(), 1);
         let lineage = recovered.lineage_of(derived[0]).unwrap();
         assert_eq!(lineage.inputs().len(), 2);
-        let before = recovered
-            .objects_of_type("file.entry")
-            .map(|id| recovered.get::<Entry>(id).unwrap().name.clone())
-            .collect::<Vec<_>>();
-        assert_eq!(before.len(), 3);
 
         // Mutate only for the parent's second read: the child process is the
         // sole writer of the output file.
@@ -191,8 +185,20 @@ fn new_process_codec_recovery_round_trip() {
     }
 
     let registry = registry();
-    let source = build_store();
+    let mut source = build_store();
     let source_revision = source.revision();
+    // A live-object scan cannot reconstruct the next ID after a rollback.
+    let burned = {
+        let mut tx = source.begin_transaction();
+        let id = tx
+            .create_scope([], Provenance::Declared)
+            .unwrap()
+            .object_id();
+        tx.rollback();
+        id
+    };
+    assert!(!source.exists(burned));
+    assert_eq!(source.revision(), source_revision);
     let source_bytes = source.export(&registry).unwrap();
     let dir = std::env::temp_dir();
     let pid = std::process::id();
@@ -216,8 +222,8 @@ fn new_process_codec_recovery_round_trip() {
     assert!(status.success(), "child recovery process failed");
 
     let out_bytes = std::fs::read(&out_path).expect("read child CSR");
-    let mut recovered =
-        BoundStore::recover(&out_bytes, &StoreId::new(STORE_ID).unwrap(), &registry).unwrap();
+    let mut recovered: GenericBoundStore<Store, CsrCodec> =
+        BoundStore::recover(&out_bytes, source.store_id(), &registry).unwrap();
     assert_eq!(
         entry_names(&recovered),
         vec![
@@ -236,6 +242,8 @@ fn new_process_codec_recovery_round_trip() {
         .objects_of_type("file.entry")
         .find(|id| recovered.get::<Entry>(*id).unwrap().name == "child-added")
         .unwrap();
+    assert!(!recovered.exists(burned));
+    assert!(child_id > burned, "the child must skip the rolled-back ID");
     assert!(recovered.exists(child_id));
     assert_eq!(recovered.derive().unwrap(), 0);
     // Source process store never saw the child mutation: independence check.

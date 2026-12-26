@@ -307,19 +307,19 @@ fn panic_unwinding_rolls_back_completely() {
     // The transaction's Drop runs while the panic unwinds through it. This
     // relies on unwind-based panics (the default on this platform); every undo
     // arm is total so the rollback itself cannot panic during unwinding.
-    let default_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
+    // Leave the process-wide panic hook alone for concurrent tests.
+    let mut changes_applied = false;
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _ = store.transaction(|t| -> Result<(), MerosError> {
             apply_changes(t, &ids);
+            changes_applied = true;
             panic!("boom inside the transaction");
         });
     }));
-    std::panic::set_hook(default_hook);
 
     assert!(
-        caught.is_err(),
-        "the panic must propagate out of catch_unwind"
+        changes_applied && caught.is_err(),
+        "the transaction must unwind after applying every change"
     );
     assert_restored(&mut store, &ids, before);
 }
@@ -382,13 +382,19 @@ fn the_first_error_aborts_every_later_step_and_commit() {
 
 #[test]
 fn first_write_error_survives_closure_error_through_every_transaction_entry() {
-    use meros_core::{BoundStore, MerosCore, ObjectRead, StoreId, TransactionalStore};
+    use meros_core::{
+        BoundStore, DefaultMerosCore, MerosCore, ObjectRead, StoreId, TransactionalStore,
+    };
 
     let mut store = Store::new();
-    let mut core = MerosCore::builder().build().unwrap();
+    // Mix the public import paths without converting the store or its session.
+    let mut core: DefaultMerosCore = MerosCore::builder()
+        .store(libmeros::Store::new())
+        .build()
+        .unwrap();
     let mut bound = BoundStore::new(StoreId::new("tx-errors").unwrap());
     let missing = ObjectId::from_raw(99).unwrap();
-    let fail = |tx: &mut Transaction<'_>| -> Result<(), MerosError> {
+    let fail = |tx: &mut libmeros::Transaction<'_>| -> Result<(), libmeros::MerosError> {
         tx.create_scope([], Provenance::Declared)?;
         assert_eq!(tx.remove(missing), Err(MerosError::NotFound(missing)));
         Err(MerosError::SchemaNotFound("later".to_owned()))
