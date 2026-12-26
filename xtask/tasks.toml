@@ -249,6 +249,11 @@ description = "Compare manifest, configuration and input changes with fresh and 
 argv = ["cargo", "run", "--release", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--runtime"]
 effect = "read-only"
 
+[tasks.impact-app]
+description = "Verify the standalone Cargo impact source and host binary archives"
+argv = ["cargo", "xtask", "impact-app"]
+effect = "artifact"
+
 [tasks.graph-impact]
 kind = "smoke"
 description = "Verify the installed cargo-impact-map consumer against the audit workspace dependency graph"
@@ -662,4 +667,4 @@ tasks = ["scaling-bench", "scaling-mechanisms", "equivalent-control-bench", "rel
 
 [profiles.release]
 description = "Extend CI with real archive verification without publication"
-tasks = ["package-check", "package-graph"]
+tasks = ["package-check", "package-graph", "impact-app"]

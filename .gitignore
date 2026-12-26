@@ -5,6 +5,7 @@
 /tools/evidence-index/target/
 /tools/composition-trial/target/
 /tools/meros-proto/target/
+/tools/cargo-impact-map/target/
 /tools/meros-evidence/target/
 /tools/meros-audit/target/
 /tools/meros-virt/target/

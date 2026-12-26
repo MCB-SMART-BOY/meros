@@ -5,6 +5,7 @@ pub mod candidates;
 pub mod docs;
 pub mod doctor;
 pub mod evidence;
+pub mod impact_app;
 pub mod published_audit;
 pub mod replay;
 

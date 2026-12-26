@@ -73,7 +73,7 @@
 
 [第九批复核](../../docs/engineering/reservations-reuse.md#verify)用 `cargo xtask smoke audit-reuse`。先固定选择，再换[未参与采集的输入](../../docs/engineering/reservations-reuse.md#holdout)。已知调用者所在目标之外仍可能有遗漏。对照声明加待审测试文件的选择，单独核算[采集与补跑成本](../../docs/engineering/reservations-reuse.md#cost)。补跑不能批准待审断言。
 
-[第十批](../../docs/engineering/rollback-evolution.md)用 `cargo xtask smoke firmware-joint` 检查插删历史、备用分配和回滚期间再次拒绝，用 `cargo xtask smoke audit-evolution` 核对测试源码不变时连续版本的选择。`cargo xtask smoke graph-impact` 另需仓库外的 `cargo-impact-map`，见[准备方式](../../tools/meros-proto/README.md#impact)。
+[第十批](../../docs/engineering/rollback-evolution.md)用 `cargo xtask smoke firmware-joint` 检查插删历史、备用分配和回滚期间再次拒绝，用 `cargo xtask smoke audit-evolution` 核对测试源码不变时连续版本的选择。`cargo xtask impact-app` 从[应用源码](../../tools/cargo-impact-map/README.md)验证独立发行附件并运行两项图检查。单独使用 `cargo xtask smoke graph-impact` 时需指定程序，见[准备方式](../../tools/meros-proto/README.md#impact)。
 
 [第十一批](../../docs/engineering/unknown-runtime.md)用 `cargo xtask smoke firmware-endurance` 复核盲测、持续拒绝与指令数，用 `cargo xtask smoke audit-runtime` 复核运行配置、输入次序及多位读者。跨版本依赖差异由 [`cargo xtask smoke graph-diff`](../../tools/meros-proto/README.md#diff) 核对。
 

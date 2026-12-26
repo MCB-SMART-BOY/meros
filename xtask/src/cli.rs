@@ -3,7 +3,7 @@ use crate::manifest::{Kind, Manifest};
 use crate::runner;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: cargo xtask <help|list|doctor|quick|replay|candidates|verify|ci|smoke|bench|docs|release-check|evidence|published-audit|run|profile> [options]";
+const USAGE: &str = "usage: cargo xtask <help|list|doctor|quick|replay|candidates|impact-app|verify|ci|smoke|bench|docs|release-check|evidence|published-audit|run|profile> [options]";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let Some(command) = args.first().map(String::as_str) else {
@@ -18,6 +18,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
             print_help();
             Ok(())
+        }
+        "impact-app" => {
+            commands::impact_app::run(&repository_root()?, rest).map_err(|e| format!("{e:#}"))
         }
         "list" => {
             if !rest.is_empty() {
@@ -72,6 +75,9 @@ fn print_help() {
     println!("  doctor                Check repository root, manifest and Rust tools (read-only)");
     println!("  quick [--dry-run]     Run quick correctness checks");
     println!("  candidates --help     Compare locked vs local libraries in three consumers");
+    println!(
+        "  impact-app [--out DIR] Verify and optionally save standalone Cargo impact archives"
+    );
     println!("  replay [--dry-run]    Check models, keys and recovery locally");
     println!("  replay --help         Include four independent checkouts and a baseline CLI");
     println!("  verify [--dry-run]    Run complete ci profile");

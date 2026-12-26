@@ -8,6 +8,7 @@ members = [
     "xtask",
 ]
 exclude = [
+    "tools/cargo-impact-map",
     "tools/meros-uah",
     "tools/projection-prototype",
     "tools/evidence-index",

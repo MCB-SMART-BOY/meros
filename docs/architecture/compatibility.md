@@ -184,6 +184,7 @@ cargo test --locked -p meros-conformance --test composition
 | [tools/meros-proto](../../tools/meros-proto/Cargo.toml) | [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已[独立发布](../engineering/reservations-reuse.md#graph)，默认使用 `no_std + alloc`。`meros-proto` 仍为源码预览，启用本地 `meros-graph 0.1.1` 的 `serde` 和 `std`，保留原有读写和图类型入口 |
 | [tools/evidence-index](../../tools/evidence-index/Cargo.toml) | 使用本地 `meros` 构建文档索引，用本地 `meros-proto` 交付引用关系 |
 | [tools/meros-evidence](../../tools/meros-evidence/Cargo.toml) 和 [tools/meros-audit](../../tools/meros-audit/Cargo.toml) | 使用本地 `meros-proto`。采集时按需调用仓库中的测试或独立程序，离线复核无需链接 Store |
+| [tools/cargo-impact-map](../../tools/cargo-impact-map/README.md) | 0.2.1 独立应用，以自己的锁文件使用注册表图包。源码和主机二进制随发行提供，支持单图和双快照检查 |
 | [tools/projection-prototype](../../tools/projection-prototype/Cargo.toml) | 历史原型，锁文件选用 crates.io 的 `meros-core 0.3.0` |
 | [benchmarks/meros-equivalent-control](../../benchmarks/meros-equivalent-control/Cargo.toml) | 通过相对路径使用本仓库的 `meros-core`。开发依赖含本地 `meros`、`meros-conformance`、`meros-proto` 及 `serde`，供示例与测试使用 |
 | [tools/composition-trial](../../tools/composition-trial/Cargo.toml) | 通过本地 `meros` 读取同一视图，另用 `serde` 和 `serde_json` 交付结果 |

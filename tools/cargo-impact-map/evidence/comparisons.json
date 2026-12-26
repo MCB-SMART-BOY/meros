@@ -1,0 +1,632 @@
+{
+  "all_changes": 28,
+  "comparisons": {
+    "0.20.2-linux..0.21.0-linux": {
+      "edges": {
+        "added": 12,
+        "changed": 2,
+        "removed": 24,
+        "unchanged": 315
+      },
+      "focus_queries": 175,
+      "focus_sha256": "3e4feb09200c9ce015cbcdf5a0f75c18f44a8d7bc949a4f8d901609e96ba5a58",
+      "impact": {
+        "new": 131,
+        "old": 137,
+        "retained": 127
+      },
+      "packages": {
+        "added": 4,
+        "ambiguous": 0,
+        "removed": 9,
+        "unchanged": 51,
+        "versions": 111
+      },
+      "report_sha256": "f1c165069a2747bb68ad4d9e2a0cbcbe14172a6f27b6e98098a70682836d69b3"
+    },
+    "0.20.2-linux..0.22.3-linux": {
+      "edges": {
+        "added": 14,
+        "changed": 2,
+        "removed": 26,
+        "unchanged": 313
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 135,
+        "old": 141,
+        "retained": 131
+      },
+      "packages": {
+        "added": 4,
+        "ambiguous": 0,
+        "removed": 9,
+        "unchanged": 44,
+        "versions": 118
+      },
+      "report_sha256": "502304f2a31f2db90a69c3c3079d894beb64da79ad5fbc044fb422fa2b3c941f"
+    },
+    "0.20.2..0.20.2-linux": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 110,
+        "unchanged": 341
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 0,
+        "old": 85,
+        "retained": 0
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 40,
+        "unchanged": 171,
+        "versions": 0
+      },
+      "report_sha256": "e2880e7fab890e4cb41861b312044f448521cd06c015f1fcc943c6d81120e682"
+    },
+    "0.20.2..0.21.0": {
+      "edges": {
+        "added": 39,
+        "changed": 2,
+        "removed": 115,
+        "unchanged": 334
+      },
+      "focus_queries": 218,
+      "focus_sha256": "a14799b89721ad951d2d3363592a5adfa6d5ae616a67d07b7918ce2b36895dbf",
+      "impact": {
+        "new": 136,
+        "old": 159,
+        "retained": 129
+      },
+      "packages": {
+        "added": 7,
+        "ambiguous": 2,
+        "removed": 29,
+        "unchanged": 70,
+        "versions": 112
+      },
+      "report_sha256": "2e98b31b20e5bbc613b3fa8e3fa2d9ddce6bc816ce1408b8419a86721ea0ce7a"
+    },
+    "0.20.2..0.22.3": {
+      "edges": {
+        "added": 31,
+        "changed": 2,
+        "removed": 110,
+        "unchanged": 339
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 142,
+        "old": 166,
+        "retained": 137
+      },
+      "packages": {
+        "added": 5,
+        "ambiguous": 1,
+        "removed": 28,
+        "unchanged": 62,
+        "versions": 121
+      },
+      "report_sha256": "80b17988040a56a1e454cf1d12a11cb4d43df99daf8c415b6bcfbbd1f9ee0ceb"
+    },
+    "0.21.0-linux..0.20.2-linux": {
+      "edges": {
+        "added": 24,
+        "changed": 2,
+        "removed": 12,
+        "unchanged": 315
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 137,
+        "old": 131,
+        "retained": 127
+      },
+      "packages": {
+        "added": 9,
+        "ambiguous": 0,
+        "removed": 4,
+        "unchanged": 51,
+        "versions": 111
+      },
+      "report_sha256": "18166b3aa44d34721089d57234bf71ccac0b7ed297133622c7cf16e173ed520c"
+    },
+    "0.21.0-linux..0.22.0-linux": {
+      "edges": {
+        "added": 2,
+        "changed": 0,
+        "removed": 2,
+        "unchanged": 327
+      },
+      "focus_queries": 166,
+      "focus_sha256": "c43623aff21ffcaa823f4c6957e8862bc19c18f9bdcd162e147d16625c142e5b",
+      "impact": {
+        "new": 40,
+        "old": 40,
+        "retained": 40
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 144,
+        "versions": 22
+      },
+      "report_sha256": "088683ca4c3ef1d75ac5837266eb7022086645be212d665d7cc309c69dcfcdad"
+    },
+    "0.21.0..0.20.2": {
+      "edges": {
+        "added": 115,
+        "changed": 2,
+        "removed": 39,
+        "unchanged": 334
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 159,
+        "old": 136,
+        "retained": 129
+      },
+      "packages": {
+        "added": 29,
+        "ambiguous": 2,
+        "removed": 7,
+        "unchanged": 70,
+        "versions": 112
+      },
+      "report_sha256": "0f853ea3f28ea87ec846e60d06f1fd98c804894a60c586fd4fa179fa9e70f0f8"
+    },
+    "0.21.0..0.21.0-linux": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 46,
+        "unchanged": 329
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 0,
+        "old": 66,
+        "retained": 0
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 23,
+        "unchanged": 166,
+        "versions": 0
+      },
+      "report_sha256": "dc6d959a643c7bc766fe06764e67ba5cab014bdc36d9cdf3c312ed41e06e5487"
+    },
+    "0.21.0..0.22.0": {
+      "edges": {
+        "added": 3,
+        "changed": 0,
+        "removed": 6,
+        "unchanged": 369
+      },
+      "focus_queries": 189,
+      "focus_sha256": "2e1305064fe259848722e0efb3957b089798eadc78deb39ec12c4a1ef891d19c",
+      "impact": {
+        "new": 42,
+        "old": 43,
+        "retained": 42
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 1,
+        "unchanged": 164,
+        "versions": 24
+      },
+      "report_sha256": "f50d4a768bb7d499b293a86ebcf00a98577f6b4ef649791354f15765aa3692b6"
+    },
+    "0.22.0-linux..0.21.0-linux": {
+      "edges": {
+        "added": 2,
+        "changed": 0,
+        "removed": 2,
+        "unchanged": 327
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 40,
+        "old": 40,
+        "retained": 40
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 144,
+        "versions": 22
+      },
+      "report_sha256": "66e6f032eb4f947f4be0ccbbc7de16fc502b3c1c3569773b6eda56449ab35f12"
+    },
+    "0.22.0-linux..0.22.1-linux": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0,
+        "unchanged": 329
+      },
+      "focus_queries": 166,
+      "focus_sha256": "4605bf66b7206f5d99ac0e1a16c463a8950f0e604dd1e58b7f3c37dd548441c0",
+      "impact": {
+        "new": 3,
+        "old": 3,
+        "retained": 3
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 163,
+        "versions": 3
+      },
+      "report_sha256": "2444b94db92b053b91ebd405d22418d7bbb0011869bdf0a2b939c689d38403dd"
+    },
+    "0.22.0..0.21.0": {
+      "edges": {
+        "added": 6,
+        "changed": 0,
+        "removed": 3,
+        "unchanged": 369
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 43,
+        "old": 42,
+        "retained": 42
+      },
+      "packages": {
+        "added": 1,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 164,
+        "versions": 24
+      },
+      "report_sha256": "b4207b00e2ce30357efb6b55ea4df847cdf733624583d8ad0d827a7dc6f53334"
+    },
+    "0.22.0..0.22.0-linux": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 43,
+        "unchanged": 329
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 0,
+        "old": 65,
+        "retained": 0
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 22,
+        "unchanged": 166,
+        "versions": 0
+      },
+      "report_sha256": "d11d896ff3186f0c702d5eba8ac902b6b57639fd4f2eaf06b8306566f672b2ab"
+    },
+    "0.22.0..0.22.1": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0,
+        "unchanged": 372
+      },
+      "focus_queries": 188,
+      "focus_sha256": "d688fda09f14b77b1cbefbf988344dde11fa626a299b9332528ec45eb7b7301e",
+      "impact": {
+        "new": 3,
+        "old": 3,
+        "retained": 3
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 185,
+        "versions": 3
+      },
+      "report_sha256": "e070b84f6f489e6ad42efeabc2e20198370528c6c16af3c0009ca845d1714d50"
+    },
+    "0.22.1-linux..0.22.0-linux": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0,
+        "unchanged": 329
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 3,
+        "old": 3,
+        "retained": 3
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 163,
+        "versions": 3
+      },
+      "report_sha256": "0906e00fac8f79f1e9714c00f48e4938bf113e0d74e4cd65821cc2a5d8bc0ea0"
+    },
+    "0.22.1-linux..0.22.2-linux": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0,
+        "unchanged": 329
+      },
+      "focus_queries": 166,
+      "focus_sha256": "341c93e17fb2bba0ab72aed42ea7de72dd8e10aca3da99798877369ad17e235a",
+      "impact": {
+        "new": 27,
+        "old": 27,
+        "retained": 27
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 146,
+        "versions": 20
+      },
+      "report_sha256": "5b261bbfe8f8cfd78b4b08479425578612689ac3687366db86412d1f811f94b9"
+    },
+    "0.22.1..0.22.0": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0,
+        "unchanged": 372
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 3,
+        "old": 3,
+        "retained": 3
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 185,
+        "versions": 3
+      },
+      "report_sha256": "f9129c683f20a1e6f8b5c31031adbfe508cb16ef25a1109838ebf4b4e8fd6bf7"
+    },
+    "0.22.1..0.22.1-linux": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 43,
+        "unchanged": 329
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 0,
+        "old": 65,
+        "retained": 0
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 22,
+        "unchanged": 166,
+        "versions": 0
+      },
+      "report_sha256": "5d0133be84996c80f748c1a763d1a3e058537b7e3eecf6d506ddec44ee7acd29"
+    },
+    "0.22.1..0.22.2": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0,
+        "unchanged": 372
+      },
+      "focus_queries": 188,
+      "focus_sha256": "23a8cbc9d3da17b13c9392ce41fcc7b988cbba7296b98f1f684fd931e7bbf7c0",
+      "impact": {
+        "new": 28,
+        "old": 28,
+        "retained": 28
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 167,
+        "versions": 21
+      },
+      "report_sha256": "f04a88dcf66aa868f155dd91d889bf1f308dd8948f7c27fdef6e7bee2d276b52"
+    },
+    "0.22.2-linux..0.22.1-linux": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0,
+        "unchanged": 329
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 27,
+        "old": 27,
+        "retained": 27
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 146,
+        "versions": 20
+      },
+      "report_sha256": "565dc70c84904df49d4751b920f0913cf9d8e47479f5d558c7ef9bd2b491ea70"
+    },
+    "0.22.2-linux..0.22.3-linux": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0,
+        "unchanged": 329
+      },
+      "focus_queries": 166,
+      "focus_sha256": "56e51e2cf05bad5df6a1a7a3409e656437ab87b22fd19f5ab0ff979ac8fd0482",
+      "impact": {
+        "new": 3,
+        "old": 3,
+        "retained": 3
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 163,
+        "versions": 3
+      },
+      "report_sha256": "aeed5756a5963acfb3d98ec30cee643f87d993c8a91f26e96e3b6f12de8d57f9"
+    },
+    "0.22.2..0.22.1": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0,
+        "unchanged": 372
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 28,
+        "old": 28,
+        "retained": 28
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 167,
+        "versions": 21
+      },
+      "report_sha256": "ecf8fd7313305c838c5df7175ec3cb06295536418d191b0f049a019d86515714"
+    },
+    "0.22.2..0.22.2-linux": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 43,
+        "unchanged": 329
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 0,
+        "old": 65,
+        "retained": 0
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 22,
+        "unchanged": 166,
+        "versions": 0
+      },
+      "report_sha256": "2410708cda260c906b12e2cf33f0eabc415478897c29cba63c61ae682137f029"
+    },
+    "0.22.2..0.22.3": {
+      "edges": {
+        "added": 4,
+        "changed": 0,
+        "removed": 4,
+        "unchanged": 368
+      },
+      "focus_queries": 188,
+      "focus_sha256": "bdd7af5008f724e1c0bab59cac26ea4d22142081fa78ed0a82513456ac17f10c",
+      "impact": {
+        "new": 14,
+        "old": 14,
+        "retained": 14
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 185,
+        "versions": 3
+      },
+      "report_sha256": "ba57aa103a3985da848f73f76e096c2d73ad8a421f0576b79bfb4d1df53c53f6"
+    },
+    "0.22.3-linux..0.22.2-linux": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 0,
+        "unchanged": 329
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 3,
+        "old": 3,
+        "retained": 3
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 163,
+        "versions": 3
+      },
+      "report_sha256": "87e932a3a76b5fae221c07bc86d0839fb95592fd678dd6e97f8805dd29ad4b24"
+    },
+    "0.22.3..0.22.2": {
+      "edges": {
+        "added": 4,
+        "changed": 0,
+        "removed": 4,
+        "unchanged": 368
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 14,
+        "old": 14,
+        "retained": 14
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 0,
+        "unchanged": 185,
+        "versions": 3
+      },
+      "report_sha256": "db9e064fabd67862cd1d1389ecae62ee4d56c1d72f54bbfb9ff2a0adff61f0ac"
+    },
+    "0.22.3..0.22.3-linux": {
+      "edges": {
+        "added": 0,
+        "changed": 0,
+        "removed": 43,
+        "unchanged": 329
+      },
+      "focus_queries": 0,
+      "impact": {
+        "new": 0,
+        "old": 65,
+        "retained": 0
+      },
+      "packages": {
+        "added": 0,
+        "ambiguous": 0,
+        "removed": 22,
+        "unchanged": 166,
+        "versions": 0
+      },
+      "report_sha256": "e1cb690abfda8481dd5eb4a6f2e39abd575a03cd77fe29100a923177a47faa1b"
+    }
+  },
+  "focused": 1810
+}

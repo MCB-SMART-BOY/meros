@@ -233,6 +233,8 @@ fn repository_manifest_validates() {
     assert!(ci.iter().zip(&release).all(|(a, b)| a.id == b.id));
     assert!(release.iter().any(|t| t.id == "package-check"));
     assert!(release.iter().any(|t| t.id == "package-graph"));
+    assert!(release.iter().any(|t| t.id == "impact-app"));
+    assert!(!ci.iter().any(|t| t.id == "impact-app"));
     for id in [
         "test-workspace",
         "example-keyed",
@@ -417,6 +419,7 @@ fn only_the_standalone_graph_is_published_from_the_portable_tools() {
     for path in [
         "tools/meros-proto",
         "tools/meros-proto/graph",
+        "tools/cargo-impact-map",
         "tools/meros-virt",
     ] {
         let manifest: toml::Table = fs::read_to_string(root.join(path).join("Cargo.toml"))

@@ -83,7 +83,11 @@ cargo xtask run fmt-proto lint-proto proto-tests evidence-index evidence-tests v
 
 <a id="impact"></a>
 
-## 使用仓库外的 Cargo 依赖工具
+## 验证独立的 Cargo 依赖工具
+
+在仓库根运行 `cargo xtask impact-app`，从[独立源码](../cargo-impact-map/README.md)打包、解包、构建，在应用外复验依赖图与双快照差异。加 `--out DIR` 保存当前平台的二进制附件和跨平台源码归档。
+
+下面的手动步骤用于复验历史附件。若已有程序，可设置 `CARGO_IMPACT_MAP_BIN` 为其绝对路径，优先于 `PATH`。两项验证都应使用与程序版本相配的样本。
 
 [第十批的独立应用](https://github.com/MCB-SMART-BOY/meros/releases/download/meros-preview-wave10/cargo-impact-map-0.1.0.zip)只从注册表取得 `meros-graph 0.1.0`。它读取 Cargo 的解析结果，把包、依赖实例、别名和平台条件交给离线进程。仓库内的[核对程序](examples/impact.rs)用主机库检查独立应用返回的局部编号、具名角色、起点与子图类型，并用 Cargo 原始编号在本地重复计算两个方向的可达包。
 

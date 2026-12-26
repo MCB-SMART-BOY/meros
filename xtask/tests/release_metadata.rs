@@ -218,6 +218,8 @@ fn release_metadata_and_documentation_are_consistent() {
         "tools/projection-prototype/Cargo.toml",
         "tools/evidence-index/Cargo.toml",
         "tools/meros-proto/Cargo.toml",
+        "tools/meros-proto/graph/Cargo.toml",
+        "tools/cargo-impact-map/Cargo.toml",
         "tools/meros-evidence/Cargo.toml",
         "tools/meros-audit/Cargo.toml",
         "tools/composition-trial/Cargo.toml",

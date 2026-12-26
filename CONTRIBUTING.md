@@ -77,9 +77,9 @@ Rust 把独立编译的库或程序叫作 crate。本仓库每个正式发布的
 
 [图包与主机库](docs/engineering/reservations-reuse.md#graph)在独立工具工作区。`meros-graph` 独立发布，主机包仍为 `publish = false`。变更时执行 `cargo xtask run graph-tests proto-tests check-proto-graph check-proto-serde package-graph`。发布前另用外部项目验证裸机图包和主机读写，确保传递 Rust 类型的两端使用同一依赖来源。
 
-使用仓库外的 [Cargo 应用](tools/meros-proto/README.md#impact)时，先在独立目录构建并将受信任的 `cargo-impact-map` 加入 PATH，再运行 `cargo xtask smoke graph-impact`。这个可选检查不改变普通构建的依赖。
+验证[独立 Cargo 应用](tools/cargo-impact-map/README.md)时，运行 `cargo xtask impact-app`。任务从源码归档构建，解压主机二进制附件后，用两种命令入口检查同一批样本，再执行 `graph-impact` 与 `graph-diff`。用 `--out DIR` 保存通过检查的两个归档。已有同名文件时会拒绝写入。
 
-比较跨版本依赖时，使用应用 0.2.0 的[双快照说明](tools/meros-proto/README.md#diff)准备 `CARGO_IMPACT_MAP_DIR`，再运行 `cargo xtask smoke graph-diff`。
+复验旧版独立程序时，可按[单快照说明](tools/meros-proto/README.md#impact)和[双快照说明](tools/meros-proto/README.md#diff)指定 `CARGO_IMPACT_MAP_BIN` 及 `CARGO_IMPACT_MAP_DIR`。
 
 ## Licensing and contributions
 

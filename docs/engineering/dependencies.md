@@ -50,8 +50,8 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 - [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已独立发布到 crates.io。主机源码现要求 0.1.1，以便直接反序列化时拒绝重复角色名。[默认配置](../../tools/meros-proto/graph/Cargo.toml)使用 `no_std + alloc`，没有第三方依赖。启用可选的 `serde` 仍可脱离 `std` 编译。`cargo xtask profile portable` 检查这两种目标构建。`cargo xtask run graph-tests package-graph` 分别测试独立图包和验证本地打包结果，不上传。
 - [`meros-proto`](../../tools/meros-proto/README.md) 保持 `publish = false`。它按版本和本地路径引用 `meros-graph`，启用图包的 `std` 和 `serde`，并重新导出原有图类型。主机输入输出使用 `serde` 与 `serde_json`。`cargo xtask run proto-tests` 检查主机组合。[早期联合试验](joint-trial.md)只加载可信样本，参考库另验[重复键、预算和跨程序失败](reference-handoff.md)。
-- [独立 Cargo 应用](../../tools/meros-proto/README.md#impact)有自己的清单和锁文件，使用注册表图包。`cargo xtask smoke graph-impact` 从 `PATH` 调用 `cargo-impact-map`，无需给主工作区增加依赖。
-- `cargo xtask smoke graph-diff` 调用同一外部应用的 0.2.0 版，用 `CARGO_IMPACT_MAP_DIR` 定位[两版外部样本及独立核对结果](../../tools/meros-proto/README.md#diff)。
+- [cargo-impact-map](../../tools/cargo-impact-map/README.md) 有独立清单和锁文件，读取注册表的图包。应用从源码归档构建，验收时使用解压后的程序和样本。运行 `cargo xtask impact-app` 不需要在系统安装命令。
+- 单独调用 `cargo xtask smoke graph-impact` 或 `cargo xtask smoke graph-diff` 时，用 `CARGO_IMPACT_MAP_BIN` 指定可执行文件，缺省从 `PATH` 寻找。后者还要用 `CARGO_IMPACT_MAP_DIR` 指向[配套样本目录](../../tools/meros-proto/README.md#diff)所在的应用源码根目录。
 
 若程序同时使用两个包，可直接沿用 `meros_proto::Delivery`。另行引入 `meros_graph::Delivery` 时要[核对图包来源和版本](../../tools/meros-proto/README.md#选择依赖)。本地路径和 crates.io 上的同名同版本包会产生不同的 Rust 类型。
 

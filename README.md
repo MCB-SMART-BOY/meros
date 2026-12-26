@@ -78,6 +78,8 @@ fn main() -> Result<(), MerosError> {
 
 在当前开发版的仓库根目录运行 `cargo xtask replay`，可以一起复验业务键、模型注册、快照恢复和两个示例。要在发布前用三个实际调用方对照本地库和发行版，见[候选版本验证](docs/engineering/verification.md#candidates)。
 
+用 [cargo-impact-map](tools/cargo-impact-map/README.md) 查看 Cargo 的正反依赖或比较两份快照。运行 `cargo xtask impact-app` 可在临时目录构建并复验独立程序。
+
 [版本记录](docs/releases/changelog.md) · [工程验证](docs/engineering/verification.md) · [实验索引](docs/engineering/experiment-index.md)
 
 ## 许可证与贡献

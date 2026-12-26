@@ -120,8 +120,9 @@ git -C "$trial/mcbtodo" checkout --detach 9473a4fae149b36d68dcd3ab6492d0d1875a1a
 | 树和链是否经过登记的入口 | `cargo xtask smoke verify-route-evidence` | 主机 CI 的[当前联合检查](budgets-routes.md#routes)包括上一行的范围，再加树的 64 次和链的 32 次读取。检查 `routes`、`calls` 和 `complete` |
 | 怀疑调用方或测试依赖漏登记 | `cargo xtask smoke verify-guard` | 需要 `rustup component add llvm-tools`。核对可执行清单和实际解析到的 `libmeros` 中索引、推导会话两个文件的逐项命中记录。查看 `guard.unregistered`、`guard.undeclared`、`review` 和 `complete` |
 | 源码和程序都没改，配置与输入改变了什么 | `cargo xtask smoke audit-runtime` | 对照三组独立缓存和三位读者，复核[有序入边和共享代价](unknown-runtime.md#runtime)。不需要 LLVM 插桩 |
-| 仓库外的依赖工具能否交付可读结果 | `cargo xtask smoke graph-impact` | 在 PATH 中提供[独立应用](../../tools/meros-proto/README.md#impact)。从 Cargo 的原始编号重算正反依赖，对照交付的局部记录 |
-| 两版依赖图有哪些变化 | `cargo xtask smoke graph-diff` | 在 PATH 提供外部应用 0.2.0，`CARGO_IMPACT_MAP_DIR` 指向其源码根目录。见[双快照验收](../../tools/meros-proto/README.md#diff) |
+| 从源码和二进制附件能否复现依赖图 | `cargo xtask impact-app` | 从独立锁文件构建[图应用](../../tools/cargo-impact-map/README.md)，解包后复算样本并执行下面两项。用 `--out DIR` 保留两份附件 |
+| 复验外部程序的依赖图 | `cargo xtask smoke graph-impact` | 用 `CARGO_IMPACT_MAP_BIN` 或 PATH 提供[独立应用](../../tools/meros-proto/README.md#impact)。按 Cargo 原始编号重算正反依赖，对照局部记录 |
+| 两版依赖图有哪些变化 | `cargo xtask smoke graph-diff` | 提供外部应用 0.2 系列，`CARGO_IMPACT_MAP_DIR` 指向其源码根目录。见[双快照验收](../../tools/meros-proto/README.md#diff) |
 | 计划通过但怀疑漏掉某个实现 | `cargo xtask smoke store-workload-check` | 直接调用四个默认实现，核对入边编号、推导、事务、缓存及快照。用 `cargo xtask bench store-workload` 对同一负载计时 |
 | 文件改名后，更新旧索引和从头建索引的结果不同 | `cargo xtask smoke evidence-index` | 在[真实文档副本](../../tools/evidence-index/tests/evidence.rs)上移动目标、修复断链、重复更新。每次保存后重新加载，对比完整导入结果及未变关系的编号 |
 | 更新和重建共用同一个解析错误 | `cargo xtask smoke evidence-reference` | 用[独立解析器与关系模型](../../tools/evidence-index/examples/plain_equivalence.rs)扫描当前 `docs/`、`specs/`，检查文档、链接、反向引用、增删改和恢复 |
@@ -201,7 +202,7 @@ Cargo 把一起构建和测试的一组包叫作工作区。[根工作区](../..
 | 改代码时快速检查相关行为 | `cargo xtask quick` | 格式、核心依赖限制、模块间依赖、关系编号、依赖排序、传递推导和文档索引。文档链接要另跑 `cargo xtask docs` |
 | 替换模块 | `cargo xtask run dependency-graph conformance` | 核对依赖方向，用[一致性测试](../../crates/meros-conformance/README.md)比较不同实现对同样操作的结果。留意跳过的可选能力 |
 | 交付前完整检查 | `cargo xtask verify` 或 `cargo xtask ci` | 两者等价。检查格式、Clippy、全特性工作区测试、两份测试计划、默认 Store 行为、不开启线程的应用入口、严格接口文档、[协作配置工具](../../tools/meros-uah/README.md)、示例、文档索引、等价对照和 10,000 步回放 |
-| 复核发布包 | `cargo xtask release-check` | [仓库的自动检查](../../.github/workflows/ci.yml)使用此入口。完整检查后验证根工作区的四个公开包和独立的 `meros-graph`。`libmeros` 只作为依赖参与构建。可带未提交修改预演，不打标签或上传 |
+| 复核发布包 | `cargo xtask release-check` | [仓库的自动检查](../../.github/workflows/ci.yml)使用此入口。完整检查后验证根工作区的四个公开包、独立图包 `meros-graph` 和图应用的两份归档。`libmeros` 只作为依赖参与构建。可带未提交修改预演，不打标签或上传 |
 
 [生成清单](verification.generated.md)列出本次源码的任务组合与库包版本，不记录测试通过数。`cargo xtask evidence --check` 只检查清单与[兼容矩阵](../architecture/compatibility.md)，不重跑测试。改动组合或版本后用 `cargo xtask evidence --write` 更新清单，检查差异。已发布的版本查[变更记录](../releases/changelog.md)。
 
