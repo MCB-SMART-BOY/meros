@@ -245,33 +245,41 @@ fn compare_crate(
         let Ok(relative) = path.strip_prefix(&top) else {
             continue;
         };
-        let Ok(src_relative) = relative.strip_prefix("src") else {
+        // Cargo normalizes the uploaded manifest but retains its original
+        // as Cargo.toml.orig. Compare like with like, including dependency floors.
+        let key = if relative == Path::new("Cargo.toml.orig") {
+            Path::new("Cargo.toml")
+        } else if relative == Path::new("README.md")
+            || (relative.starts_with("src") && relative.extension().is_some_and(|ext| ext == "rs"))
+        {
+            relative
+        } else {
             continue;
         };
-        if src_relative.extension().and_then(|ext| ext.to_str()) != Some("rs") {
-            continue;
-        }
         let mut bytes = Vec::new();
         entry
             .read_to_end(&mut bytes)
             .map_err(|error| format!("read {}: {error}", path.display()))?;
-        archived.insert(src_relative.to_path_buf(), bytes);
+        archived.insert(key.to_path_buf(), bytes);
     }
 
     let mut local: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
-    collect_rust_files(&member.dir.join("src"), Path::new(""), &mut local)?;
+    collect_rust_files(&member.dir.join("src"), Path::new("src"), &mut local)?;
+    for name in ["Cargo.toml", "README.md"] {
+        let path = member.dir.join(name);
+        local.insert(
+            name.into(),
+            fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?,
+        );
+    }
     let mut differences = Vec::new();
     let keys: BTreeSet<&PathBuf> = local.keys().chain(archived.keys()).collect();
     for key in keys {
         match (local.get(key), archived.get(key)) {
             (Some(local), Some(remote)) if local == remote => {}
-            (Some(_), Some(_)) => {
-                differences.push(format!("src/{}: content differs", key.display()))
-            }
-            (None, Some(_)) => differences.push(format!("src/{}: only in archive", key.display())),
-            (Some(_), None) => {
-                differences.push(format!("src/{}: only in repository", key.display()))
-            }
+            (Some(_), Some(_)) => differences.push(format!("{}: content differs", key.display())),
+            (None, Some(_)) => differences.push(format!("{}: only in archive", key.display())),
+            (Some(_), None) => differences.push(format!("{}: only in repository", key.display())),
             (None, None) => {}
         }
     }
@@ -386,11 +394,20 @@ mod tests {
         fs::create_dir(dir.join("src")).unwrap();
         fs::write(dir.join("src/lib.rs"), source).unwrap();
         let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
-        let mut header = tar::Header::new_gnu();
-        header.set_size(source.len() as u64);
-        archive
-            .append_data(&mut header, "meros-graph-0.1.1/src/lib.rs", &source[..])
-            .unwrap();
+        fs::write(dir.join("Cargo.toml"), b"[package]").unwrap();
+        fs::write(dir.join("README.md"), b"graph").unwrap();
+        for (file, data) in [
+            ("src/lib.rs", &source[..]),
+            ("Cargo.toml", b"normalized"),
+            ("Cargo.toml.orig", b"[package]"),
+            ("README.md", b"graph"),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            archive
+                .append_data(&mut header, format!("meros-graph-0.1.1/{file}"), data)
+                .unwrap();
+        }
         let bytes = archive.into_inner().unwrap().finish().unwrap();
         let checksum = format!("{:x}", Sha256::digest(&bytes));
         index(dir, CRATES_IO[0], &[("0.1.1", false)], &checksum);
@@ -404,6 +421,12 @@ mod tests {
                 .unwrap_err()
                 .contains("1 source drift")
         );
+        fs::write(dir.join("src/lib.rs"), source).unwrap();
+        fs::write(dir.join("Cargo.toml"), b"normalized").unwrap();
+        assert!(audit(&members, dir, &archives, false).is_err());
+        fs::write(dir.join("Cargo.toml"), b"[package]").unwrap();
+        fs::write(dir.join("README.md"), b"changed").unwrap();
+        assert!(audit(&members, dir, &archives, false).is_err());
         fs::write(path, b"different archive").unwrap();
         assert!(
             audit(&members, dir, &archives, false)

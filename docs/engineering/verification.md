@@ -234,7 +234,7 @@ Cargo 把一起构建和测试的一组包叫作工作区。[根工作区](../..
 
 [v0.3.0 的 CI](https://github.com/MCB-SMART-BOY/meros/actions/runs/50301927587)对应发布提交 `96ba0c6`。发布核验中，全特性工作区有 250 项通过、4 项默认忽略，后者另在 release 模式通过。复查时以当前提交、特性和命令为准。
 
-`cargo xtask published-audit --versions-only` 在本地 crates.io 索引缓存中核对五个包的最新稳定版本，忽略预发行和已撤下版本。完整的 `cargo xtask published-audit` 还会按索引里的 SHA-256 核对各个 `.crate` 文件，再逐字节比较 `src/` 下的 Rust 源文件。可用 `--archive-dir` 提供下载的归档。缺少所需索引或归档、条目冲突或内容不同都会报错。这项离线检查适合在发布后刷新官方索引并下载归档后执行。它无法证明缓存新鲜，也不比较清单、说明和示例。
+`cargo xtask published-audit --versions-only` 在本地 crates.io 索引缓存中核对五个包的最新稳定版本，忽略预发行和已撤下版本。完整的 `cargo xtask published-audit` 还会按索引里的 SHA-256 核对各个 `.crate` 文件，再逐字节比较包内原始清单 `Cargo.toml.orig`、`README.md` 与 `src/` 下的 Rust 源文件。可用 `--archive-dir` 提供下载的归档。缺少所需索引或归档、条目冲突或内容不同都会报错。这项离线检查适合在发布后刷新官方索引并下载归档后执行。它无法证明缓存新鲜，也不比较生成的清单、测试和示例。
 
 2026-12-17 对旧发布包的比较得到 11 项相同、7 项差异，彼时 `meros 0.2.0` 尚无新的 prelude。该结果只适用于当时的源码与归档。
 

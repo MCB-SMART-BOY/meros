@@ -49,7 +49,7 @@
 
 按[组合矩阵](../../docs/architecture/compatibility.md#组合前的检查)核对类型、标准版本与必需能力，动态 Scope 等可选能力单独验证。确认公开入口实际调用了替代实现，再与默认实现运行同一套[黑盒检查](../../crates/meros-conformance/README.md)，比较结果、顺序、错误和回滚。检查 `skipped`，零失败不代表测到了该能力。
 
-[默认入口及其普通依赖](../../docs/engineering/facade-store.md#portable)使用 `no_std + alloc`。`cargo xtask profile portable` 检查十八个库。可选 `runtime` 另在支持 `std` 和线程的主机上验证。区分交叉编译、[固件链接和模拟执行](../../docs/engineering/facade-store.md#firmware)与实板验证。
+[默认入口及其普通依赖](../../docs/engineering/facade-store.md#portable)使用 `no_std + alloc`。`cargo xtask profile portable` 检查门面、兼容入口、独立 DAG 与它们依赖的 `libmeros`。可选 `runtime` 另在支持 `std` 和线程的主机上验证。区分交叉编译、[固件链接和模拟执行](../../docs/engineering/facade-store.md#firmware)与实板验证。
 
 [核对堆预算](../../docs/engineering/budgets-routes.md#verify)时，`cargo xtask run firmware-heap-tests` 在主机检查分配器，`cargo xtask smoke firmware-budgets` 在 QEMU 中运行实际事务。区分应用能处理的临时分配失败和导致固件终止的堆耗尽。后者[无法复核终止后的状态](../../docs/engineering/budgets-routes.md#failures)。
 
@@ -59,7 +59,7 @@
 
 [按申请轨迹预留](../../docs/engineering/reservations-reuse.md#heap)用 `cargo xtask smoke firmware-planned`，先核对申请的大小、对齐与释放时点，再区分写前拒绝、原批提交和终止。`cargo xtask smoke firmware-recovery` 另启用内存 Store 的 [`fallible-writes`](../../docs/architecture/fallible-reservations.md)。核对首错回放、编号、索引和[同一次启动中的再次提交](../../docs/engineering/reservations-reuse.md#recovery)。可恢复范围限于已检查的预留。
 
-[`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已[独立发布](../../docs/engineering/reservations-reuse.md#graph)。主机源码预览 `meros-proto` 依赖它并保留原有接口。两包均独立于十八个计算库。`cargo xtask profile portable` 另查图包的默认和 `serde` 两种配置，`cargo xtask run graph-tests proto-tests` 检查独立图包和主机组合。
+[`meros-graph`](../../tools/meros-proto/graph/README.md) 已[独立发布](../../docs/engineering/reservations-reuse.md#graph)。主机源码预览 `meros-proto` 依赖它并保留原有接口。两包均独立于根工作区和 `libmeros`。`cargo xtask profile portable` 另查图包的默认和 `serde` 两种配置，`cargo xtask run graph-tests graph-serde graph-std graph-all proto-tests` 检查独立图包的四种特性组合与主机读写。
 
 ## 拿到回执或快照，能确认什么？
 
