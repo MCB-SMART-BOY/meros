@@ -1099,10 +1099,33 @@ struct Entry {
     kind: EntryKind,
 }
 
+#[derive(Clone, Default)]
+struct SnapshotRevision {
+    committed: u64,
+    // None outside a transaction. An open transaction records whether
+    // any effective write has occurred, including net-zero sequences.
+    pending: Option<bool>,
+}
+
+impl SnapshotRevision {
+    // Call only after validation and no-op detection, before touching state.
+    fn record_write(&mut self) {
+        if let Some(changed) = &mut self.pending {
+            *changed = true;
+        } else {
+            self.advance();
+        }
+    }
+
+    fn advance(&mut self) {
+        self.committed = self.committed.checked_add(1).expect("revision exhausted");
+    }
+}
+
 #[derive(Clone)]
 struct SnapshotState {
     next_id: u64,
-    revision: u64,
+    revision: SnapshotRevision,
     types: TypeRegistry,
     schemas: BTreeMap<String, SchemaDef>,
     // Increasing IDs are appended, removal retains order, and restore reads a BTreeMap.
@@ -1120,7 +1143,7 @@ impl SnapshotState {
     fn fresh() -> Self {
         Self {
             next_id: 1,
-            revision: 0,
+            revision: SnapshotRevision::default(),
             types: TypeRegistry::new(),
             schemas: BTreeMap::new(),
             objects: Vec::new(),
@@ -1129,13 +1152,12 @@ impl SnapshotState {
     }
     fn allocate(&mut self) -> Result<ObjectId, MerosError> {
         let raw = self.next_id;
-        self.next_id = raw
+        let next = raw
             .checked_add(1)
             .ok_or(MerosError::EmptyKey("object id space"))?;
+        self.revision.record_write();
+        self.next_id = next;
         Ok(ObjectId::from_raw(raw).expect("positive next id"))
-    }
-    fn bump(&mut self) {
-        self.revision = self.revision.checked_add(1).expect("revision exhausted");
     }
 }
 
@@ -1145,7 +1167,6 @@ pub struct SnapshotStore {
     state: SnapshotState,
     cache: RefCell<SnapshotCache>,
     evaluating: RefCell<BTreeSet<ObjectId>>,
-    transaction_active: bool,
 }
 
 fn find_entry(objects: &[Entry], id: ObjectId) -> Option<&Entry> {
@@ -1260,10 +1281,10 @@ impl composition::ScopeRead for SnapshotStore {
         match &entry.kind {
             EntryKind::Scope { members, .. } => Ok(members.iter().copied().collect()),
             EntryKind::Dynamic { predicate } => {
-                if !self.transaction_active {
+                if !self.transaction_active() {
                     let cache = self.cache.borrow();
                     if let Some((rev, cached)) = cache.get(&scope)
-                        && *rev == self.state.revision
+                        && *rev == self.state.revision.committed
                     {
                         return Ok((**cached).clone());
                     }
@@ -1278,10 +1299,11 @@ impl composition::ScopeRead for SnapshotStore {
                     .filter(|id| predicate(self, *id))
                     .collect();
                 self.evaluating.borrow_mut().remove(&scope);
-                if !self.transaction_active {
-                    self.cache
-                        .borrow_mut()
-                        .insert(scope, (self.state.revision, Arc::new(ids.clone())));
+                if !self.transaction_active() {
+                    self.cache.borrow_mut().insert(
+                        scope,
+                        (self.state.revision.committed, Arc::new(ids.clone())),
+                    );
                 }
                 Ok(ids)
             }
@@ -1374,7 +1396,7 @@ impl composition::LineageRead for SnapshotStore {
 
 impl StoreRead for SnapshotStore {
     fn revision(&self) -> Revision {
-        Revision::from_raw(self.state.revision)
+        Revision::from_raw(self.state.revision.committed)
     }
 }
 
@@ -1403,8 +1425,8 @@ impl StoreWrite for SnapshotStore {
         }
         let added = self.state.types.validate_register::<T>(key)?;
         if added {
+            self.state.revision.record_write();
             self.state.types.insert_register::<T>(key);
-            self.state.bump();
         }
         Ok(())
     }
@@ -1444,10 +1466,10 @@ impl StoreWrite for SnapshotStore {
         if specs.is_empty() {
             return Err(MerosError::EmptySchema(key.to_owned()));
         }
+        self.state.revision.record_write();
         self.state
             .schemas
             .insert(key.to_owned(), SchemaDef::new(key, specs));
-        self.state.bump();
         Ok(SchemaId::new(key))
     }
     fn declare_algebra(
@@ -1485,12 +1507,12 @@ impl StoreWrite for SnapshotStore {
                 reason: "invalid transitive structure",
             });
         }
+        self.state.revision.record_write();
         self.state
             .schemas
             .get_mut(key)
             .expect("checked")
             .set_algebra(Some(annotation));
-        self.state.bump();
         Ok(())
     }
     fn insert<T: Any + Send + Sync>(
@@ -1514,7 +1536,6 @@ impl StoreWrite for SnapshotStore {
                 provenance,
             },
         });
-        self.state.bump();
         Ok(id)
     }
     fn update_payload<T: Any + Send + Sync>(
@@ -1531,12 +1552,12 @@ impl StoreWrite for SnapshotStore {
                 provenance: p,
             } => {
                 validate_payload_type::<T>(&self.state.types, id, type_key)?;
+                self.state.revision.record_write();
                 *payload = Arc::new(value);
                 *p = provenance;
             }
             _ => return Err(MerosError::NotADataObject(id)),
         }
-        self.state.bump();
         Ok(())
     }
     fn insert_relation(
@@ -1565,7 +1586,6 @@ impl StoreWrite for SnapshotStore {
                 provenance,
             },
         });
-        self.state.bump();
         Ok(RelationId::from_object_id(id))
     }
     fn create_scope<I: IntoIterator<Item = ObjectId>>(
@@ -1588,14 +1608,13 @@ impl StoreWrite for SnapshotStore {
                 provenance,
             },
         });
-        self.state.bump();
         Ok(ScopeId::from_object_id(id))
     }
     fn add_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
-        self.edit_members(scope, member, |members| members.insert(member))
+        self.set_membership(scope, member, true)
     }
     fn remove_member(&mut self, scope: ObjectId, member: ObjectId) -> Result<(), MerosError> {
-        self.edit_members(scope, member, |members| members.remove(&member))
+        self.set_membership(scope, member, false)
     }
     fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
         if !self.exists(id) {
@@ -1619,9 +1638,9 @@ impl StoreWrite for SnapshotStore {
                 blockers: blockers.into_iter().collect(),
             });
         }
+        self.state.revision.record_write();
         self.state.objects.retain(|entry| entry.id != id);
         self.state.lineages.remove(&id);
-        self.state.bump();
         Ok(())
     }
 }
@@ -1631,16 +1650,15 @@ pub struct SnapshotTx<'a> {
     store: &'a mut SnapshotStore,
     original: SnapshotState,
     aborted: Option<MerosError>,
-    effective: bool,
     committed: bool,
 }
 
 impl SnapshotStore {
-    fn edit_members(
+    fn set_membership(
         &mut self,
         scope: ObjectId,
         member: ObjectId,
-        edit: impl FnOnce(&mut BTreeSet<ObjectId>) -> bool,
+        present: bool,
     ) -> Result<(), MerosError> {
         let member_exists = self.exists(member);
         let entry =
@@ -1653,23 +1671,27 @@ impl SnapshotStore {
         if !member_exists {
             return Err(MerosError::NotFound(member));
         }
-        if edit(members) {
-            self.state.bump();
+        if members.contains(&member) != present {
+            self.state.revision.record_write();
+            if present {
+                members.insert(member);
+            } else {
+                members.remove(&member);
+            }
         }
         Ok(())
     }
 
     fn begin_snapshot(&mut self) -> SnapshotTx<'_> {
-        if self.transaction_active {
+        if self.transaction_active() {
             panic!("store carries an unfinished transaction");
         }
-        self.transaction_active = true;
+        self.state.revision.pending = Some(false);
         let original = self.state.clone();
         SnapshotTx {
             store: self,
             original,
             aborted: None,
-            effective: false,
             committed: false,
         }
     }
@@ -1683,11 +1705,7 @@ impl SnapshotTx<'_> {
         f: impl FnOnce(&mut SnapshotStore) -> Result<T, MerosError>,
     ) -> Result<T, MerosError> {
         self.check_write()?;
-        let revision = self.store.state.revision;
-        let result = f(self.store);
-        self.effective |= self.store.state.revision != revision;
-        self.store.state.revision = revision;
-        result.inspect_err(|error| self.aborted = Some(error.clone()))
+        f(self.store).inspect_err(|error| self.aborted = Some(error.clone()))
     }
 }
 
@@ -1864,10 +1882,10 @@ impl TransactionWrite for SnapshotTx<'_> {
 impl TransactionControl for SnapshotTx<'_> {
     fn commit(mut self) -> Result<(), MerosError> {
         self.check_write()?; // On error Drop restores the original state.
-        if self.effective {
-            self.store.state.bump();
+        if self.store.state.revision.pending == Some(true) {
+            self.store.state.revision.advance();
         }
-        self.store.transaction_active = false;
+        self.store.state.revision.pending = None;
         self.committed = true;
         Ok(())
     }
@@ -1875,8 +1893,6 @@ impl TransactionControl for SnapshotTx<'_> {
         let next_id = self.store.state.next_id.max(self.original.next_id);
         self.store.state = self.original.clone();
         self.store.state.next_id = next_id;
-        self.original = self.store.state.clone();
-        self.effective = false;
     }
 }
 
@@ -1884,7 +1900,7 @@ impl Drop for SnapshotTx<'_> {
     fn drop(&mut self) {
         if !self.committed {
             self.rollback();
-            self.store.transaction_active = false;
+            self.store.state.revision.pending = None;
         }
     }
 }
@@ -1933,7 +1949,7 @@ impl CodecState for SnapshotStore {
         self.state.next_id
     }
     fn transaction_active(&self) -> bool {
-        self.transaction_active
+        self.state.revision.pending.is_some()
     }
     fn type_keys(&self) -> Vec<String> {
         self.state.types.keys().map(str::to_owned).collect()
@@ -2045,7 +2061,10 @@ impl CodecState for SnapshotStore {
         Ok(Self {
             state: SnapshotState {
                 next_id: data.next_id,
-                revision: data.revision.as_u64(),
+                revision: SnapshotRevision {
+                    committed: data.revision.as_u64(),
+                    pending: None,
+                },
                 types: type_registry,
                 schemas: data.schemas,
                 objects,
@@ -2053,7 +2072,6 @@ impl CodecState for SnapshotStore {
             },
             cache: RefCell::new(BTreeMap::new()),
             evaluating: RefCell::new(BTreeSet::new()),
-            transaction_active: false,
         })
     }
 }
@@ -2091,7 +2109,6 @@ impl composition::DynamicScopeWrite for SnapshotStore {
             id,
             kind: EntryKind::Dynamic { predicate },
         });
-        self.state.bump();
         ScopeId::from_object_id(id)
     }
 }
