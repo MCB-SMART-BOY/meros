@@ -284,11 +284,17 @@ fn compare(
         candidate.settings == registry.settings,
         "edition or feature drift in {app}"
     );
-    let mut check = cargo(&repo);
-    check.args(["xtask", "replay"]);
+    // Different repositories may all name their binary "xtask". A shared
+    // target can be overwritten between Cargo building and running it.
+    let replay_driver = || {
+        let mut command = cargo(&repo);
+        command.env("CARGO_TARGET_DIR", work.join("replay"));
+        command.args(["xtask", "replay"]);
+        command
+    };
     if app == "mcbtodo" {
         run_checked(
-            check
+            replay_driver()
                 .arg("--baseline")
                 .arg(&registry.bin)
                 .arg("--candidate")
@@ -296,8 +302,8 @@ fn compare(
         )?;
     } else {
         let replay = |bin: &Path, dest: &Path| {
-            let mut cmd = cargo(&repo);
-            cmd.args(["xtask", "replay", "--repo"])
+            let mut cmd = replay_driver();
+            cmd.arg("--repo")
                 .arg(root)
                 .args(["--before", &refs[0], "--after", &refs[1], "--bin"])
                 .arg(bin);

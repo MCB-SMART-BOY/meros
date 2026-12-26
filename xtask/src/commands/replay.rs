@@ -98,6 +98,14 @@ fn peers(
         }
         let mut command = Command::new("cargo");
         command.current_dir(dir).args(["xtask", "replay"]);
+        // Keep identically named xtask binaries in sibling checkouts apart,
+        // including when the caller shares an absolute or relative target.
+        if let Some(target) = std::env::var_os("CARGO_TARGET_DIR") {
+            command.env(
+                "CARGO_TARGET_DIR",
+                root.join(target).join("meros-replay").join(name),
+            );
+        }
         match name {
             "libmeros" => {}
             "mcbtodo" => {
