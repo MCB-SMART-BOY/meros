@@ -1,8 +1,19 @@
 use crate::manifest::{ResolvedTask, validate_task};
+use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
 
 pub fn execute(root: &Path, steps: &[ResolvedTask], dry_run: bool) -> Result<(), String> {
+    execute_with_env(root, steps, dry_run, &[])
+}
+
+/// Apply overrides only to child processes, never the caller or later tasks.
+pub(crate) fn execute_with_env(
+    root: &Path,
+    steps: &[ResolvedTask],
+    dry_run: bool,
+    overrides: &[(&str, &OsStr)],
+) -> Result<(), String> {
     if steps.is_empty() {
         return Err("no tasks selected".to_string());
     }
@@ -70,6 +81,7 @@ pub fn execute(root: &Path, steps: &[ResolvedTask], dry_run: bool) -> Result<(),
         }
         let status = command
             .args(&step.task.argv[1..])
+            .envs(overrides.iter().copied())
             .current_dir(root)
             .status()
             .map_err(|error| {

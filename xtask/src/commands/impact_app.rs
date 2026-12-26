@@ -1,5 +1,6 @@
 //! Build and verify the independent release from its source archive, then
 //! run both external Meros checks against the unpacked binary attachment.
+use crate::manifest::{Kind, Manifest, ResolvedTask};
 use anyhow::{Context, Result, bail, ensure};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use std::{
@@ -299,21 +300,31 @@ fn verify(
         .join("examples")
         .join(format!("verify{}", env::consts::EXE_SUFFIX));
     check(Command::new(verifier).current_dir(work).arg(bin))?;
-    let path = env::join_paths(
-        std::iter::once(bin_dir.to_path_buf())
-            .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
-    )?;
-    for id in ["graph-impact", "graph-diff"] {
-        check(
-            Command::new(env::current_exe()?)
-                .current_dir(root)
-                .args(["smoke", id])
-                .env("CARGO_IMPACT_MAP_BIN", bin)
-                .env("CARGO_IMPACT_MAP_DIR", app)
-                .env("PATH", &path),
-        )?;
-    }
-    Ok(())
+    // Another Cargo invocation can replace the running xtask on disk.
+    // Resolve both checks here, without relaunching the executable by path.
+    let steps =
+        graph_checks(&Manifest::load(&root.join("xtask/tasks.toml")).map_err(anyhow::Error::msg)?)?;
+    crate::runner::execute_with_env(
+        root,
+        &steps,
+        false,
+        &[
+            ("CARGO_IMPACT_MAP_BIN", bin.as_os_str()),
+            ("CARGO_IMPACT_MAP_DIR", app.as_os_str()),
+        ],
+    )
+    .map_err(anyhow::Error::msg)
+}
+
+fn graph_checks(manifest: &Manifest) -> Result<Vec<ResolvedTask>> {
+    let steps = manifest
+        .resolve_tasks(&["graph-impact".into(), "graph-diff".into()])
+        .map_err(anyhow::Error::msg)?;
+    ensure!(
+        steps.iter().all(|step| step.task.kind == Kind::Smoke),
+        "expected graph smoke checks"
+    );
+    Ok(steps)
 }
 
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
@@ -381,6 +392,16 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_both_graph_checks_before_execution() {
+        let mut manifest: Manifest = toml::from_str(include_str!("../../tasks.toml")).unwrap();
+        assert_eq!(graph_checks(&manifest).unwrap().len(), 2);
+        manifest.tasks.get_mut("graph-diff").unwrap().kind = Kind::Bench;
+        assert!(graph_checks(&manifest).is_err());
+        manifest.tasks.remove("graph-diff");
+        assert!(graph_checks(&manifest).is_err());
+    }
 
     #[test]
     fn reject_invalid_options_before_reading_or_writing_files() {
