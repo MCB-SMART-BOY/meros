@@ -1,4 +1,10 @@
-# Meros
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/logo-light.svg">
+    <img src="assets/brand/logo-light.svg" alt="Meros" width="251">
+  </picture>
+</h1>
 
 **Meros 是一个嵌入 Rust 程序的关系计算库。** 你提供自己的数据类型，给对象之间的联系命名。库在写入时检查引用，查询时可以从任一端出发。
 
