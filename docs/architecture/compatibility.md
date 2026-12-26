@@ -161,7 +161,7 @@ cargo test --locked -p meros-conformance --test composition
 
 | Rust 包（crate） | 包版本 | 对应标准或组件约定 | 包声明的能力（Profiles） |
 | --- | --- | --- | --- |
-| `meros-dag` | 0.1.1 | DAG utility 1.0 | `dag.ordered` |
+| `meros-dag` | 0.1.2 | DAG utility 1.0 | `dag.ordered` |
 | `meros-core` | 0.5.0 | Composition 1.0 | `composition.default` |
 | `meros-conformance` | 0.4.0 | Conformance 1.0 | `conformance.store`, `conformance.module` |
 | `meros` | 0.4.6 | Facade 1.0 | `facade.default` |
