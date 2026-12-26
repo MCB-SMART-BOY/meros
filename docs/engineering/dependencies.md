@@ -48,7 +48,7 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 [记录图与主机读写](reservations-reuse.md#graph)共用[独立工作区](../../tools/meros-proto/Cargo.toml)与锁文件。依赖方向为 `meros-proto` → `meros-graph`。两个包和计算库之间没有相互依赖。应用可以同时调用两端。
 
-- [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已独立发布到 crates.io。[默认配置](../../tools/meros-proto/graph/Cargo.toml)使用 `no_std + alloc`，没有第三方依赖。启用可选的 `serde` 仍可脱离 `std` 编译。`cargo xtask profile portable` 检查这两种目标构建。`cargo xtask run graph-tests package-graph` 分别测试独立图包和验证本地打包结果，不上传。
+- [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已独立发布到 crates.io。主机源码现要求 0.1.1，以便直接反序列化时拒绝重复角色名。[默认配置](../../tools/meros-proto/graph/Cargo.toml)使用 `no_std + alloc`，没有第三方依赖。启用可选的 `serde` 仍可脱离 `std` 编译。`cargo xtask profile portable` 检查这两种目标构建。`cargo xtask run graph-tests package-graph` 分别测试独立图包和验证本地打包结果，不上传。
 - [`meros-proto`](../../tools/meros-proto/README.md) 保持 `publish = false`。它按版本和本地路径引用 `meros-graph`，启用图包的 `std` 和 `serde`，并重新导出原有图类型。主机输入输出使用 `serde` 与 `serde_json`。`cargo xtask run proto-tests` 检查主机组合。[早期联合试验](joint-trial.md)只加载可信样本，参考库另验[重复键、预算和跨程序失败](reference-handoff.md)。
 - [独立 Cargo 应用](../../tools/meros-proto/README.md#impact)有自己的清单和锁文件，使用注册表图包。`cargo xtask smoke graph-impact` 从 `PATH` 调用 `cargo-impact-map`，无需给主工作区增加依赖。
 - `cargo xtask smoke graph-diff` 调用同一外部应用的 0.2.0 版，用 `CARGO_IMPACT_MAP_DIR` 定位[两版外部样本及独立核对结果](../../tools/meros-proto/README.md#diff)。

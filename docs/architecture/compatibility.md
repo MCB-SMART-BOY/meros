@@ -165,7 +165,7 @@ cargo test --locked -p meros-conformance --test composition
 | `meros-core` | 0.5.0 | Composition 1.0 | `composition.default` |
 | `meros-conformance` | 0.4.0 | Conformance 1.0 | `conformance.store`, `conformance.module` |
 | `meros` | 0.4.6 | Facade 1.0 | `facade.default` |
-| `meros-graph` | 0.1.0 | 具名记录与引用闭包，独立图包 | 默认 `no_std + alloc`，可选 `std`、`serde` |
+| `meros-graph` | 0.1.1 | 具名记录与引用闭包，独立图包 | 默认 `no_std + alloc`，可选 `std`、`serde` |
 
 ### 从旧接口升级时查什么？
 
@@ -181,7 +181,7 @@ cargo test --locked -p meros-conformance --test composition
 
 | 独立工程 | 使用的 Meros 代码 |
 | --- | --- |
-| [tools/meros-proto](../../tools/meros-proto/Cargo.toml) | [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已[独立发布](../engineering/reservations-reuse.md#graph)，默认使用 `no_std + alloc`。`meros-proto` 仍为源码预览，启用本地 `meros-graph` 的 `serde` 和 `std`，保留原有读写和图类型入口 |
+| [tools/meros-proto](../../tools/meros-proto/Cargo.toml) | [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已[独立发布](../engineering/reservations-reuse.md#graph)，默认使用 `no_std + alloc`。`meros-proto` 仍为源码预览，启用本地 `meros-graph 0.1.1` 的 `serde` 和 `std`，保留原有读写和图类型入口 |
 | [tools/evidence-index](../../tools/evidence-index/Cargo.toml) | 使用本地 `meros` 构建文档索引，用本地 `meros-proto` 交付引用关系 |
 | [tools/meros-evidence](../../tools/meros-evidence/Cargo.toml) 和 [tools/meros-audit](../../tools/meros-audit/Cargo.toml) | 使用本地 `meros-proto`。采集时按需调用仓库中的测试或独立程序，离线复核无需链接 Store |
 | [tools/projection-prototype](../../tools/projection-prototype/Cargo.toml) | 历史原型，锁文件选用 crates.io 的 `meros-core 0.3.0` |

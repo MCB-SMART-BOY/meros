@@ -16,6 +16,8 @@ Meros 的首个 `std` 只读交付参考库。它是仓库内的独立 Cargo 工
 
 第八批预览的 `meros-proto-graph` 在第九批改名为 [`meros-graph`](graph/README.md)，独立版本从 `0.1.0` 开始。主机包保留 `publish = false`，以路径与版本同时声明图包依赖。源码工作区使用本地版本，独立图包可直接通过 Cargo 使用。`meros-trial/1` 仍是实验格式。
 
+主机包要求 `meros-graph 0.1.1`。从原始字节直接解码到图类型时，重复角色名会被拒绝。先转成 `serde_json::Value` 或映射再解码会丢失重复键，无法补做这项检查。
+
 只使用图包的程序将 crate 名改为 `meros_graph`。只通过本库读写的程序仍使用 `meros_proto::Delivery` 等导出。若同一程序还要直接使用图包，请确保两条依赖来自相同来源和版本。混用 Git 或路径依赖与 crates.io 上同名同版本的包，会形成两份不同的 Rust 类型。可运行 `cargo tree -d` 检查。
 
 | 程序要做什么 | 直接依赖 | 输入与失败 |
