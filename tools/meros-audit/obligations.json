@@ -1,6 +1,6 @@
 {
   "reviewed": {
-    "crates/meros-core/tests/contracts.rs": "95be80931520db9bb29b451524780da028c1b869f5b35d9dc68fd78df715c175",
+    "crates/meros-core/tests/contracts.rs": "adf9979c4cb4ba1dd1d7e60707f786ead39450f69f6329961a96034324087bf8",
     "crates/meros-core/tests/derivation.rs": "76694a5f274ddae2a6925e5679301de225b567860115bf4bafea48864524ff4d",
     "crates/meros-core/tests/derivation_reference.rs": "6855c08a1b83275a7a6dff55075db0b5b8bc57e9642a5fc04265a2d01b583618",
     "crates/meros-core/tests/provenance.rs": "1378807273bfa21cb7b8532e9042bdf305e141ecc08601584e89f320f3fda4d5",
@@ -31,7 +31,7 @@
     {
       "id": "nested-reachability",
       "spec": "specs/scope-semantics.md",
-      "rule": "可达集合包含嵌套的 Scope、数据和关系，百层链上保留中间节点，无环时不含起点。",
+      "rule": "可达集合包含嵌套的 Scope、数据和关系，百层链上保留全部中间节点。存在返回路径时才包含起点，遍历不会沿关系绑定继续展开。",
       "cases": [
         "c002"
       ]

@@ -16,6 +16,6 @@ This lists the selected checks, not results. Use [the verification guide](verifi
 | --- | --- |
 | `meros` | 0.4.6 |
 | `meros-conformance` | 0.4.0 |
-| `meros-core` | 0.5.0 |
+| `meros-core` | 0.5.1 |
 | `meros-dag` | 0.1.2 |
 | `meros-graph` | 0.1.1 |
