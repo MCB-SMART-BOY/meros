@@ -1,5 +1,11 @@
 # Changelog — meros
 
+## 0.4.6
+
+- Report the first failed write before planning any managed link edit, including an empty batch, an unchanged target set or a stale pair.
+- Reuse named `Links` in model validation and managed relation edits. Both constructors remain available. CSR v1 and general relation identity are unchanged.
+- Verify shared membership, explicit management relations, business keys and replay across two backends and the optional runtime.
+
 ## 0.4.5
 
 - Require libmeros 0.1.2 so that single membership checks through `ScopeRead` reuse the in-memory store's lookup, including through a transaction, snapshot or bound store.

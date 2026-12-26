@@ -2,6 +2,12 @@
 
 ## 开发中
 
+## v0.4.6
+
+- `Links` 的方向和角色名现在也用于模型核验与受管链接差分。事务内已有写入失败时，空批次、无变化操作和点编辑都报告原始错误。原有构造函数继续可用，CSR v1 保持不变。
+- [共享收录测试](../../crates/meros/tests/shared_membership.rs)分别核对两个后端的撤回与回滚，并检查投影跨世代失效和运行时丢弃回执后的结果。见[升级检查](v0.4.md#patch-046)。
+- `cargo xtask candidates` 支持随库升级的 DAG，逐库报告实际源码差异。`cargo xtask published-audit` 核验五个公开包，要求本地 crates.io 稳定版本与归档摘要相符。
+
 ## v0.4.5
 
 - 应用入口采用 `libmeros 0.1.2`。通过 `ScopeRead::contains_member` 查询单个成员时，内存存储、事务、快照和绑定存储复用已有查询，省去中间的完整成员列表。公开 API、依赖数量和 CSR v1 格式保持不变。

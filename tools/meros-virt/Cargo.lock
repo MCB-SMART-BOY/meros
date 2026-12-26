@@ -10,7 +10,7 @@ checksum = "403dfeac4b693c7a1c1e32a781c4f870c6c2be63e9dd6ce11b5fb60162879921"
 
 [[package]]
 name = "meros"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "libmeros",
  "meros-dag",

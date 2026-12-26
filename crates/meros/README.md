@@ -9,12 +9,12 @@ Add `meros` for the application API. It uses [libmeros](https://crates.io/crates
 ## Installation
 
 ```sh
-cargo add meros@0.4.5
+cargo add meros@0.4.6
 ```
 
 ## Reopening a store
 
-The [snapshot example](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.5/crates/meros/examples/recover.rs) declares the file codec and a binary relation once. Use `model.bound(id)`, `model.export(&db)` and `model.recover(&bytes, &id)` to check those declarations on both sides of a CSR round trip. For an in-memory model, use `objects` and `store` without codecs.
+The [snapshot example](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.6/crates/meros/examples/recover.rs) declares the file codec and a binary relation once. Use `model.bound(id)`, `model.export(&db)` and `model.recover(&bytes, &id)` to check those declarations on both sides of a CSR round trip. For an in-memory model, use `objects` and `store` without codecs.
 
 Rebuild a local directory with `files.index_by(&db, String::clone)?`. Conflicting keys report both local IDs. Choose stable application keys and resolve conflicts before combining independent copies.
 
@@ -41,7 +41,7 @@ fn main() -> Result<(), MerosError> {
 }
 ```
 
-[`Links`](https://docs.rs/meros/0.4.5/meros/struct.Links.html) holds the schema name and two role names. Use `insert_in` inside a transaction. Use `register_roles` for explicit constraints such as `RoleTarget::AnyRelation`. Optional or repeated roles and three or more roles use `Store::register_schema`.
+[`Links`](https://docs.rs/meros/0.4.6/meros/struct.Links.html) holds the schema name and two role names. Use `insert_in` inside a transaction. Use `register_roles` for explicit constraints such as `RoleTarget::AnyRelation`. Optional or repeated roles and three or more roles use `Store::register_schema`.
 
 If you already have the relation ID, `cites.endpoints(&db, id)?` reads exactly one pair in source-to-target order. It returns `None` for a different schema or a missing, repeated or unexpected binding. An unknown ID or a non-relation is an error. Use `cites.strict_edges(&db)?` to catch missing sources as well as missing targets. A normal `targets` query yields no pair for an unbound target.
 
@@ -51,11 +51,13 @@ For an import, use `cites.schema()` and `cites.bindings(from_key, to_key)` to as
 
 Use `Objects<T>` to share a type declaration across registration, relation roles, typed iteration and snapshot codecs. Use `put(tx, optional_id, value, origin)` when you already know which ID to update.
 
-For a one-to-one mapping, [the keyed example](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.5/crates/meros/examples/keyed.rs) stages objects and a link in one `ObjectMap::commit`. Keep each directory with a single store generation. Use the supplied keys for mapped insertions and deletions. Rebuild the map on recovery.
+For a one-to-one mapping, [the keyed example](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.6/crates/meros/examples/keyed.rs) stages objects and a link in one `ObjectMap::commit`. Keep each directory with a single store generation. Use the supplied keys for mapped insertions and deletions. Rebuild the map on recovery.
 
 For an import, `links.strict_edges(&db)?` checks every instance, including those missing a source. Parallel instances keep their identities. Use `Query::scopes_containing` for direct membership and `reachable` for recursive membership.
 
-The [shift handoff example](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.5/crates/meros/examples/shift_handoff.rs) keeps a personal subscription active when an on-call subscription to the same device ends. It checks the previous relation ID and roster in the transaction that applies the change.
+A file can belong to both a team and a review group. Removing the file from the review group changes only that membership. The [shared membership tests](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.6/crates/meros/tests/shared_membership.rs) keep the same file ID, business key and explicit management relation. An indirect path through the team can still reach the file.
+
+The [shift handoff example](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.6/crates/meros/examples/shift_handoff.rs) keeps a personal subscription active when an on-call subscription to the same device ends. It checks the previous relation ID and roster in the transaction that applies the change.
 
 ## Using the library without the standard library
 
@@ -80,6 +82,8 @@ The **facade** is the set of shortcuts `meros` offers on top of the component in
 The [facade helpers example](examples/facade_helpers.rs) uses links between notes to show what survives a failed replacement, how to clear all matches and how to add context to errors.
 
 ## Updating links
+
+Use the same `Links` value to declare the model, query endpoints and select the optional set policy with `links.managed(origin)`. If a write has already aborted the transaction, even an empty batch or unchanged list returns that first write error. Propagate the error and start a fresh transaction.
 
 Replacing all outgoing links gives even unchanged citations new IDs. If a review still refers to a citation, the store refuses to delete it.
 

@@ -60,6 +60,8 @@ Use the [compatibility matrix](../docs/architecture/compatibility.md) to match v
 
 Older frozen texts refer to the original monolithic implementation or the separate M6 packages. The [last modular tree](https://github.com/MCB-SMART-BOY/meros/tree/1de90a62534136ab35ff71853201768744928696/crates) preserves those source references. Use the table above to locate each responsibility today. The move changes package ownership only. The frozen clauses and standard versions still apply.
 
+The dependency-free implementation cited by AC-10 and AC-14 in [Queries and invariants](query-and-invariants.md) now lives in `libmeros`. The [compatibility crate](../crates/meros-core/Cargo.toml) re-exports it. The old `meros-store-memory/src/store.rs` registration tests map to [memory/store.rs](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.2/src/memory/store.rs) and [the public read consistency suite](../crates/meros-core/tests/read_consistency.rs). [Shared membership](../crates/meros/tests/shared_membership.rs) covers AC-03 through the facade. [Managed edits](../crates/meros/tests/managed_writes.rs) exercise the first-write-error rule even when no actual change is needed.
+
 The extension traits `DeriveExt` and `DeriveTransactionExt` supply the `derive()` calls. `MerosCore` assembles four components (Store, Query, Derivation and Codec). The selected store supplies transactions.
 
 ## License
