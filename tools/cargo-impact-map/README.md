@@ -8,6 +8,8 @@
 
 解压与主机匹配的二进制附件，将其中的 `cargo-impact-map` 所在目录加入 `PATH`。也可以单独解压源码包，或进入 Meros 仓库的 `tools/cargo-impact-map` 目录，从这里运行 `cargo build --release --locked`。构建时无需检出 Meros 的其他目录。单独使用二进制查询已有快照时无需安装 Cargo。
 
+源码包是独立的 Cargo 工作区。`rust-toolchain.toml` 跟随最新 stable Rust，并声明 rustfmt 和 Clippy。应用和 Rust 工程工具 [xtask](xtask/src/main.rs) 共享一份 `Cargo.lock`，默认只构建应用。两者都禁止不安全代码，均不发布到 crates.io。
+
 从 0.1.0 或 0.2.0 升级可以直接读取旧快照。0.2.1 增加版本查询，并将样本采集和两类独立复核迁到 Rust。运行 `cargo-impact-map --version` 和 `cargo impact-map --version` 应当都得到 `cargo-impact-map 0.2.1`。如果结果不同，请检查 Cargo 安装目录和 `PATH` 中的旧程序。
 
 ## 先比较两个真实版本
@@ -107,17 +109,13 @@ cargo-impact-map edges < examples/cargo-deny.map.json | grep 'cargo-deny@.*tame-
 
 ### 完整复核
 
-在应用根目录运行，需要 rustfmt 和 Clippy。以下命令显式传入本次编译的可执行文件，复核器在空目录运行每次查询，并清空子进程的 `PATH`。首次取得依赖后可加 `--offline`。
+在应用根目录运行 `cargo xtask check`，检查整个工作区的格式和 Clippy 警告，并以 release 配置测试所有目标。完整复核包含这些检查，还会构建主机程序和示例。xtask 从 Cargo 的 JSON 构建消息中找到本次生成的程序和复核器，将可执行文件路径直接传给复核器。每次查询都在空目录运行，子进程的 `PATH` 为空。
 
 ```bash
-set -eo pipefail
-export CARGO_TARGET_DIR="$(mktemp -d)"
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked --all-targets
-cargo build --locked --release --bins --examples
-"$CARGO_TARGET_DIR/release/examples/verify" "$CARGO_TARGET_DIR/release/cargo-impact-map"
+cargo xtask verify
 ```
+
+依赖已缓存时，可以运行 `CARGO_NET_OFFLINE=true cargo xtask verify` 让所有 Cargo 子进程离线执行。
 
 - [单快照复核](examples/verify/graph.rs)直接根据 Cargo 的 `dependencies` 迭代到可达集合不再增长，逐条比对 `dep_kinds`、子图和原始记录。核对 [13 份快照的 4,446 个正反向查询](evidence/checks.json)，共计 2,223 个包次、4,409 个依赖实例、122 对有多条记录的端点。
 - [跨版本复核](examples/verify/diff.rs)从两份 Cargo 输入独立对齐包，由有序列表逐次删除相同依赖，再重建影响范围。对照[历史报告摘要](evidence/comparisons.json)核对 28 份整体报告，含十个相邻转换、十个逆向、两组首尾比较、六组同版本切换平台，以及相邻转换下所有 1,810 个包级焦点。向复核器传入第二个参数可改用同名的原始元数据目录。

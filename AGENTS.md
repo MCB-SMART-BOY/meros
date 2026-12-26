@@ -12,7 +12,7 @@ Meros 是可组合的关系计算框架。小任务从[上下文索引](.agents/
 
 ## 开发和验证
 
-跟随最新 stable Rust，使用 rustup 默认工具链与 Cargo，不设 MSRV、不固定工具链版本。工程自动化统一使用 Rust 与 [xtask](xtask/tasks.toml)。主线允许破坏性变更。按[贡献指南](CONTRIBUTING.md)一次迁移当前调用方、测试和示例，删除被替代路径。发布版本、格式标识和历史实验各自标明用途。
+[工具链声明](rust-toolchain.toml)跟随最新 stable Rust，通过 Cargo 构建，不设 MSRV、不固定编译器版本。工程自动化统一使用 Rust 与 [xtask](xtask/tasks.toml)。主线允许破坏性变更。按[贡献指南](CONTRIBUTING.md)一次迁移当前调用方、测试和示例，删除被替代路径。发布版本、格式标识和历史实验各自标明用途。
 
 | 任务 | 先看 | 检查 |
 | --- | --- | --- |

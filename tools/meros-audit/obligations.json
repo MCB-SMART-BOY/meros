@@ -16,7 +16,7 @@
     "specs/scope-semantics.md": "13d8b8e67c049deeb84d75f0a7e50ba38a30a691306e16965aa46d523d2b0129",
     "specs/snapshot-semantics.md": "04651b670a3df496fb28deed1931d13ade5979a9a471631d318f5f8f6ec507db",
     "specs/transaction-read-consistency.md": "ed0971f21ea3b8fe31d335da21b28dba6702e2c861ca44d80e4c1ab665de9ca2",
-    "xtask/tests/release_metadata.rs": "bea77a07df18b95b77d02282d09a2574a2303b792e84498701f01dfb97f3c9eb"
+    "xtask/tests/release_metadata.rs": "1c012486c12bdbfe11a2fb79cb2a0ec768d5bb9c7c2bee9aeca07727ba69b6fe"
   },
   "obligations": [
     {

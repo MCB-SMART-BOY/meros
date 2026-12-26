@@ -12,8 +12,41 @@ const CRATES: &[(&str, &str)] = &[
     ("meros", "Meros Facade"),
 ];
 
-fn assert_no_foreign_scripts(dir: &Path) {
-    for path in xtask::commands::docs::source_files(dir).unwrap() {
+fn assert_stable_builds(root: &Path) {
+    let channel = parse(&root.join("rust-toolchain.toml"));
+    assert_eq!(channel["toolchain"]["channel"].as_str(), Some("stable"));
+    assert!(channel["toolchain"].get("path").is_none());
+    let standalone = root.join("tools/cargo-impact-map");
+    assert_eq!(parse(&standalone.join("rust-toolchain.toml")), channel);
+    assert_eq!(
+        parse(&standalone.join(".cargo/config.toml"))["alias"]["xtask"].as_str(),
+        Some("run --locked --package cargo-impact-map-xtask --")
+    );
+    for path in xtask::commands::docs::source_files(root).unwrap() {
+        if path.ends_with("rust-toolchain.toml") {
+            assert_eq!(parse(&path), channel, "{}", path.display());
+        }
+        assert!(
+            !path.ends_with("rust-toolchain"),
+            "use the shared stable channel: {}",
+            path.display()
+        );
+        if path.ends_with("Cargo.toml") {
+            let manifest = parse(&path);
+            for package in [
+                manifest.get("package"),
+                manifest.get("workspace").and_then(|ws| ws.get("package")),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                assert!(
+                    package.get("rust-version").is_none(),
+                    "no MSRV is declared by this project: {}",
+                    path.display()
+                );
+            }
+        }
         if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
             assert!(
                 !matches!(
@@ -160,19 +193,11 @@ fn release_metadata_and_documentation_are_consistent() {
             "workspace.package.{key}"
         );
     }
-    assert!(
-        package.get("rust-version").is_none(),
-        "workspace.package must not pin rust-version; use the default toolchain"
-    );
     assert_eq!(
         package.get("license").and_then(toml::Value::as_str),
         Some("MIT OR Apache-2.0")
     );
-    assert!(
-        !root.join("rust-toolchain.toml").exists(),
-        "repository must not pin a toolchain file; use the default stable toolchain"
-    );
-    assert_no_foreign_scripts(root);
+    assert_stable_builds(root);
     assert_docs_layout(root);
     let cargo_config = parse(&root.join(".cargo/config.toml"));
     assert_eq!(
@@ -208,28 +233,13 @@ fn release_metadata_and_documentation_are_consistent() {
             name == "xtask",
             "only xtask must disable publishing"
         );
-        assert!(
-            manifest["package"].get("rust-version").is_none(),
-            "{name} must not declare rust-version"
-        );
     }
-    for extra in [
-        "tools/meros-uah/Cargo.toml",
-        "tools/projection-prototype/Cargo.toml",
-        "tools/evidence-index/Cargo.toml",
-        "tools/meros-proto/Cargo.toml",
-        "tools/meros-proto/graph/Cargo.toml",
-        "tools/cargo-impact-map/Cargo.toml",
-        "tools/meros-evidence/Cargo.toml",
-        "tools/meros-audit/Cargo.toml",
-        "tools/composition-trial/Cargo.toml",
-        "benchmarks/meros-equivalent-control/Cargo.toml",
-    ] {
-        let manifest = parse(&root.join(extra));
-        assert!(
-            manifest["package"].get("rust-version").is_none(),
-            "{extra} must not declare rust-version"
-        );
+    // Excluded tools have separate dependency and lockfile boundaries.
+    for entry in workspace["exclude"].as_array().unwrap() {
+        let dir = root.join(entry.as_str().unwrap());
+        let manifest = parse(&dir.join("Cargo.toml"));
+        assert!(manifest.get("workspace").is_some(), "{}", dir.display());
+        assert!(dir.join("Cargo.lock").is_file(), "{}", dir.display());
     }
 
     for (name, standard) in CRATES {

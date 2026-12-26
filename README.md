@@ -14,7 +14,7 @@
 
 ## 快速开始
 
-已有 Rust 项目直接运行最后一行。
+源码构建跟随[最新稳定版 Rust](rust-toolchain.toml)。已有 Rust 项目直接运行最后一行。
 
 ```sh
 cargo new meros-demo

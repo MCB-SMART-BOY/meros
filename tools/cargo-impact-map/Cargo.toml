@@ -1,23 +1,37 @@
 [package]
 name = "cargo-impact-map"
 version = "0.2.1"
-edition = "2024"
+edition.workspace = true
 description = "Export Cargo dependencies, inspect callers and compare snapshots offline"
-license = "MIT OR Apache-2.0"
+license.workspace = true
 publish = false
-repository = "https://github.com/MCB-SMART-BOY/meros"
+repository.workspace = true
 readme = "README.md"
 
 [workspace]
+resolver = "3"
+members = ["xtask"]
+default-members = ["."]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/MCB-SMART-BOY/meros"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
+serde_json = "1"
 
 [dependencies]
 meros-graph = { version = "=0.1.0", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json.workspace = true
 
 [dev-dependencies]
 sha2 = "0.11"
 tempfile = "3"
 
-[lints.rust]
-unsafe_code = "forbid"
+[lints]
+workspace = true

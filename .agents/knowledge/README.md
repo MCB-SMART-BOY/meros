@@ -4,7 +4,7 @@
 
 ## 工具链与 Cargo 目标
 
-Meros 跟随最新 stable，直接使用 rustup 默认的 Rust 工具链与 Cargo，不设置 MSRV、不固定工具链版本、不添加额外工具链参数。主线允许破坏性变更，当前源码、测试与变更记录优先于已发布快照。Cargo 清单的 `edition` 表示语言版次，与工具链版本分开核对。查目标时使用 `cargo metadata --no-deps --format-version 1`。虚拟 workspace 根目录不是包，放在根部的 `tests/` 或 `examples/` 不会成为 Cargo 包级目标（测试与示例应放在成员包目录中）。脚手架下的 `0 tests` 只提供编译和命令执行证据。[包清单](../../crates/meros-core/Cargo.toml)
+Meros 由[根工具链声明](../../rust-toolchain.toml)和[独立应用声明](../../tools/cargo-impact-map/rust-toolchain.toml)选择 stable 通道，跟随当前稳定版。通过 Cargo 执行任务，不设置 MSRV 或固定编译器版本。主线允许破坏性变更，当前源码、测试与变更记录优先于已发布快照。Cargo 清单的 `edition` 表示语言版次，与工具链版本分开核对。查目标时使用 `cargo metadata --no-deps --format-version 1`。虚拟 workspace 根目录不是包，放在根部的 `tests/` 或 `examples/` 不会成为 Cargo 包级目标（测试与示例应放在成员包目录中）。脚手架下的 `0 tests` 只提供编译和命令执行证据。[包清单](../../crates/meros-core/Cargo.toml)
 
 ## OpenCode 的技能发现检查
 

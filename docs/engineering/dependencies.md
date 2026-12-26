@@ -82,4 +82,4 @@ cargo xtask run core-dependency-boundary dependency-graph
 
 ## 工具链和接口变化
 
-跟随 rustup 默认的最新稳定版 Rust，直接调用 Cargo。仓库不固定最低支持版本（MSRV），不设 `rust-version` 或固定工具链文件。工程自动化统一使用 Rust 和 `xtask`，任务见[清单](../../xtask/tasks.toml)。主线只维护当前接口；遇到破坏性改动，同步改调用方、测试、示例和[迁移说明](../releases/changelog.md)。所有实现都要遵守的行为由[规范](../../specs/README.md)单独管理。
+[根工具链](../../rust-toolchain.toml)与[独立应用](../../tools/cargo-impact-map/rust-toolchain.toml)均选择浮动的 `stable` 通道，CI 也跟随最新稳定版。`edition` 描述语言版次，`Cargo.lock` 锁定依赖，`rust-version` 用于声明最低支持版本（MSRV）。本仓库未承诺 MSRV。工程自动化统一使用 Rust 和 `xtask`，任务见[清单](../../xtask/tasks.toml)。主线只维护当前接口；遇到破坏性改动，同步改调用方、测试、示例和[迁移说明](../releases/changelog.md)。所有实现都要遵守的行为由[规范](../../specs/README.md)单独管理。

@@ -8,7 +8,7 @@
 
 ## 在本地试一次小改动
 
-用 [rustup](https://rustup.rs/) 安装最新稳定版 Rust，使用默认工具链。随附的 Cargo 负责编译和运行程序。
+用 [rustup](https://rustup.rs/) 安装 Rust。仓库的 [rust-toolchain.toml](rust-toolchain.toml) 选择 `stable` 通道，包含 rustfmt 和 Clippy。用 `rustup update stable` 获取最新稳定版，用 `cargo xtask doctor` 查看实际版本。开发和 CI 使用同一套 Cargo 任务。
 
 **只做练习**，用[入门指南](docs/guides/getting-started.md)下载的固定发布版 `v0.4.6` 就够了。**准备贡献改动**，请用当前开发版。已有所需源码，可以跳过下载，直接运行下面的 `cargo run` 命令。
 

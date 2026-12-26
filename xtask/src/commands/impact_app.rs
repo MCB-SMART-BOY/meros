@@ -11,6 +11,7 @@ use std::{
 use tar::{Archive, Builder, Header};
 
 const APP: &str = "cargo-impact-map";
+const LICENSE: &str = "MIT OR Apache-2.0";
 const HELP: &str = "cargo xtask impact-app [--out DIR]
   Verify the standalone source and host binary archives. With --out, save both
   verified files without replacing existing attachments. Never installs or publishes.";
@@ -18,11 +19,15 @@ const HELP: &str = "cargo xtask impact-app [--out DIR]
 // Do not ship arbitrary files left by a previous build, raw metadata captures
 // or experimental output. Archive order and modes are checkout-independent.
 const FILES: &[&str] = &[
+    ".cargo/config.toml",
     "Cargo.lock",
     "Cargo.toml",
     "LICENSE-APACHE",
     "LICENSE-MIT",
     "README.md",
+    "rust-toolchain.toml",
+    "xtask/Cargo.toml",
+    "xtask/src/main.rs",
     "src/main.rs",
     "src/metadata.rs",
     "src/delta.rs",
@@ -110,8 +115,17 @@ fn package_version(app: &Path) -> Result<String> {
     ensure!(
         package.get("name").and_then(toml::Value::as_str) == Some(APP)
             && package.get("publish").and_then(toml::Value::as_bool) == Some(false)
-            && package.get("license").and_then(toml::Value::as_str) == Some("MIT OR Apache-2.0")
-            && manifest.get("workspace").is_some(),
+            && package
+                .get("license")
+                .and_then(|v| v.get("workspace"))
+                .and_then(toml::Value::as_bool)
+                == Some(true)
+            && manifest
+                .get("workspace")
+                .and_then(|v| v.get("package"))
+                .and_then(|v| v.get("license"))
+                .and_then(toml::Value::as_str)
+                == Some(LICENSE),
         "expected standalone, dual-licensed {APP}"
     );
     let version = package
@@ -126,6 +140,57 @@ fn package_version(app: &Path) -> Result<String> {
         "invalid version"
     );
     Ok(version.into())
+}
+
+fn check_workspace(app: &Path, metadata: &serde_json::Value) -> Result<()> {
+    let members = metadata["workspace_members"]
+        .as_array()
+        .context("missing workspace members")?;
+    let packages = metadata["packages"]
+        .as_array()
+        .context("missing packages")?;
+    ensure!(
+        members.len() == 2 && metadata["workspace_root"].as_str().map(Path::new) == Some(app),
+        "expected a standalone workspace with the app and its xtask"
+    );
+    for (name, manifest) in [
+        (APP, "Cargo.toml"),
+        ("cargo-impact-map-xtask", "xtask/Cargo.toml"),
+    ] {
+        let pkg = packages
+            .iter()
+            .find(|p| p["name"] == name && members.contains(&p["id"]))
+            .with_context(|| format!("missing workspace member {name}"))?;
+        ensure!(
+            pkg["manifest_path"].as_str().map(Path::new) == Some(app.join(manifest).as_path())
+                && pkg["source"].is_null()
+                && pkg["publish"] == serde_json::json!([])
+                && pkg["license"] == LICENSE,
+            "expected local, unpublished, dual-licensed {name}"
+        );
+        if name == APP {
+            ensure!(
+                metadata["workspace_default_members"] == serde_json::json!([pkg["id"]]),
+                "the app must be the only default member"
+            );
+        }
+    }
+    ensure!(
+        packages.iter().all(|p| members.contains(&p["id"])
+            || p["source"] == "registry+https://github.com/rust-lang/crates.io-index"),
+        "expected only crates.io dependencies outside the two workspace members"
+    );
+    let mut graphs = packages.iter().filter(|p| p["name"] == "meros-graph");
+    let graph = graphs.next().context("missing registry meros-graph")?;
+    ensure!(
+        graphs.next().is_none(),
+        "expected a single registry meros-graph"
+    );
+    println!(
+        "standalone {APP} uses meros-graph {} from crates.io",
+        graph["version"]
+    );
+    Ok(())
 }
 
 fn build(app: &Path, target: &Path, host: &str) -> Result<PathBuf> {
@@ -170,42 +235,13 @@ fn build(app: &Path, target: &Path, host: &str) -> Result<PathBuf> {
         "--format-version",
         "1",
     ]))?)?;
-    let packages = metadata["packages"]
-        .as_array()
-        .context("missing packages")?;
-    ensure!(
-        metadata["workspace_members"].as_array().map(Vec::len) == Some(1)
-            && packages
-                .iter()
-                .filter(|p| p["name"] == "meros-graph")
-                .count()
-                == 1
-            && packages.iter().all(|p| p["name"] == APP
-                || p["source"] == "registry+https://github.com/rust-lang/crates.io-index"),
-        "expected standalone app with a single registry meros-graph and no path overrides"
-    );
-    let graph = packages
-        .iter()
-        .find(|p| p["name"] == "meros-graph")
-        .unwrap();
-    println!(
-        "standalone {APP} uses meros-graph {} from crates.io",
-        graph["version"]
-    );
-    check(cargo("fmt").arg("--check"))?;
-    check(cargo("clippy").args([
-        "--locked",
-        "--all-targets",
-        "--target",
-        host,
-        "--",
-        "-D",
-        "warnings",
-    ]))?;
-    check(cargo("test").args(["--locked", "--release", "--all-targets", "--target", host]))?;
+    check_workspace(app, &metadata)?;
+    check(cargo("xtask").arg("check"))?;
     check(cargo("build").args([
         "--locked",
         "--release",
+        "--package",
+        APP,
         "--bins",
         "--examples",
         "--target",

@@ -266,6 +266,9 @@ fn repository_manifest_validates() {
         "harness",
         "evidence-index",
         "control-tests",
+        "fmt-composition-trial",
+        "lint-composition-trial",
+        "composition-trial",
     ] {
         assert_eq!(ci.iter().filter(|step| step.id == id).count(), 1, "{id}");
     }
