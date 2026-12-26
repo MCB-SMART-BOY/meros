@@ -37,11 +37,15 @@ fn license_and_dependency_boundaries_hold() {
     // Keep a single type identity across the facade, compatibility imports
     // and conformance suite. A path override or a second copy is a different
     // package even if both claim to implement the same standards.
-    for name in ["meros", "meros-core", "meros-conformance"] {
+    for (name, minimum) in [
+        ("meros", "0.1.2"),
+        ("meros-core", "0.1.0"),
+        ("meros-conformance", "0.1.0"),
+    ] {
         let manifest = parse(&root.join("crates").join(name).join("Cargo.toml"));
         assert_eq!(
             manifest["dependencies"]["libmeros"].as_str(),
-            Some("0.1.0"),
+            Some(minimum),
             "{name} must use the shared libmeros registry dependency"
         );
     }

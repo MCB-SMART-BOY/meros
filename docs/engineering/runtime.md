@@ -28,7 +28,7 @@ cargo test --locked -p meros --features runtime --doc runtime
 要在**自己的 Rust 项目目录**使用[发布版](../releases/changelog.md)，用下面的命令给应用入口 `meros` 开启可选的 `runtime` 功能。只用本地 `commit` 时无需开启。
 
 ```sh
-cargo add meros@0.4.4 --features runtime
+cargo add meros@0.4.5 --features runtime
 ```
 
 ## 先选执行路径
@@ -44,6 +44,8 @@ cargo add meros@0.4.4 --features runtime
 | 多个独立索引各自更新 | 每份一个 `Runtime::new(name, capacity, init)` | 各自排队、各自返回。容量必须大于零，版本独立 |
 
 ## 提交和失败
+
+**排队期间，审核过的内容可能变化。** 让请求带上被审核的草稿编号和版本，在 `submit_commit` 的事务里重新读取、核对，再发布。[排队测试](../../crates/meros/tests/runtime.rs)让排在前面的编辑先把草稿从第 1 版改到第 2 版。第 1 版的发布请求因此失败，重新审核第 2 版后才能提交。哪些修改会使审核过期，由应用决定。
 
 要判断能否重试，先看请求走到了哪一步。以 `submit_commit` 为例：
 

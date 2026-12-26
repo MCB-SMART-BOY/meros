@@ -119,9 +119,9 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "libmeros"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b11d3f878c2fdee598571baafae441b734f647f42abbeeecf0dc46ee079d9f7d"
+checksum = "403dfeac4b693c7a1c1e32a781c4f870c6c2be63e9dd6ce11b5fb60162879921"
 
 [[package]]
 name = "linux-raw-sys"
@@ -137,7 +137,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "meros"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "libmeros",
  "meros-conformance",

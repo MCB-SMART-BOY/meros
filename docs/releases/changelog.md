@@ -2,6 +2,12 @@
 
 ## 开发中
 
+## v0.4.5
+
+- 应用入口采用 `libmeros 0.1.2`。通过 `ScopeRead::contains_member` 查询单个成员时，内存存储、事务、快照和绑定存储复用已有查询，省去中间的完整成员列表。公开 API、依赖数量和 CSR v1 格式保持不变。
+- [换班示例](../../crates/meros/examples/shift_handoff.rs)演示怎样分别处理个人订阅和当班订阅。运行 `cargo xtask smoke example-handoff` 或 `cargo xtask replay` 可验证两次交接和过期请求。
+- 新增同成员集合独立变化、关系重建和[排队期间审核失效](../engineering/runtime.md)的回归测试。[三个实际调用方](../engineering/api-friction.md#withdrawal)分别检验文件可达性、依赖来源和委托有效性。
+
 ## v0.4.4
 
 - 新增 [`cargo xtask candidates`](../engineering/verification.md#candidates)。同一份调用方源码先使用锁定的发行版，再使用本地两份库。任务核对依赖来源、特性、测试和实际输出。

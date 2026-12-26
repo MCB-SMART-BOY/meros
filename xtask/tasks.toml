@@ -148,6 +148,12 @@ description = "Run the transaction and business key example"
 argv = ["cargo", "run", "--locked", "-q", "-p", "meros", "--example", "keyed"]
 effect = "read-only"
 
+[tasks.example-handoff]
+kind = "smoke"
+description = "Check atomic shift changes and reject a stale handoff after re-entry"
+argv = ["cargo", "run", "--locked", "-q", "-p", "meros", "--example", "shift_handoff"]
+effect = "read-only"
+
 [tasks.example-recover]
 kind = "smoke"
 description = "Run a CSR round trip and rebuild the application key directory"
@@ -570,8 +576,8 @@ description = "Cross-compile and lint the no_std libraries and link a RISC-V fir
 tasks = ["build-no-std", "lint-no-std", "fmt-firmware", "lint-firmware", "lint-firmware-stress", "lint-firmware-admission", "lint-firmware-allocation", "lint-firmware-planned", "lint-firmware-recovery", "lint-firmware-joint", "lint-firmware-endurance", "check-fallible-store", "check-proto-graph", "check-proto-serde", "firmware-link"]
 
 [profiles.replay]
-description = "Focused model, key and recovery checks for the public facade"
-tasks = ["model-contracts", "example-keyed", "example-recover"]
+description = "Focused model, key, handoff and recovery checks for the public facade"
+tasks = ["model-contracts", "example-keyed", "example-handoff", "example-recover"]
 
 [profiles.quick]
 description = "Fast feedback on contracts, dependency boundaries and the live consumer"
@@ -623,6 +629,7 @@ tasks = [
     "example-poc",
     "example-modular",
     "example-keyed",
+    "example-handoff",
     "example-recover",
 ]
 

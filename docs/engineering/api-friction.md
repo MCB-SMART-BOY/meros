@@ -56,6 +56,20 @@ fn main() -> Result<(), MerosError> {
 
 `Query::scopes_containing` 扫描本次读视图的全部对象并解析各集合的直接成员，包括动态集合。只查已知集合时优先使用 `contains_member`。递归展开时用 `reachable`。管理责任由应用另外声明，沿引用到达文件不会自动取得管理权。
 
+<a id="withdrawal"></a>
+
+## 撤回后，哪些旧结果还能用？
+
+把前后两个状态交给调用方，先问它要比较什么。下面三种撤回都有替代路径，判断却不同。
+
+| 调用方 | 仍然相同 | 必须检查的变化 |
+| --- | --- | --- |
+| [meros-collections](https://github.com/MCB-SMART-BOY/meros-collections/blob/2d5b4b8acb45e994c4d7b3a7ecd915d8240653fc/src/catalog/impact.rs) | 撤掉 README 的两条直接收录后仍能经文档集合找到它 | 查询直接成员时已没有它。要报告失去的文件，还须等最后一条可达路径消失 |
+| [meros-repo-index](https://github.com/MCB-SMART-BOY/meros-repo-index/blob/c6f2705aa11c274a89b959bef0f505d2aabe7aaf/src/model.rs) | 在 [Meros 的旧依赖图](https://github.com/MCB-SMART-BOY/meros/tree/1de90a6)中试删一条直接依赖，仍有 137 对可达端点 | `meros` 到 `meros-core` 改为经 `meros-conformance` 推导。索引要更新来源 |
+| [mcbtodo](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.10.0/crates/domain/src/workspace/tests/management.rs) | 成员退出再加入，团队名册恢复。另一份独立委托仍可提供访问 | 原成员先前签发的两份委托已撤销。仅凭当前成员和访问结果无法恢复旧委托 |
+
+先保留关系实例和已提交的增删，再按用途比较。比如[引用审核测试](../../crates/meros/tests/relation_identity.rs)把关系编号和两篇文档的版本一起保存。文档改回原文、关系删除后重建，都要重新审核。无关文档的修改不影响这次审核。只有应用知道哪些输入影响决定。现有例子可以分别验证，尚无理由让库统一决定何时失效。
+
 <a id="rebuild"></a>
 
 ## 恢复、重建与合并各自保留什么

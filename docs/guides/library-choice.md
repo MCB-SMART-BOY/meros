@@ -6,7 +6,7 @@
 | --- | --- |
 | 建立两个数据对象之间的联系，反查时保留每次引用的编号 | `meros::Links`。重复插入产生不同的关系实例 |
 | 提交一组修改并得到修订号、更新一组唯一链接、检查有向无环图 | `meros::commit`、`Links::managed`、`meros::dag` |
-| 只需要内存存储、关系计算、事务、快照或可替换组件 | [libmeros](https://docs.rs/libmeros/0.1.1/libmeros/) 独立使用时没有普通依赖。上述计算能力也能从 `meros` 直接取得 |
+| 只需要内存存储、关系计算、事务、快照或可替换组件 | [libmeros](https://docs.rs/libmeros/0.1.2/libmeros/) 独立使用时没有普通依赖。上述计算能力也能从 `meros` 直接取得 |
 | 多个线程排队操作一份数据 | 显式启用 `meros` 的 [runtime](../engineering/runtime.md) 功能，需要主机线程和 `std` |
 
 两个库默认都用 `no_std + alloc`。目标需要指针宽原子操作，最终程序提供分配器。`fallible-writes` 只为撤销日志和关系绑定的部分预留失败返回错误，其他分配耗尽仍可能终止程序。
@@ -31,7 +31,7 @@ fn main() -> Result<(), MerosError> {
 }
 ```
 
-`Links` 保存三个名字，不持有数据库。打开旧存档时可以重新创建描述，已有的关系规则无需再次注册。合法查询没有匹配会得到空迭代器，起点不存在或角色名错误会得到错误。每个输出角色可以有多个值时用 [完整的关系声明](relation-modeling.md) 和 `Store::related`。已知关系编号时用 [`Links::endpoints`](../engineering/api-friction.md#links) 检查一条记录。导入外部 Store 时，用 `meros 0.4.4` 的 `Links::strict_edges` 全量检查，连没有来源的记录也会检查。已有业务键时看[目录与事务](../engineering/api-friction.md#objects)。
+`Links` 保存三个名字，不持有数据库。打开旧存档时可以重新创建描述，已有的关系规则无需再次注册。合法查询没有匹配会得到空迭代器，起点不存在或角色名错误会得到错误。每个输出角色可以有多个值时用 [完整的关系声明](relation-modeling.md) 和 `Store::related`。已知关系编号时用 [`Links::endpoints`](../engineering/api-friction.md#links) 检查一条记录。导入外部 Store 时，用 `meros 0.4.5` 的 `Links::strict_edges` 全量检查，连没有来源的记录也会检查。已有业务键时看[目录与事务](../engineering/api-friction.md#objects)。
 
 <a id="migration"></a>
 

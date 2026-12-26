@@ -236,6 +236,7 @@ fn repository_manifest_validates() {
     for id in [
         "test-workspace",
         "example-keyed",
+        "example-handoff",
         "example-recover",
         "fmt-proto",
         "lint-proto",

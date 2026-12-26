@@ -248,6 +248,90 @@ fn callers_cannot_silently_collapse_or_take_over_parallel_instances() {
 }
 
 #[test]
+fn two_audiences_with_the_same_members_can_change_independently() -> Result<(), MerosError> {
+    use meros::{Links, Provenance::Declared};
+
+    let mut db = Store::new();
+    let [device, a, b, ..] = seed(&mut db);
+    let alerts = Links::new("alerts", "device", "audience");
+    alerts.register_roles(
+        &mut db,
+        RoleTarget::Data("item".into()),
+        RoleTarget::AnyScope,
+    )?;
+    // The application keeps the personal audience fixed and edits the roster.
+    let personal = db.create_scope([a], Declared)?.object_id();
+    let roster = db.create_scope([a], Declared)?.object_id();
+    assert!(db.same_members(personal, roster)?);
+    let direct = alerts.insert(&mut db, device, personal, Declared)?;
+    let team = alerts.insert(&mut db, device, roster, Declared)?;
+    db.transaction(|tx| {
+        tx.remove_member(roster, a)?;
+        tx.add_member(roster, b)
+    })?;
+    assert!(db.members(personal)?.eq([a]));
+    assert!(db.members(roster)?.eq([b]));
+    assert_eq!(alerts.endpoints(&db, direct)?, Some((device, personal)));
+    assert_eq!(alerts.endpoints(&db, team)?, Some((device, roster)));
+    Ok(())
+}
+
+#[test]
+fn review_only_depends_on_the_citation_and_its_two_documents() -> Result<(), MerosError> {
+    use meros::{Links, Provenance::Declared, RelationId};
+
+    // Each document carries an application revision. An unrelated edit may
+    // advance the store revision without changing any reviewed input.
+    type Document = (&'static str, u32);
+    let mut db = Store::new();
+    db.register_type::<Document>("doc")?;
+    let cites = Links::new("citation", "from", "to");
+    cites.register(&mut db, "doc", "doc")?;
+    let mut add = |title| db.insert((title, 1u32), Declared);
+    let (a, b, other) = (add("A")?, add("B")?, add("C")?);
+    let first = cites.insert(&mut db, a, b, Declared)?;
+    let review = |db: &Store, id: RelationId| -> Result<_, MerosError> {
+        assert_eq!(cites.endpoints(db, id)?, Some((a, b)));
+        Ok((id, [db.get::<Document>(a)?.1, db.get::<Document>(b)?.1]))
+    };
+    let withdraw = |db: &mut Store, (id, reviewed): (RelationId, [u32; 2])| {
+        db.transaction(|tx| {
+            if !tx.exists(id.object_id())
+                || cites.endpoints(tx, id)? != Some((a, b))
+                || [tx.get::<Document>(a)?.1, tx.get::<Document>(b)?.1] != reviewed
+            {
+                return Ok(false);
+            }
+            tx.remove(id.object_id())?;
+            Ok(true)
+        })
+    };
+
+    for changed in [a, b] {
+        let approved = review(&db, first)?;
+        let title = db.get::<Document>(changed)?.0;
+        db.update_payload(changed, ("edited", 2u32), Declared)?;
+        db.update_payload(changed, (title, 3u32), Declared)?;
+        let revision = db.revision();
+        assert!(!withdraw(&mut db, approved)?);
+        assert_eq!(db.revision(), revision);
+        assert!(db.exists(first.object_id()));
+    }
+
+    let approved = review(&db, first)?;
+    db.remove(first.object_id())?;
+    let replacement = cites.insert(&mut db, a, b, Declared)?;
+    let revision = db.revision();
+    assert!(!withdraw(&mut db, approved)?);
+    assert_eq!(db.revision(), revision);
+    let fresh = review(&db, replacement)?;
+    db.update_payload(other, ("C2", 2u32), Declared)?;
+    assert!(withdraw(&mut db, fresh)?);
+    assert!(!db.exists(replacement.object_id()));
+    Ok(())
+}
+
+#[test]
 fn only_the_final_support_withdraws_the_result() {
     let mut store = Store::new();
     let [a, b, c, d, e] = seed(&mut store);

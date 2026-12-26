@@ -91,7 +91,7 @@ Lin 负责「写设计文档」和「实现核心」。实现依赖设计，「�
 
 前面的每条依赖只连两个任务。换个例子试试：**一篇计划可以引用多篇笔记，换错了能否保留旧引用？** 笔记「计划」原来引用「草稿」，现在要改成引用「定稿」。假设每次要一起核实整组引用，就让一条关系里有一个来源 `source`，至少一个目标 `target`。如果每处引用都要单独记行号和出处，就该给每处引用独立编号。
 
-下面是完整的 Rust 程序。照[入门的新项目步骤](getting-started.md#new-project)准备最新稳定版 Rust。在仓库外用 `cargo new note-links` 新建练习项目，进入 `note-links` 目录后用 `cargo add meros@0.4.4` 添加发布包。用下面整段替换项目的 `src/main.rs`，保存后运行 `cargo run`。
+下面是完整的 Rust 程序。照[入门的新项目步骤](getting-started.md#new-project)准备最新稳定版 Rust。在仓库外用 `cargo new note-links` 新建练习项目，进入 `note-links` 目录后用 `cargo add meros@0.4.5` 添加发布包。用下面整段替换项目的 `src/main.rs`，保存后运行 `cargo run`。
 
 读代码先找三个名字：`old` 记下旧关系的编号，`invalid` 是一次故意漏填目标的尝试，`next` 是补齐目标后的新记录。Rust 用 `Result` 表示成功的值或错误，`?` 把错误交给调用者。`assert!`、`assert_eq!` 和 `assert_ne!` 分别检查条件成立、两者相等和两者不同。检查失败时程序会停下来。
 
@@ -208,7 +208,7 @@ for target in targets {
 | 全部角色和值 | `bindings_of` 按写入顺序枚举；顺序不代表优先级 |
 | 按传入次序批量读笔记 | `get_many::<Note>` 遇到首个错误就返回；`get_many_each::<Note>` 每个位置独立返回成功或错误 |
 
-若已知整条关系的内容，想查有没有相同的记录，直接在默认内存库 `Store` 上调用 [`store.find_equivalent`](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.1/src/memory/relation.rs)。它按同一规则下每个角色所填的对象集合比较，忽略书写顺序，只返回首个匹配的关系编号。要找出全部匹配，用 `store.equivalent_instances`。
+若已知整条关系的内容，想查有没有相同的记录，直接在默认内存库 `Store` 上调用 [`store.find_equivalent`](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.2/src/memory/relation.rs)。它按同一规则下每个角色所填的对象集合比较，忽略书写顺序，只返回首个匹配的关系编号。要找出全部匹配，用 `store.equivalent_instances`。
 
 <a id="上下文错误contextualerror"></a>
 
@@ -231,6 +231,15 @@ for target in targets {
 4. 只发布已提交的结果。[`ChangeWindow`](../../crates/meros/src/window.rs) 让读者从上次读到的版本起补读最近几批变化；它不自动记录原始写入。`since` 对当前版本返回空迭代器，对过期或未知版本返回 `None`，读者须重新取快照。重启、回退或换分区时要给版本换一个新的系列标识，以免旧号碰巧相同。窗口按批次数限制，内存还取决于每批有多大。
 
 </details>
+
+### 换班时，哪一个编号应该保留？
+
+冰柜报警时，小林既是个人订阅者，又是唯一的值班员。两种订阅今天都通知小林，明天却可能发给不同的人。
+
+- **始终通知当班人。** 让订阅指向值班集合。换班只改成员，集合和订阅的编号都保留。若个人订阅也指向一个集合，给它单独的编号。即使两个集合目前都只有小林，也不能据此合并。[两个同成员集合的测试](../../crates/meros/tests/relation_identity.rs)验证了这一点。
+- **需要知道是哪一班。** 让每班各有一条指向当班人的订阅，用另一个集合记录哪些订阅还在生效。换班时只停用上一班的那一条。小林再次接班时，第一班的申请依然过期，个人订阅一直有效。
+
+运行 `cargo xtask smoke example-handoff` 看[第二种做法](../../crates/meros/examples/shift_handoff.rs)。示例在事务内核对旧订阅编号、两端和名册，再一起更新名册和生效集合。要保留两次交接的经过，就分别提交两次。把同一来源的两份完整名册交给一次 `reconcile_batch` 只会取最后一份。
 
 <a id="6-哪些约束留在-l2而不是-schemacore"></a>
 

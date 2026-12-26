@@ -1,6 +1,6 @@
 [package]
 name = "meros"
-version = "0.4.4"
+version = "0.4.5"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -13,7 +13,7 @@ fallible-writes = ["libmeros/fallible-writes"]
 
 [dependencies]
 meros-dag = { version = "0.1.1", path = "../mechanisms/meros-dag" }
-libmeros = "0.1.0"
+libmeros = "0.1.2"
 
 [lints]
 workspace = true

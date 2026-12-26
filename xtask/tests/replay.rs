@@ -14,7 +14,12 @@ fn local_replay_is_independent_and_never_publishes() {
     let output = replay().arg("--dry-run").output().unwrap();
     assert!(output.status.success(), "{:?}", output);
     let plan = String::from_utf8(output.stdout).unwrap();
-    for item in ["model-contracts:", "example-keyed:", "example-recover:"] {
+    for item in [
+        "model-contracts:",
+        "example-keyed:",
+        "example-handoff:",
+        "example-recover:",
+    ] {
         assert_eq!(plan.matches(item).count(), 1, "{plan}");
     }
     assert!(!plan.contains("mcbtodo") && !plan.contains("publish"));

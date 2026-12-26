@@ -58,6 +58,57 @@ fn one_fifo_for_execute_and_submit_even_when_a_ticket_is_dropped() {
     });
 }
 
+#[test]
+fn queued_publication_rechecks_the_reviewed_draft_on_the_owner() {
+    bounded(|| {
+        let rt = Runtime::new("review", 1, Store::new).unwrap();
+        let (draft, published) = rt
+            .execute(|store| {
+                store.register_type::<u32>("draft.version").unwrap();
+                let draft = store.insert(1u32, Provenance::Declared).unwrap();
+                let published = store.create_scope([], Provenance::Declared).unwrap();
+                (draft, published.object_id())
+            })
+            .unwrap();
+        type ReviewError = Box<dyn std::error::Error + Send + Sync>;
+        let publish = |reviewed: u32| {
+            rt.submit_commit(move |tx| -> Result<(), ReviewError> {
+                if *tx.get::<u32>(draft)? != reviewed {
+                    return Err("draft changed".into());
+                }
+                tx.add_member(published, draft)?;
+                Ok(())
+            })
+            .unwrap()
+        };
+
+        // The edit cannot run until the review of version 1 is already queued.
+        let (release, edit) = gated(&rt, move |store| {
+            store
+                .update_payload(draft, 2u32, Provenance::Declared)
+                .unwrap();
+            store.revision()
+        });
+        let stale = publish(1);
+        release.send(()).unwrap();
+        let edited = edit.wait().unwrap();
+        assert_eq!(
+            stale.wait().unwrap().unwrap_err().to_string(),
+            "draft changed"
+        );
+        rt.execute(move |store| {
+            assert_eq!(store.revision(), edited);
+            assert!(!store.contains_member(published, draft).unwrap());
+        })
+        .unwrap();
+        let accepted = publish(2).wait().unwrap().unwrap();
+        assert_eq!(accepted.revision, edited.after_one_advance());
+        rt.execute(move |store| assert!(store.contains_member(published, draft).unwrap()))
+            .unwrap();
+        rt.shutdown().unwrap();
+    });
+}
+
 struct Signal(mpsc::Sender<u8>, u8);
 impl Wake for Signal {
     fn wake(self: Arc<Self>) {

@@ -1,5 +1,10 @@
 # Changelog — meros
 
+## 0.4.5
+
+- Require libmeros 0.1.2 so that single membership checks through `ScopeRead` reuse the in-memory store's lookup, including through a transaction, snapshot or bound store.
+- Add the [shift handoff example](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.5/crates/meros/examples/shift_handoff.rs) and test independent groups, stale approvals and queued edits. Public APIs and CSR v1 remain unchanged.
+
 ## 0.4.4
 
 - Verify the locked and local library pair in three consumer builds with [cargo xtask candidates](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.4/docs/engineering/verification.md#candidates).

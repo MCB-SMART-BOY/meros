@@ -46,7 +46,7 @@ cargo xtask replay --projects .. --before v0.4.2 --after v0.4.3 \
 
 | 在哪个仓库执行 | 复用的检查 | 单独重跑 |
 | --- | --- | --- |
-| meros | 本地模型与恢复 | `cargo xtask replay` |
+| meros | 本地模型、业务键、换班时的订阅身份与恢复 | `cargo xtask replay` |
 | [libmeros](https://github.com/MCB-SMART-BOY/libmeros) | 跨进程恢复、快照读取和事务回滚 | `cargo xtask replay` |
 | [meros-repo-index](https://github.com/MCB-SMART-BOY/meros-repo-index) | 拒绝事实冲突且不动输入，更新后合并的 CSR 和 JSON 要与新建索引逐字节相同 | `cargo xtask replay --repo ../meros --before v0.4.2 --after v0.4.3` |
 | [meros-collections](https://github.com/MCB-SMART-BOY/meros-collections) | 用 Git 的文件路径和内容标识核对集合运算、抽样收录路径及双向撤回影响 | `cargo xtask replay --repo ../meros --before v0.4.2 --after v0.4.3` |
