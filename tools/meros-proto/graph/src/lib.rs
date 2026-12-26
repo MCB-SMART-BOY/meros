@@ -7,7 +7,10 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
-use alloc::collections::{BTreeMap, BTreeSet};
+#[cfg(feature = "serde")]
+mod roles;
+
+use alloc::collections::{BTreeMap, btree_map::Entry};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -93,6 +96,7 @@ pub enum Record {
         /// Application kind from the profile.
         kind: String,
         /// Required role names mapped to target IDs.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "roles::deserialize"))]
         roles: BTreeMap<String, String>,
     },
 }
@@ -266,22 +270,30 @@ impl View<'_> {
     }
 
     /// Keep matching roots and every record they refer to, including cycles.
+    /// Each reachable ID is queued at most once. Output is in ascending ID order.
     /// This projection says nothing about completeness in the original domain.
     pub fn select(&self, root: impl Fn(&Record) -> bool) -> Delivery {
-        let mut pending: Vec<_> = self.records().filter(|r| root(r)).map(Record::id).collect();
-        let mut keep = BTreeSet::new();
-        while let Some(id) = pending.pop() {
-            if !keep.insert(id) {
-                continue;
-            }
-            if let Record::Relation { roles, .. } = self.index[id] {
-                pending.extend(roles.values().map(String::as_str));
+        let mut keep = BTreeMap::new();
+        let mut pending = Vec::new();
+        for row in self.records().filter(|row| root(row)) {
+            keep.insert(row.id(), row);
+            pending.push(row);
+        }
+        while let Some(row) = pending.pop() {
+            if let Record::Relation { roles, .. } = row {
+                for id in roles.values().map(String::as_str) {
+                    if let Entry::Vacant(entry) = keep.entry(id) {
+                        let target = self.index[id];
+                        entry.insert(target);
+                        pending.push(target);
+                    }
+                }
             }
         }
         Delivery {
             wire: self.delivery.wire.clone(),
             contract: self.delivery.contract.clone(),
-            records: keep.into_iter().map(|id| self.index[id].clone()).collect(),
+            records: keep.into_values().cloned().collect(),
         }
     }
 }
