@@ -1,10 +1,10 @@
 use serde_json::{Value, json};
 use std::{
-    io::Write,
-    process::{Command, Stdio},
+    io::{self, Write},
+    process::{Command, Output, Stdio},
 };
 
-fn execute(args: &[&str], data: &str, success: bool) -> String {
+fn invoke(args: &[&str], data: &str) -> (io::Result<()>, Output) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_cargo-impact-map"))
         .args(args)
         .env("PATH", "")
@@ -13,14 +13,18 @@ fn execute(args: &[&str], data: &str, success: bool) -> String {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(data.as_bytes())
-        .unwrap();
-    let result = child.wait_with_output().unwrap();
-    assert_eq!(result.status.success(), success, "{result:?}");
+    let written = child.stdin.take().unwrap().write_all(data.as_bytes());
+    (written, child.wait_with_output().unwrap())
+}
+
+fn execute(args: &[&str], data: &str, success: bool) -> String {
+    let (written, result) = invoke(args, data);
+    written.unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(i32::from(!success)),
+        "{result:?}"
+    );
     assert_eq!(result.stdout.is_empty(), !success, "{result:?}");
     assert_eq!(result.stderr.is_empty(), success, "{result:?}");
     String::from_utf8(result.stdout).unwrap()
@@ -295,7 +299,7 @@ fn both_snapshots_must_be_complete_and_unambiguous_before_focusing() {
             execute(&["diff", "lib@3"], &input, false);
         }
     }
-    for query in ["#p0", "missing", "lib", ""] {
+    for query in ["#p0", "missing", "lib"] {
         execute(&["diff", query], &format!("{valid}{valid}"), false);
     }
 }
@@ -324,4 +328,23 @@ fn reject_invalid_display_labels_and_wrong_role_types_before_writing() {
         execute(&[op, "lib@3"], &broken.to_string(), false);
     }
     execute(&["diff", "lib@3"], &format!("{valid}{broken}"), false);
+}
+
+#[test]
+fn invalid_diff_argument_can_be_rejected_before_reading_stdin() {
+    let snapshot = run(&["export"], &versioned());
+    // More than a pipe buffer of legal JSON whitespace before two valid snapshots.
+    let input = format!("{}{snapshot}{snapshot}", " ".repeat(2 * 1024 * 1024));
+    let (written, result) = invoke(&["diff", ""], &input);
+    // Only this usage error can close the pipe before the input is consumed.
+    if let Err(error) = written {
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    assert!(
+        result
+            .stderr
+            .starts_with(b"cargo-impact-map: cargo-impact-map export |")
+    );
 }
