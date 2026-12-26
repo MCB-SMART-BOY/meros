@@ -1,0 +1,363 @@
+//! Build and verify the independent release from its source archive, then
+//! run both external Meros checks against the unpacked binary attachment.
+use anyhow::{Context, Result, bail, ensure};
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use std::{
+    env, fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+use tar::{Archive, Builder, Header};
+
+const APP: &str = "cargo-impact-map";
+const HELP: &str = "cargo xtask impact-app [--out DIR]
+  Verify the standalone source and host binary archives. With --out, save both
+  verified files without replacing existing attachments. Never installs or publishes.";
+
+// Do not ship arbitrary files left by a previous build, raw metadata captures
+// or experimental output. Archive order and modes are checkout-independent.
+const FILES: &[&str] = &[
+    "Cargo.lock",
+    "Cargo.toml",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "README.md",
+    "src/main.rs",
+    "src/metadata.rs",
+    "src/delta.rs",
+    "tests/cli.rs",
+    "examples/compact.rs",
+    "examples/verify.rs",
+    "examples/verify/diff.rs",
+    "examples/verify/graph.rs",
+    "examples/SOURCES.md",
+    "examples/cargo-binutils-0.4.0.metadata.json",
+    "examples/cargo-deny.map.json",
+    "examples/getrandom-impact.json",
+    "evidence/checks.json",
+    "evidence/comparisons.json",
+    "evidence/tame-index.diff.json",
+    "evidence/cargo-deny-0.20.2-to-0.21.0.diff.json",
+    "evidence/cargo-deny-0.22.1-to-0.22.2.diff.json",
+    "evidence/cargo-deny-0.22.2-to-0.22.3.diff.json",
+    "evidence/cargo-deny-0.22.2-to-0.22.3.linux.diff.json",
+];
+
+fn pack(dir: &Path, name: &str, binary: Option<&Path>) -> Result<Vec<u8>> {
+    let mut files = Vec::new();
+    if let Some(bin) = binary {
+        for file in ["LICENSE-APACHE", "LICENSE-MIT", "README.md"] {
+            files.push((dir.join(file), false));
+        }
+        files.push((bin.to_owned(), true));
+    } else {
+        files.extend(FILES.iter().map(|file| (dir.join(file), false)));
+        for version in ["0.20.2", "0.21.0", "0.22.0", "0.22.1", "0.22.2", "0.22.3"] {
+            for platform in ["", "-linux"] {
+                files.push((
+                    dir.join(format!(
+                        "examples/cargo-deny-{version}{platform}.metadata.json"
+                    )),
+                    false,
+                ));
+            }
+        }
+    }
+    let mut tar = Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
+    for (path, executable) in files {
+        ensure!(
+            path.canonicalize()
+                .with_context(|| format!("missing {path:?}"))?
+                == path
+                && path.is_file(),
+            "expected regular archive input: {path:?}"
+        );
+        let relative = if executable {
+            Path::new(path.file_name().unwrap())
+        } else {
+            path.strip_prefix(dir)?
+        };
+        let bytes = fs::read(&path)?;
+        let mut header = Header::new_gnu();
+        header.set_mode(if executable { 0o755 } else { 0o644 });
+        header.set_size(bytes.len() as u64);
+        header.set_mtime(0);
+        header.set_cksum();
+        tar.append_data(&mut header, Path::new(name).join(relative), &bytes[..])?;
+    }
+    Ok(tar.into_inner()?.finish()?)
+}
+
+fn check(cmd: &mut Command) -> Result<()> {
+    let status = cmd.status().with_context(|| format!("{cmd:?}"))?;
+    ensure!(status.success(), "{cmd:?} failed ({status})");
+    Ok(())
+}
+
+fn output(cmd: &mut Command) -> Result<Vec<u8>> {
+    let out = cmd
+        .stderr(Stdio::inherit())
+        .output()
+        .with_context(|| format!("{cmd:?}"))?;
+    ensure!(out.status.success(), "{cmd:?} failed ({})", out.status);
+    Ok(out.stdout)
+}
+
+fn package_version(app: &Path) -> Result<String> {
+    let manifest: toml::Value = toml::from_str(&fs::read_to_string(app.join("Cargo.toml"))?)?;
+    let package = manifest.get("package").context("missing [package]")?;
+    ensure!(
+        package.get("name").and_then(toml::Value::as_str) == Some(APP)
+            && package.get("publish").and_then(toml::Value::as_bool) == Some(false)
+            && package.get("license").and_then(toml::Value::as_str) == Some("MIT OR Apache-2.0")
+            && manifest.get("workspace").is_some(),
+        "expected standalone, dual-licensed {APP}"
+    );
+    let version = package
+        .get("version")
+        .and_then(toml::Value::as_str)
+        .context("missing version")?;
+    ensure!(
+        !version.is_empty()
+            && version
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+')),
+        "invalid version"
+    );
+    Ok(version.into())
+}
+
+fn build(app: &Path, target: &Path, host: &str) -> Result<PathBuf> {
+    // Paths can appear in panic locations even with debug symbols disabled.
+    let mut paths = vec![(app.to_owned(), "/src"), (target.to_owned(), "/target")];
+    for (key, prefix) in [
+        ("HOME", "/build/user"),
+        ("USERPROFILE", "/build/user"),
+        ("CARGO_HOME", "/cargo"),
+        ("RUSTUP_HOME", "/rustup"),
+    ] {
+        if let Some(dir) = env::var_os(key).map(PathBuf::from)
+            && dir.is_absolute()
+            && dir.parent().is_some()
+        {
+            paths.push((dir, prefix));
+        }
+    }
+    let mut flags = env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_else(|_| {
+        env::var("RUSTFLAGS")
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join("\x1f")
+    });
+    for (path, prefix) in &paths {
+        if !flags.is_empty() {
+            flags.push('\x1f');
+        }
+        flags.push_str(&format!("--remap-path-prefix={}={prefix}", path.display()));
+    }
+    let cargo = |op: &str| {
+        let mut cmd = Command::new("cargo");
+        cmd.current_dir(app)
+            .env("CARGO_TARGET_DIR", target)
+            .env("CARGO_ENCODED_RUSTFLAGS", &flags)
+            .arg(op);
+        cmd
+    };
+    let metadata: serde_json::Value = serde_json::from_slice(&output(cargo("metadata").args([
+        "--locked",
+        "--format-version",
+        "1",
+    ]))?)?;
+    let packages = metadata["packages"]
+        .as_array()
+        .context("missing packages")?;
+    ensure!(
+        metadata["workspace_members"].as_array().map(Vec::len) == Some(1)
+            && packages
+                .iter()
+                .filter(|p| p["name"] == "meros-graph")
+                .count()
+                == 1
+            && packages.iter().all(|p| p["name"] == APP
+                || p["source"] == "registry+https://github.com/rust-lang/crates.io-index"),
+        "expected standalone app with a single registry meros-graph and no path overrides"
+    );
+    let graph = packages
+        .iter()
+        .find(|p| p["name"] == "meros-graph")
+        .unwrap();
+    println!(
+        "standalone {APP} uses meros-graph {} from crates.io",
+        graph["version"]
+    );
+    check(cargo("fmt").arg("--check"))?;
+    check(cargo("clippy").args([
+        "--locked",
+        "--all-targets",
+        "--target",
+        host,
+        "--",
+        "-D",
+        "warnings",
+    ]))?;
+    check(cargo("test").args(["--locked", "--release", "--all-targets", "--target", host]))?;
+    check(cargo("build").args([
+        "--locked",
+        "--release",
+        "--bins",
+        "--examples",
+        "--target",
+        host,
+    ]))?;
+    let tools = target.join(host).join("release");
+    let bytes = fs::read(tools.join(format!("{APP}{}", env::consts::EXE_SUFFIX)))?;
+    for (path, _) in paths {
+        let path = path.as_os_str().as_encoded_bytes();
+        ensure!(
+            !bytes.windows(path.len()).any(|s| s == path),
+            "binary contains a local source or build path"
+        );
+    }
+    Ok(tools)
+}
+
+fn verify(
+    root: &Path,
+    app: &Path,
+    bin: &Path,
+    tools: &Path,
+    work: &Path,
+    version: &str,
+) -> Result<()> {
+    let bin_dir = bin.parent().context("missing bin directory")?;
+    let expected = format!("{APP} {version}\n").into_bytes();
+    // Cargo searches CARGO_HOME/bin before PATH. Isolate both, including
+    // any aliases, so an installed copy cannot accidentally pass the test.
+    let source = app.join("examples/cargo-deny-0.22.3.metadata.json");
+    let snapshot = fs::read(app.join("examples/cargo-deny.map.json"))?;
+    for via_cargo in [false, true] {
+        let command = || {
+            let mut cmd = if via_cargo {
+                let mut cargo = Command::new(env!("CARGO"));
+                cargo
+                    .env("CARGO_HOME", work.join("empty-cargo-home"))
+                    .env_remove("CARGO_ALIAS_IMPACT_MAP")
+                    .arg("impact-map");
+                cargo
+            } else {
+                Command::new(bin)
+            };
+            cmd.current_dir(work).env("PATH", bin_dir);
+            cmd
+        };
+        ensure!(
+            output(command().arg("--version"))? == expected
+                && output(command().arg("export").stdin(fs::File::open(&source)?))? == snapshot,
+            "wrong version or export from {:?}",
+            command()
+        );
+    }
+    let verifier = tools
+        .join("examples")
+        .join(format!("verify{}", env::consts::EXE_SUFFIX));
+    check(Command::new(verifier).current_dir(work).arg(bin))?;
+    let path = env::join_paths(
+        std::iter::once(bin_dir.to_path_buf())
+            .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
+    )?;
+    for id in ["graph-impact", "graph-diff"] {
+        check(
+            Command::new(env::current_exe()?)
+                .current_dir(root)
+                .args(["smoke", id])
+                .env("CARGO_IMPACT_MAP_BIN", bin)
+                .env("CARGO_IMPACT_MAP_DIR", app)
+                .env("PATH", &path),
+        )?;
+    }
+    Ok(())
+}
+
+pub fn run(root: &Path, args: &[String]) -> Result<()> {
+    let out = match args {
+        [] => None,
+        [flag] if matches!(flag.as_str(), "--help" | "-h") => {
+            println!("{HELP}");
+            return Ok(());
+        }
+        [flag, path] if flag == "--out" && !path.is_empty() && !path.starts_with('-') => {
+            Some(root.join(path))
+        }
+        _ => bail!("usage: {HELP}"),
+    };
+    let host_info = String::from_utf8(output(Command::new("rustc").arg("-vV"))?)?;
+    let host = host_info
+        .lines()
+        .find_map(|s| s.strip_prefix("host: "))
+        .context("missing rustc host")?;
+    let source = root.join("tools").join(APP).canonicalize()?;
+    let version = package_version(&source)?;
+    let name = format!("{APP}-{version}");
+    let release = format!("{name}-{host}");
+    if let Some(out) = &out {
+        for stem in [&name, &release] {
+            ensure!(
+                !out.join(format!("{stem}.tar.gz")).try_exists()?,
+                "refusing to overwrite {stem}.tar.gz"
+            );
+        }
+    }
+    let scratch = tempfile::tempdir()?;
+    let work = scratch.path().canonicalize()?;
+    let target = match env::var_os("CARGO_TARGET_DIR") {
+        Some(dir) => tempfile::tempdir_in(root.join(dir))?,
+        None => tempfile::tempdir_in(&work)?,
+    };
+    let archive = pack(&source, &name, None)?;
+    Archive::new(GzDecoder::new(&archive[..])).unpack(&work)?;
+    let app = work.join(&name);
+    let tools = build(&app, &target.path().canonicalize()?, host)?;
+    let exe = format!("{APP}{}", env::consts::EXE_SUFFIX);
+    let binary = pack(&app, &release, Some(&tools.join(&exe)))?;
+    Archive::new(GzDecoder::new(&binary[..])).unpack(&work)?;
+    verify(
+        root,
+        &app,
+        &work.join(&release).join(exe),
+        &tools,
+        &work,
+        &version,
+    )?;
+    if let Some(out) = out {
+        fs::create_dir_all(&out)?;
+        for (name, bytes) in [(name, archive), (release, binary)] {
+            let path = out.join(format!("{name}.tar.gz"));
+            let mut file = tempfile::NamedTempFile::new_in(&out)?;
+            file.write_all(&bytes)?;
+            file.persist_noclobber(&path)?;
+            println!("verified {}", path.display());
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_invalid_options_before_reading_or_writing_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        for args in [vec!["--out"], vec!["--out", "--out"], vec!["--unknown"]] {
+            let args = args.into_iter().map(String::from).collect::<Vec<_>>();
+            assert!(
+                run(tmp.path(), &args)
+                    .unwrap_err()
+                    .to_string()
+                    .starts_with("usage:")
+            );
+        }
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+    }
+}

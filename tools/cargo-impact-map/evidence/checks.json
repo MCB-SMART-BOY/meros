@@ -1,0 +1,452 @@
+{
+  "cargo-binutils-0.4.0.metadata.json": {
+    "dependencies": 109,
+    "getrandom_impact": {},
+    "kinds": {
+      "normal": 109
+    },
+    "packages": 70,
+    "parallel_pairs": 5,
+    "queries": {
+      "deps": 70,
+      "impact": 70
+    },
+    "snapshot_sha256": "153ae48c94e18bcbe0b342f06470133e220d58a6d84863755a184cba05f717c6"
+  },
+  "cargo-deny-0.20.2-linux.metadata.json": {
+    "dependencies": 341,
+    "getrandom_impact": {
+      "getrandom@0.2.17": [
+        "cargo-deny@0.20.2",
+        "getrandom@0.2.17",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.13",
+        "rustls@0.23.40",
+        "ureq@3.3.0"
+      ],
+      "getrandom@0.4.2": [
+        "cargo-deny@0.20.2",
+        "getrandom@0.4.2",
+        "insta@1.47.2",
+        "tempfile@3.27.0"
+      ]
+    },
+    "kinds": {
+      "build": 5,
+      "dev": 6,
+      "normal": 330
+    },
+    "packages": 171,
+    "parallel_pairs": 9,
+    "queries": {
+      "deps": 171,
+      "impact": 171
+    },
+    "snapshot_sha256": "08b6097cef811e6e2d289c2a6f536abe44da10cf203fa7eacc2bb2352aeaa7c9"
+  },
+  "cargo-deny-0.20.2.metadata.json": {
+    "dependencies": 451,
+    "getrandom_impact": {
+      "getrandom@0.2.17": [
+        "cargo-deny@0.20.2",
+        "getrandom@0.2.17",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.13",
+        "rustls@0.23.40",
+        "ureq@3.3.0"
+      ],
+      "getrandom@0.3.4": [
+        "cargo-deny@0.20.2",
+        "cc@1.2.62",
+        "getrandom@0.3.4",
+        "jobserver@0.1.34",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.13",
+        "rustls@0.23.40",
+        "spdx@0.13.4",
+        "ureq@3.3.0",
+        "zstd-safe@7.2.4",
+        "zstd-sys@2.0.16+zstd.1.5.7",
+        "zstd@0.13.3"
+      ],
+      "getrandom@0.4.2": [
+        "cargo-deny@0.20.2",
+        "getrandom@0.4.2",
+        "insta@1.47.2",
+        "tempfile@3.27.0"
+      ]
+    },
+    "kinds": {
+      "build": 5,
+      "dev": 6,
+      "normal": 440
+    },
+    "packages": 211,
+    "parallel_pairs": 10,
+    "queries": {
+      "deps": 211,
+      "impact": 211
+    },
+    "snapshot_sha256": "848256f336faa0ed2c392e71a8a4a9e7b2092a7f5cd41792d6719738fc2e51ec"
+  },
+  "cargo-deny-0.21.0-linux.metadata.json": {
+    "dependencies": 329,
+    "getrandom_impact": {
+      "getrandom@0.2.17": [
+        "cargo-deny@0.21.0",
+        "getrandom@0.2.17",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.16",
+        "rustls@0.23.46",
+        "ureq@3.5.1"
+      ],
+      "getrandom@0.4.3": [
+        "cargo-deny@0.21.0",
+        "getrandom@0.4.3",
+        "insta@1.49.0",
+        "tempfile@3.27.0"
+      ]
+    },
+    "kinds": {
+      "build": 4,
+      "dev": 7,
+      "normal": 318
+    },
+    "packages": 166,
+    "parallel_pairs": 9,
+    "queries": {
+      "deps": 166,
+      "impact": 166
+    },
+    "snapshot_sha256": "cb7ec28789771c70beb05680375a17ff1fad43f4ed22558fa3b2a24a2b4dea73"
+  },
+  "cargo-deny-0.21.0.metadata.json": {
+    "dependencies": 375,
+    "getrandom_impact": {
+      "getrandom@0.2.17": [
+        "cargo-deny@0.21.0",
+        "getrandom@0.2.17",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.16",
+        "rustls@0.23.46",
+        "ureq@3.5.1"
+      ],
+      "getrandom@0.4.3": [
+        "cargo-deny@0.21.0",
+        "cc@1.11.1",
+        "getrandom@0.4.3",
+        "insta@1.49.0",
+        "jobserver@0.1.35",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.16",
+        "rustls@0.23.46",
+        "spdx@0.13.6",
+        "tempfile@3.27.0",
+        "ureq@3.5.1",
+        "zstd-safe@7.4.0",
+        "zstd-sys@2.1.2+zstd.1.5.7",
+        "zstd@0.13.4"
+      ]
+    },
+    "kinds": {
+      "build": 4,
+      "dev": 7,
+      "normal": 364
+    },
+    "packages": 189,
+    "parallel_pairs": 9,
+    "queries": {
+      "deps": 189,
+      "impact": 189
+    },
+    "snapshot_sha256": "7dca06ac1d1d9479632bfe73ebae8270068a3f6b7f303ed3f5deed06426b94cf"
+  },
+  "cargo-deny-0.22.0-linux.metadata.json": {
+    "dependencies": 329,
+    "getrandom_impact": {
+      "getrandom@0.2.17": [
+        "cargo-deny@0.22.0",
+        "getrandom@0.2.17",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.17",
+        "rustls@0.23.46",
+        "ureq@3.5.2"
+      ],
+      "getrandom@0.4.3": [
+        "cargo-deny@0.22.0",
+        "getrandom@0.4.3",
+        "insta@1.49.0",
+        "tempfile@3.27.0"
+      ]
+    },
+    "kinds": {
+      "build": 4,
+      "dev": 7,
+      "normal": 318
+    },
+    "packages": 166,
+    "parallel_pairs": 10,
+    "queries": {
+      "deps": 166,
+      "impact": 166
+    },
+    "snapshot_sha256": "6ddb126c2b16db34a91a417a0f83f03d24d6ef53dc779440edeffb600fbdaa2a"
+  },
+  "cargo-deny-0.22.0.metadata.json": {
+    "dependencies": 372,
+    "getrandom_impact": {
+      "getrandom@0.2.17": [
+        "cargo-deny@0.22.0",
+        "getrandom@0.2.17",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.17",
+        "rustls@0.23.46",
+        "ureq@3.5.2"
+      ],
+      "getrandom@0.4.3": [
+        "cargo-deny@0.22.0",
+        "cc@1.11.2",
+        "getrandom@0.4.3",
+        "insta@1.49.0",
+        "jobserver@0.1.35",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.17",
+        "rustls@0.23.46",
+        "spdx@0.13.6",
+        "tempfile@3.27.0",
+        "ureq@3.5.2",
+        "zstd-safe@7.4.1",
+        "zstd-sys@2.1.3+zstd.1.5.7",
+        "zstd@0.13.5"
+      ]
+    },
+    "kinds": {
+      "build": 4,
+      "dev": 7,
+      "normal": 361
+    },
+    "packages": 188,
+    "parallel_pairs": 10,
+    "queries": {
+      "deps": 188,
+      "impact": 188
+    },
+    "snapshot_sha256": "e8c8cd2fd97ed585a0222259c88f3e1d267db9381d67b71e5f175365dc39cde8"
+  },
+  "cargo-deny-0.22.1-linux.metadata.json": {
+    "dependencies": 329,
+    "getrandom_impact": {
+      "getrandom@0.2.17": [
+        "cargo-deny@0.22.1",
+        "getrandom@0.2.17",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.17",
+        "rustls@0.23.46",
+        "ureq@3.5.2"
+      ],
+      "getrandom@0.4.3": [
+        "cargo-deny@0.22.1",
+        "getrandom@0.4.3",
+        "insta@1.49.0",
+        "tempfile@3.27.0"
+      ]
+    },
+    "kinds": {
+      "build": 4,
+      "dev": 7,
+      "normal": 318
+    },
+    "packages": 166,
+    "parallel_pairs": 10,
+    "queries": {
+      "deps": 166,
+      "impact": 166
+    },
+    "snapshot_sha256": "977059b51e800852e8317f126ffa8bb8d74ca3b0490ee073d342670d6d81e13f"
+  },
+  "cargo-deny-0.22.1.metadata.json": {
+    "dependencies": 372,
+    "getrandom_impact": {
+      "getrandom@0.2.17": [
+        "cargo-deny@0.22.1",
+        "getrandom@0.2.17",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.17",
+        "rustls@0.23.46",
+        "ureq@3.5.2"
+      ],
+      "getrandom@0.4.3": [
+        "cargo-deny@0.22.1",
+        "cc@1.11.2",
+        "getrandom@0.4.3",
+        "insta@1.49.0",
+        "jobserver@0.1.35",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.17",
+        "rustls@0.23.46",
+        "spdx@0.13.6",
+        "tempfile@3.27.0",
+        "ureq@3.5.2",
+        "zstd-safe@7.4.1",
+        "zstd-sys@2.1.3+zstd.1.5.7",
+        "zstd@0.13.5"
+      ]
+    },
+    "kinds": {
+      "build": 4,
+      "dev": 7,
+      "normal": 361
+    },
+    "packages": 188,
+    "parallel_pairs": 10,
+    "queries": {
+      "deps": 188,
+      "impact": 188
+    },
+    "snapshot_sha256": "bd32a5fc12f5b9492202f94ef6e778bcbacbde915aefbd6e1687e27de91b6c51"
+  },
+  "cargo-deny-0.22.2-linux.metadata.json": {
+    "dependencies": 329,
+    "getrandom_impact": {
+      "getrandom@0.2.17": [
+        "cargo-deny@0.22.2",
+        "getrandom@0.2.17",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.17",
+        "rustls@0.23.46",
+        "ureq@3.5.2"
+      ],
+      "getrandom@0.4.3": [
+        "cargo-deny@0.22.2",
+        "getrandom@0.4.3",
+        "insta@1.49.0",
+        "tempfile@3.27.0"
+      ]
+    },
+    "kinds": {
+      "build": 4,
+      "dev": 7,
+      "normal": 318
+    },
+    "packages": 166,
+    "parallel_pairs": 10,
+    "queries": {
+      "deps": 166,
+      "impact": 166
+    },
+    "snapshot_sha256": "38c313977914984265475699eda980decc4bf945efc7976ce5fb2797c6357914"
+  },
+  "cargo-deny-0.22.2.metadata.json": {
+    "dependencies": 372,
+    "getrandom_impact": {
+      "getrandom@0.2.17": [
+        "cargo-deny@0.22.2",
+        "getrandom@0.2.17",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.17",
+        "rustls@0.23.46",
+        "ureq@3.5.2"
+      ],
+      "getrandom@0.4.3": [
+        "cargo-deny@0.22.2",
+        "cc@1.12.0",
+        "getrandom@0.4.3",
+        "insta@1.49.0",
+        "jobserver@0.1.35",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.17",
+        "rustls@0.23.46",
+        "spdx@0.13.7",
+        "tempfile@3.27.0",
+        "ureq@3.5.2",
+        "zstd-safe@7.4.2",
+        "zstd-sys@2.2.0+zstd.1.6.0",
+        "zstd@0.13.6"
+      ]
+    },
+    "kinds": {
+      "build": 4,
+      "dev": 7,
+      "normal": 361
+    },
+    "packages": 188,
+    "parallel_pairs": 10,
+    "queries": {
+      "deps": 188,
+      "impact": 188
+    },
+    "snapshot_sha256": "6d76ee10f70601aa0dbbf13ffad48bf7ed9552acb5232a811b0be199aa7fc495"
+  },
+  "cargo-deny-0.22.3-linux.metadata.json": {
+    "dependencies": 329,
+    "getrandom_impact": {
+      "getrandom@0.2.17": [
+        "cargo-deny@0.22.3",
+        "getrandom@0.2.17",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.17",
+        "rustls@0.23.46",
+        "ureq@3.5.2"
+      ],
+      "getrandom@0.4.3": [
+        "cargo-deny@0.22.3",
+        "getrandom@0.4.3",
+        "insta@1.49.0",
+        "tempfile@3.27.0"
+      ]
+    },
+    "kinds": {
+      "build": 4,
+      "dev": 7,
+      "normal": 318
+    },
+    "packages": 166,
+    "parallel_pairs": 10,
+    "queries": {
+      "deps": 166,
+      "impact": 166
+    },
+    "snapshot_sha256": "c74685eb05ac6781c820350134e4cb30d480fcb00c748031d5ceef5400b0eaac"
+  },
+  "cargo-deny-0.22.3.metadata.json": {
+    "dependencies": 372,
+    "getrandom_impact": {
+      "getrandom@0.2.17": [
+        "cargo-deny@0.22.3",
+        "getrandom@0.2.17",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.17",
+        "rustls@0.23.46",
+        "ureq@3.5.2"
+      ],
+      "getrandom@0.4.3": [
+        "cargo-deny@0.22.3",
+        "cc@1.12.0",
+        "getrandom@0.4.3",
+        "insta@1.49.0",
+        "jobserver@0.1.35",
+        "ring@0.17.14",
+        "rustls-webpki@0.103.17",
+        "rustls@0.23.46",
+        "spdx@0.13.7",
+        "tempfile@3.27.0",
+        "ureq@3.5.2",
+        "zstd-safe@7.4.2",
+        "zstd-sys@2.2.0+zstd.1.6.0",
+        "zstd@0.13.6"
+      ]
+    },
+    "kinds": {
+      "build": 4,
+      "dev": 7,
+      "normal": 361
+    },
+    "packages": 188,
+    "parallel_pairs": 10,
+    "queries": {
+      "deps": 188,
+      "impact": 188
+    },
+    "snapshot_sha256": "5fb74c6daaf45ff2ccce36ac0b5225eb00887f21bd9cb9cc55d7a9c62af66c87"
+  }
+}
