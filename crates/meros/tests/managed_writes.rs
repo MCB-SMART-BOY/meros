@@ -29,7 +29,9 @@ fn failed_write<S: TransactionalStore + Default>() {
         let managed = USES.managed(p);
         assert_eq!(managed.reconcile(tx, id, []), Err(expected.clone()));
         assert_eq!(managed.reconcile(tx, id, [id, id]), Err(expected.clone()));
-        managed.reconcile_batch(tx, core::iter::empty::<(ObjectId, [ObjectId; 0])>())
+        let batch = managed.reconcile_batch(tx, core::iter::empty::<(ObjectId, [ObjectId; 0])>());
+        assert_eq!(batch, Err(expected.clone()));
+        batch
     });
     assert_eq!(result, Err(expected));
     assert!(keys.is_empty());
