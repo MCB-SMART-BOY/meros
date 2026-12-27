@@ -3,7 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use composition::MerosError;
+use composition::{
+    ActualType, AnnotationReason, BuildError, DerivationReason, DerivationStage, MerosError,
+    apply_derivation_plan,
+};
 use composition::{
     AlgebraicAnnotation, Capability, CapabilityProvider, CodecError, CodecRegistry, CodecState,
     ComponentKind, CsrCodec, DecodedCodecState, DerivationInput, DerivationPlan, DerivationProduct,
@@ -13,12 +16,13 @@ use composition::{
     TransactionalStore, TypeKey,
 };
 use meros_conformance::{
-    ConformanceReport, SnapshotStore, run_codec_conformance, run_declared_query_conformance,
-    run_derivation_conformance, run_dynamic_scope_conformance, run_object_conformance,
-    run_provenance_conformance, run_query_conformance, run_relation_conformance,
-    run_schema_conformance, run_scope_conformance, run_store_conformance,
-    run_transaction_conformance,
+    ConformanceReport, Failure, FailureReason, Skip, SkipReason, SnapshotStore,
+    run_codec_conformance, run_declared_query_conformance, run_derivation_conformance,
+    run_dynamic_scope_conformance, run_object_conformance, run_provenance_conformance,
+    run_query_conformance, run_relation_conformance, run_schema_conformance, run_scope_conformance,
+    run_store_conformance, run_transaction_conformance,
 };
+use std::error::Error;
 
 struct Tag;
 
@@ -137,27 +141,170 @@ fn both_stores_check_live_witnesses_before_issuing_product_ids() -> Result<(), M
             .object_id();
         let issued = tx.next_id_raw();
         assert!(issued > temp.as_raw());
+        let invalid = |product_index| MerosError::InvalidDerivationPlan {
+            stage: DerivationStage::Write,
+            product_index,
+            reason: DerivationReason::InvalidWitness {
+                inputs: [right, left],
+                endpoints: [c, a],
+            },
+        };
         assert_eq!(
             tx.insert_derived_relation("edge", &edge(c, a), rule.clone(), inputs.clone()),
-            Err(MerosError::InvalidDerivationPlan)
+            Err(invalid(None))
         );
-        assert_eq!(tx.remove(a), Err(MerosError::InvalidDerivationPlan));
-        assert_eq!(tx.commit(), Err(MerosError::InvalidDerivationPlan));
+        assert_eq!(tx.remove(a), Err(invalid(None)));
+        assert_eq!(tx.commit(), Err(invalid(None)));
         assert_eq!(store.revision(), before);
         assert_eq!(store.object_ids(), ids);
         assert!(store.codec_lineages().is_empty());
         assert_eq!(store.next_id_raw(), issued);
 
+        // A valid first write and a bad second product must retain the
+        // second position through the abort, even for subsequent writes.
+        let plan = DerivationPlan::try_new(
+            [[a, c], [c, a]]
+                .map(|endpoints| DerivationProduct {
+                    schema_key: "edge".into(),
+                    endpoints,
+                    rule: rule.clone(),
+                    inputs: [left, right].map(DerivationInput::Existing),
+                })
+                .into(),
+        )?;
+        let mut tx = store.begin();
+        assert_eq!(apply_derivation_plan(&mut tx, &plan), Err(invalid(Some(1))));
+        assert_eq!(tx.check_write(), Err(invalid(Some(1))));
+        assert_eq!(tx.remove(a), Err(invalid(Some(1))));
+        assert_eq!(tx.commit(), Err(invalid(Some(1))));
+        assert!(store.next_id_raw() > issued);
+        assert_eq!(store.revision(), before);
+        assert_eq!(store.object_ids(), ids);
+        assert!(store.codec_lineages().is_empty());
+
         let product = store
             .transaction(|tx| {
-                tx.insert_derived_relation("edge", &edge(a, c), rule, inputs.clone())
+                tx.insert_derived_relation("edge", &edge(a, c), rule.clone(), inputs.clone())
             })?
             .object_id();
         assert_eq!(store.lineage_of(product).unwrap().inputs(), &inputs);
         assert!(store.lineage_of(left).is_none());
         store.remove(left)?;
         assert!(store.exists(parallel));
+        let high_water = store.next_id_raw();
+        let stale = store.transaction(|tx| {
+            tx.insert_derived_relation("edge", &edge(a, c), rule, inputs.clone())?;
+            Ok(())
+        });
+        assert_eq!(
+            stale,
+            Err(MerosError::InvalidDerivationPlan {
+                stage: DerivationStage::Write,
+                product_index: None,
+                reason: DerivationReason::InvalidInput { id: left },
+            })
+        );
+        assert_eq!(store.next_id_raw(), high_water);
         assert_eq!(store.lineage_of(product).unwrap().inputs(), &inputs);
+        Ok(())
+    }
+    exercise::<Store>()?;
+    exercise::<SnapshotStore>()
+}
+
+#[test]
+fn both_stores_preserve_rejection_order_and_leave_no_partial_writes() -> Result<(), MerosError> {
+    fn exercise<S: TransactionalStore + CodecState + Default>() -> Result<(), MerosError> {
+        let mut store = S::default();
+        let role = |r| (r, RoleTarget::Any, Multiplicity::AtMostOne);
+        store.register_schema("edge", ["x", "y"].map(role))?;
+        store.register_schema("triple", ["x", "y", "z"].map(role))?;
+        let rule = |to: &str| AlgebraicAnnotation::Transitive {
+            r_from: "x".into(),
+            r_to: to.into(),
+        };
+        store.declare_algebra("edge", rule("y"))?;
+        let a = store.create_scope([], Provenance::Declared)?.object_id();
+        let b = store.create_scope([], Provenance::Declared)?.object_id();
+        let revision = store.revision();
+        let next = store.next_id_raw();
+        for (schema, to, reason) in [
+            ("edge", "x", AnnotationReason::AlreadyAnnotated),
+            ("triple", "x", AnnotationReason::RepeatedRole),
+            ("triple", "y", AnnotationReason::RoleCount { actual: 3 }),
+        ] {
+            assert_eq!(
+                store.declare_algebra(schema, rule(to)),
+                Err(MerosError::IncompatibleAnnotation {
+                    schema: schema.into(),
+                    r_from: "x".into(),
+                    r_to: to.into(),
+                    reason
+                })
+            );
+        }
+        assert_eq!(
+            store.declare_algebra("edge", rule("z")),
+            Err(MerosError::UnknownRole {
+                schema: "edge".into(),
+                role: "z".into()
+            })
+        );
+        let bad = |reason| MerosError::InvalidDerivationPlan {
+            stage: DerivationStage::Write,
+            product_index: None,
+            reason,
+        };
+        let bindings = [("x", a), ("y", b)];
+        // Each row also violates a later check. The ordinary schema is checked first.
+        for (bindings, to, inputs, expected) in [
+            (
+                &[("x", a), ("x", b)][..],
+                "x",
+                BTreeSet::new(),
+                MerosError::MultiplicityViolation {
+                    schema: "edge".into(),
+                    role: "x".into(),
+                    expected: Multiplicity::AtMostOne,
+                    actual: 2,
+                },
+            ),
+            (
+                &bindings,
+                "x",
+                BTreeSet::new(),
+                bad(DerivationReason::RuleMismatch),
+            ),
+            (
+                &bindings[..1],
+                "y",
+                [a].into(),
+                bad(DerivationReason::InputCount { actual: 1 }),
+            ),
+            (
+                &bindings[..1],
+                "y",
+                [b, a].into(),
+                bad(DerivationReason::InvalidBindings),
+            ),
+            (
+                &bindings,
+                "y",
+                [b, a].into(),
+                bad(DerivationReason::InvalidInput { id: a }),
+            ),
+        ] {
+            let mut tx = store.begin();
+            assert_eq!(
+                tx.insert_derived_relation("edge", bindings, rule(to), inputs),
+                Err(expected.clone())
+            );
+            assert_eq!(tx.commit(), Err(expected));
+            assert_eq!(store.next_id_raw(), next);
+            assert_eq!(store.revision(), revision);
+            assert_eq!(store.object_ids(), [a, b]);
+            assert!(store.codec_lineages().is_empty());
+        }
         Ok(())
     }
     exercise::<Store>()?;
@@ -247,8 +394,8 @@ fn scope_and_payload_validation_agree_on_both_stores() {
         let mismatch = MerosError::TypeMismatch {
             object: tag,
             role: None,
-            expected: "number".into(),
-            actual: Some("tag".into()),
+            expected: RoleTarget::Data("number".into()),
+            actual: ActualType::Data(Some("tag".into())),
         };
         assert_eq!(store.get::<u16>(tag), Err(mismatch.clone()));
         assert_eq!(
@@ -609,13 +756,13 @@ impl CapabilityProvider for CustomDeriver {
 // -- Custom StateCodec implementation (counts calls and delegates format) ----
 
 #[derive(Clone, Default)]
-struct CustomCodec {
+struct CustomCodec<const REJECT_PAYLOAD: bool = false> {
     inner: CsrCodec,
     encodes: Arc<AtomicUsize>,
     decodes: Arc<AtomicUsize>,
 }
 
-impl StateCodec for CustomCodec {
+impl<const REJECT_PAYLOAD: bool> StateCodec for CustomCodec<REJECT_PAYLOAD> {
     fn format_version(&self) -> u32 {
         self.inner.format_version()
     }
@@ -635,11 +782,15 @@ impl StateCodec for CustomCodec {
         registry: &CodecRegistry,
     ) -> Result<DecodedCodecState, CodecError> {
         self.decodes.fetch_add(1, Ordering::SeqCst);
-        self.inner.decode(bytes, registry)
+        let decoded = self.inner.decode(bytes, registry)?;
+        if REJECT_PAYLOAD && !decoded.data.objects.is_empty() {
+            return Err(CodecError::Payload("private fixture".into()));
+        }
+        Ok(decoded)
     }
 }
 
-impl CapabilityProvider for CustomCodec {
+impl<const REJECT_PAYLOAD: bool> CapabilityProvider for CustomCodec<REJECT_PAYLOAD> {
     fn capability() -> Capability {
         Capability {
             standard: "Meros Codec Standard",
@@ -647,6 +798,21 @@ impl CapabilityProvider for CustomCodec {
             profiles: &["codec.base"],
         }
     }
+}
+
+#[test]
+fn codec_failure_keeps_a_local_source_and_runs_the_independent_guard() {
+    let report = run_codec_conformance::<CustomCodec<true>>();
+    assert!(!report.is_success());
+    assert_eq!(report.passed, ["codec_export_guards"]);
+    assert_eq!(report.failed.len(), 1);
+    let failure = &report.failed[0];
+    assert_eq!(failure.name, "codec_roundtrip_and_validation_boundary");
+    assert_eq!(
+        failure.source().unwrap().downcast_ref::<CodecError>(),
+        Some(&CodecError::Payload("private fixture".into()))
+    );
+    assert!(!format!("{failure} {report:?}").contains("private fixture"));
 }
 
 fn register_and_fill<S: StoreWrite>(
@@ -754,7 +920,7 @@ fn indexed_query_compares_role_sets_and_preserves_stored_order() -> Result<(), M
 fn custom_store_query_deriver_and_codec_replace_defaults() {
     let encodes = Arc::new(AtomicUsize::new(0));
     let decodes = Arc::new(AtomicUsize::new(0));
-    let codec = CustomCodec {
+    let codec = CustomCodec::<false> {
         inner: CsrCodec,
         encodes: Arc::clone(&encodes),
         decodes: Arc::clone(&decodes),
@@ -834,7 +1000,7 @@ fn custom_store_query_deriver_and_codec_replace_defaults() {
     let bound = ModularBoundStore::bind_with_codec(
         StoreId::new("custom-codec").unwrap(),
         Store::new(),
-        CustomCodec {
+        CustomCodec::<false> {
             inner: CsrCodec,
             encodes: Arc::clone(&encodes),
             decodes: Arc::clone(&decodes),
@@ -846,7 +1012,7 @@ fn custom_store_query_deriver_and_codec_replace_defaults() {
     let recovered =
         ModularBoundStore::<Store, CustomCodec>::recover(&bytes, bound.store_id(), &registry);
     assert!(recovered.is_ok());
-    let decoder = CustomCodec {
+    let decoder = CustomCodec::<false> {
         inner: CsrCodec,
         encodes: Arc::clone(&encodes),
         decodes: Arc::clone(&decodes),
@@ -863,7 +1029,7 @@ fn builder_validates_component_standards_and_profiles() {
         .build()
         .err()
         .expect("missing query.base must fail");
-    assert!(err.to_string().contains("query.base"), "{err}");
+    assert_eq!(err, BuildError::MissingCapability("query.base"));
 
     let err = MerosCore::builder()
         .query(SpoofedQuery)
@@ -876,13 +1042,21 @@ fn builder_validates_component_standards_and_profiles() {
     );
 
     let wrong_standard = MerosCore::builder()
-        .query(EmptyQuery)
+        .query(WrongStandardQuery)
         .build()
         .err()
         .unwrap();
-    assert!(wrong_standard.to_string().contains("query.base"));
+    assert!(matches!(
+        wrong_standard,
+        BuildError::WrongStandard {
+            component: "query",
+            ..
+        }
+    ));
 
-    let codec_err = MerosCore::builder().codec(CustomCodec::default()).build();
+    let codec_err = MerosCore::builder()
+        .codec(CustomCodec::<false>::default())
+        .build();
     assert!(codec_err.is_ok());
     assert!(composition::REQUIRED_PROFILES.contains(&"store.transactional"));
     assert!(!composition::REQUIRED_PROFILES.contains(&"scope.dynamic"));
@@ -1094,7 +1268,11 @@ fn a_missing_parallel_incoming_relation_fails_on_both_stores() {
         run_query_conformance::<SnapshotStore, CustomQuery<true>>(),
     ] {
         assert!(!report.is_success(), "{report:?}");
-        assert!(report.failed[0].contains("involving_role"), "{report:?}");
+        let failure = &report.failed[0];
+        assert_eq!(failure.name, "query_contract_and_error_ordering");
+        assert!(matches!(failure.reason, FailureReason::Mismatch(_)));
+        assert!(failure.source().is_none());
+        assert!(failure.to_string().contains("involving_role"));
     }
 }
 
@@ -1102,12 +1280,7 @@ fn a_missing_parallel_incoming_relation_fails_on_both_stores() {
 fn reports_identify_the_engine_and_the_store_separately() {
     let report = run_query_conformance::<SnapshotStore, CustomQuery>();
     assert!(report.passed_all(&["query_contract_and_error_ordering"]));
-    assert!(
-        report
-            .skipped
-            .iter()
-            .any(|s| s.starts_with("query.capability:"))
-    );
+    assert!(report.skipped.iter().any(|s| s.name == "query.capability"));
     assert!(report.implementation.contains("CustomQuery"), "{report:?}");
     assert!(
         report.implementation.contains("SnapshotStore"),
@@ -1135,7 +1308,10 @@ fn rollback_check_requires_a_successful_derivation_before_abort() {
         ) -> Result<DerivationPlan, MerosError> {
             let plan = CustomDeriver.plan(store)?;
             if plan.len() > 1 {
-                return Err(MerosError::InvalidDerivationPlan);
+                // An actual rejected plan must not count as a successful rollback probe.
+                let mut bad = plan.products()[0].clone();
+                bad.inputs[1] = bad.inputs[0];
+                return DerivationPlan::try_new(vec![bad]);
             }
             Ok(plan)
         }
@@ -1145,7 +1321,17 @@ fn rollback_check_requires_a_successful_derivation_before_abort() {
         run_derivation_conformance::<SnapshotStore, FailsOnExtension>(),
     ] {
         assert!(!report.is_success(), "{report:?}");
-        assert!(report.failed[0].contains("rollback"), "{report:?}");
+        let failure = &report.failed[0];
+        assert_eq!(failure.name, "derivation_plan_apply_and_rollback");
+        assert!(matches!(failure.reason, FailureReason::Core { .. }));
+        assert!(matches!(
+            failure.source().unwrap().downcast_ref::<MerosError>(),
+            Some(MerosError::InvalidDerivationPlan {
+                stage: DerivationStage::Plan,
+                product_index: Some(0),
+                reason: DerivationReason::ReusedInput { .. },
+            })
+        ));
     }
 }
 
@@ -1153,11 +1339,9 @@ fn rollback_check_requires_a_successful_derivation_before_abort() {
 fn an_incomplete_deriver_cannot_pass_the_transitive_suite() {
     let report = run_derivation_conformance::<Store, BaseOnly>();
     assert!(!report.is_success(), "{report:?}");
-    assert!(
-        report
-            .failed
-            .iter()
-            .any(|f| f.contains("derivation.transitive"))
+    assert_eq!(
+        report.failed[0].reason,
+        FailureReason::Capability(BuildError::MissingCapability("derivation.transitive"))
     );
     assert!(report.passed.is_empty());
 }
@@ -1180,60 +1364,128 @@ impl Deriver for BaseOnly {
 }
 
 #[test]
-fn coverage_requires_every_expected_check_without_skips() {
+fn coverage_matches_an_independent_two_check_set_model() {
+    // Each check passes zero, one or two times. Two-bit sets model
+    // presence, unique passes, skips and requirements independently.
+    let mut cases = 0;
+    for counts in 0..9 {
+        let (a, b) = (counts % 3, counts / 3);
+        let present = usize::from(a > 0) + 2 * usize::from(b > 0);
+        let once = usize::from(a == 1) + 2 * usize::from(b == 1);
+        for mask in 0..32 {
+            let (skip, need, failed) = (mask & 3, mask >> 2 & 3, mask >= 16);
+            let good = !failed && present != 0 && present & skip == 0;
+            let covered = good && need != 0 && need & !once == 0;
+            for reason in ["offline", "后端：不可用: offline"] {
+                let mut report = ConformanceReport::default();
+                if failed {
+                    let failure = Failure {
+                        name: "other".into(),
+                        reason: FailureReason::Mismatch(reason.into()),
+                    };
+                    let shown = failure.to_string();
+                    assert!(shown.contains("other") && shown.contains(reason));
+                    report.failed.push(failure);
+                }
+                let mut required = vec![];
+                for (name, count, bit) in [("group", a, 1), ("group:child", b, 2)] {
+                    report.passed.extend(vec![name.into(); count]);
+                    if need & bit != 0 {
+                        required.push(name);
+                    }
+                    if skip & bit != 0 {
+                        let item = Skip::new(name, reason);
+                        let shown = item.to_string();
+                        assert!(
+                            shown.contains(name) && shown.contains(reason),
+                            "lost diagnostic"
+                        );
+                        report.skipped.push(item);
+                    }
+                }
+                assert_eq!(report.is_success(), good, "decision {counts}/{mask}");
+                assert_eq!(
+                    report.passed_all(&required),
+                    covered,
+                    "coverage {counts}/{mask}"
+                );
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(cases, 576);
+}
+
+#[test]
+fn a_passed_check_cannot_be_skipped_regardless_of_the_separator() {
     let mut report = run_store_conformance::<SnapshotStore>();
-    let required = [
-        "scope_membership_and_set_laws",
-        "transaction_first_error_and_failed_commit",
-    ];
-    assert!(report.passed_all(&required));
-    assert!(!report.passed_all(&[]));
-    assert!(!report.passed_all(&["scope.dynamic"]));
-    report.passed.push(required[1].to_owned());
-    assert!(!report.passed_all(&required));
-    report.passed.retain(|name| name != required[1]);
-    assert!(!report.passed_all(&required));
-    report
-        .skipped
-        .push(format!("{}: backend unavailable", required[1]));
-    assert!(!report.passed_all(&required));
-    report.passed.push(required[1].to_owned());
-    assert!(!report.passed_all(&required));
+    let name = "scope_membership_and_set_laws";
+    assert!(report.passed_all(&[name]));
+    report.skipped.push(Skip::new(name, "后端：不可用"));
+    assert!(!report.passed_all(&[name]));
     assert!(!report.is_success());
-    assert!(!ConformanceReport::default().is_success());
 }
 
 #[test]
 fn invalid_declarations_fail_before_running_behavior() {
-    for (report, reason) in [
+    use composition::{DERIVATION_STANDARD, QUERY_STANDARD, STORE_STANDARD};
+    let query = "query_contract_and_error_ordering";
+    for (report, check, reason) in [
         (
             run_declared_query_conformance::<Store, EmptyQuery>(),
-            "query.base",
+            query,
+            BuildError::MissingCapability("query.base"),
         ),
         (
             run_declared_query_conformance::<Store, SpoofedQuery>(),
-            "store.base",
+            query,
+            BuildError::UnknownProfile {
+                component: "query",
+                standard: QUERY_STANDARD,
+                profile: "store.base",
+            },
         ),
         (
             run_declared_query_conformance::<Store, WrongVersionQuery>(),
-            "2.0",
+            query,
+            BuildError::UnsupportedStandard {
+                standard: QUERY_STANDARD,
+                version: "2.0",
+            },
         ),
         (
             run_declared_query_conformance::<Store, WrongStandardQuery>(),
-            "Meros Store Standard",
+            query,
+            BuildError::WrongStandard {
+                component: "query",
+                expected: QUERY_STANDARD,
+                actual: STORE_STANDARD,
+            },
         ),
         (
             run_derivation_conformance::<SnapshotStore, WrongStandardDeriver>(),
-            "Meros Query Standard",
+            "derivation_plan_apply_and_rollback",
+            BuildError::WrongStandard {
+                component: "derivation",
+                expected: DERIVATION_STANDARD,
+                actual: QUERY_STANDARD,
+            },
         ),
     ] {
-        println!("{report:?}");
         assert!(!report.is_success());
         assert!(report.passed.is_empty());
-        assert!(report.failed[0].contains(reason), "{report:?}");
-        assert!(
-            report.skipped.iter().any(|s| s.contains(reason)),
-            "{report:?}"
+        let failure = &report.failed[0];
+        assert_eq!(failure.name, "capability");
+        assert_eq!(
+            failure.source().unwrap().downcast_ref::<BuildError>(),
+            Some(&reason)
+        );
+        assert_eq!(
+            report.skipped,
+            [Skip {
+                name: check.into(),
+                reason: SkipReason::Capability(reason)
+            }]
         );
     }
 }
@@ -1257,7 +1509,14 @@ fn memory_and_snapshot_stores_share_the_same_conformance_suite() {
         assert_eq!(report.passed, checks);
         assert!(report.implementation.contains("version=1.0"));
         assert!(report.implementation.contains("profiles=["));
-        assert!(report.skipped.iter().all(|s| s.contains(": ")));
+        for skip in report.skipped {
+            let SkipReason::Unverified(detail) = &skip.reason else {
+                panic!("successful report skipped a check due to a failed declaration");
+            };
+            assert!(!skip.name.is_empty() && !detail.is_empty());
+            let shown = skip.to_string();
+            assert!(shown.contains(&skip.name) && shown.contains(detail));
+        }
     }
     fn exercise<
         S: TransactionalStore + composition::DynamicScopeWrite + CapabilityProvider + Default,

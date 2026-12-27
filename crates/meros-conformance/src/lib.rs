@@ -23,11 +23,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::sync::Arc;
 
-use composition::ComponentKind;
 use composition::Provenance;
 use composition::QueryEngine;
 use composition::RelationRead;
 use composition::SchemaRead;
+use composition::{ActualType, AnnotationReason, ComponentKind, DerivationReason, DerivationStage};
 use composition::{AlgebraicAnnotation, Multiplicity, RoleSpec, RoleTarget, SchemaDef};
 use composition::{
     Capability, CapabilityProvider, MerosError, ObjectId, RelationId, Revision, SchemaId, ScopeId,
@@ -43,7 +43,8 @@ use composition::{
 };
 
 mod report;
-pub use report::{CapabilityProfile, ConformanceReport};
+pub use report::{CapabilityProfile, ConformanceReport, Failure, FailureReason, Skip, SkipReason};
+use report::{codec_error, core_error};
 
 const OBJECT: &str = "object_identity_registry_and_metadata";
 const SCHEMA: &str = "schema_declarations_and_validation";
@@ -74,9 +75,10 @@ where
         (ABORT, transaction_abort::<S>),
         (ATOMIC, failed_write_is_atomic::<S>),
     ]);
-    report
-        .skipped
-        .push("scope.dynamic: separate run_dynamic_scope_conformance suite".into());
+    report.skipped.push(Skip::new(
+        "scope.dynamic",
+        "separate run_dynamic_scope_conformance suite",
+    ));
     report
 }
 
@@ -166,10 +168,10 @@ where
             std::any::type_name::<Q>(),
             composition::QUERY_STANDARD
         ),
-        skipped: vec![
-            "query.capability: behavior only, use run_declared_query_conformance for declarations"
-                .into(),
-        ],
+        skipped: vec![Skip::new(
+            "query.capability",
+            "behavior only, use run_declared_query_conformance for declarations",
+        )],
         ..ConformanceReport::default()
     }
     .on::<S>()
@@ -222,21 +224,21 @@ where
 struct Item(u32);
 struct Other;
 
-fn setup<S: StoreWrite + Default>() -> Result<(S, ObjectId), String> {
+fn setup<S: StoreWrite + Default>() -> Result<(S, ObjectId), FailureReason> {
     let mut store = S::default();
     let before = store.revision().as_u64();
     store
         .register_type::<Item>("conformance.item")
-        .map_err(|e| format!("register Item: {e}"))?;
+        .map_err(core_error("register Item"))?;
     let after = store.revision().as_u64();
     if after != before + 1 {
-        return Err(format!(
+        return Err(FailureReason::Mismatch(format!(
             "first register_type must advance revision by one ({before}->{after})"
-        ));
+        )));
     }
     store
         .register_type::<Item>("conformance.item")
-        .map_err(|e| format!("idempotent register Item: {e}"))?;
+        .map_err(core_error("idempotent register Item"))?;
     if store.revision().as_u64() != after {
         return Err("idempotent type registration must not advance revision".into());
     }
@@ -248,7 +250,7 @@ fn setup<S: StoreWrite + Default>() -> Result<(S, ObjectId), String> {
     }
     let id = store
         .insert(Item(1), Provenance::Declared)
-        .map_err(|e| format!("insert item: {e}"))?;
+        .map_err(core_error("insert item"))?;
     Ok((store, id))
 }
 
@@ -261,7 +263,7 @@ fn absent_id(store: &impl ObjectRead) -> ObjectId {
         .expect("n objects cannot occupy n + 1 distinct IDs")
 }
 
-fn failed_write_is_atomic<S: StoreWrite + Default>() -> Result<(), String> {
+fn failed_write_is_atomic<S: StoreWrite + Default>() -> Result<(), FailureReason> {
     let (mut store, item) = setup::<S>()?;
     store
         .register_schema(
@@ -272,25 +274,24 @@ fn failed_write_is_atomic<S: StoreWrite + Default>() -> Result<(), String> {
                 Multiplicity::ExactlyOne,
             )],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_schema"))?;
     let revision = store.revision();
     let missing = absent_id(&store);
-    if store
-        .insert_relation(
+    require_rejection(
+        store.insert_relation(
             "conformance.fail",
             &[("src", missing)],
             Provenance::Declared,
-        )
-        .is_ok()
-    {
-        return Err("dangling relation binding must be rejected".into());
-    }
+        ),
+        MerosError::NotFound(missing),
+        "insert_relation with a missing object",
+    )?;
     // StoreWrite exposes live IDs, not the allocator's high-water mark.
     if store.revision() != revision
         || store.object_ids() != [item]
         || store
             .relations_of("conformance.fail")
-            .map_err(|e| e.to_string())?
+            .map_err(core_error("relations_of"))?
             .next()
             .is_some()
     {
@@ -299,14 +300,32 @@ fn failed_write_is_atomic<S: StoreWrite + Default>() -> Result<(), String> {
     Ok(())
 }
 
-fn transaction_cross_module<S: StoreWrite + TransactionalStore + Default>() -> Result<(), String> {
+// Rejecting a bad operation for an unrelated reason is a conformance failure.
+fn require_rejection<T>(
+    result: Result<T, MerosError>,
+    expected: MerosError,
+    operation: &'static str,
+) -> Result<(), FailureReason> {
+    match result {
+        Err(error) if error == expected => Ok(()),
+        Err(source) => Err(FailureReason::Core { operation, source }),
+        Ok(_) => Err(FailureReason::Mismatch(format!(
+            "{operation} must return {expected}"
+        ))),
+    }
+}
+
+fn transaction_cross_module<S>() -> Result<(), FailureReason>
+where
+    S: StoreWrite + TransactionalStore + Default,
+{
     let (mut store, existing) = setup::<S>()?;
     store
         .register_schema(
             "conformance.tx",
             [("member", RoleTarget::Any, Multiplicity::ExactlyOne)],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_schema"))?;
     let before_revision = store.revision();
     {
         let session = store.begin_session();
@@ -340,31 +359,28 @@ fn transaction_cross_module<S: StoreWrite + TransactionalStore + Default>() -> R
         }
         Err::<(), _>(abort.clone())
     });
-    let rolled = rolled
-        .ok_or_else(|| format!("rollback did not reach all read-your-writes checks: {result:?}"))?;
-    if result != Err(abort)
-        || store.revision() != before_revision
+    require_rejection(result, abort, "rollback after cross-module writes")?;
+    let rolled = rolled.ok_or("rollback did not reach all read-your-writes checks")?;
+    if store.revision() != before_revision
         || store.object_ids() != before_ids
         || rolled.iter().any(|id| store.exists(*id))
         || store
             .relations_of("conformance.tx")
-            .map_err(|e| e.to_string())?
+            .map_err(core_error("relations_of"))?
             .next()
             .is_some()
     {
-        return Err(format!(
-            "rollback must restore all records, indexes and revision: {result:?}"
-        ));
+        return Err("rollback must restore all records, indexes and revision".into());
     }
     let after_rollback = store
         .insert(Item(11), Provenance::Declared)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert"))?;
     if rolled.iter().any(|id| after_rollback <= *id) {
         return Err("rolled-back object, scope and relation ids must never be reused".into());
     }
 
     let revision_before_commit = store.revision();
-    let previous_payload = store.get::<Item>(existing).map_err(|e| e.to_string())?.0;
+    let previous_payload = store.get::<Item>(existing).map_err(core_error("get"))?.0;
     let (id, scope, relation) = store
         .transaction(|tx| {
             let id = tx.insert(Item(20), Provenance::Observed)?;
@@ -374,17 +390,17 @@ fn transaction_cross_module<S: StoreWrite + TransactionalStore + Default>() -> R
             tx.update_payload(existing, Item(previous_payload + 1), Provenance::Declared)?;
             Ok((id, scope.object_id(), relation.object_id()))
         })
-        .map_err(|e| format!("commit transaction: {e}"))?;
+        .map_err(core_error("commit transaction"))?;
     if store.revision().as_u64() != revision_before_commit.as_u64() + 1 {
         return Err("committed transaction must advance revision exactly once".into());
     }
     if !store.exists(id)
         || !store
             .contains_member(scope, id)
-            .map_err(|e| e.to_string())?
+            .map_err(core_error("contains_member"))?
         || !store
             .involving_role("conformance.tx", "member", id)
-            .map_err(|e| e.to_string())?
+            .map_err(core_error("involving_role"))?
             .eq([relation])
     {
         return Err("committed object, scope and relation must be visible together".into());
@@ -395,30 +411,31 @@ fn transaction_cross_module<S: StoreWrite + TransactionalStore + Default>() -> R
     Ok(())
 }
 
-fn transaction_abort<S: TransactionalStore + Default>() -> Result<(), String> {
+fn transaction_abort<S: TransactionalStore + Default>() -> Result<(), FailureReason> {
     let (mut store, existing) = setup::<S>()?;
     let revision = store.revision();
     let mut tx = store.begin();
     let added = tx
         .insert(Item(2), Provenance::Declared)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert"))?;
     let first = MerosError::NotAScope(existing);
-    if tx.revision() != revision
-        || tx.add_member(existing, added) != Err(first.clone())
-        || tx.check_write() != Err(first.clone())
-        || tx.remove(existing) != Err(first.clone())
-        || tx.commit() != Err(first)
-    {
-        return Err(
-            "the first failed write must abort later writes and commit with the same error".into(),
-        );
+    if tx.revision() != revision {
+        return Err("an open transaction must preserve the committed revision".into());
     }
+    require_rejection(
+        tx.add_member(existing, added),
+        first.clone(),
+        "add_member on data",
+    )?;
+    require_rejection(tx.check_write(), first.clone(), "check_write after failure")?;
+    require_rejection(tx.remove(existing), first.clone(), "remove after failure")?;
+    require_rejection(tx.commit(), first, "commit after failure")?;
     if store.revision() != revision || store.object_ids() != [existing] || store.exists(added) {
         return Err("failed commit must restore the original revision and objects".into());
     }
     if store
         .insert(Item(3), Provenance::Declared)
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("insert"))?
         <= added
     {
         return Err("failed commit must preserve issued ids".into());
@@ -426,7 +443,7 @@ fn transaction_abort<S: TransactionalStore + Default>() -> Result<(), String> {
     Ok(())
 }
 
-fn object_suite<S: StoreWrite + Default>() -> Result<(), String> {
+fn object_suite<S: StoreWrite + Default>() -> Result<(), FailureReason> {
     let (mut store, id) = setup::<S>()?;
     if store.kind_of(id) != Some(ObjectKind::Data) {
         return Err("inserted data object must have kind Data".into());
@@ -446,7 +463,7 @@ fn object_suite<S: StoreWrite + Default>() -> Result<(), String> {
     let rev = store.revision();
     store
         .update_payload(id, Item(2), Provenance::Observed)
-        .map_err(|e| format!("update payload: {e}"))?;
+        .map_err(core_error("update payload"))?;
     if store.revision().as_u64() != rev.as_u64() + 1 {
         return Err("payload update must advance revision by one".into());
     }
@@ -455,13 +472,13 @@ fn object_suite<S: StoreWrite + Default>() -> Result<(), String> {
     }
     let next = store
         .insert(Item(3), Provenance::Declared)
-        .map_err(|e| format!("second insert: {e}"))?;
+        .map_err(core_error("second insert"))?;
     if next <= id || store.object_ids() != [id, next] {
         return Err("object ids must be issued and enumerated in ascending order".into());
     }
     let scope = store
         .create_scope([], Provenance::Declared)
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("create_scope"))?
         .object_id();
     let before = store.revision();
     if !matches!(store.get::<Item>(id), Ok(Item(2)))
@@ -475,11 +492,11 @@ fn object_suite<S: StoreWrite + Default>() -> Result<(), String> {
     }
     store
         .register_type::<Other>("conformance.other")
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_type"))?;
     if !matches!(store.get::<Other>(id), Err(MerosError::TypeMismatch { .. })) {
         return Err("typed access must reject mismatched registered types".into());
     }
-    store.remove(next).map_err(|e| e.to_string())?;
+    store.remove(next).map_err(core_error("remove"))?;
     if store.get::<Item>(next).err() != Some(MerosError::NotFound(next))
         || store.object_ids() != [id, scope]
     {
@@ -488,23 +505,22 @@ fn object_suite<S: StoreWrite + Default>() -> Result<(), String> {
     Ok(())
 }
 
-fn schema_suite<S: StoreWrite + Default>() -> Result<(), String> {
+fn schema_suite<S: StoreWrite + Default>() -> Result<(), FailureReason> {
     let (mut store, item) = setup::<S>()?;
     store
         .register_type::<Other>("conformance.other")
-        .map_err(|e| e.to_string())?;
-    if store
-        .register_schema(
+        .map_err(core_error("register_type"))?;
+    require_rejection(
+        store.register_schema(
             "conformance.bad",
-            [
-                ("r", RoleTarget::Any, Multiplicity::ExactlyOne),
-                ("r", RoleTarget::Any, Multiplicity::ExactlyOne),
-            ],
-        )
-        .is_ok()
-    {
-        return Err("duplicate role names must be rejected".into());
-    }
+            ["r", "r"].map(|r| (r, RoleTarget::Any, Multiplicity::ExactlyOne)),
+        ),
+        MerosError::DuplicateRole {
+            schema: "conformance.bad".into(),
+            role: "r".into(),
+        },
+        "register_schema with duplicate roles",
+    )?;
     store
         .register_schema(
             "conformance.schema",
@@ -521,29 +537,33 @@ fn schema_suite<S: StoreWrite + Default>() -> Result<(), String> {
                 ),
             ],
         )
-        .map_err(|e| format!("register schema: {e}"))?;
+        .map_err(core_error("register schema"))?;
     if store.schema("conformance.schema").is_none() {
         return Err("registered schema must be readable".into());
     }
     let rev = store.revision();
-    if store
-        .insert_relation(
+    require_rejection(
+        store.insert_relation(
             "conformance.schema",
             &[("item", item), ("unknown", item)],
             Provenance::Declared,
-        )
-        .is_ok()
-    {
-        return Err("unknown role must be rejected".into());
-    }
+        ),
+        MerosError::UnknownRole {
+            schema: "conformance.schema".into(),
+            role: "unknown".into(),
+        },
+        "insert_relation with an unknown role",
+    )?;
+    require_rejection(
+        store.insert_relation("conformance.schema", &[], Provenance::Declared),
+        MerosError::MissingRole {
+            schema: "conformance.schema".into(),
+            role: "item".into(),
+        },
+        "insert_relation without the required role",
+    )?;
     if store.revision() != rev {
         return Err("failed schema validation must not advance revision".into());
-    }
-    if store
-        .insert_relation("conformance.schema", &[], Provenance::Declared)
-        .is_ok()
-    {
-        return Err("missing required role must be rejected".into());
     }
     store
         .declare_algebra(
@@ -553,7 +573,7 @@ fn schema_suite<S: StoreWrite + Default>() -> Result<(), String> {
                 r_to: "optional".into(),
             },
         )
-        .map_err(|e| format!("declare algebra: {e}"))?;
+        .map_err(core_error("declare algebra"))?;
     if store
         .schema("conformance.schema")
         .and_then(|s| s.algebra())
@@ -564,26 +584,34 @@ fn schema_suite<S: StoreWrite + Default>() -> Result<(), String> {
     Ok(())
 }
 
-fn scope_suite<S: StoreWrite + Default>() -> Result<(), String> {
+fn scope_suite<S: StoreWrite + Default>() -> Result<(), FailureReason> {
     let (mut store, item) = setup::<S>()?;
     store
         .register_type::<Other>("conformance.other")
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_type"))?;
     let other = store
         .insert(Other, Provenance::Observed)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert"))?;
     let scope = store
         .create_scope([item, item, other], Provenance::Declared)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("create_scope"))?;
     let scope_id = scope.object_id();
-    if store.scope_members(scope_id).map_err(|e| e.to_string())? != vec![item, other] {
+    if store
+        .scope_members(scope_id)
+        .map_err(core_error("scope_members"))?
+        != vec![item, other]
+    {
         return Err("scope membership must be a deduplicated ascending set".into());
     }
-    let record = store.scope_record(scope_id).map_err(|e| e.to_string())?;
+    let record = store
+        .scope_record(scope_id)
+        .map_err(core_error("scope_record"))?;
     if record.members.len() != 2 || record.dynamic || record.provenance != Provenance::Declared {
         return Err("scope_record mismatch".into());
     }
-    let view = store.scope_view(scope_id).map_err(|e| e.to_string())?;
+    let view = store
+        .scope_view(scope_id)
+        .map_err(core_error("scope_view"))?;
     let other_view = ScopeView::from_members([other]);
     if view.intersection(&other_view).len() != 1
         || view.difference(&other_view).len() != 1
@@ -594,41 +622,41 @@ fn scope_suite<S: StoreWrite + Default>() -> Result<(), String> {
     let rev = store.revision();
     store
         .add_member(scope_id, other)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("add_member"))?;
     if store.revision() != rev {
         return Err("idempotent add_member must not advance revision".into());
     }
     if !store
         .contains_member(scope_id, item)
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("contains_member"))?
     {
         return Err("contains_member must report existing member".into());
     }
     let nested = store
         .create_scope([scope_id], Provenance::Declared)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("create_scope"))?;
     store
         .add_member(scope_id, nested.object_id())
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("add_member"))?;
     let reachable = store
         .reachable(nested.object_id())
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("reachable"))?;
     if !reachable.contains(&item) || !reachable.contains(&other) {
         return Err("reachable must follow scope edges through cycles".into());
     }
-    if store
-        .create_scope([absent_id(&store)], Provenance::Declared)
-        .is_ok()
-    {
-        return Err("scope with missing member must be rejected".into());
-    }
+    let missing = absent_id(&store);
+    require_rejection(
+        store.create_scope([missing], Provenance::Declared),
+        MerosError::NotFound(missing),
+        "create_scope with a missing member",
+    )?;
     let single = store
         .create_scope([], Provenance::Declared)
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("create_scope"))?
         .object_id();
     store
         .add_member(single, single)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("add_member"))?;
     let revision = store.revision();
     if store.remove(single)
         != Err(MerosError::Referenced {
@@ -636,40 +664,43 @@ fn scope_suite<S: StoreWrite + Default>() -> Result<(), String> {
             blockers: vec![single],
         })
         || store.revision() != revision
-        || store.scope_members(single).map_err(|e| e.to_string())? != [single]
+        || store
+            .scope_members(single)
+            .map_err(core_error("scope_members"))?
+            != [single]
     {
         return Err("a self-member scope must block its own removal".into());
     }
     store
         .remove_member(single, single)
-        .map_err(|e| e.to_string())?;
-    store.remove(single).map_err(|e| e.to_string())?;
+        .map_err(core_error("remove_member"))?;
+    store.remove(single).map_err(core_error("remove"))?;
     Ok(())
 }
 
-fn dynamic_scope_suite<S>() -> Result<(), String>
+fn dynamic_scope_suite<S>() -> Result<(), FailureReason>
 where
     S: StoreWrite + TransactionalStore + DynamicScopeWrite + Default,
 {
     let (mut store, item) = setup::<S>()?;
     store
         .register_type::<Other>("conformance.other")
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_type"))?;
     let other = store
         .insert(Other, Provenance::Observed)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert"))?;
     let predicate = |store: &S, id| store.type_key_of(id) == Some("conformance.item");
     let dynamic = store.create_dynamic_scope(predicate);
     let cold = store.create_dynamic_scope(predicate);
     if !store
         .is_dynamic_scope(dynamic.object_id())
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("is_dynamic_scope"))?
     {
         return Err("dynamic scope marker must be reported".into());
     }
     let members = store
         .scope_members(dynamic.object_id())
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("scope_members"))?;
     if members != [item] {
         return Err("dynamic predicate resolution mismatch".into());
     }
@@ -683,9 +714,13 @@ where
         let mut tx = store.begin();
         let temp = tx
             .insert(Item(3), Provenance::Declared)
-            .map_err(|e| e.to_string())?;
+            .map_err(core_error("insert"))?;
         for scope in [hot, cold] {
-            if tx.scope_members(scope).map_err(|e| e.to_string())? != [item, temp] {
+            if tx
+                .scope_members(scope)
+                .map_err(core_error("scope_members"))?
+                != [item, temp]
+            {
                 return Err("hot and cold dynamic scopes must read transaction writes".into());
             }
         }
@@ -694,38 +729,46 @@ where
         return Err("dropping a transaction must preserve the committed revision".into());
     }
     for scope in [hot, cold] {
-        if store.scope_members(scope).map_err(|e| e.to_string())? != [item] {
+        if store
+            .scope_members(scope)
+            .map_err(core_error("scope_members"))?
+            != [item]
+        {
             return Err("uncommitted members leaked into the shared cache".into());
         }
     }
     let added = store
         .transaction(|tx| tx.insert(Item(4), Provenance::Observed))
-        .map_err(|e| e.to_string())?;
-    if store.scope_members(hot).map_err(|e| e.to_string())? != [item, added] {
+        .map_err(core_error("transaction"))?;
+    if store
+        .scope_members(hot)
+        .map_err(core_error("scope_members"))?
+        != [item, added]
+    {
         return Err("commit must invalidate cached membership".into());
     }
     // A cycle of members is legal. The predicate itself never recurses.
     let cyclic = store.create_dynamic_scope(|s: &S, id| s.kind_of(id) == Some(ObjectKind::Scope));
     let reachable = store
         .reachable(cyclic.object_id())
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("reachable"))?;
     if reachable != BTreeSet::from([item, added, hot, cold, cyclic.object_id()]) {
         return Err("dynamic scope reachability must terminate through a self-member".into());
     }
     Ok(())
 }
 
-fn relation_suite<S: StoreWrite + Default>() -> Result<(), String> {
+fn relation_suite<S: StoreWrite + Default>() -> Result<(), FailureReason> {
     let (mut store, item) = setup::<S>()?;
     let second = store
         .insert(Item(2), Provenance::Declared)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert"))?;
     store
         .register_type::<Other>("conformance.other")
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_type"))?;
     let other = store
         .insert(Other, Provenance::Observed)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert"))?;
     store
         .register_schema(
             "conformance.link",
@@ -742,11 +785,11 @@ fn relation_suite<S: StoreWrite + Default>() -> Result<(), String> {
                 ),
             ],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_schema"))?;
     let expected = [("item", second), ("other", other), ("item", item)];
     let rel = store
         .insert_relation("conformance.link", &expected, Provenance::Derived)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert_relation"))?;
     let id = rel.object_id();
     let next = store
         .insert_relation(
@@ -754,26 +797,26 @@ fn relation_suite<S: StoreWrite + Default>() -> Result<(), String> {
             &[("other", other), ("item", second)],
             Provenance::Observed,
         )
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("insert_relation"))?
         .object_id();
     if !store
         .relations_of("conformance.link")
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("relations_of"))?
         .eq([id, next])
         || !store
             .involving_role("conformance.link", "item", second)
-            .map_err(|e| e.to_string())?
+            .map_err(core_error("involving_role"))?
             .eq([id, next])
         || !store
             .involving_role("conformance.link", "item", item)
-            .map_err(|e| e.to_string())?
+            .map_err(core_error("involving_role"))?
             .eq([id])
     {
         return Err("relation iterators must filter and preserve ascending ID order".into());
     }
     if !store
         .bindings_of(id)
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("bindings_of"))?
         .eq(expected)
     {
         return Err("relation bindings order must be preserved".into());
@@ -781,27 +824,38 @@ fn relation_suite<S: StoreWrite + Default>() -> Result<(), String> {
     if store.bindings_of(item).err() != Some(MerosError::NotARelation(item)) {
         return Err("bindings_of must reject non-relation objects".into());
     }
-    let record = store.relation_record(id).map_err(|e| e.to_string())?;
+    let record = store
+        .relation_record(id)
+        .map_err(core_error("relation_record"))?;
     if record.schema_key != "conformance.link"
         || record.provenance != Provenance::Derived
         || record.bindings != expected.map(|(role, id)| (role.to_owned(), id))
     {
         return Err("relation_record mismatch".into());
     }
-    if store
-        .insert_relation(
+    require_rejection(
+        store.insert_relation(
             "conformance.link",
             &[("item", item), ("other", item)],
             Provenance::Declared,
-        )
-        .is_ok()
-    {
-        return Err("role target validation must reject wrong object kind/key".into());
-    }
-    if matches!(store.remove(item), Ok(())) {
-        return Err("referenced object removal must be refused".into());
-    }
-    store.remove(id).map_err(|e| e.to_string())?;
+        ),
+        MerosError::TypeMismatch {
+            object: item,
+            role: Some("other".into()),
+            expected: RoleTarget::Data("conformance.other".into()),
+            actual: ActualType::Data(Some("conformance.item".into())),
+        },
+        "insert_relation with the wrong role target",
+    )?;
+    require_rejection(
+        store.remove(item),
+        MerosError::Referenced {
+            object: item,
+            blockers: vec![id],
+        },
+        "remove a referenced object",
+    )?;
+    store.remove(id).map_err(core_error("remove"))?;
     if store.bindings_of(id).err() != Some(MerosError::NotFound(id)) {
         return Err("bindings_of must reject deleted relations".into());
     }
@@ -816,24 +870,24 @@ fn relation_suite<S: StoreWrite + Default>() -> Result<(), String> {
     {
         return Err("relation reads must validate schema, role and object before iteration".into());
     }
-    store.remove(item).map_err(|e| e.to_string())?;
+    store.remove(item).map_err(core_error("remove"))?;
     Ok(())
 }
 
-fn provenance_suite<S: StoreWrite + Default>() -> Result<(), String> {
+fn provenance_suite<S: StoreWrite + Default>() -> Result<(), FailureReason> {
     let (mut store, item) = setup::<S>()?;
     store
         .register_type::<Other>("conformance.other")
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_type"))?;
     let other = store
         .insert(Other, Provenance::Realized)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert"))?;
     if store.provenance_of(other) != Some(Provenance::Realized) {
         return Err("Realized tag must round-trip".into());
     }
     let scope = store
         .create_scope([item], Provenance::Observed)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("create_scope"))?;
     if store.provenance_of(scope.object_id()) != Some(Provenance::Observed) {
         return Err("scope provenance mismatch".into());
     }
@@ -842,10 +896,10 @@ fn provenance_suite<S: StoreWrite + Default>() -> Result<(), String> {
             "conformance.prov",
             [("any", RoleTarget::Any, Multiplicity::ExactlyOne)],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_schema"))?;
     let rel = store
         .insert_relation("conformance.prov", &[("any", item)], Provenance::Derived)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert_relation"))?;
     if store.provenance_of(rel.object_id()) != Some(Provenance::Derived) {
         return Err("relation provenance mismatch".into());
     }
@@ -855,7 +909,7 @@ fn provenance_suite<S: StoreWrite + Default>() -> Result<(), String> {
     Ok(())
 }
 
-fn query_suite<S, Q>() -> Result<(), String>
+fn query_suite<S, Q>() -> Result<(), FailureReason>
 where
     S: StoreWrite + Default,
     Q: QueryEngine<S> + Default,
@@ -863,10 +917,10 @@ where
     let (mut store, item) = setup::<S>()?;
     store
         .register_type::<Other>("conformance.other")
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_type"))?;
     let other = store
         .insert(Other, Provenance::Observed)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert"))?;
     store
         .register_schema(
             "conformance.query",
@@ -875,14 +929,14 @@ where
                 ("b", RoleTarget::Any, Multiplicity::ExactlyOne),
             ],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_schema"))?;
     let first = store
         .insert_relation(
             "conformance.query",
             &[("a", item), ("b", other)],
             Provenance::Declared,
         )
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("insert_relation"))?
         .object_id();
     let second = store
         .insert_relation(
@@ -890,7 +944,7 @@ where
             &[("b", item), ("a", other)],
             Provenance::Observed,
         )
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("insert_relation"))?
         .object_id();
     // Equal endpoints still name two independent incoming relation instances.
     let third = store
@@ -899,11 +953,11 @@ where
             &[("a", other), ("b", item)],
             Provenance::Declared,
         )
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("insert_relation"))?
         .object_id();
     let unlinked = store
         .insert(Item(2), Provenance::Declared)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert"))?;
     let revision = store.revision();
     let query = Q::default();
     let items = query.objects_of_type(&store, "conformance.item");
@@ -912,70 +966,88 @@ where
     }
     let rels = query
         .relations_of(&store, "conformance.query")
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("relations_of"))?;
     if rels != [first, second, third] {
         return Err("relations_of must be deterministic ascending".into());
     }
     let inv = query
         .involving(&store, "conformance.query", item)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("involving"))?;
     if inv != [first, second, third] {
         return Err("involving mismatch".into());
     }
     let role = query
         .involving_role(&store, "conformance.query", "a", item)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("involving_role"))?;
     if role != vec![first] {
         return Err("involving_role mismatch".into());
     }
     let role_b = query
         .involving_role(&store, "conformance.query", "b", item)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("involving_role"))?;
     if role_b != [second, third] {
-        return Err(format!(
+        return Err(FailureReason::Mismatch(format!(
             "involving_role b expected incoming [{second:?}, {third:?}], got {role_b:?}"
-        ));
+        )));
     }
-    if query.involving_any(&store, "conformance.query", &[]) != Ok(Vec::new())
-        || query.involving_any(&store, "absent", &[])
-            != Err(MerosError::SchemaNotFound("absent".into()))
-    {
-        return Err("involving_any must validate the schema even for an empty union".into());
+    let empty = query
+        .involving_any(&store, "conformance.query", &[])
+        .map_err(core_error("involving_any"))?;
+    if !empty.is_empty() {
+        return Err("involving_any must return an empty union for a known schema".into());
     }
+    require_rejection(
+        query.involving_any(&store, "absent", &[]),
+        MerosError::SchemaNotFound("absent".into()),
+        "involving_any with an empty union and unknown schema",
+    )?;
     let any = query
         .involving_any(&store, "conformance.query", &[item, other])
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("involving_any"))?;
     if any != [first, second, third] {
         return Err("involving_any must deduplicate ascending".into());
     }
     let eq = query
         .find_equivalent(&store, "conformance.query", &[("b", other), ("a", item)])
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("find_equivalent"))?;
     let parallel = query
         .find_equivalent(&store, "conformance.query", &[("a", other), ("b", item)])
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("find_equivalent"))?;
     if eq != Some(first) || parallel != Some(second) {
         return Err("find_equivalent must return first content-equivalent id".into());
     }
     let missing = absent_id(&store);
-    if !matches!(
-        query.involving_role(&store, "absent", "absent", missing),
-        Err(MerosError::SchemaNotFound(_))
-    ) || !matches!(
-        query.involving_role(&store, "conformance.query", "absent", missing),
-        Err(MerosError::UnknownRole { .. })
-    ) || query.involving_role(&store, "conformance.query", "a", missing)
-        != Err(MerosError::NotFound(missing))
-        || !matches!(
-            query.relations_of(&store, "conformance.absent"),
-            Err(MerosError::SchemaNotFound(_))
-        )
-    {
-        return Err("query errors must prioritize schema, then role, then object".into());
+    // Schema lookup precedes role lookup, which precedes object lookup.
+    for (schema, role, expected) in [
+        (
+            "absent",
+            "absent",
+            MerosError::SchemaNotFound("absent".into()),
+        ),
+        (
+            "conformance.query",
+            "absent",
+            MerosError::UnknownRole {
+                schema: "conformance.query".into(),
+                role: "absent".into(),
+            },
+        ),
+        ("conformance.query", "a", MerosError::NotFound(missing)),
+    ] {
+        require_rejection(
+            query.involving_role(&store, schema, role, missing),
+            expected,
+            "involving_role lookup order",
+        )?;
     }
+    require_rejection(
+        query.relations_of(&store, "conformance.absent"),
+        MerosError::SchemaNotFound("conformance.absent".into()),
+        "relations_of with an unknown schema",
+    )?;
     let bindings = query
         .bindings_of(&store, second)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("bindings_of"))?;
     if bindings != vec![("b".to_owned(), item), ("a".to_owned(), other)] {
         return Err("bindings_of order mismatch".into());
     }
@@ -985,7 +1057,7 @@ where
     Ok(())
 }
 
-fn derivation_suite<S, D>() -> Result<(), String>
+fn derivation_suite<S, D>() -> Result<(), FailureReason>
 where
     S: StoreWrite + TransactionalStore + Default,
     D: Deriver + CapabilityProvider + Default,
@@ -999,30 +1071,30 @@ where
                 ("dst", RoleTarget::Any, Multiplicity::ExactlyOne),
             ],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_schema"))?;
     let annotation = AlgebraicAnnotation::Transitive {
         r_from: "src".into(),
         r_to: "dst".into(),
     };
     store
         .declare_algebra("conformance.derive", annotation.clone())
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("declare_algebra"))?;
     let a = store
         .insert(Item(1), Provenance::Declared)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert"))?;
     let b = store
         .insert(Item(2), Provenance::Declared)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert"))?;
     let c = store
         .insert(Item(3), Provenance::Declared)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert"))?;
     let i1 = store
         .insert_relation(
             "conformance.derive",
             &[("src", a), ("dst", b)],
             Provenance::Declared,
         )
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("insert_relation"))?
         .object_id();
     let i2 = store
         .insert_relation(
@@ -1030,16 +1102,19 @@ where
             &[("src", b), ("dst", c)],
             Provenance::Declared,
         )
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("insert_relation"))?
         .object_id();
     let deriver = D::default();
     let before = store.revision();
-    let plan = deriver.plan(&store).map_err(|e| e.to_string())?;
+    let plan = deriver.plan(&store).map_err(core_error("plan"))?;
     if store.revision() != before {
         return Err("planning must be read-only".into());
     }
     let [product] = plan.products() else {
-        return Err(format!("expected one planned product, got {}", plan.len()));
+        return Err(FailureReason::Mismatch(format!(
+            "expected one planned product, got {}",
+            plan.len()
+        )));
     };
     if product.schema_key.as_str() != "conformance.derive"
         || product.endpoints != [a, c]
@@ -1050,13 +1125,13 @@ where
     }
     let applied = store
         .transaction(|tx| apply_derivation_plan(tx, &plan))
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("apply_derivation_plan"))?;
     if applied != 1 || store.revision().as_u64() != before.as_u64() + 1 {
         return Err("plan application must atomically advance revision once".into());
     }
     let products: Vec<ObjectId> = store
         .relations_of("conformance.derive")
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("relations_of"))?
         .filter(|id| store.provenance_of(*id) == Some(Provenance::Derived))
         .collect();
     if products.len() != 1 {
@@ -1068,7 +1143,7 @@ where
         || lineage.inputs() != &BTreeSet::from([i1, i2])
         || !store
             .bindings_of(p)
-            .map_err(|e| e.to_string())?
+            .map_err(core_error("bindings_of"))?
             .eq([("src", a), ("dst", c)])
     {
         return Err("lineage metadata mismatch".into());
@@ -1076,14 +1151,15 @@ where
     if lineage.produced_at() != store.revision() {
         return Err("lineage produced_at must equal committed revision".into());
     }
-    let closed = D::default().plan(&store).map_err(|e| e.to_string())?;
+    let closed = D::default().plan(&store).map_err(core_error("plan"))?;
     if !closed.is_empty() {
         return Err("second plan on closed state must be empty".into());
     }
     let rev = store.revision();
     let before_ids = store.object_ids();
     let mut applied_products = Vec::new();
-    let mut intentional_abort = None;
+    let abort = MerosError::NotFound(p);
+    let mut verified = false;
     let rollback = store.transaction(|tx| {
         let d = tx.insert(Item(4), Provenance::Declared)?;
         tx.insert_relation(
@@ -1098,27 +1174,23 @@ where
             .map(|product| product.endpoints)
             .collect();
         if plan.len() != 2 || pairs != BTreeSet::from([[a, d], [b, d]]) {
-            return Err(MerosError::InvalidDerivationPlan);
+            return Err(abort.clone());
         }
         let count = apply_derivation_plan(tx, &plan)?;
         applied_products = tx
             .relations_of("conformance.derive")?
             .filter(|&id| id != p && tx.provenance_of(id) == Some(Provenance::Derived))
             .collect();
-        if count == 2
+        verified = count == 2
             && applied_products.len() == 2
             && applied_products
                 .iter()
-                .all(|&id| tx.lineage_of(id).is_some())
-        {
-            intentional_abort = Some(MerosError::NotFound(d));
-        }
-        Err::<(), _>(MerosError::NotFound(d))
+                .all(|&id| tx.lineage_of(id).is_some());
+        Err::<(), _>(abort.clone())
     });
-    if intentional_abort.is_none() || rollback.as_ref().err() != intentional_abort.as_ref() {
-        return Err(format!(
-            "rollback must follow two new products with lineage, got {applied_products:?}, {rollback:?}"
-        ));
+    require_rejection(rollback, abort, "rollback after derivation")?;
+    if !verified {
+        return Err("rollback must follow two new products with lineage".into());
     }
     if store.revision() != rev
         || store.object_ids() != before_ids
@@ -1142,8 +1214,8 @@ fn decode_item(bytes: &[u8]) -> Result<Item, CodecError> {
     Ok(Item(u32::from_le_bytes(raw)))
 }
 
-fn codec_export_guards<C: StateCodec + Default>() -> Result<(), String> {
-    let id = StoreId::new("guard").map_err(|e| e.to_string())?;
+fn codec_export_guards<C: StateCodec + Default>() -> Result<(), FailureReason> {
+    let id = StoreId::new("guard").map_err(codec_error("StoreId::new"))?;
     let codec = C::default();
     let registry = CodecRegistry::new();
     let encode = |s: &SnapshotStore| codec.encode(&id, s, s.revision(), &registry);
@@ -1151,18 +1223,31 @@ fn codec_export_guards<C: StateCodec + Default>() -> Result<(), String> {
     let mut tx = store.begin();
     let temp = tx
         .create_scope([], Provenance::Observed)
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("create_scope"))?
         .object_id();
-    if encode(&tx) != Err(CodecError::TransactionActive) {
-        return Err("encoding a transaction must return TransactionActive".into());
-    }
+    let require_refusal = |store: &SnapshotStore, expected, operation| match encode(store) {
+        Err(error) if error == expected => Ok(()),
+        Err(source) => Err(FailureReason::Codec { operation, source }),
+        Ok(_) => Err(FailureReason::Mismatch(format!(
+            "{operation} must return {expected}"
+        ))),
+    };
+    require_refusal(
+        &tx,
+        CodecError::TransactionActive,
+        "encode during transaction",
+    )?;
     tx.rollback();
-    if encode(&tx) != Err(CodecError::TransactionActive) {
-        return Err("an explicitly rolled back handle is still active".into());
-    }
+    require_refusal(
+        &tx,
+        CodecError::TransactionActive,
+        "encode with rolled-back handle",
+    )?;
     drop(tx);
-    let bytes = encode(&store).map_err(|e| format!("encode after rollback: {e}"))?;
-    let decoded = codec.decode(&bytes, &registry).map_err(|e| e.to_string())?;
+    let bytes = encode(&store).map_err(codec_error("encode after rollback"))?;
+    let decoded = codec
+        .decode(&bytes, &registry)
+        .map_err(codec_error("decode"))?;
     if decoded.store_id != id
         || decoded.data.transaction_active
         || decoded.data.revision != store.revision()
@@ -1175,53 +1260,56 @@ fn codec_export_guards<C: StateCodec + Default>() -> Result<(), String> {
         );
     }
     let dynamic = store.create_dynamic_scope(|_: &SnapshotStore, _| false);
-    if encode(&store) != Err(CodecError::DynamicScopeNotPersistable(dynamic.object_id())) {
-        return Err("dynamic scopes must be rejected on export".into());
-    }
-    Ok(())
+    require_refusal(
+        &store,
+        CodecError::DynamicScopeNotPersistable(dynamic.object_id()),
+        "encode dynamic scope",
+    )
 }
 
-fn codec_suite<C>() -> Result<(), String>
+fn codec_suite<C>() -> Result<(), FailureReason>
 where
     C: StateCodec + CapabilityProvider + Default,
 {
     let mut registry = CodecRegistry::new();
     registry
         .register_payload_codec::<Item, _, _>("conformance.item", 1, encode_item, decode_item)
-        .map_err(|e| e.to_string())?;
+        .map_err(codec_error("register_payload_codec"))?;
     let mut store = SnapshotStore::default();
     store
         .register_type::<Item>("conformance.item")
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_type"))?;
     let id = store
         .insert(Item(7), Provenance::Declared)
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("insert"))?;
     store
         .register_schema(
             "conformance.codec",
             [("any", RoleTarget::Any, Multiplicity::ExactlyOne)],
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(core_error("register_schema"))?;
     let rel = store
         .insert_relation("conformance.codec", &[("any", id)], Provenance::Declared)
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("insert_relation"))?
         .object_id();
     let scope = store
         .create_scope([id, rel], Provenance::Observed)
-        .map_err(|e| e.to_string())?;
-    let store_id = StoreId::new("conformance-codec").map_err(|e| e.to_string())?;
+        .map_err(core_error("create_scope"))?;
+    let store_id = StoreId::new("conformance-codec").map_err(codec_error("StoreId::new"))?;
     let codec = C::default();
     let bytes = codec
         .encode(&store_id, &store, store.revision(), &registry)
-        .map_err(|e| e.to_string())?;
+        .map_err(codec_error("encode"))?;
     if codec
         .encode(&store_id, &store, store.revision(), &registry)
-        .map_err(|e| e.to_string())?
+        .map_err(codec_error("encode"))?
         != bytes
     {
         return Err("encoding identical state must be deterministic".into());
     }
-    let decoded = codec.decode(&bytes, &registry).map_err(|e| e.to_string())?;
+    let decoded = codec
+        .decode(&bytes, &registry)
+        .map_err(codec_error("decode"))?;
     if decoded.store_id != store_id {
         return Err("decoded StoreId mismatch".into());
     }
@@ -1233,11 +1321,11 @@ where
         return Err("decoded state summary mismatch".into());
     }
     let restored = SnapshotStore::from_codec_state(decoded.data, decoded.type_registry)
-        .map_err(|e| e.to_string())?;
+        .map_err(codec_error("from_codec_state"))?;
     if !matches!(restored.get::<Item>(id), Ok(Item(7)))
         || !restored
             .bindings_of(rel)
-            .map_err(|e| e.to_string())?
+            .map_err(core_error("bindings_of"))?
             .eq([("any", id)])
         || restored.provenance_of(scope.object_id()) != Some(Provenance::Observed)
     {
@@ -1245,10 +1333,10 @@ where
     }
     if restored
         .scope_members(scope.object_id())
-        .map_err(|e| e.to_string())?
+        .map_err(core_error("scope_members"))?
         != store
             .scope_members(scope.object_id())
-            .map_err(|e| e.to_string())?
+            .map_err(core_error("scope_members"))?
     {
         return Err("restored scope mismatch".into());
     }
@@ -1302,6 +1390,12 @@ enum EntryKind {
 struct Entry {
     id: ObjectId,
     kind: EntryKind,
+}
+
+struct Witnesses {
+    rule: AlgebraicAnnotation,
+    inputs: BTreeSet<ObjectId>,
+    product_index: Option<usize>,
 }
 
 #[derive(Clone, Default)]
@@ -1391,8 +1485,8 @@ fn validate_payload_type<T: Any>(
         return Err(MerosError::TypeMismatch {
             object: id,
             role: None,
-            expected: expected.to_string(),
-            actual: Some(key.to_owned()),
+            expected: RoleTarget::Data(expected.clone()),
+            actual: ActualType::Data(Some(key.into())),
         });
     }
     Ok(())
@@ -1460,8 +1554,8 @@ impl composition::ObjectRead for SnapshotStore {
                     .ok_or_else(|| MerosError::TypeMismatch {
                         object: id,
                         role: None,
-                        expected: type_key.clone(),
-                        actual: Some(type_key.clone()),
+                        expected: RoleTarget::Data(type_key.as_str().into()),
+                        actual: ActualType::Data(Some(type_key.as_str().into())),
                     })
             }
             _ => Err(MerosError::NotADataObject(id)),
@@ -1694,20 +1788,18 @@ impl StoreWrite for SnapshotStore {
                 });
             }
         }
-        if def.algebra().is_some() {
+        let reason = match (def.algebra(), r_from == r_to, def.roles().len()) {
+            (Some(_), _, _) => Some(AnnotationReason::AlreadyAnnotated),
+            (_, true, _) => Some(AnnotationReason::RepeatedRole),
+            (_, _, 2) => None,
+            (_, _, actual) => Some(AnnotationReason::RoleCount { actual }),
+        };
+        if let Some(reason) = reason {
             return Err(MerosError::IncompatibleAnnotation {
                 schema: key.to_owned(),
                 r_from: r_from.to_string(),
                 r_to: r_to.to_string(),
-                reason: "already annotated",
-            });
-        }
-        if r_from == r_to || def.roles().len() != 2 {
-            return Err(MerosError::IncompatibleAnnotation {
-                schema: key.to_owned(),
-                r_from: r_from.to_string(),
-                r_to: r_to.to_string(),
-                reason: "invalid transitive structure",
+                reason,
             });
         }
         self.state.revision.record_write();
@@ -1843,20 +1935,33 @@ impl SnapshotStore {
         &self,
         schema: &SchemaDef,
         product: &[(String, ObjectId)],
-        rule: &AlgebraicAnnotation,
-        inputs: &BTreeSet<ObjectId>,
+        witnesses: &Witnesses,
     ) -> Result<(), MerosError> {
-        use MerosError::InvalidDerivationPlan;
-        if schema.algebra() != Some(rule) || inputs.len() != 2 {
-            return Err(InvalidDerivationPlan);
+        let Witnesses {
+            rule,
+            inputs,
+            product_index,
+        } = witnesses;
+        let reject = |reason| MerosError::InvalidDerivationPlan {
+            stage: DerivationStage::Write,
+            product_index: *product_index,
+            reason,
+        };
+        if schema.algebra() != Some(rule) {
+            return Err(reject(DerivationReason::RuleMismatch));
         }
+        let (2, Some(&first), Some(&second)) = (inputs.len(), inputs.first(), inputs.last()) else {
+            return Err(reject(DerivationReason::InputCount {
+                actual: inputs.len(),
+            }));
+        };
         let AlgebraicAnnotation::Transitive { r_from, r_to } = rule;
         let endpoints = |fact: &[(String, ObjectId)]| match fact {
             [(a, x), (b, y)] if a == r_from.as_ref() && b == r_to.as_ref() => Some((*x, *y)),
             [(a, x), (b, y)] if b == r_from.as_ref() && a == r_to.as_ref() => Some((*y, *x)),
             _ => None,
         };
-        let witness = |id: &ObjectId| match &find_entry(&self.state.objects, *id)?.kind {
+        let witness = |id| match &find_entry(&self.state.objects, id)?.kind {
             EntryKind::Relation {
                 schema_key,
                 bindings,
@@ -1864,20 +1969,18 @@ impl SnapshotStore {
             } if schema_key == schema.key() => endpoints(bindings),
             _ => None,
         };
-        let (x, z) = endpoints(product).ok_or(InvalidDerivationPlan)?;
-        let (a, b) = inputs
-            .first()
-            .and_then(witness)
-            .ok_or(InvalidDerivationPlan)?;
-        let (c, d) = inputs
-            .last()
-            .and_then(witness)
-            .ok_or(InvalidDerivationPlan)?;
+        let (x, z) = endpoints(product).ok_or_else(|| reject(DerivationReason::InvalidBindings))?;
+        let resolve = |id| witness(id).ok_or_else(|| reject(DerivationReason::InvalidInput { id }));
+        let (a, b) = resolve(first)?;
+        let (c, d) = resolve(second)?;
         // Input IDs are sorted by identity, not path order.
         if (a == x && b == c && d == z) || (c == x && d == a && b == z) {
             Ok(())
         } else {
-            Err(InvalidDerivationPlan)
+            Err(reject(DerivationReason::InvalidWitness {
+                inputs: [first, second],
+                endpoints: [x, z],
+            }))
         }
     }
 
@@ -1886,7 +1989,7 @@ impl SnapshotStore {
         schema_key: &str,
         bindings: &[(&str, ObjectId)],
         provenance: Provenance,
-        witnesses: Option<(AlgebraicAnnotation, BTreeSet<ObjectId>)>,
+        witnesses: Option<Witnesses>,
     ) -> Result<RelationId, MerosError> {
         let schema = self
             .state
@@ -1898,11 +2001,11 @@ impl SnapshotStore {
             .iter()
             .map(|(r, o)| ((*r).to_owned(), *o))
             .collect();
-        let lineage = if let Some((rule, inputs)) = witnesses {
-            self.validate_witnesses(schema, &stored, &rule, &inputs)?;
+        let lineage = if let Some(proof) = witnesses {
+            self.validate_witnesses(schema, &stored, &proof)?;
             Some(Lineage::new(
-                rule,
-                inputs,
+                proof.rule,
+                proof.inputs,
                 self.revision().after_one_advance(),
             ))
         } else {
@@ -2127,19 +2230,24 @@ impl TransactionWrite for SnapshotTx<'_> {
         self.mutate(|store| store.insert_relation(schema_key, bindings, provenance))
     }
 
-    fn insert_derived_relation(
+    fn insert_derived_relation_at(
         &mut self,
         schema_key: &str,
         bindings: &[(&str, ObjectId)],
         rule: AlgebraicAnnotation,
         inputs: BTreeSet<ObjectId>,
+        product_index: Option<usize>,
     ) -> Result<RelationId, MerosError> {
         self.mutate(|store| {
             store.write_relation(
                 schema_key,
                 bindings,
                 Provenance::Derived,
-                Some((rule, inputs)),
+                Some(Witnesses {
+                    rule,
+                    inputs,
+                    product_index,
+                }),
             )
         })
     }
