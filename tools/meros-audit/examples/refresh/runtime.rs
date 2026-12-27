@@ -65,7 +65,7 @@ fn workspace(lab: &Lab) -> Result<Job> {
     ]))?;
     let meta: Value = serde_json::from_slice(&bytes)?;
     let packages = meta["packages"].as_array().ok_or("no workspace")?;
-    // The workspace now delegates to a registry package. Use Cargo's
+    // Use Cargo's
     // resolved normal edges, keeping distinct versions of a crate separate.
     let mut names = BTreeMap::new();
     for p in packages {
