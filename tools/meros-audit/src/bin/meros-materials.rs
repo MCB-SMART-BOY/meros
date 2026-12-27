@@ -272,9 +272,27 @@ fn inventory(
 // never compiler output, the command line, paths or the child's raw sources.
 fn index_message(line: &[u8]) -> Option<serde_json::Value> {
     let mut msg: serde_json::Value = read_object(line, 1024).ok()?;
+    let backup = msg
+        .as_object_mut()?
+        .remove("backup_warning")
+        .and_then(index_fields);
+    let mut event = index_fields(msg)?;
+    if event["outcome"] == "error"
+        && let Some(warning) = backup
+        && warning["outcome"] == "warning"
+        && warning["stage"] == "recover"
+        && warning["action"] == "verify_backup"
+    {
+        event["backup_warning"] = warning;
+    }
+    Some(event)
+}
+
+fn index_fields(mut msg: serde_json::Value) -> Option<serde_json::Value> {
     let fields = msg.as_object_mut()?;
     fields.retain(|key, value| match key.as_str() {
         "outcome" => matches!(value.as_str(), Some("warning" | "error")),
+        "file" => matches!(value.as_str(), Some("primary" | "backup")),
         "publication" => matches!(
             value.as_str(),
             Some("visible_sync_failed" | "published" | "unchanged")
@@ -529,7 +547,7 @@ mod tests {
     fn index_messages_preserve_visibility_and_warnings_without_raw_stderr() {
         let log = br#"cargo local /private/SECRET
 {"outcome":"warning","stage":"recover","code":"primary_missing","action":"verify_backup","generation":7,"raw":"SECRET"}
-{"outcome":"error","stage":"write_output","action":"recover_and_compare","code":"flush_output","generation":8,"publication":"published","secondary":"cleanup_failed","file":"SECRET"}
+{"outcome":"error","stage":"write_output","action":"recover_and_compare","code":"flush_output","generation":8,"publication":"published","secondary":"cleanup_failed","file":"SECRET","backup_warning":{"outcome":"warning","stage":"recover","code":"truncated","action":"verify_backup","file":"primary","generation":7,"offset":7,"backup_warning":{"code":"SECRET"}}}
 {"outcome":"error","code":"oops/SECRET","stage":"recover","action":"validate"}
 {"outcome":"warning","stage":"recover","code":"normal","code":"SECRET","action":"check_usage"}"#;
         let events: Vec<_> = log
@@ -542,6 +560,11 @@ mod tests {
         assert_eq!(events[1]["publication"], "published");
         assert_eq!(events[1]["secondary"], "cleanup_failed");
         assert_eq!(events[1]["generation"], 8);
+        let warning = &events[1]["backup_warning"];
+        assert_eq!(warning["generation"], 7);
+        assert_eq!(warning["file"], "primary");
+        assert_eq!(warning["offset"], 7);
+        assert!(warning.get("backup_warning").is_none());
         assert!(!format!("{events:?}").contains("SECRET"));
     }
 
