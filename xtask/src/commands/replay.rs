@@ -1,4 +1,4 @@
-//! The host profile does not depend on sibling checkouts. The opt-in workflow
+//! Beyond the shared libmeros checkout, the opt-in workflow
 //! delegates to each project's own replay, preserving its workspace and lockfile.
 use crate::{manifest::Manifest, runner};
 use std::{

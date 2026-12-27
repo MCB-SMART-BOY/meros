@@ -14,8 +14,8 @@ This lists the selected checks, not results. Use [the verification guide](verifi
 
 | Crate | Version |
 | --- | --- |
-| `meros` | 0.4.6 |
-| `meros-conformance` | 0.4.1 |
-| `meros-core` | 0.5.1 |
-| `meros-dag` | 0.1.2 |
-| `meros-graph` | 0.1.1 |
+| `meros` | 0.5.0 |
+| `meros-conformance` | 0.5.0 |
+| `meros-core` | 0.6.0 |
+| `meros-dag` | 0.2.0 |
+| `meros-graph` | 0.2.0 |

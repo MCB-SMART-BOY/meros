@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-impact-map"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "meros-graph",
  "serde",
@@ -138,9 +138,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "meros-graph"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "509e7778b22ddedb13cae23c0d68b23e939d5b52d0cd79b6bf83606183ebb775"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]

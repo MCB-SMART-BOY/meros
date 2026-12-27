@@ -191,7 +191,7 @@ impl<'a> Links<'a> {
             Some(_) => Err(MerosError::MultiplicityViolation {
                 schema: self.schema.into(),
                 role: role.into(),
-                expected: "exactly one",
+                expected: Multiplicity::ExactlyOne,
                 actual: count,
             }),
         };

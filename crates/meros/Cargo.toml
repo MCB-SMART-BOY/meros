@@ -1,6 +1,6 @@
 [package]
 name = "meros"
-version = "0.4.6"
+version = "0.5.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -12,8 +12,8 @@ runtime = []
 fallible-writes = ["libmeros/fallible-writes"]
 
 [dependencies]
-meros-dag = { version = "0.1.2", path = "../mechanisms/meros-dag" }
-libmeros = "0.1.3"
+meros-dag = { version = "0.2.0", path = "../mechanisms/meros-dag" }
+libmeros.workspace = true
 
 [lints]
 workspace = true
@@ -24,7 +24,7 @@ standard-version = "1.0"
 profiles = ["facade.default"]
 
 [dev-dependencies]
-meros-conformance = { version = "0.4.1", path = "../meros-conformance" }
+meros-conformance = { version = "0.5.0", path = "../meros-conformance" }
 
 [[bench]]
 name = "runtime_cost"

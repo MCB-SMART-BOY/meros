@@ -101,7 +101,7 @@ argv = ["cargo", "test", "--locked", "-p", "meros", "--features", "runtime", "--
 effect = "read-only"
 
 [tasks.core-dependency-boundary]
-description = "Verify licenses, trademark policy and the shared crates.io libmeros dependency"
+description = "Verify licenses, trademark policy and single-source development locks for libmeros and meros-graph"
 argv = ["cargo", "test", "--locked", "-q", "-p", "xtask", "--test", "boundaries"]
 effect = "read-only"
 

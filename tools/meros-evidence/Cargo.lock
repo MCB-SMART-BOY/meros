@@ -25,14 +25,14 @@ dependencies = [
 
 [[package]]
 name = "meros-graph"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "meros-proto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "meros-graph",
  "serde",

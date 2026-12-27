@@ -173,7 +173,7 @@ fn strict_reads_visit_all_instances_including_unbound_sources() -> Result<(), Me
     db.remove(bad.object_id())?;
     db.insert_relation("links", &[("from", a), ("to", b), ("to", a)], Declared)?;
     assert!(
-        matches!(LINKS.strict_edges(&db), Err(MerosError::MultiplicityViolation { role, actual:2, .. }) if role=="to")
+        matches!(LINKS.strict_edges(&db), Err(MerosError::MultiplicityViolation { role, expected: meros::Multiplicity::ExactlyOne, actual:2, .. }) if role=="to")
     );
     Ok(())
 }
