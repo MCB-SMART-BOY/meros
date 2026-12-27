@@ -252,6 +252,15 @@ fn setup<S: StoreWrite + Default>() -> Result<(S, ObjectId), String> {
     Ok((store, id))
 }
 
+// Choose a real gap in the fixture, including for stores with sparse IDs.
+fn absent_id(store: &impl ObjectRead) -> ObjectId {
+    let ids = store.object_ids();
+    (1..=ids.len() as u64 + 1)
+        .filter_map(ObjectId::from_raw)
+        .find(|id| !ids.contains(id))
+        .expect("n objects cannot occupy n + 1 distinct IDs")
+}
+
 fn failed_write_is_atomic<S: StoreWrite + Default>() -> Result<(), String> {
     let (mut store, item) = setup::<S>()?;
     store
@@ -265,8 +274,7 @@ fn failed_write_is_atomic<S: StoreWrite + Default>() -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
     let revision = store.revision();
-    let last_id = item;
-    let missing = ObjectId::from_raw(9999).unwrap();
+    let missing = absent_id(&store);
     if store
         .insert_relation(
             "conformance.fail",
@@ -277,14 +285,16 @@ fn failed_write_is_atomic<S: StoreWrite + Default>() -> Result<(), String> {
     {
         return Err("dangling relation binding must be rejected".into());
     }
-    if store.revision() != revision {
-        return Err("failed relation insert must not advance revision".into());
-    }
-    let next = store
-        .insert(Item(9), Provenance::Declared)
-        .map_err(|e| e.to_string())?;
-    if next.as_raw() != last_id.as_raw() + 1 {
-        return Err("failed insert must not consume an ObjectId".into());
+    // StoreWrite exposes live IDs, not the allocator's high-water mark.
+    if store.revision() != revision
+        || store.object_ids() != [item]
+        || store
+            .relations_of("conformance.fail")
+            .map_err(|e| e.to_string())?
+            .next()
+            .is_some()
+    {
+        return Err("failed insert must preserve revision, objects and relations".into());
     }
     Ok(())
 }
@@ -607,7 +617,7 @@ fn scope_suite<S: StoreWrite + Default>() -> Result<(), String> {
         return Err("reachable must follow scope edges through cycles".into());
     }
     if store
-        .create_scope([ObjectId::from_raw(9999).unwrap()], Provenance::Declared)
+        .create_scope([absent_id(&store)], Provenance::Declared)
         .is_ok()
     {
         return Err("scope with missing member must be rejected".into());
@@ -941,7 +951,7 @@ where
     if eq != Some(first) || parallel != Some(second) {
         return Err("find_equivalent must return first content-equivalent id".into());
     }
-    let missing = ObjectId::from_raw(9999).unwrap();
+    let missing = absent_id(&store);
     if !matches!(
         query.involving_role(&store, "absent", "absent", missing),
         Err(MerosError::SchemaNotFound(_))
@@ -1236,10 +1246,10 @@ where
     {
         return Err("restored scope mismatch".into());
     }
-    if bytes.len() < 2 {
-        return Err("encoded state unexpectedly tiny".into());
-    }
-    if codec.decode(&bytes[..bytes.len() - 1], &registry).is_ok() {
+    let (_, truncated) = bytes
+        .split_last()
+        .ok_or("encoded state must not be empty")?;
+    if codec.decode(truncated, &registry).is_ok() {
         return Err("truncated encoded stream must be rejected".into());
     }
     if codec.decode(&bytes, &CodecRegistry::new()).is_ok() {

@@ -90,7 +90,10 @@ fn export_requires_a_settled_transaction_on_both_stores() {
 
 #[test]
 fn snapshot_checks_live_witnesses_before_issuing_product_ids() -> Result<(), MerosError> {
-    fn exercise<S: TransactionalStore + CodecState + Default>() -> Result<(), MerosError> {
+    fn exercise<S: TransactionalStore + CodecState + Default>() -> Result<(), MerosError>
+    where
+        for<'a> S::Tx<'a>: std::ops::Deref<Target = S>,
+    {
         let mut store = S::default();
         let rule = AlgebraicAnnotation::Transitive {
             r_from: "src".into(),
@@ -122,11 +125,18 @@ fn snapshot_checks_live_witnesses_before_issuing_product_ids() -> Result<(), Mer
         let before = store.revision();
         let ids = store.object_ids();
         let next = store.next_id_raw();
+        let missing = ObjectId::from_raw(next).unwrap();
+        assert_eq!(
+            store.insert_relation("edge", &edge(a, missing), Provenance::Observed),
+            Err(MerosError::NotFound(missing))
+        );
+        assert_eq!(store.next_id_raw(), next);
         let mut tx = store.begin();
         let temp = tx
             .insert_derived_relation("edge", &edge(a, c), rule.clone(), inputs.clone())?
             .object_id();
-        assert_eq!(temp.as_raw(), next);
+        let issued = tx.next_id_raw();
+        assert!(issued > temp.as_raw());
         assert_eq!(
             tx.insert_derived_relation("edge", &edge(c, a), rule.clone(), inputs.clone()),
             Err(MerosError::InvalidDerivationPlan)
@@ -136,7 +146,7 @@ fn snapshot_checks_live_witnesses_before_issuing_product_ids() -> Result<(), Mer
         assert_eq!(store.revision(), before);
         assert_eq!(store.object_ids(), ids);
         assert!(store.codec_lineages().is_empty());
-        assert_eq!(store.next_id_raw(), next + 1);
+        assert_eq!(store.next_id_raw(), issued);
 
         let product = store
             .transaction(|tx| {
