@@ -683,3 +683,42 @@ fn custom_snapshot_names_and_versions_are_not_restricted_to_cargo_syntax() {
     let missing = reject(&["diff", "other@1"], &format!("{single}{single}"));
     assert_eq!(missing["code"], "impact.package_not_found");
 }
+
+#[test]
+fn follow_the_readme_from_a_shared_dependency_to_a_versioned_diff() {
+    let snapshot = |version: &str| {
+        let path = format!("examples/cargo-deny-{version}.metadata.json");
+        execute(&["export"], &std::fs::read_to_string(path).unwrap(), true)
+    };
+    let old = snapshot("0.22.2");
+    let new = snapshot("0.22.3");
+    let callers = execute(&["impact", "tame-index"], &new, true);
+    assert_eq!(
+        execute(&["list"], &callers, true),
+        "#p136\ttame-index@0.28.1\n#p16\tcargo-deny@0.22.3\n"
+    );
+    let edges = execute(&["edges"], &callers, true);
+    assert_eq!(
+        edges
+            .lines()
+            .map(|row| row.split('\t').nth(5).unwrap())
+            .collect::<Vec<_>>(),
+        ["dev", "normal"]
+    );
+
+    let pair = old + &new;
+    assert_eq!(
+        reject(&["diff", "windows-sys"], &pair),
+        json!({"code":"impact.ambiguous_package","stage":"select","action":"specify_version"})
+    );
+    for (label, counts) in [
+        ("windows-sys@0.61.2", [21, 10, 10]),
+        ("windows-sys@0.52.0", [6, 18, 6]),
+    ] {
+        let report: Value = serde_json::from_str(&execute(&["diff", label], &pair, true)).unwrap();
+        assert_eq!(
+            ["old", "new", "retained"].map(|key| report["impact"][key].as_array().unwrap().len()),
+            counts
+        );
+    }
+}
