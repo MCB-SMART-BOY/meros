@@ -23,11 +23,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::sync::Arc;
 
-use composition::ComponentKind;
 use composition::Provenance;
 use composition::QueryEngine;
 use composition::RelationRead;
 use composition::SchemaRead;
+use composition::{ActualType, AnnotationReason, ComponentKind, DerivationReason, DerivationStage};
 use composition::{AlgebraicAnnotation, Multiplicity, RoleSpec, RoleTarget, SchemaDef};
 use composition::{
     Capability, CapabilityProvider, MerosError, ObjectId, RelationId, Revision, SchemaId, ScopeId,
@@ -277,16 +277,15 @@ fn failed_write_is_atomic<S: StoreWrite + Default>() -> Result<(), FailureReason
         .map_err(core_error("register_schema"))?;
     let revision = store.revision();
     let missing = absent_id(&store);
-    if store
-        .insert_relation(
+    require_rejection(
+        store.insert_relation(
             "conformance.fail",
             &[("src", missing)],
             Provenance::Declared,
-        )
-        .is_ok()
-    {
-        return Err("dangling relation binding must be rejected".into());
-    }
+        ),
+        MerosError::NotFound(missing),
+        "insert_relation with a missing object",
+    )?;
     // StoreWrite exposes live IDs, not the allocator's high-water mark.
     if store.revision() != revision
         || store.object_ids() != [item]
@@ -301,16 +300,18 @@ fn failed_write_is_atomic<S: StoreWrite + Default>() -> Result<(), FailureReason
     Ok(())
 }
 
-// A real backend error must not count as the abort requested by the suite.
-fn check_abort(
-    result: Result<(), MerosError>,
-    abort: MerosError,
+// Rejecting a bad operation for an unrelated reason is a conformance failure.
+fn require_rejection<T>(
+    result: Result<T, MerosError>,
+    expected: MerosError,
     operation: &'static str,
 ) -> Result<(), FailureReason> {
     match result {
-        Err(error) if error == abort => Ok(()),
+        Err(error) if error == expected => Ok(()),
         Err(source) => Err(FailureReason::Core { operation, source }),
-        Ok(()) => Err("the transaction ignored the requested rollback".into()),
+        Ok(_) => Err(FailureReason::Mismatch(format!(
+            "{operation} must return {expected}"
+        ))),
     }
 }
 
@@ -358,7 +359,7 @@ where
         }
         Err::<(), _>(abort.clone())
     });
-    check_abort(result, abort, "rollback after cross-module writes")?;
+    require_rejection(result, abort, "rollback after cross-module writes")?;
     let rolled = rolled.ok_or("rollback did not reach all read-your-writes checks")?;
     if store.revision() != before_revision
         || store.object_ids() != before_ids
@@ -418,16 +419,17 @@ fn transaction_abort<S: TransactionalStore + Default>() -> Result<(), FailureRea
         .insert(Item(2), Provenance::Declared)
         .map_err(core_error("insert"))?;
     let first = MerosError::NotAScope(existing);
-    if tx.revision() != revision
-        || tx.add_member(existing, added) != Err(first.clone())
-        || tx.check_write() != Err(first.clone())
-        || tx.remove(existing) != Err(first.clone())
-        || tx.commit() != Err(first)
-    {
-        return Err(
-            "the first failed write must abort later writes and commit with the same error".into(),
-        );
+    if tx.revision() != revision {
+        return Err("an open transaction must preserve the committed revision".into());
     }
+    require_rejection(
+        tx.add_member(existing, added),
+        first.clone(),
+        "add_member on data",
+    )?;
+    require_rejection(tx.check_write(), first.clone(), "check_write after failure")?;
+    require_rejection(tx.remove(existing), first.clone(), "remove after failure")?;
+    require_rejection(tx.commit(), first, "commit after failure")?;
     if store.revision() != revision || store.object_ids() != [existing] || store.exists(added) {
         return Err("failed commit must restore the original revision and objects".into());
     }
@@ -508,18 +510,17 @@ fn schema_suite<S: StoreWrite + Default>() -> Result<(), FailureReason> {
     store
         .register_type::<Other>("conformance.other")
         .map_err(core_error("register_type"))?;
-    if store
-        .register_schema(
+    require_rejection(
+        store.register_schema(
             "conformance.bad",
-            [
-                ("r", RoleTarget::Any, Multiplicity::ExactlyOne),
-                ("r", RoleTarget::Any, Multiplicity::ExactlyOne),
-            ],
-        )
-        .is_ok()
-    {
-        return Err("duplicate role names must be rejected".into());
-    }
+            ["r", "r"].map(|r| (r, RoleTarget::Any, Multiplicity::ExactlyOne)),
+        ),
+        MerosError::DuplicateRole {
+            schema: "conformance.bad".into(),
+            role: "r".into(),
+        },
+        "register_schema with duplicate roles",
+    )?;
     store
         .register_schema(
             "conformance.schema",
@@ -541,24 +542,28 @@ fn schema_suite<S: StoreWrite + Default>() -> Result<(), FailureReason> {
         return Err("registered schema must be readable".into());
     }
     let rev = store.revision();
-    if store
-        .insert_relation(
+    require_rejection(
+        store.insert_relation(
             "conformance.schema",
             &[("item", item), ("unknown", item)],
             Provenance::Declared,
-        )
-        .is_ok()
-    {
-        return Err("unknown role must be rejected".into());
-    }
+        ),
+        MerosError::UnknownRole {
+            schema: "conformance.schema".into(),
+            role: "unknown".into(),
+        },
+        "insert_relation with an unknown role",
+    )?;
+    require_rejection(
+        store.insert_relation("conformance.schema", &[], Provenance::Declared),
+        MerosError::MissingRole {
+            schema: "conformance.schema".into(),
+            role: "item".into(),
+        },
+        "insert_relation without the required role",
+    )?;
     if store.revision() != rev {
         return Err("failed schema validation must not advance revision".into());
-    }
-    if store
-        .insert_relation("conformance.schema", &[], Provenance::Declared)
-        .is_ok()
-    {
-        return Err("missing required role must be rejected".into());
     }
     store
         .declare_algebra(
@@ -639,12 +644,12 @@ fn scope_suite<S: StoreWrite + Default>() -> Result<(), FailureReason> {
     if !reachable.contains(&item) || !reachable.contains(&other) {
         return Err("reachable must follow scope edges through cycles".into());
     }
-    if store
-        .create_scope([absent_id(&store)], Provenance::Declared)
-        .is_ok()
-    {
-        return Err("scope with missing member must be rejected".into());
-    }
+    let missing = absent_id(&store);
+    require_rejection(
+        store.create_scope([missing], Provenance::Declared),
+        MerosError::NotFound(missing),
+        "create_scope with a missing member",
+    )?;
     let single = store
         .create_scope([], Provenance::Declared)
         .map_err(core_error("create_scope"))?
@@ -828,19 +833,28 @@ fn relation_suite<S: StoreWrite + Default>() -> Result<(), FailureReason> {
     {
         return Err("relation_record mismatch".into());
     }
-    if store
-        .insert_relation(
+    require_rejection(
+        store.insert_relation(
             "conformance.link",
             &[("item", item), ("other", item)],
             Provenance::Declared,
-        )
-        .is_ok()
-    {
-        return Err("role target validation must reject wrong object kind/key".into());
-    }
-    if matches!(store.remove(item), Ok(())) {
-        return Err("referenced object removal must be refused".into());
-    }
+        ),
+        MerosError::TypeMismatch {
+            object: item,
+            role: Some("other".into()),
+            expected: RoleTarget::Data("conformance.other".into()),
+            actual: ActualType::Data(Some("conformance.item".into())),
+        },
+        "insert_relation with the wrong role target",
+    )?;
+    require_rejection(
+        store.remove(item),
+        MerosError::Referenced {
+            object: item,
+            blockers: vec![id],
+        },
+        "remove a referenced object",
+    )?;
     store.remove(id).map_err(core_error("remove"))?;
     if store.bindings_of(id).err() != Some(MerosError::NotFound(id)) {
         return Err("bindings_of must reject deleted relations".into());
@@ -976,12 +990,17 @@ where
             "involving_role b expected incoming [{second:?}, {third:?}], got {role_b:?}"
         )));
     }
-    if query.involving_any(&store, "conformance.query", &[]) != Ok(Vec::new())
-        || query.involving_any(&store, "absent", &[])
-            != Err(MerosError::SchemaNotFound("absent".into()))
-    {
-        return Err("involving_any must validate the schema even for an empty union".into());
+    let empty = query
+        .involving_any(&store, "conformance.query", &[])
+        .map_err(core_error("involving_any"))?;
+    if !empty.is_empty() {
+        return Err("involving_any must return an empty union for a known schema".into());
     }
+    require_rejection(
+        query.involving_any(&store, "absent", &[]),
+        MerosError::SchemaNotFound("absent".into()),
+        "involving_any with an empty union and unknown schema",
+    )?;
     let any = query
         .involving_any(&store, "conformance.query", &[item, other])
         .map_err(core_error("involving_any"))?;
@@ -998,21 +1017,34 @@ where
         return Err("find_equivalent must return first content-equivalent id".into());
     }
     let missing = absent_id(&store);
-    if !matches!(
-        query.involving_role(&store, "absent", "absent", missing),
-        Err(MerosError::SchemaNotFound(_))
-    ) || !matches!(
-        query.involving_role(&store, "conformance.query", "absent", missing),
-        Err(MerosError::UnknownRole { .. })
-    ) || query.involving_role(&store, "conformance.query", "a", missing)
-        != Err(MerosError::NotFound(missing))
-        || !matches!(
-            query.relations_of(&store, "conformance.absent"),
-            Err(MerosError::SchemaNotFound(_))
-        )
-    {
-        return Err("query errors must prioritize schema, then role, then object".into());
+    // Schema lookup precedes role lookup, which precedes object lookup.
+    for (schema, role, expected) in [
+        (
+            "absent",
+            "absent",
+            MerosError::SchemaNotFound("absent".into()),
+        ),
+        (
+            "conformance.query",
+            "absent",
+            MerosError::UnknownRole {
+                schema: "conformance.query".into(),
+                role: "absent".into(),
+            },
+        ),
+        ("conformance.query", "a", MerosError::NotFound(missing)),
+    ] {
+        require_rejection(
+            query.involving_role(&store, schema, role, missing),
+            expected,
+            "involving_role lookup order",
+        )?;
     }
+    require_rejection(
+        query.relations_of(&store, "conformance.absent"),
+        MerosError::SchemaNotFound("conformance.absent".into()),
+        "relations_of with an unknown schema",
+    )?;
     let bindings = query
         .bindings_of(&store, second)
         .map_err(core_error("bindings_of"))?;
@@ -1154,9 +1186,9 @@ where
             && applied_products
                 .iter()
                 .all(|&id| tx.lineage_of(id).is_some());
-        Err(abort.clone())
+        Err::<(), _>(abort.clone())
     });
-    check_abort(rollback, abort, "rollback after derivation")?;
+    require_rejection(rollback, abort, "rollback after derivation")?;
     if !verified {
         return Err("rollback must follow two new products with lineage".into());
     }
@@ -1360,6 +1392,12 @@ struct Entry {
     kind: EntryKind,
 }
 
+struct Witnesses {
+    rule: AlgebraicAnnotation,
+    inputs: BTreeSet<ObjectId>,
+    product_index: Option<usize>,
+}
+
 #[derive(Clone, Default)]
 struct SnapshotRevision {
     committed: u64,
@@ -1447,8 +1485,8 @@ fn validate_payload_type<T: Any>(
         return Err(MerosError::TypeMismatch {
             object: id,
             role: None,
-            expected: expected.to_string(),
-            actual: Some(key.to_owned()),
+            expected: RoleTarget::Data(expected.clone()),
+            actual: ActualType::Data(Some(key.into())),
         });
     }
     Ok(())
@@ -1516,8 +1554,8 @@ impl composition::ObjectRead for SnapshotStore {
                     .ok_or_else(|| MerosError::TypeMismatch {
                         object: id,
                         role: None,
-                        expected: type_key.clone(),
-                        actual: Some(type_key.clone()),
+                        expected: RoleTarget::Data(type_key.as_str().into()),
+                        actual: ActualType::Data(Some(type_key.as_str().into())),
                     })
             }
             _ => Err(MerosError::NotADataObject(id)),
@@ -1750,20 +1788,18 @@ impl StoreWrite for SnapshotStore {
                 });
             }
         }
-        if def.algebra().is_some() {
+        let reason = match (def.algebra(), r_from == r_to, def.roles().len()) {
+            (Some(_), _, _) => Some(AnnotationReason::AlreadyAnnotated),
+            (_, true, _) => Some(AnnotationReason::RepeatedRole),
+            (_, _, 2) => None,
+            (_, _, actual) => Some(AnnotationReason::RoleCount { actual }),
+        };
+        if let Some(reason) = reason {
             return Err(MerosError::IncompatibleAnnotation {
                 schema: key.to_owned(),
                 r_from: r_from.to_string(),
                 r_to: r_to.to_string(),
-                reason: "already annotated",
-            });
-        }
-        if r_from == r_to || def.roles().len() != 2 {
-            return Err(MerosError::IncompatibleAnnotation {
-                schema: key.to_owned(),
-                r_from: r_from.to_string(),
-                r_to: r_to.to_string(),
-                reason: "invalid transitive structure",
+                reason,
             });
         }
         self.state.revision.record_write();
@@ -1899,20 +1935,33 @@ impl SnapshotStore {
         &self,
         schema: &SchemaDef,
         product: &[(String, ObjectId)],
-        rule: &AlgebraicAnnotation,
-        inputs: &BTreeSet<ObjectId>,
+        witnesses: &Witnesses,
     ) -> Result<(), MerosError> {
-        use MerosError::InvalidDerivationPlan;
-        if schema.algebra() != Some(rule) || inputs.len() != 2 {
-            return Err(InvalidDerivationPlan);
+        let Witnesses {
+            rule,
+            inputs,
+            product_index,
+        } = witnesses;
+        let reject = |reason| MerosError::InvalidDerivationPlan {
+            stage: DerivationStage::Write,
+            product_index: *product_index,
+            reason,
+        };
+        if schema.algebra() != Some(rule) {
+            return Err(reject(DerivationReason::RuleMismatch));
         }
+        let (2, Some(&first), Some(&second)) = (inputs.len(), inputs.first(), inputs.last()) else {
+            return Err(reject(DerivationReason::InputCount {
+                actual: inputs.len(),
+            }));
+        };
         let AlgebraicAnnotation::Transitive { r_from, r_to } = rule;
         let endpoints = |fact: &[(String, ObjectId)]| match fact {
             [(a, x), (b, y)] if a == r_from.as_ref() && b == r_to.as_ref() => Some((*x, *y)),
             [(a, x), (b, y)] if b == r_from.as_ref() && a == r_to.as_ref() => Some((*y, *x)),
             _ => None,
         };
-        let witness = |id: &ObjectId| match &find_entry(&self.state.objects, *id)?.kind {
+        let witness = |id| match &find_entry(&self.state.objects, id)?.kind {
             EntryKind::Relation {
                 schema_key,
                 bindings,
@@ -1920,20 +1969,18 @@ impl SnapshotStore {
             } if schema_key == schema.key() => endpoints(bindings),
             _ => None,
         };
-        let (x, z) = endpoints(product).ok_or(InvalidDerivationPlan)?;
-        let (a, b) = inputs
-            .first()
-            .and_then(witness)
-            .ok_or(InvalidDerivationPlan)?;
-        let (c, d) = inputs
-            .last()
-            .and_then(witness)
-            .ok_or(InvalidDerivationPlan)?;
+        let (x, z) = endpoints(product).ok_or_else(|| reject(DerivationReason::InvalidBindings))?;
+        let resolve = |id| witness(id).ok_or_else(|| reject(DerivationReason::InvalidInput { id }));
+        let (a, b) = resolve(first)?;
+        let (c, d) = resolve(second)?;
         // Input IDs are sorted by identity, not path order.
         if (a == x && b == c && d == z) || (c == x && d == a && b == z) {
             Ok(())
         } else {
-            Err(InvalidDerivationPlan)
+            Err(reject(DerivationReason::InvalidWitness {
+                inputs: [first, second],
+                endpoints: [x, z],
+            }))
         }
     }
 
@@ -1942,7 +1989,7 @@ impl SnapshotStore {
         schema_key: &str,
         bindings: &[(&str, ObjectId)],
         provenance: Provenance,
-        witnesses: Option<(AlgebraicAnnotation, BTreeSet<ObjectId>)>,
+        witnesses: Option<Witnesses>,
     ) -> Result<RelationId, MerosError> {
         let schema = self
             .state
@@ -1954,11 +2001,11 @@ impl SnapshotStore {
             .iter()
             .map(|(r, o)| ((*r).to_owned(), *o))
             .collect();
-        let lineage = if let Some((rule, inputs)) = witnesses {
-            self.validate_witnesses(schema, &stored, &rule, &inputs)?;
+        let lineage = if let Some(proof) = witnesses {
+            self.validate_witnesses(schema, &stored, &proof)?;
             Some(Lineage::new(
-                rule,
-                inputs,
+                proof.rule,
+                proof.inputs,
                 self.revision().after_one_advance(),
             ))
         } else {
@@ -2183,19 +2230,24 @@ impl TransactionWrite for SnapshotTx<'_> {
         self.mutate(|store| store.insert_relation(schema_key, bindings, provenance))
     }
 
-    fn insert_derived_relation(
+    fn insert_derived_relation_at(
         &mut self,
         schema_key: &str,
         bindings: &[(&str, ObjectId)],
         rule: AlgebraicAnnotation,
         inputs: BTreeSet<ObjectId>,
+        product_index: Option<usize>,
     ) -> Result<RelationId, MerosError> {
         self.mutate(|store| {
             store.write_relation(
                 schema_key,
                 bindings,
                 Provenance::Derived,
-                Some((rule, inputs)),
+                Some(Witnesses {
+                    rule,
+                    inputs,
+                    product_index,
+                }),
             )
         })
     }

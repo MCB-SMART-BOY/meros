@@ -1,5 +1,11 @@
 # Changelog — meros-conformance
 
+## 0.5.0 (unreleased)
+
+- Replace formatted failure and skip strings with `Failure` and `Skip`. Coverage compares full check names. Inspect `reason` and the local error source for details.
+- Verify rejection causes and first-error replay on both stores. `SnapshotStore` now uses the typed target, annotation and derivation errors of libmeros 0.2 and preserves batch product positions.
+- Check schema lookup on empty query unions and reject invalid witnesses before allocating a product ID. Keep support for sparse IDs and single-byte encodings.
+
 ## 0.4.1
 
 - Keep the 0.4 report fields and existing suite signatures. `implementation` now names the selected Rust type and its backend where applicable. `skipped` lists omitted checks with reasons. Empty and contradictory reports fail. Use `passed_all` with a fixed check list for CI.

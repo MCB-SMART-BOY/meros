@@ -4,6 +4,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use composition::{
+    ActualType, AnnotationReason, BuildError, DerivationReason, DerivationStage, MerosError,
+    apply_derivation_plan,
+};
+use composition::{
     AlgebraicAnnotation, Capability, CapabilityProvider, CodecError, CodecRegistry, CodecState,
     ComponentKind, CsrCodec, DecodedCodecState, DerivationInput, DerivationPlan, DerivationProduct,
     DerivationRead, Deriver, MerosCore, ModularBoundStore, Multiplicity, ObjectId, ObjectRead,
@@ -11,7 +15,6 @@ use composition::{
     Store, StoreId, StoreRead, StoreWrite, TransactionControl, TransactionWrite,
     TransactionalStore, TypeKey,
 };
-use composition::{BuildError, MerosError};
 use meros_conformance::{
     ConformanceReport, Failure, FailureReason, Skip, SkipReason, SnapshotStore,
     run_codec_conformance, run_declared_query_conformance, run_derivation_conformance,
@@ -138,27 +141,170 @@ fn both_stores_check_live_witnesses_before_issuing_product_ids() -> Result<(), M
             .object_id();
         let issued = tx.next_id_raw();
         assert!(issued > temp.as_raw());
+        let invalid = |product_index| MerosError::InvalidDerivationPlan {
+            stage: DerivationStage::Write,
+            product_index,
+            reason: DerivationReason::InvalidWitness {
+                inputs: [right, left],
+                endpoints: [c, a],
+            },
+        };
         assert_eq!(
             tx.insert_derived_relation("edge", &edge(c, a), rule.clone(), inputs.clone()),
-            Err(MerosError::InvalidDerivationPlan)
+            Err(invalid(None))
         );
-        assert_eq!(tx.remove(a), Err(MerosError::InvalidDerivationPlan));
-        assert_eq!(tx.commit(), Err(MerosError::InvalidDerivationPlan));
+        assert_eq!(tx.remove(a), Err(invalid(None)));
+        assert_eq!(tx.commit(), Err(invalid(None)));
         assert_eq!(store.revision(), before);
         assert_eq!(store.object_ids(), ids);
         assert!(store.codec_lineages().is_empty());
         assert_eq!(store.next_id_raw(), issued);
 
+        // A valid first write and a bad second product must retain the
+        // second position through the abort, even for subsequent writes.
+        let plan = DerivationPlan::try_new(
+            [[a, c], [c, a]]
+                .map(|endpoints| DerivationProduct {
+                    schema_key: "edge".into(),
+                    endpoints,
+                    rule: rule.clone(),
+                    inputs: [left, right].map(DerivationInput::Existing),
+                })
+                .into(),
+        )?;
+        let mut tx = store.begin();
+        assert_eq!(apply_derivation_plan(&mut tx, &plan), Err(invalid(Some(1))));
+        assert_eq!(tx.check_write(), Err(invalid(Some(1))));
+        assert_eq!(tx.remove(a), Err(invalid(Some(1))));
+        assert_eq!(tx.commit(), Err(invalid(Some(1))));
+        assert!(store.next_id_raw() > issued);
+        assert_eq!(store.revision(), before);
+        assert_eq!(store.object_ids(), ids);
+        assert!(store.codec_lineages().is_empty());
+
         let product = store
             .transaction(|tx| {
-                tx.insert_derived_relation("edge", &edge(a, c), rule, inputs.clone())
+                tx.insert_derived_relation("edge", &edge(a, c), rule.clone(), inputs.clone())
             })?
             .object_id();
         assert_eq!(store.lineage_of(product).unwrap().inputs(), &inputs);
         assert!(store.lineage_of(left).is_none());
         store.remove(left)?;
         assert!(store.exists(parallel));
+        let high_water = store.next_id_raw();
+        let stale = store.transaction(|tx| {
+            tx.insert_derived_relation("edge", &edge(a, c), rule, inputs.clone())?;
+            Ok(())
+        });
+        assert_eq!(
+            stale,
+            Err(MerosError::InvalidDerivationPlan {
+                stage: DerivationStage::Write,
+                product_index: None,
+                reason: DerivationReason::InvalidInput { id: left },
+            })
+        );
+        assert_eq!(store.next_id_raw(), high_water);
         assert_eq!(store.lineage_of(product).unwrap().inputs(), &inputs);
+        Ok(())
+    }
+    exercise::<Store>()?;
+    exercise::<SnapshotStore>()
+}
+
+#[test]
+fn both_stores_preserve_rejection_order_and_leave_no_partial_writes() -> Result<(), MerosError> {
+    fn exercise<S: TransactionalStore + CodecState + Default>() -> Result<(), MerosError> {
+        let mut store = S::default();
+        let role = |r| (r, RoleTarget::Any, Multiplicity::AtMostOne);
+        store.register_schema("edge", ["x", "y"].map(role))?;
+        store.register_schema("triple", ["x", "y", "z"].map(role))?;
+        let rule = |to: &str| AlgebraicAnnotation::Transitive {
+            r_from: "x".into(),
+            r_to: to.into(),
+        };
+        store.declare_algebra("edge", rule("y"))?;
+        let a = store.create_scope([], Provenance::Declared)?.object_id();
+        let b = store.create_scope([], Provenance::Declared)?.object_id();
+        let revision = store.revision();
+        let next = store.next_id_raw();
+        for (schema, to, reason) in [
+            ("edge", "x", AnnotationReason::AlreadyAnnotated),
+            ("triple", "x", AnnotationReason::RepeatedRole),
+            ("triple", "y", AnnotationReason::RoleCount { actual: 3 }),
+        ] {
+            assert_eq!(
+                store.declare_algebra(schema, rule(to)),
+                Err(MerosError::IncompatibleAnnotation {
+                    schema: schema.into(),
+                    r_from: "x".into(),
+                    r_to: to.into(),
+                    reason
+                })
+            );
+        }
+        assert_eq!(
+            store.declare_algebra("edge", rule("z")),
+            Err(MerosError::UnknownRole {
+                schema: "edge".into(),
+                role: "z".into()
+            })
+        );
+        let bad = |reason| MerosError::InvalidDerivationPlan {
+            stage: DerivationStage::Write,
+            product_index: None,
+            reason,
+        };
+        let bindings = [("x", a), ("y", b)];
+        // Each row also violates a later check. The ordinary schema is checked first.
+        for (bindings, to, inputs, expected) in [
+            (
+                &[("x", a), ("x", b)][..],
+                "x",
+                BTreeSet::new(),
+                MerosError::MultiplicityViolation {
+                    schema: "edge".into(),
+                    role: "x".into(),
+                    expected: Multiplicity::AtMostOne,
+                    actual: 2,
+                },
+            ),
+            (
+                &bindings,
+                "x",
+                BTreeSet::new(),
+                bad(DerivationReason::RuleMismatch),
+            ),
+            (
+                &bindings[..1],
+                "y",
+                [a].into(),
+                bad(DerivationReason::InputCount { actual: 1 }),
+            ),
+            (
+                &bindings[..1],
+                "y",
+                [b, a].into(),
+                bad(DerivationReason::InvalidBindings),
+            ),
+            (
+                &bindings,
+                "y",
+                [b, a].into(),
+                bad(DerivationReason::InvalidInput { id: a }),
+            ),
+        ] {
+            let mut tx = store.begin();
+            assert_eq!(
+                tx.insert_derived_relation("edge", bindings, rule(to), inputs),
+                Err(expected.clone())
+            );
+            assert_eq!(tx.commit(), Err(expected));
+            assert_eq!(store.next_id_raw(), next);
+            assert_eq!(store.revision(), revision);
+            assert_eq!(store.object_ids(), [a, b]);
+            assert!(store.codec_lineages().is_empty());
+        }
         Ok(())
     }
     exercise::<Store>()?;
@@ -248,8 +394,8 @@ fn scope_and_payload_validation_agree_on_both_stores() {
         let mismatch = MerosError::TypeMismatch {
             object: tag,
             role: None,
-            expected: "number".into(),
-            actual: Some("tag".into()),
+            expected: RoleTarget::Data("number".into()),
+            actual: ActualType::Data(Some("tag".into())),
         };
         assert_eq!(store.get::<u16>(tag), Err(mismatch.clone()));
         assert_eq!(
@@ -1178,10 +1324,14 @@ fn rollback_check_requires_a_successful_derivation_before_abort() {
         let failure = &report.failed[0];
         assert_eq!(failure.name, "derivation_plan_apply_and_rollback");
         assert!(matches!(failure.reason, FailureReason::Core { .. }));
-        assert_eq!(
+        assert!(matches!(
             failure.source().unwrap().downcast_ref::<MerosError>(),
-            Some(&MerosError::InvalidDerivationPlan)
-        );
+            Some(MerosError::InvalidDerivationPlan {
+                stage: DerivationStage::Plan,
+                product_index: Some(0),
+                reason: DerivationReason::ReusedInput { .. },
+            })
+        ));
     }
 }
 
