@@ -125,16 +125,6 @@ struct Binary {
     rule: Option<AlgebraicAnnotation>,
 }
 
-fn same_target(a: &RoleTarget, b: &RoleTarget) -> bool {
-    use RoleTarget::*;
-    match (a, b) {
-        (Any, Any) | (AnyScope, AnyScope) | (AnyRelation, AnyRelation) => true,
-        (Data(l), Data(r)) => l == r,
-        (RelationOf(l), RelationOf(r)) => l == r,
-        _ => false,
-    }
-}
-
 impl Binary {
     fn validate(&self, store: &Store) -> Result<(), ModelError> {
         let name = self.links.schema();
@@ -158,7 +148,7 @@ impl Binary {
                         schema: name.into(),
                         role: role.into(),
                     })?;
-            if !same_target(spec.target(), target) {
+            if spec.target() != target {
                 return Err(invalid(SchemaMismatch::Target { role }));
             }
             if spec.multiplicity() != Multiplicity::ExactlyOne {
