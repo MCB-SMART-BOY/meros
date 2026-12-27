@@ -89,6 +89,82 @@ fn export_requires_a_settled_transaction_on_both_stores() {
 }
 
 #[test]
+fn both_stores_check_live_witnesses_before_issuing_product_ids() -> Result<(), MerosError> {
+    fn exercise<S: TransactionalStore + CodecState + Default>() -> Result<(), MerosError>
+    where
+        for<'a> S::Tx<'a>: std::ops::Deref<Target = S>,
+    {
+        let mut store = S::default();
+        let rule = AlgebraicAnnotation::Transitive {
+            r_from: "src".into(),
+            r_to: "dst".into(),
+        };
+        store.register_schema(
+            "edge",
+            ["src", "dst"].map(|r| (r, RoleTarget::Any, Multiplicity::ExactlyOne)),
+        )?;
+        store.declare_algebra("edge", rule.clone())?;
+        let [a, b, c] = [(); 3].map(|_| {
+            store
+                .create_scope([], Provenance::Declared)
+                .unwrap()
+                .object_id()
+        });
+        let edge = |x, y| [("dst", y), ("src", x)];
+        // ID order is opposite to path order. Only one parallel edge is a witness.
+        let right = store
+            .insert_relation("edge", &edge(b, c), Provenance::Observed)?
+            .object_id();
+        let parallel = store
+            .insert_relation("edge", &edge(a, b), Provenance::Declared)?
+            .object_id();
+        let left = store
+            .insert_relation("edge", &edge(a, b), Provenance::Derived)?
+            .object_id();
+        let inputs = BTreeSet::from([left, right]);
+        let before = store.revision();
+        let ids = store.object_ids();
+        let next = store.next_id_raw();
+        let missing = ObjectId::from_raw(next).unwrap();
+        assert_eq!(
+            store.insert_relation("edge", &edge(a, missing), Provenance::Observed),
+            Err(MerosError::NotFound(missing))
+        );
+        assert_eq!(store.next_id_raw(), next);
+        let mut tx = store.begin();
+        let temp = tx
+            .insert_derived_relation("edge", &edge(a, c), rule.clone(), inputs.clone())?
+            .object_id();
+        let issued = tx.next_id_raw();
+        assert!(issued > temp.as_raw());
+        assert_eq!(
+            tx.insert_derived_relation("edge", &edge(c, a), rule.clone(), inputs.clone()),
+            Err(MerosError::InvalidDerivationPlan)
+        );
+        assert_eq!(tx.remove(a), Err(MerosError::InvalidDerivationPlan));
+        assert_eq!(tx.commit(), Err(MerosError::InvalidDerivationPlan));
+        assert_eq!(store.revision(), before);
+        assert_eq!(store.object_ids(), ids);
+        assert!(store.codec_lineages().is_empty());
+        assert_eq!(store.next_id_raw(), issued);
+
+        let product = store
+            .transaction(|tx| {
+                tx.insert_derived_relation("edge", &edge(a, c), rule, inputs.clone())
+            })?
+            .object_id();
+        assert_eq!(store.lineage_of(product).unwrap().inputs(), &inputs);
+        assert!(store.lineage_of(left).is_none());
+        store.remove(left)?;
+        assert!(store.exists(parallel));
+        assert_eq!(store.lineage_of(product).unwrap().inputs(), &inputs);
+        Ok(())
+    }
+    exercise::<Store>()?;
+    exercise::<SnapshotStore>()
+}
+
+#[test]
 fn snapshot_rejects_unsettled_or_unwritable_decoded_state() {
     let mut store = SnapshotStore::default();
     let id = store
@@ -275,6 +351,9 @@ impl<S: StoreRead + ?Sized, const DROP_INCOMING: bool> QueryEngine<S>
         schema_key: &str,
         objects: &[ObjectId],
     ) -> Result<Vec<ObjectId>, MerosError> {
+        if objects.is_empty() && store.schema(schema_key).is_none() {
+            return Err(MerosError::SchemaNotFound(schema_key.to_owned()));
+        }
         let mut out = BTreeSet::new();
         for &object in objects {
             for id in self.involving(store, schema_key, object)? {
