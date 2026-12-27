@@ -16,7 +16,7 @@ use meros::relations::{BinaryRelation, Edge, RelationChanges, SupportDelta};
 use crate::model::{
     DOC_LINKS, EvidenceDocument, Reader, SCHEMA_LINKS_TO, TYPE_KEY_DOCUMENT, canonical_root,
     codec_registry, fnv1a64, is_valid_digest, put_string, register_adapter, scan_measured,
-    valid_index_path,
+    valid_index_path, validate_query_path,
 };
 use crate::{
     BackupWarning, DocumentIssue, Error, FormatIssue, Invariant, PrimaryIssue, Result,
@@ -271,9 +271,7 @@ impl EvidenceIndex {
     /// Look up just the incoming relations of this document. Paths determine
     /// presentation order even when documents were inserted in different scans.
     pub fn backlinks(&self, path: &str) -> Result<Vec<String>> {
-        if !valid_index_path(path) {
-            return Err(Error::InvalidQueryPath);
-        }
+        validate_query_path(path)?;
         let Some(entry) = self.directory.get(path) else {
             return Ok(Vec::new());
         };
@@ -306,6 +304,10 @@ impl EvidenceIndex {
 
     /// Full summary over the validated index, without materializing path pairs.
     pub fn query(&self, backlinks_for: Option<&str>) -> Result<QueryReport> {
+        let backlinks = backlinks_for
+            .map(|p| self.backlinks(p))
+            .transpose()?
+            .unwrap_or_default();
         let (broken_links, status_counts) = self.summary()?;
         Ok(QueryReport {
             backup: self.backup,
@@ -315,10 +317,7 @@ impl EvidenceIndex {
             broken_links,
             status_counts,
             backlinks_for: backlinks_for.map(str::to_owned),
-            backlinks: backlinks_for
-                .map(|p| self.backlinks(p))
-                .transpose()?
-                .unwrap_or_default(),
+            backlinks,
         })
     }
 
@@ -1038,6 +1037,9 @@ pub fn recover_state_dir(dir: &Path) -> Result<EvidenceIndex> {
 
 /// Query recovered state; optionally compute backlinks for one path.
 pub fn query_state(dir: &Path, backlinks_for: Option<&str>) -> Result<QueryReport> {
+    if let Some(path) = backlinks_for {
+        validate_query_path(path)?;
+    }
     recover_state_dir(dir)?.query(backlinks_for)
 }
 

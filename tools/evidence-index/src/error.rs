@@ -168,6 +168,8 @@ pub enum Error {
     WriteOutput {
         source: io::Error,
         update: Option<(crate::UpdateMode, u64)>,
+        /// Generation selected during recovery, before any new publication.
+        backup: Option<BackupWarning>,
     },
 }
 

@@ -1362,6 +1362,7 @@ struct Diagnostic {
     role: Option<String>,
     generation: Option<u64>,
     publication: Option<String>,
+    backup_warning: Option<Box<Diagnostic>>,
 }
 
 fn diagnostic(output: &std::process::Output, status: i32) -> Diagnostic {
@@ -1475,24 +1476,28 @@ fn bad_arguments_and_untrusted_handoffs_do_not_echo_input() {
 }
 
 #[cfg(unix)]
-#[test]
-fn broken_stdout_after_update_does_not_undo_or_repeat_publication() {
+fn broken_stdout(operation: &str, state: &Path, root: &Path) -> Diagnostic {
     use std::os::fd::OwnedFd;
     use std::os::unix::net::UnixStream;
+    let (writer, reader) = UnixStream::pair().unwrap();
+    drop(reader);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_evidence-index"));
+    command.args([operation, "--state"]).arg(state);
+    if operation == "update" {
+        command.arg("--root").arg(root);
+    }
+    let output = command.stdout(OwnedFd::from(writer)).output().unwrap();
+    diagnostic(&output, 1)
+}
+
+#[cfg(unix)]
+#[test]
+fn broken_stdout_after_update_does_not_undo_or_repeat_publication() {
     let root = TempDir::new("PRIVATE-output");
     let state = TempDir::new("PRIVATE-state");
     base_fixture(root.path());
-    let (writer, reader) = UnixStream::pair().unwrap();
-    drop(reader);
-    let output = Command::new(env!("CARGO_BIN_EXE_evidence-index"))
-        .args(["update", "--root"])
-        .arg(root.path())
-        .arg("--state")
-        .arg(state.path())
-        .stdout(OwnedFd::from(writer))
-        .output()
-        .unwrap();
-    let error = diagnostic(&output, 1);
+    let error = broken_stdout("update", state.path(), root.path());
+    assert!(error.backup_warning.is_none());
     assert_eq!(error.stage, "write_output");
     assert_eq!(error.publication.as_deref(), Some("published"));
     assert_eq!(error.generation, Some(1));
@@ -1558,4 +1563,107 @@ fn successful_scan_omits_absolute_root_and_query_rejects_non_index_paths() {
         let report = diagnostic(&command.output().unwrap(), 2);
         assert_eq!(report.code, "invalid_query_path");
     }
+}
+
+#[test]
+fn query_arguments_take_precedence_over_recovery() {
+    let fixture = TempDir::new("PRIVATE-query");
+    let root = fixture.path();
+    base_fixture(root);
+    let valid = root.join("valid");
+    update_state_dir(&valid, root).unwrap();
+    write(root, "truncated/index.bin", "bad");
+
+    for (state, failure) in [
+        ("missing", Some("state_missing")),
+        ("valid", None),
+        ("truncated", Some("truncated")),
+    ] {
+        let state = root.join(state);
+        let query = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_evidence-index"))
+                .args(["query", "--state"])
+                .arg(&state)
+                .args(args)
+                .output()
+                .unwrap()
+        };
+
+        for (args, code) in [
+            (&["--backlinks", "../PRIVATE"][..], "invalid_query_path"),
+            (&["--backlinks", "docs/../PRIVATE.md"], "invalid_query_path"),
+            (&["--backlinks"], "missing_value"),
+            (&["PRIVATE"], "unexpected_argument"),
+        ] {
+            let issue = diagnostic(&query(args), 2);
+            assert_eq!(issue.code, code);
+            assert_eq!(issue.stage, "arguments");
+            assert_eq!(issue.action, "check_usage");
+        }
+        assert!(matches!(
+            evidence_index::query_state(&state, Some("../PRIVATE")),
+            Err(Error::InvalidQueryPath)
+        ));
+
+        let result = query(&["--backlinks", "docs/b.md"]);
+        if let Some(code) = failure {
+            assert_eq!(diagnostic(&result, 1).code, code);
+        } else {
+            assert!(result.status.success() && result.stderr.is_empty());
+            #[derive(serde::Deserialize)]
+            struct Answer {
+                backlinks: Vec<String>,
+            }
+            let answer: Answer = meros_proto::read_object(&result.stdout[..], 2048).unwrap();
+            assert_eq!(answer.backlinks, ["docs/a.md"]);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn output_failure_keeps_the_backup_generation_separate_from_the_publication() {
+    let repo = TempDir::new("PRIVATE-recovery");
+    let root = repo.path();
+    let state = root.join("state");
+    for title in ["# PRIVATE first", "# PRIVATE second"] {
+        write(root, "docs/a.md", title);
+        update_state_dir(&state, root).unwrap();
+    }
+    let backup = fs::read(state.join("index.bin.bak")).unwrap();
+    fs::write(state.join("index.bin"), b"PRIVATE").unwrap();
+    write(root, "docs/a.md", "# PRIVATE replacement");
+    for op in ["recover", "query", "export", "update"] {
+        let error = broken_stdout(op, &state, root);
+        // A buffered graph may reach the destination only on flush.
+        if op == "export" {
+            assert!(matches!(error.code.as_str(), "output_io" | "flush_output"));
+        } else {
+            assert_eq!(error.code, "output_io");
+        }
+        assert_eq!(error.stage, "write_output");
+        let warning = error.backup_warning.unwrap();
+        assert_eq!(warning.outcome, "warning");
+        assert_eq!(warning.code, "truncated");
+        assert_eq!(warning.stage, "recover");
+        assert_eq!(warning.action, "verify_backup");
+        assert_eq!(warning.file.as_deref(), Some("primary"));
+        assert_eq!(warning.offset, Some(7));
+        assert_eq!(warning.generation, Some(1));
+        if op == "update" {
+            assert_eq!(error.publication.as_deref(), Some("published"));
+            assert_eq!(error.generation, Some(2));
+            assert_eq!(error.action, "recover_and_compare");
+        } else {
+            assert!(error.publication.is_none() && error.generation.is_none());
+        }
+    }
+    let recovered = recover_state_dir(&state).unwrap();
+    assert_eq!(recovered.generation(), 2);
+    assert!(recovered.backup_warning().is_none());
+    assert_eq!(
+        recovered.documents().unwrap()["docs/a.md"].title,
+        "PRIVATE replacement"
+    );
+    assert_eq!(fs::read(state.join("index.bin.bak")).unwrap(), backup);
 }

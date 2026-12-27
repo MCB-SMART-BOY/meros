@@ -33,6 +33,8 @@ pub(super) struct Diagnostic {
     generation: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     secondary: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backup_warning: Option<Box<Diagnostic>>,
 }
 
 fn format_code(issue: FormatIssue) -> &'static str {
@@ -287,7 +289,12 @@ impl Diagnostic {
                 };
                 (code, "validate_graph", "check_delivery")
             }
-            Error::WriteOutput { source, update } => {
+            Error::WriteOutput {
+                source,
+                update,
+                backup,
+            } => {
+                d.backup_warning = backup.map(Self::backup).map(Box::new);
                 let code = match json_cause(source) {
                     Some(JsonError::OutputLimit { .. }) => "output_limit",
                     Some(JsonError::Encode(_)) => "encode_output",
