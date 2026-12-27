@@ -102,6 +102,8 @@ The library has no dependencies. It uses `no_std` with `alloc` and requires an a
 - `plan_changes` avoids comparing a full declaration. General repairs visit affected descendants. Replacing a full row can be cheaper when clearing many dependencies. `reordered()` bounds the replaced interval and may include unchanged positions.
 - In an ascending order, leaf insertion can locate its position by binary search. Insertion and removal can still shift and reindex a suffix. Sorted successor vectors can also shift.
 
+## Conformance checks
+
 From the Meros repository root, run `cargo xtask smoke dag-edits` for the independent ordering checks and `cargo xtask bench topology` for the [comparison](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/engineering/performance-matrix.md#dag-topology). From the unpacked crate, run `cargo test --locked`.
 
 **Meros DAG utility 1.0** · `dag.ordered` · [API](https://docs.rs/meros-dag/0.2.0/meros_dag/) · [Changelog](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/mechanisms/meros-dag/CHANGELOG.md). This utility is outside the frozen Core contract.
