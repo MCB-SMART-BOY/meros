@@ -1,6 +1,6 @@
 use meros::{
     BindError, Links, MerosError, Multiplicity::ZeroOrMore, ObjectId, ObjectMap, Objects,
-    Provenance::Declared, RoleTarget::Any, Store, put, query::Query,
+    Provenance::Declared, RoleTarget::Any, Store, StrictEdgeError, put, query::Query,
 };
 
 const NOTES: Objects<String> = Objects::new("note");
@@ -121,11 +121,14 @@ fn id_from_another_generation_cannot_steal_a_binding() -> Result<(), MerosError>
 }
 
 #[test]
-fn strict_reads_visit_all_instances_including_unbound_sources() -> Result<(), MerosError> {
+fn strict_reads_visit_all_instances_including_unbound_sources() -> Result<(), StrictEdgeError> {
     let mut db = Store::new();
     assert!(matches!(
         LINKS.strict_edges(&db),
-        Err(MerosError::SchemaNotFound(_))
+        Err(StrictEdgeError {
+            relation: None,
+            source: MerosError::SchemaNotFound(_)
+        })
     ));
     db.register_schema(
         "links",
@@ -138,11 +141,17 @@ fn strict_reads_visit_all_instances_including_unbound_sources() -> Result<(), Me
     assert!(LINKS.strict_edges(&db)?.is_empty());
     assert!(matches!(
         Links::new("links", "typo", "to").strict_edges(&db),
-        Err(MerosError::UnknownRole { .. })
+        Err(StrictEdgeError {
+            relation: None,
+            source: MerosError::UnknownRole { .. }
+        })
     ));
     assert!(matches!(
         Links::new("links", "to", "to").strict_edges(&db),
-        Err(MerosError::DuplicateRole { .. })
+        Err(StrictEdgeError {
+            relation: None,
+            source: MerosError::DuplicateRole { .. }
+        })
     ));
     let a = db.create_scope([], Declared)?.object_id();
     let b = db.create_scope([], Declared)?.object_id();
@@ -159,21 +168,24 @@ fn strict_reads_visit_all_instances_including_unbound_sources() -> Result<(), Me
         let bad = db.insert_relation("links", &[(present, a)], Declared)?;
         assert_eq!(
             LINKS.strict_edges(&db),
-            Err(MerosError::MissingRole {
-                schema: "links".into(),
-                role: missing.into()
+            Err(StrictEdgeError {
+                relation: Some(bad.object_id()),
+                source: MerosError::MissingRole {
+                    schema: "links".into(),
+                    role: missing.into()
+                }
             })
         );
         db.remove(bad.object_id())?;
     }
     let bad = db.insert_relation("links", &[("from", a), ("to", b), ("via", b)], Declared)?;
     assert!(
-        matches!(LINKS.strict_edges(&db), Err(MerosError::UnknownRole { role, .. }) if role=="via")
+        matches!(LINKS.strict_edges(&db), Err(StrictEdgeError {relation: Some(id), source: MerosError::UnknownRole { role, .. }}) if id == bad.object_id() && role == "via")
     );
     db.remove(bad.object_id())?;
-    db.insert_relation("links", &[("from", a), ("to", b), ("to", a)], Declared)?;
+    let bad = db.insert_relation("links", &[("from", a), ("to", b), ("to", a)], Declared)?;
     assert!(
-        matches!(LINKS.strict_edges(&db), Err(MerosError::MultiplicityViolation { role, expected: meros::Multiplicity::ExactlyOne, actual:2, .. }) if role=="to")
+        matches!(LINKS.strict_edges(&db), Err(StrictEdgeError {relation:Some(id), source: MerosError::MultiplicityViolation { role, expected: meros::Multiplicity::ExactlyOne, actual:2, .. }}) if id == bad.object_id() && role == "to")
     );
     Ok(())
 }
@@ -247,5 +259,38 @@ fn rolling_back_a_removal_cannot_unbind_or_duplicate_the_live_object() -> Result
     assert_eq!(keys.key(a), Some(&"A"));
     assert_eq!(keys.key(b), Some(&"B"));
     assert_eq!(NOTES.iter(&db).count(), keys.len());
+    Ok(())
+}
+
+#[test]
+fn strict_reads_locate_an_invalid_relation_at_either_end() -> Result<(), MerosError> {
+    for invalid in [0, 999] {
+        let mut db = Store::new();
+        db.register_schema(
+            "links",
+            [("from", Any, ZeroOrMore), ("to", Any, ZeroOrMore)],
+        )?;
+        let node = db.create_scope([], Declared)?.object_id();
+        let mut expected = None;
+        for row in 0..1000 {
+            if row == invalid {
+                expected = Some(
+                    db.insert_relation("links", &[("from", node)], Declared)?
+                        .object_id(),
+                );
+            } else {
+                LINKS.insert(&mut db, node, node, Declared)?;
+            }
+        }
+        let err = LINKS.strict_edges(&db).unwrap_err();
+        assert_eq!(err.relation, expected);
+        assert_eq!(
+            std::error::Error::source(&err)
+                .unwrap()
+                .downcast_ref::<MerosError>(),
+            Some(&err.source)
+        );
+        assert!(matches!(err.source, MerosError::MissingRole { role, .. } if role == "to"));
+    }
     Ok(())
 }

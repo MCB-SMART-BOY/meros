@@ -5,6 +5,46 @@ use crate::{
     Store, StoreRead, StoreWrite, TransactionWrite, relations::BinaryRelation, relations::Edge,
 };
 use alloc::vec::Vec;
+use core::{error::Error, fmt};
+
+/// A strict import failed before returning any edges.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StrictEdgeError {
+    /// The first offending instance, or None for a schema or scan setup error.
+    pub relation: Option<ObjectId>,
+    /// The original error, including the affected role when available.
+    pub source: MerosError,
+}
+
+impl From<MerosError> for StrictEdgeError {
+    fn from(source: MerosError) -> Self {
+        Self {
+            relation: None,
+            source,
+        }
+    }
+}
+
+impl fmt::Display for StrictEdgeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.relation {
+            Some(id) => write!(f, "cannot read relation {id} as a binary edge"),
+            None => f.write_str("cannot start a strict edge scan"),
+        }
+    }
+}
+
+impl fmt::Debug for StrictEdgeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl Error for StrictEdgeError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.source)
+    }
+}
 
 /// A borrowed description of two roles, independent of any particular store.
 ///
@@ -163,7 +203,8 @@ impl<'a> Links<'a> {
     /// Use this for a complete import or audit. For a point read see
     /// [`Self::endpoints`]. For indexed one-sided lookups on trusted data see
     /// [`Self::sources`] and [`Self::targets`].
-    pub fn strict_edges(self, store: &impl StoreRead) -> Result<Vec<Edge>, MerosError> {
+    /// The first row error carries its identity in [`StrictEdgeError::relation`].
+    pub fn strict_edges(self, store: &impl StoreRead) -> Result<Vec<Edge>, StrictEdgeError> {
         let schema = store
             .schema(self.schema)
             .ok_or_else(|| MerosError::SchemaNotFound(self.schema.into()))?;
@@ -171,7 +212,8 @@ impl<'a> Links<'a> {
             return Err(MerosError::DuplicateRole {
                 schema: self.schema.into(),
                 role: self.source.into(),
-            });
+            }
+            .into());
         }
         let unknown = |name: &str| MerosError::UnknownRole {
             schema: self.schema.into(),
@@ -179,7 +221,7 @@ impl<'a> Links<'a> {
         };
         for name in [self.source, self.target] {
             if !schema.roles().iter().any(|r| r.name() == name) {
-                return Err(unknown(name));
+                return Err(unknown(name).into());
             }
         }
         let required = |role: &str, value: Option<ObjectId>, count| match value {
@@ -195,25 +237,31 @@ impl<'a> Links<'a> {
                 actual: count,
             }),
         };
+        let read = |relation| {
+            let mut ends = [(None, 0); 2];
+            for (role, id) in store.bindings_of(relation)? {
+                let (value, count) = if role == self.source {
+                    &mut ends[0]
+                } else if role == self.target {
+                    &mut ends[1]
+                } else {
+                    return Err(unknown(role));
+                };
+                *value = Some(id);
+                *count += 1;
+            }
+            Ok(Edge {
+                relation,
+                source: required(self.source, ends[0].0, ends[0].1)?,
+                target: required(self.target, ends[1].0, ends[1].1)?,
+            })
+        };
         store
             .relations_of(self.schema)?
             .map(|relation| {
-                let mut ends = [(None, 0); 2];
-                for (role, id) in store.bindings_of(relation)? {
-                    let (value, count) = if role == self.source {
-                        &mut ends[0]
-                    } else if role == self.target {
-                        &mut ends[1]
-                    } else {
-                        return Err(unknown(role));
-                    };
-                    *value = Some(id);
-                    *count += 1;
-                }
-                Ok(Edge {
-                    relation,
-                    source: required(self.source, ends[0].0, ends[0].1)?,
-                    target: required(self.target, ends[1].0, ends[1].1)?,
+                read(relation).map_err(|source| StrictEdgeError {
+                    relation: Some(relation),
+                    source,
                 })
             })
             .collect()

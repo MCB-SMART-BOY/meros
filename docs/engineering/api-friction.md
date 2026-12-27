@@ -22,9 +22,9 @@
 [完整示例](../../crates/meros/examples/keyed.rs)在一次事务中写入两个文件和一条引用。业务键 A、B 在导入前就已存在，文件名可以更新。程序可以按键查编号，也可以从关系两端查回业务键。
 
 ```rust
-use meros::{Links, MerosError, ObjectMap, Objects, Provenance::Declared, Store};
+use meros::{Links, ObjectMap, Objects, Provenance::Declared, Store};
 
-fn main() -> Result<(), MerosError> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut db = Store::new();
     let files = Objects::<String>::new("file");
     files.register(&mut db)?;
@@ -98,7 +98,7 @@ fn main() -> Result<(), MerosError> {
 
 公开的任务图读取入口允许传入调用方建的 Store。对照时构造一条只有来源、没有目标的依赖。旧版拒绝它。直接改用 `targets` 却得到了空列表，因为这个查询只返回实际绑定的目标。把结果当作前置任务列表会掩盖无效记录。
 
-在 0.7.1 中，适配器先按来源找记录，再用 `endpoints` 读两端。这解决了缺目标的问题，却漏掉了缺来源的记录。构造只有目标的依赖时，旧程序把它读成了空图。现在导入时对整个关系调用 `links.strict_edges(store)?`，缺少任一端、同一角色有多个值、实际绑定了第三个角色都会失败。它检查声明中是否存在这两个角色，然后检查每条记录。即使声明允许省略角色，实际记录也须完整。平行记录和自引用各自保留编号，应用自行判定能否接受。
+在 0.7.1 中，适配器先按来源找记录，再用 `endpoints` 读两端。这解决了缺目标的问题，却漏掉了缺来源的记录。构造只有目标的依赖时，旧程序把它读成了空图。现在导入时对整个关系调用 `links.strict_edges(store)?`，缺少任一端、同一角色有多个值、实际绑定了第三个角色都会失败。它先检查声明中是否存在这两个角色，然后检查每条记录。读取失败时，`StrictEdgeError::relation` 直接给出首条出错记录的编号，声明或启动扫描失败时为 `None`。`source` 保留底层原因。即使声明允许省略角色，实际记录也须完整。平行记录和自引用各自保留编号，应用自行判定能否接受。
 
 检查一个已知编号仍用 `endpoints`，它接受颠倒的绑定顺序，形状不匹配或属于其他关系时返回 `None`。不存在的编号和非关系对象仍返回原始错误。已验证的数据可用 `targets` 做定向查询。见[单条记录测试](../../crates/meros/tests/shared_store.rs)和[整批读取测试](../../crates/meros/tests/keyed_objects.rs)。
 

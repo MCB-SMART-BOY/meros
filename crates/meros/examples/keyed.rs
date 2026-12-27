@@ -1,6 +1,6 @@
-use meros::{Links, MerosError, ObjectMap, Objects, Provenance::Declared, Store};
+use meros::{Links, ObjectMap, Objects, Provenance::Declared, Store};
 
-fn main() -> Result<(), MerosError> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut db = Store::new();
     let files = Objects::<String>::new("file");
     files.register(&mut db)?;

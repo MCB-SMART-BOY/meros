@@ -53,7 +53,7 @@ Use `Objects<T>` to share a type declaration across registration, relation roles
 
 For a one-to-one mapping, [the keyed example](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.6/crates/meros/examples/keyed.rs) stages objects and a link in one `ObjectMap::commit`. Keep each directory with a single store generation. Use the supplied keys for mapped insertions and deletions. Rebuild the map on recovery.
 
-For an import, `links.strict_edges(&db)?` checks every instance, including those missing a source. Parallel instances keep their identities. Use `Query::scopes_containing` for direct membership and `reachable` for recursive membership.
+For an import, `links.strict_edges(&db)?` checks every instance, including those missing a source. Parallel instances keep their identities. On failure, `StrictEdgeError::relation` identifies the first invalid row. It is `None` if the scan could not start. Match `source` for the original `MerosError`. Use `Query::scopes_containing` for direct membership and `reachable` for recursive membership.
 
 A file can belong to both a team and a review group. Removing the file from the review group changes only that membership. The [shared membership tests](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.6/crates/meros/tests/shared_membership.rs) keep the same file ID, business key and explicit management relation. An indirect path through the team can still reach the file.
 

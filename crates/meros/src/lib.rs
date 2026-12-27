@@ -79,7 +79,7 @@ mod model;
 pub use model::{Model, ModelError, SchemaMismatch};
 mod object_map;
 mod objects;
-pub use links::Links;
+pub use links::{Links, StrictEdgeError};
 pub use object_map::{BindError, ObjectMap, PendingKeys};
 pub use objects::{Objects, put};
 mod window;
