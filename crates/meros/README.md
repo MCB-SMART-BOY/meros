@@ -6,19 +6,17 @@ Record a citation once and look it up as an outgoing link or a backlink. Each ci
 
 Add `meros` for the application API. It uses [libmeros](https://crates.io/crates/libmeros) directly. Values from the same resolved version of `libmeros` work here without conversion.
 
-## Development checkout
-
-For the unreleased 0.5.0 API, check out the matching Meros and libmeros 0.2.0 sources in sibling directories named `meros` and `libmeros`. In `meros`, run `cargo +stable metadata --locked --format-version 1` and `cargo +stable xtask quick`. A downstream project beside them can use `meros = { path = "../meros/crates/meros", version = "0.5.0" }`.
-
-## Installation of the 0.4.6 release
+## Installation
 
 ```sh
-cargo add meros@0.4.6
+cargo add meros@0.5.0
 ```
+
+Upgrading from 0.4? [Review the new error types](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/releases/v0.5.md). The [review example](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/review.rs) shows how an application can check what a person approved before recording a suggested dependency. A changed proposal stays pending.
 
 ## Reopening a store
 
-The [snapshot example](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.6/crates/meros/examples/recover.rs) declares the file codec and a binary relation once. Use `model.bound(id)`, `model.export(&db)` and `model.recover(&bytes, &id)` to check those declarations on both sides of a CSR round trip. For an in-memory model, use `objects` and `store` without codecs.
+The [snapshot example](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/recover.rs) declares the file codec and a binary relation once. Use `model.bound(id)`, `model.export(&db)` and `model.recover(&bytes, &id)` to check those declarations on both sides of a CSR round trip. For an in-memory model, use `objects` and `store` without codecs.
 
 Rebuild a local directory with `files.index_by(&db, String::clone)?`. Conflicting keys report both local IDs. Choose stable application keys and resolve conflicts before combining independent copies.
 
@@ -45,7 +43,7 @@ fn main() -> Result<(), MerosError> {
 }
 ```
 
-[`Links`](https://docs.rs/meros/0.4.6/meros/struct.Links.html) holds the schema name and two role names. Use `insert_in` inside a transaction. Use `register_roles` for explicit constraints such as `RoleTarget::AnyRelation`. Optional or repeated roles and three or more roles use `Store::register_schema`.
+[`Links`](https://docs.rs/meros/0.5.0/meros/struct.Links.html) holds the schema name and two role names. Use `insert_in` inside a transaction. Use `register_roles` for explicit constraints such as `RoleTarget::AnyRelation`. Optional or repeated roles and three or more roles use `Store::register_schema`.
 
 If you already have the relation ID, `cites.endpoints(&db, id)?` reads exactly one pair in source-to-target order. It returns `None` for a different schema or a missing, repeated or unexpected binding. An unknown ID or a non-relation is an error. Use `cites.strict_edges(&db)?` to catch missing sources as well as missing targets. A normal `targets` query yields no pair for an unbound target.
 
@@ -55,13 +53,13 @@ For an import, use `cites.schema()` and `cites.bindings(from_key, to_key)` to as
 
 Use `Objects<T>` to share a type declaration across registration, relation roles, typed iteration and snapshot codecs. Use `put(tx, optional_id, value, origin)` when you already know which ID to update.
 
-For a one-to-one mapping, [the keyed example](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.6/crates/meros/examples/keyed.rs) stages objects and a link in one `ObjectMap::commit`. Keep each directory with a single store generation. Use the supplied keys for mapped insertions and deletions. Rebuild the map on recovery.
+For a one-to-one mapping, [the keyed example](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/keyed.rs) stages objects and a link in one `ObjectMap::commit`. Keep each directory with a single store generation. Use the supplied keys for mapped insertions and deletions. Rebuild the map on recovery.
 
 For an import, `links.strict_edges(&db)?` checks every instance, including those missing a source. Parallel instances keep their identities. On failure, `StrictEdgeError::relation` identifies the first invalid row. It is `None` if the scan could not start. Match `source` for the original `MerosError`. Use `Query::scopes_containing` for direct membership and `reachable` for recursive membership.
 
-A file can belong to both a team and a review group. Removing the file from the review group changes only that membership. The [shared membership tests](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.6/crates/meros/tests/shared_membership.rs) keep the same file ID, business key and explicit management relation. An indirect path through the team can still reach the file.
+A file can belong to both a team and a review group. Removing the file from the review group changes only that membership. The [shared membership tests](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/tests/shared_membership.rs) keep the same file ID, business key and explicit management relation. An indirect path through the team can still reach the file.
 
-The [shift handoff example](https://github.com/MCB-SMART-BOY/meros/blob/v0.4.6/crates/meros/examples/shift_handoff.rs) keeps a personal subscription active when an on-call subscription to the same device ends. It checks the previous relation ID and roster in the transaction that applies the change.
+The [shift handoff example](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/shift_handoff.rs) keeps a personal subscription active when an on-call subscription to the same device ends. It checks the previous relation ID and roster in the transaction that applies the change.
 
 ## Using the library without the standard library
 
@@ -116,8 +114,8 @@ This crate implements **Meros Facade 1.0**, profile `facade.default`. Its [direc
 ## Resource, concurrency and recovery boundaries
 
 - The default `Store` and `DefaultMerosCore` cannot be shared by reference across threads (`!Sync`). Each owner processes jobs serially. Independent owners may run concurrently, with no atomic commit across owners.
-- State lives in memory. To keep it after exit, `BoundStore` can export and recover a complete snapshot in the [CSR v1 format](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/csr.rs) tied to a fixed `StoreId`. Scopes whose members are computed by Rust functions cannot be exported. Applications handle file publication and crash recovery.
-- [Transitive derivation](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/transitive.rs) can store indirect dependencies together with the IDs of the links that first produced them. Deleting an input does not retract the conclusion or its history. Budget space for both.
+- State lives in memory. To keep it after exit, `BoundStore` can export and recover a complete snapshot in the [CSR v1 format](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/csr.rs) tied to a fixed `StoreId`. Scopes whose members are computed by Rust functions cannot be exported. Applications handle file publication and crash recovery.
+- [Transitive derivation](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/transitive.rs) can store indirect dependencies together with the IDs of the links that first produced them. Deleting an input does not retract the conclusion or its history. Budget space for both.
 - The [project roadmap](../../docs/roadmap.md) distinguishes current features from proposed ones.
 
 ## Documentation and contributing

@@ -1,6 +1,6 @@
 # Changelog — meros
 
-## 0.5.0 (unreleased)
+## 0.5.0
 
 - Removed the generic `meros::error` string wrappers. Keep file positions in your application and use `map_err` to retain the underlying error.
 - `Links::strict_edges` returns `StrictEdgeError`. Inspect `relation` for the first failing row and `source` for the original `MerosError`. Errors before the first row carry no ID.

@@ -6,6 +6,19 @@ If you want to try Meros first, follow the [getting-started guide (Chinese)](../
 
 **Program boundaries.** These specifications govern Core and interchangeable library components. Two programs can agree to exchange a projection without sharing a Store. The [Compose guide](../docs/guides/compose.md) uses application output. [Meros Proto](../docs/proposals/meros-proto.md) is a proposal with a separate [interoperability exercise](../docs/proposals/proto-trial.md). It adds no module standard, public wire format or Core conformance requirement.
 
+## Trace an application decision to a contract
+
+In the [review example](../crates/meros/examples/review.rs), a person sees a suggested dependency. The application compares the current proposal to that decision. A changed proposal must stay pending under this application policy.
+
+| What the application needs | Where to check the underlying guarantee |
+| --- | --- |
+| Read the pending suggestion inside the transaction | [Transaction reads](transaction-read-consistency.md) and [direct membership](scope-semantics.md) |
+| Keep removal from the queue and insertion of the approved relation together | [Commit and rollback](transaction/standard.md) |
+| Tell two links with identical endpoints apart | [Relation identity](relation-semantics.md) |
+| Decide who may approve a change, or schedule an external action | Application policy. A Store commit cannot establish either one. |
+
+See the [0.5 migration guide](../docs/releases/v0.5.md) for Rust error variants and their locations. A package version and a specification version have different meanings.
+
 ## Which file answers my question?
 
 These eight files sit alongside this index in `specs/`. They are the original **frozen Core specifications**: moving code between packages does not change the rules they define.
