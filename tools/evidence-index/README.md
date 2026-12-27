@@ -148,6 +148,8 @@ Arch Linux 的 AUR 软件包 `meros-evidence-index` 安装的命令名是 `evide
 
 **先看退出码，再决定能否使用标准输出。** 成功为 0，运行失败为 1，参数错误为 2。六个命令统一在标准错误写一行 JSON 诊断。失败时 `outcome` 为 `error`，校验失败时标准输出为空。写出失败可能留下部分数据，丢弃这次输出。旧版读取标准输出错误或解析 `message` 的程序应改读标准错误的 `code`、`stage`、`action`。
 
+`query` 和 `read` 在读取状态或标准输入前检查 `--backlinks`。目标必须是 `docs/` 或 `specs/` 下的根相对 Markdown 路径。路径越界时退出码为 2，诊断是 `invalid_query_path`。合法路径即使尚未收录也能查询。
+
 例如下列诊断指向第一篇文档中第 11 个字节。修正文件编码后再更新。
 
 ```json
@@ -163,7 +165,7 @@ Arch Linux 的 AUR 软件包 `meros-evidence-index` 安装的命令名是 `evide
 | `invalid_json`、`invalid_snapshot`、`missing_target`、`wrong_target_kind` | 检查整份交付。图错误可带原记录的 0 基 `record_index` 与预定义 `role`，无须从文字猜测 |
 | `action=recover_and_compare` | 先 `recover` 并用 `query --root` 核对代次和差异。禁止根据失败退出码自动重发更新 |
 
-使用备份成功时，标准输出仍是业务结果，标准错误另报 `outcome=warning`、`action=verify_backup` 和备份的 `generation`。若本次还发布了增量，业务结果会给出新的代次。目录同步失败时 `publication=visible_sync_failed` 表示换名已成功，掉电后的持久性未知。更新成功后写标准输出失败时，`publication=published` 或 `unchanged` 与 `generation` 分别说明已发布或无需写入。
+使用备份成功时，标准输出仍是业务结果，标准错误另报 `outcome=warning`、`action=verify_backup` 和备份的 `generation`。若本次还发布了增量，业务结果会给出新的代次。回退后输出失败时，唯一一条错误诊断中的 `backup_warning` 保留这份告警。`backup_warning.generation` 是恢复时选中的备份代次，外层 `generation` 是本次更新的结果代次。目录同步失败时 `publication=visible_sync_failed` 表示换名已成功，掉电后的持久性未知。更新成功后写标准输出失败时，`publication=published` 或 `unchanged` 与 `generation` 分别说明已发布或无需写入。
 
 Rust 调用方直接匹配 [Error](src/error.rs)，通过 `std::error::Error::source` 取得原始 I/O、Meros、关系、编解码或图错误。`EvidenceIndex::backup_warning()`、`UpdateReport::backup` 和 `QueryReport::backup` 标明回退。只有获准访问输入的本机调用方才应读取路径与底层详情。[命令行诊断](src/diagnostic.rs)不回显路径、标题、正文、参数、内部编号或宿主错误文本。成功结果包含业务所需的路径与状态，交付前仍需确认读取权限。
 

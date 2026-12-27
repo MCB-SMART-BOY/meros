@@ -186,6 +186,7 @@ fn run(command: Command) -> evidence_index::Result<Option<BackupWarning>> {
             .map_err(|source| Error::WriteOutput {
                 source,
                 update: None,
+                backup: None,
             })?;
             return Ok(None);
         }
@@ -216,6 +217,9 @@ fn run(command: Command) -> evidence_index::Result<Option<BackupWarning>> {
             root,
             backlinks,
         } => {
+            if let Some(path) = &backlinks {
+                evidence_index::model::validate_query_path(path)?;
+            }
             let index = recover_state_dir(&state)?;
             let query = index.query(backlinks.as_deref())?;
             warning = query.backup;
@@ -230,7 +234,11 @@ fn run(command: Command) -> evidence_index::Result<Option<BackupWarning>> {
     let mut stdout = io::stdout().lock();
     writeln!(stdout, "{output}")
         .and_then(|()| stdout.flush())
-        .map_err(|source| Error::WriteOutput { source, update })?;
+        .map_err(|source| Error::WriteOutput {
+            source,
+            update,
+            backup: warning,
+        })?;
     Ok(warning)
 }
 

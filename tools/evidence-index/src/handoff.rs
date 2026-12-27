@@ -7,7 +7,10 @@ use std::path::Path;
 use meros_proto::{Delivery, Kind, Profile, Record, read_object, write_json};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, EvidenceIndex, HandoffIssue, Result, model::valid_index_path};
+use crate::{
+    Error, EvidenceIndex, HandoffIssue, Result,
+    model::{valid_index_path, validate_query_path},
+};
 
 pub const LIMIT: usize = 16 * 1024 * 1024;
 const PROFILE: Profile = Profile {
@@ -208,15 +211,14 @@ pub fn export(index: &EvidenceIndex, root: Option<&Path>, out: impl Write) -> Re
     write_json(out, &snapshot, LIMIT).map_err(|source| Error::WriteOutput {
         source,
         update: None,
+        backup: index.backup_warning(),
     })
 }
 
 /// Reconstruct a query solely from an exported index. Broken references to a
 /// missing target do not count as backlinks to an indexed document.
 pub fn read_backlinks(input: impl Read, path: &str) -> Result<Backlinks> {
-    if !valid_index_path(path) {
-        return Err(Error::InvalidQueryPath);
-    }
+    validate_query_path(path)?;
     let snapshot: Snapshot = read_object(input, LIMIT).map_err(Error::ReadHandoff)?;
     let incoming = snapshot.validate(Some(path))?;
     Ok(Backlinks {

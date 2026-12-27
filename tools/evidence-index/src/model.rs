@@ -432,6 +432,16 @@ pub(crate) fn valid_index_path(path: &str) -> bool {
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
+/// Check a backlinks argument without consulting a repository or snapshot.
+/// A well-formed target need not be present in the index.
+pub fn validate_query_path(path: &str) -> Result<()> {
+    if valid_index_path(path) {
+        Ok(())
+    } else {
+        Err(Error::InvalidQueryPath)
+    }
+}
+
 /// Resolve one raw Markdown link target relative to `source_path`.
 ///
 /// External URLs, anchors, non-`.md` targets, paths escaping the repository
