@@ -1293,6 +1293,69 @@ fn reports_identify_the_engine_and_the_store_separately() {
 }
 
 #[test]
+fn rollback_checks_ordered_triggers_without_fixing_the_plan_order() {
+    #[derive(Default)]
+    struct Batch<const PLANNED: bool, const REVERSE: bool>;
+
+    impl<const P: bool, const R: bool> CapabilityProvider for Batch<P, R> {
+        fn capability() -> Capability {
+            CustomDeriver::capability()
+        }
+    }
+    impl<const P: bool, const R: bool> Deriver for Batch<P, R> {
+        fn plan<T: DerivationRead + ?Sized>(
+            &self,
+            store: &T,
+        ) -> Result<DerivationPlan, MerosError> {
+            let mut products = CustomDeriver.plan(store)?.products().to_vec();
+            if products.len() == 2 {
+                // Write B→D before A→D. A→D can use A→C and C→D, or A→B and the new B→D.
+                products.sort_by_key(|p| std::cmp::Reverse(p.endpoints[0]));
+                if P {
+                    let ab = store
+                        .derivation_relations_of("conformance.derive")?
+                        .into_iter()
+                        .min()
+                        .unwrap();
+                    products[1].inputs =
+                        [DerivationInput::Existing(ab), DerivationInput::Planned(0)];
+                }
+                if R {
+                    products[1].inputs.reverse();
+                }
+            }
+            DerivationPlan::try_new(products)
+        }
+    }
+
+    fn exercise<S: TransactionalStore + Default + CapabilityProvider, const P: bool>() {
+        let valid = run_derivation_conformance::<S, Batch<P, false>>();
+        assert!(
+            valid.passed_all(&["derivation_plan_apply_and_rollback"]),
+            "{valid:?}"
+        );
+
+        let reversed = run_derivation_conformance::<S, Batch<P, true>>();
+        assert!(!reversed.is_success(), "{reversed:?}");
+        assert!(matches!(
+            reversed.failed[0]
+                .source()
+                .unwrap()
+                .downcast_ref::<MerosError>(),
+            Some(MerosError::InvalidDerivationPlan {
+                stage: DerivationStage::Closure,
+                product_index: Some(1),
+                reason: DerivationReason::DisconnectedInputs { .. },
+            })
+        ));
+    }
+    exercise::<Store, false>();
+    exercise::<SnapshotStore, false>();
+    exercise::<Store, true>();
+    exercise::<SnapshotStore, true>();
+}
+
+#[test]
 fn rollback_check_requires_a_successful_derivation_before_abort() {
     #[derive(Default)]
     struct FailsOnExtension;
