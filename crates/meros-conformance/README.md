@@ -1,51 +1,84 @@
 # meros-conformance
 
-Suppose one transaction creates a task, adds it to a group and links it to an owner. If the transaction fails, all three changes must disappear together. How do you check a new storage implementation without looking at its internals? This crate runs the same checks through the public Rust interfaces. Passing those checks is evidence of **conformance** to the behavior callers rely on.
+Two citations can point from the same note to the same article. A query engine that merges them by endpoint loses a citation. Use `meros-conformance` to exercise a replacement store, query engine, derivation engine or codec through its public Rust interfaces. The query suite checks that both incoming relation IDs survive.
 
-Add `meros-conformance` as a **development dependency** when implementing a replacement. Application code that just uses [meros](https://crates.io/crates/meros) does not need it. The 0.5 development version shares the traits and IDs of [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 0.2 with meros 0.5 and meros-core 0.6. Check out both repositories side by side as `meros/` and `libmeros/`. `SnapshotStore` is an independent test store that saves a copy for rollback instead of using the default store's undo log.
+## Test a query engine on two stores
 
-## Start with the behavior you need
+Add these development dependencies to your package's `Cargo.toml`. If your implementation already depends on `libmeros` 0.2, keep that dependency and add only `meros-conformance`.
 
-From the repository root, run `cargo xtask run conformance` for the composition suite or `cargo test --locked -p meros-conformance` for all crate tests. In [composition.rs](tests/composition.rs), find `memory_and_snapshot_stores_share_the_same_conformance_suite` to see the required checks for each component. Add `--test composition -- --nocapture` to the Cargo test command to see the reports. The [counter tests](tests/counters.rs) cover the last usable revision and object ID.
+```toml
+[dev-dependencies]
+libmeros = "0.2.0"
+meros-conformance = "0.5.0"
+```
 
-- For a store that supports all-or-nothing edits, start with `run_store_conformance::<YourStore>()`. Replace `YourStore` with your type. The suite uses `Default` to create an empty store and checks objects, link rules, groups, relations, origin tags and transactions. If the store also calculates group membership from a function, call `run_dynamic_scope_conformance` separately.
-- For a query engine with a capability declaration, use `run_declared_query_conformance`. For an engine that implements only `QueryEngine` and `Default`, `run_query_conformance` checks behavior and reports the omitted declaration check. Both verify that two relations with identical endpoints remain separate incoming results.
-- For transitive derivation, use `run_derivation_conformance`. It requires both `derivation.base` and `derivation.transitive`. The query and derivation suites check the selected engine. Run the Store suite separately for its backend.
-- For a snapshot format, `run_codec_conformance` supplies `SnapshotStore`. The codec must refuse export during a transaction, even after explicit rollback while the handle can still write. Once the handle is dropped, recovery must preserve the next ID and omit the temporary objects.
-- Also exercise the real entry point. For example, `core.objects_of_type(...)` calls the query engine selected by the builder. A direct store read would miss a wiring error.
-
-## Require coverage in CI
-
-Choose the required checks before running the suite. This example uses the same list for both stores.
+Save this as `tests/query_contract.rs`. Start with `IndexedQuery` so you can check the test setup before swapping in your implementation.
 
 ```rust
 use libmeros::composition::{IndexedQuery, Store};
 use meros_conformance::{SnapshotStore, run_declared_query_conformance};
 
-for report in [
-    run_declared_query_conformance::<Store, IndexedQuery>(),
-    run_declared_query_conformance::<SnapshotStore, IndexedQuery>(),
-] {
-    assert!(report.passed_all(&["query_contract_and_error_ordering"]), "{report:?}");
+#[test]
+fn query_contract() {
+    let required = ["query_contract_and_error_ordering"];
+    for report in [
+        run_declared_query_conformance::<Store, IndexedQuery>(),
+        run_declared_query_conformance::<SnapshotStore, IndexedQuery>(),
+    ] {
+        assert!(report.passed_all(&required), "{report:?}");
+        for skip in &report.skipped {
+            assert_eq!(skip.name, "query.indexed", "{report:?}");
+        }
+    }
 }
 ```
 
-The [report](src/report.rs) lists passing check names in `passed`. Its `implementation` label identifies the Rust type, standard, version, profiles and applicable backend. Keep the Cargo lockfile with your report for package versions.
+```sh
+cargo +stable test --test query_contract
+cargo +stable tree -i libmeros
+```
 
-When migrating from 0.4, read `failed[i].name` and `skipped[i].name` directly. Use `Skip::new(name, detail)` to record a separate check. Coverage compares the entire name, including any punctuation. You can reword the diagnostic freely.
+Both stores should pass. `IndexedQuery` declares `query.indexed`, so the report lists it as skipped. The test allows that one omission because a scan could return the same IDs. If your application requires index use, instrument the read path and verify it separately.
 
-- `SkipReason::Unverified` explains what still needs testing. `SkipReason::Capability` carries the first declaration error that prevented the check from running.
-- `FailureReason::Capability`, `Core` and `Codec` retain the original error through `std::error::Error::source`. `Mismatch` describes a violated expectation. Use the typed reason for decisions and `Display` for readers.
-- Core and codec errors may contain sensitive identifiers or payloads. The rendered report omits those sources. Inspect them only in an authorized context. Keep capability declarations and any details added by hand suitable for CI logs.
+Replace `IndexedQuery` in both calls with your type. It needs `Default`, `CapabilityProvider` with `query.base`, and `QueryEngine<S>` for each selected store. The 0.5.0 suite shares `libmeros` 0.2 types with `meros` 0.5 and `meros-core` 0.6. Check that your engine and the suite resolve the same `libmeros` package. Mixing registry and path copies can produce incompatible IDs and traits. For a working replacement, see [ScanQuery](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/benchmarks/meros-equivalent-control/examples/route_evidence/scan.rs).
 
-`is_success()` requires at least one pass, no failures and no check marked both passed and skipped. `passed_all` also requires a nonempty list and exactly one pass for every requested check. A missing required profile fails the suite and explains why its behavioral checks were skipped. Optional capabilities have separate evidence. For example, matching query results alone cannot establish whether the engine used an index.
+## Choose what to verify
 
-A replacement transaction implements `TransactionWrite::insert_derived_relation_at`. On a rejected witness, preserve the first error through later writes and commit. A batch supplies the zero-based product index. A direct write supplies `None`. Rollback removes temporary products and their lineage while keeping previously issued IDs consumed. The [compatibility matrix](../../docs/architecture/compatibility.md) lists the profiles each component needs.
+Each suite builds a fresh fixture. Use an empty, disposable store for `Default`. `SnapshotStore` is a test backend that saves a copy of its state for rollback. Running the same engine against it and the default `Store` can expose assumptions about one backend.
 
-## Standard and conformance
+| Component | Start with | Follow up in your integration |
+| --- | --- | --- |
+| Store | `run_store_conformance::<S>()` requires `store.base` and `store.transactional`. It checks identity, schemas, scopes, bindings, provenance and transactions. | Run `run_dynamic_scope_conformance::<S>()` if you support `scope.dynamic`. Test recovery with your actual persistence layer. |
+| Transaction | `run_transaction_conformance::<S>()` checks commit, rollback, the first write error and failed writes. | After a rejected write, check subsequent writes and commit return that first error. Verify rolled-back IDs stay consumed. |
+| Query | `run_declared_query_conformance::<S, Q>()` checks the declaration, result order, relation identity and error priority. | Exercise the builder-selected engine through `core.objects_of_type(...)`. A direct store read can bypass it. `run_query_conformance` checks behavior alone and skips `query.capability`. |
+| Derivation | `run_derivation_conformance::<S, D>()` requires `derivation.base` and `derivation.transitive`. It checks ordered inputs before applying a batch and rolls the batch back. | Compare closure on your own graphs. Check ordered paths in the plan, since stored lineage records input IDs as a set. |
+| Codec | `run_codec_conformance::<C>()` requires `codec.base` and uses `SnapshotStore` for round trips, invalid inputs and export during transactions. | Reopen a snapshot on your real backend. If you claim `codec.clone-import`, also check identity branching through `ModularBoundStore`. |
 
-[Meros Conformance Standard 1.0](../../specs/conformance/standard.md) · `conformance.store` · `conformance.module`
+## Decide what passes in CI
 
-The supported standard range is `^1.0`. The [crate version and dependencies](Cargo.toml) evolve independently. Related semantics include [object-model](../../specs/object-model.md) · [scope-semantics](../../specs/scope-semantics.md) · [relation-semantics](../../specs/relation-semantics.md) · [transaction-read-consistency](../../specs/transaction-read-consistency.md).
+Pick the required names **before** running the suite. Copy the relevant list from the [two-store test](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros-conformance/tests/composition.rs) in `memory_and_snapshot_stores_share_the_same_conformance_suite`. Building the list from `report.passed` would hide a missing check.
 
-[Public API](src/lib.rs) · [Conformance suites](src/lib.rs) · [Changelog](CHANGELOG.md) · [Documentation](../../docs/README.md) · [Contributing](../../CONTRIBUTING.md)
+- `is_success()` requires at least one pass, no failures and no pass with the same name as a skip. Unrelated skips are allowed.
+- `passed_all(&required)` also requires a nonempty list and exactly one pass per required name. Review `skipped` separately. Retain the selected checks, implementation label, feature set and lockfile with the result.
+- A pass covers the selected cases and configuration. Test the application path you ship, including failure recovery and any performance claims.
+
+## Migrate reports and transactions from 0.4
+
+`failed` and `skipped` now contain `Failure` and `Skip`. Compare their full `name` fields and match on `reason`. Use `Skip::new(name, detail)` to record a separate verification.
+
+| Reason | What to inspect |
+| --- | --- |
+| `FailureReason::Capability` | Fix the declared standard, version or required profiles. Blocked checks carry the first declaration error in `SkipReason::Capability`. |
+| `FailureReason::Core` or `Codec` | Inspect the operation and the original error via `std::error::Error::source` on the failure. A rejected batch can identify a zero-based product index. |
+| `FailureReason::Mismatch` | Compare the observed behavior with the named expectation. For a missing incoming relation, check whether the engine deduplicates endpoints instead of relation IDs. |
+| `SkipReason::Unverified` | Run the separate check if you rely on that capability. |
+
+Core and codec error sources may contain private payloads. Report formatting omits those sources. Keep implementation labels, capability declarations and custom diagnostics safe for CI logs.
+
+If you implement `TransactionWrite`, implement `insert_derived_relation_at` and preserve the supplied product position on rejection. A direct write has no batch position.
+
+## Run the bundled tests
+
+From the **Meros v0.5.0 source tree**, run `cargo +stable xtask run conformance` for composition tests or `cargo +stable test --locked -p meros-conformance` for the whole package. From an **extracted meros-conformance 0.5.0 crate**, run `cargo +stable test --locked` in the directory containing its `Cargo.toml`. The first build may need network access to fetch dependencies.
+
+[API reference](https://docs.rs/meros-conformance/0.5.0/meros_conformance/) · [Meros Conformance Standard 1.0](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/specs/conformance/standard.md) (`conformance.store`, `conformance.module`) · [Compatibility matrix](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/architecture/compatibility.md) · [Changelog](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros-conformance/CHANGELOG.md)
