@@ -34,7 +34,7 @@ use composition::{
     StoreId, TypeKey,
 };
 use composition::{CodecError, CodecObject, CodecRegistry, CodecState, CodecStateData, StateCodec};
-use composition::{DerivationRead, Deriver, Lineage, LineageRead};
+use composition::{DerivationInput, DerivationPlan, DerivationRead, Deriver, Lineage, LineageRead};
 use composition::{DynamicScopeWrite, ScopeRead, ScopeView};
 use composition::{ObjectKind, ObjectLookup, ObjectRead, TypeRegistry};
 use composition::{StoreRead, StoreWrite};
@@ -1057,6 +1057,57 @@ where
     Ok(())
 }
 
+const DERIVATION_SCHEMA: &str = "conformance.derive";
+
+// The extension fixture has exactly four facts. Check ordered paths here,
+// before the transaction converts each input pair to an unordered lineage.
+fn check_extension_witnesses(
+    plan: &DerivationPlan,
+    rule: &AlgebraicAnnotation,
+    facts: [(ObjectId, [ObjectId; 2]); 4],
+) -> Result<(), MerosError> {
+    for (index, product) in plan.products().iter().enumerate() {
+        let reject = |reason| MerosError::InvalidDerivationPlan {
+            stage: DerivationStage::Closure,
+            product_index: Some(index),
+            reason,
+        };
+        if product.schema_key.as_str() != DERIVATION_SCHEMA {
+            return Err(reject(DerivationReason::UnexpectedSchema {
+                schema: product.schema_key.clone(),
+            }));
+        }
+        let resolve = |input| match input {
+            DerivationInput::Existing(id) => facts
+                .iter()
+                .find_map(|&(fact, edge)| (fact == id).then_some(edge))
+                .ok_or_else(|| reject(DerivationReason::InvalidInput { id })),
+            DerivationInput::Planned(i) => plan.products()[..index]
+                .get(i)
+                .map(|earlier| earlier.endpoints)
+                .ok_or_else(|| reject(DerivationReason::ForwardReference { index: i })),
+        };
+        let [from, left_to] = resolve(product.inputs[0])?;
+        let [right_from, to] = resolve(product.inputs[1])?;
+        if &product.rule != rule {
+            return Err(reject(DerivationReason::RuleMismatch));
+        }
+        if left_to != right_from {
+            return Err(reject(DerivationReason::DisconnectedInputs {
+                left_to,
+                right_from,
+            }));
+        }
+        if product.endpoints != [from, to] {
+            return Err(reject(DerivationReason::EndpointMismatch {
+                expected: [from, to],
+                actual: product.endpoints,
+            }));
+        }
+    }
+    Ok(())
+}
+
 fn derivation_suite<S, D>() -> Result<(), FailureReason>
 where
     S: StoreWrite + TransactionalStore + Default,
@@ -1065,7 +1116,7 @@ where
     let (mut store, _) = setup::<S>()?;
     store
         .register_schema(
-            "conformance.derive",
+            DERIVATION_SCHEMA,
             [
                 ("src", RoleTarget::Any, Multiplicity::ExactlyOne),
                 ("dst", RoleTarget::Any, Multiplicity::ExactlyOne),
@@ -1077,7 +1128,7 @@ where
         r_to: "dst".into(),
     };
     store
-        .declare_algebra("conformance.derive", annotation.clone())
+        .declare_algebra(DERIVATION_SCHEMA, annotation.clone())
         .map_err(core_error("declare_algebra"))?;
     let a = store
         .insert(Item(1), Provenance::Declared)
@@ -1090,7 +1141,7 @@ where
         .map_err(core_error("insert"))?;
     let i1 = store
         .insert_relation(
-            "conformance.derive",
+            DERIVATION_SCHEMA,
             &[("src", a), ("dst", b)],
             Provenance::Declared,
         )
@@ -1098,7 +1149,7 @@ where
         .object_id();
     let i2 = store
         .insert_relation(
-            "conformance.derive",
+            DERIVATION_SCHEMA,
             &[("src", b), ("dst", c)],
             Provenance::Declared,
         )
@@ -1116,10 +1167,10 @@ where
             plan.len()
         )));
     };
-    if product.schema_key.as_str() != "conformance.derive"
+    if product.schema_key.as_str() != DERIVATION_SCHEMA
         || product.endpoints != [a, c]
         || product.rule != annotation
-        || product.inputs != [i1, i2].map(composition::DerivationInput::Existing)
+        || product.inputs != [i1, i2].map(DerivationInput::Existing)
     {
         return Err("expected a → c from the two original inputs in path order".into());
     }
@@ -1130,7 +1181,7 @@ where
         return Err("plan application must atomically advance revision once".into());
     }
     let products: Vec<ObjectId> = store
-        .relations_of("conformance.derive")
+        .relations_of(DERIVATION_SCHEMA)
         .map_err(core_error("relations_of"))?
         .filter(|id| store.provenance_of(*id) == Some(Provenance::Derived))
         .collect();
@@ -1162,23 +1213,29 @@ where
     let mut verified = false;
     let rollback = store.transaction(|tx| {
         let d = tx.insert(Item(4), Provenance::Declared)?;
-        tx.insert_relation(
-            "conformance.derive",
-            &[("src", c), ("dst", d)],
-            Provenance::Declared,
-        )?;
+        let i3 = tx
+            .insert_relation(
+                DERIVATION_SCHEMA,
+                &[("src", c), ("dst", d)],
+                Provenance::Declared,
+            )?
+            .object_id();
         let plan = D::default().plan(&*tx)?;
-        let pairs: BTreeSet<_> = plan
-            .products()
-            .iter()
-            .map(|product| product.endpoints)
-            .collect();
-        if plan.len() != 2 || pairs != BTreeSet::from([[a, d], [b, d]]) {
+        let [first, second] = plan.products() else {
+            return Err(abort.clone());
+        };
+        check_extension_witnesses(
+            &plan,
+            &annotation,
+            [(i1, [a, b]), (i2, [b, c]), (p, [a, c]), (i3, [c, d])],
+        )?;
+        let pairs = BTreeSet::from([first.endpoints, second.endpoints]);
+        if pairs != BTreeSet::from([[a, d], [b, d]]) {
             return Err(abort.clone());
         }
         let count = apply_derivation_plan(tx, &plan)?;
         applied_products = tx
-            .relations_of("conformance.derive")?
+            .relations_of(DERIVATION_SCHEMA)?
             .filter(|&id| id != p && tx.provenance_of(id) == Some(Provenance::Derived))
             .collect();
         verified = count == 2
