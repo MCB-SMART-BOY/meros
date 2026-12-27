@@ -1,6 +1,20 @@
-# evidence-index Validation and Measurement Record
+# evidence-index 验证与测量
 
-本页记录 `evidence-index` 的查询、增量更新和历史测量。工具命令见 [README](../README.md)。Meros 和应用的分工见 [API Friction](../../../docs/engineering/api-friction.md)。
+从[使用指南](../README.md)开始扫描，或[在临时目录重现一次中断](recovery.md)。要复核索引与从头导入是否一致，在完整的 Meros 源码根目录运行以下命令。
+
+```sh
+cargo +stable xtask run fmt-consumer lint-consumer evidence-index evidence-reference
+cargo +stable xtask docs
+```
+
+| 要复核的行为 | 对照方法 |
+| --- | --- |
+| 改名、删除和恢复后，反查结果是否正确 | [集成测试](../tests/evidence.rs)复制规范页面，每次编辑后重载索引，并和从头导入的文档、关系、断链及反向引用比较 |
+| 扫描和增量更新是否符合预期 | [普通 Rust 模型](../examples/plain_equivalence.rs)独立解析文档并计算路径对，比较首次导入、混合增删改和无变化三轮结果。检查数随输入变化 |
+| 主文件或输出流损坏时，调用方能知道什么 | [诊断检查](#diagnostic-checks)核对退出码、两条输出流和实际保存的文件 |
+| 修改一条链接花在哪里 | [分段测量](#full-update-stages)分别计时扫描、恢复、事务和落盘。[接口分析](../../../docs/engineering/api-friction.md)解释库与工具的分工 |
+
+下文保留各次实验的输入、构建条件和结果。历史版本的文件格式、依赖、行数和耗时只适用于标明的那次测量。
 
 ## Direct backlink changes
 
@@ -98,8 +112,8 @@
 
 ```sh
 cargo build --locked --release --manifest-path tools/evidence-index/Cargo.toml --example scale_probe
-probe=tools/evidence-index/target/release/examples/scale_probe
-"$probe" --stages --root . --cycles 30 --work-dir tools/evidence-index/target/disk-run-1
+probe="${CARGO_TARGET_DIR:-tools/evidence-index/target}/release/examples/scale_probe"
+"$probe" --stages --root . --cycles 30 --work-dir "${CARGO_TARGET_DIR:-tools/evidence-index/target}/disk-run-1"
 "$probe" --stages --synthetic 3000 --cycles 30
 "$probe" --root . --cycles 100
 ```
@@ -189,7 +203,7 @@ cargo run --locked --release --manifest-path tools/evidence-index/Cargo.toml --e
 
 The migration run covered 61 documents and 376 relations. All 466 plain Rust comparisons passed,
 including an add, edit, removal and no-op. The 100-cycle probe ended at generation 101 with zero
-broken links. The next published facade still needs its own run.
+broken links. These figures apply to the migration checkout.
 
 ## Plain Rust equivalent comparison
 
@@ -217,17 +231,11 @@ a crate or heavy default tests.
 
 ## Diagnostic checks
 
-Run `cargo xtask run fmt-consumer lint-consumer evidence-index evidence-reference` in
-the repository root with the sibling libmeros checkout. The independent model
-counts all seven adapter source files, including the delivery and diagnostic code.
-Its older line counts below describe the corresponding historical runs only.
+[集成测试](../tests/evidence.rs)直接匹配 Rust 错误变体，并将标准错误解析为 JSON。不存在、有效和截断的三份状态上，非法查询路径都应先返回参数错误。合法路径才会进入恢复。无效 UTF-8 输入应保留原有代次。
 
-The integration tests examine structured errors and decode stderr as an object.
-They verify that invalid UTF-8 leaves the saved generation intact, a broken
-output stream can follow a successful update, and a valid backup preserves the
-export format. State tests interrupt publication on either side of the rename
-and check the recovered directory, first failure and cleanup status. These tests
-do not simulate power loss. See the [CLI contract](../README.md#diagnostics-and-error-locations).
+在 Unix 上，测试还会关闭接收端，使输出失败。更新可能已经发布新代次，核验以读回的文件为准。若先从备份回退，再更新成功而输出失败，主诊断保留新代次，嵌套告警保留备份代次。详见[调用方的处置步骤](../README.md#diagnostics-and-error-locations)。
+
+[状态测试](../src/state.rs)在替换主文件前后分别注入中断，检查恢复结果、第一次失败和清理状态。它们没有模拟真实掉电。
 
 ## Earlier verification
 
@@ -252,9 +260,8 @@ resolves the current checkout's `meros` facade and its local Meros crates. The s
 
 ## Earlier real repository run metrics
 
-Release binary run against `/home/mcbomarchy/Projects/meros` on **2026-12-17** (HEAD `ed4ba84`
-plus the final working tree). State directory `/tmp/opencode/evidence-index-state-final2` (not
-committed). The run saw 53 documents, 316 in-scope links, 316 resolved, **0 broken links** (all
+Release binary run against the Meros checkout on **2026-12-17** (HEAD `ed4ba84`
+plus working-tree changes), using a temporary state directory. The run saw 53 documents, 316 in-scope links, 316 resolved, **0 broken links** (all
 links across `docs/` and `specs/` resolve).
 
 | Operation | Mode / result | Wall time | Max RSS |
