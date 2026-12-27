@@ -268,6 +268,33 @@ fn inventory(
     })
 }
 
+// Cargo and its child share stderr. Forward only bounded protocol fields,
+// never compiler output, the command line, paths or the child's raw sources.
+fn index_message(line: &[u8]) -> Option<serde_json::Value> {
+    let mut msg: serde_json::Value = read_object(line, 1024).ok()?;
+    let fields = msg.as_object_mut()?;
+    fields.retain(|key, value| match key.as_str() {
+        "outcome" => matches!(value.as_str(), Some("warning" | "error")),
+        "publication" => matches!(
+            value.as_str(),
+            Some("visible_sync_failed" | "published" | "unchanged")
+        ),
+        "stage" | "code" | "action" | "secondary" => value.as_str().is_some_and(|s| {
+            (1..=64).contains(&s.len())
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())
+        }),
+        "generation" | "offset" | "record_index" | "document_index" | "link_index" => {
+            value.is_u64()
+        }
+        _ => false,
+    });
+    ["outcome", "code", "stage", "action"]
+        .iter()
+        .all(|k| fields.contains_key(*k))
+        .then_some(msg)
+}
+
 fn invoke(tool: &str, args: &[&str]) -> Result<Vec<u8>> {
     let mut cmd = Command::new("cargo");
     cmd.args(["run", "--locked", "-q", "--manifest-path"]);
@@ -286,8 +313,17 @@ fn invoke(tool: &str, args: &[&str]) -> Result<Vec<u8>> {
         cmd.arg(format!("tools/{tool}/Cargo.toml"));
     }
     let output = cmd.arg("--").args(args).output()?;
+    if tool == "evidence-index" {
+        for message in output
+            .stderr
+            .split(|b| *b == b'\n')
+            .filter_map(index_message)
+        {
+            eprintln!("{tool}: {message}");
+        }
+    }
     if !output.status.success() {
-        return Err(format!("{tool} failed: {}", String::from_utf8_lossy(&output.stderr)).into());
+        return Err(format!("{tool} failed ({})", output.status).into());
     }
     Ok(output.stdout)
 }
@@ -488,6 +524,26 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_messages_preserve_visibility_and_warnings_without_raw_stderr() {
+        let log = br#"cargo local /private/SECRET
+{"outcome":"warning","stage":"recover","code":"primary_missing","action":"verify_backup","generation":7,"raw":"SECRET"}
+{"outcome":"error","stage":"write_output","action":"recover_and_compare","code":"flush_output","generation":8,"publication":"published","secondary":"cleanup_failed","file":"SECRET"}
+{"outcome":"error","code":"oops/SECRET","stage":"recover","action":"validate"}
+{"outcome":"warning","stage":"recover","code":"normal","code":"SECRET","action":"check_usage"}"#;
+        let events: Vec<_> = log
+            .split(|b| *b == b'\n')
+            .filter_map(index_message)
+            .collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["generation"], 7);
+        assert_eq!(events[0]["outcome"], "warning");
+        assert_eq!(events[1]["publication"], "published");
+        assert_eq!(events[1]["secondary"], "cleanup_failed");
+        assert_eq!(events[1]["generation"], 8);
+        assert!(!format!("{events:?}").contains("SECRET"));
+    }
 
     #[test]
     fn registry_modules_are_grouped_only_at_reviewed_boundaries() -> Result<()> {

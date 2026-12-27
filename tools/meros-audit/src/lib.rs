@@ -308,7 +308,7 @@ pub fn read_capture(input: impl Read) -> Result<Capture> {
     {
         return Err("expected a capture with named materials and receipts".into());
     }
-    Ok(serde_json::from_value(data)?)
+    Ok(serde_json::from_value(data).map_err(meros_proto::JsonError::Decode)?)
 }
 
 pub fn read_current(input: impl Read) -> Result<Basis> {
@@ -316,5 +316,5 @@ pub fn read_current(input: impl Read) -> Result<Basis> {
     if !named_basis(&data) {
         return Err("expected a current index and input versions".into());
     }
-    Ok(serde_json::from_value(data)?)
+    Ok(serde_json::from_value(data).map_err(meros_proto::JsonError::Decode)?)
 }

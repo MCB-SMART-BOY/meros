@@ -93,8 +93,10 @@ impl Guard {
         if !named_map(&inventory) || !named_map(&declarations) {
             return Err("expected named executable inventory and route declarations".into());
         }
-        let inventory: BTreeMap<String, Shape> = serde_json::from_value(inventory)?;
-        let mut routes: Routes = serde_json::from_value(declarations)?;
+        let inventory: BTreeMap<String, Shape> =
+            serde_json::from_value(inventory).map_err(meros_proto::JsonError::Decode)?;
+        let mut routes: Routes =
+            serde_json::from_value(declarations).map_err(meros_proto::JsonError::Decode)?;
         let mut unregistered = Vec::new();
         for id in inventory.keys() {
             if !routes.contains_key(id) {
@@ -187,7 +189,8 @@ pub fn trace_receipt(run: &str, input: &[u8]) -> Result<Receipt> {
     if !named_map(&data) {
         return Err("expected named probe rows".into());
     }
-    let probes: BTreeMap<String, Probe> = serde_json::from_value(data)?;
+    let probes: BTreeMap<String, Probe> =
+        serde_json::from_value(data).map_err(meros_proto::JsonError::Decode)?;
     let count = probes.len();
     let mut records: Vec<_> = WATCH
         .iter()

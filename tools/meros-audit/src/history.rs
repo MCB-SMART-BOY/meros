@@ -220,10 +220,12 @@ pub fn holdout(
     }
     let selection = Selection::guarded()?;
     let control = source_only(now)?;
-    let unreviewed: Cases = serde_json::from_value(control["unreviewed"].clone())?;
+    let unreviewed: Cases = serde_json::from_value(control["unreviewed"].clone())
+        .map_err(meros_proto::JsonError::Decode)?;
     for component in WATCH {
         let policies = &mut report["choices"][component];
-        let union: Cases = serde_json::from_value(policies["union"].clone())?;
+        let union: Cases = serde_json::from_value(policies["union"].clone())
+            .map_err(meros_proto::JsonError::Decode)?;
         // A Cargo test target is local to a package.
         let targets: BTreeSet<_> = union.iter().map(|id| &selection.cases[id][..2]).collect();
         let siblings: Cases = selection

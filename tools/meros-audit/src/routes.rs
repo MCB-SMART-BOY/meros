@@ -112,7 +112,7 @@ pub fn read_routes(input: impl std::io::Read) -> Result<Routes> {
     {
         return Err("expected named caller declarations".into());
     }
-    let routes = serde_json::from_value(data)?;
+    let routes = serde_json::from_value(data).map_err(meros_proto::JsonError::Decode)?;
     validate(&routes)?;
     Ok(routes)
 }
