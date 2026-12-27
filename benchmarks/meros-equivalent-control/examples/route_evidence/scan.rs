@@ -93,11 +93,10 @@ impl<S: StoreRead + ?Sized> QueryEngine<S> for ScanQuery {
         key: &str,
         objects: &[ObjectId],
     ) -> Result<Vec<ObjectId>, MerosError> {
-        // Consistent with the default engine's union over zero inputs.
+        schema(store, key)?;
         if objects.is_empty() {
             return Ok(Vec::new());
         }
-        schema(store, key)?;
         for &id in objects {
             check_object(store, id)?;
         }
@@ -190,6 +189,11 @@ mod tests {
             .insert_relation("loop", &bindings, Provenance::Observed)?
             .object_id();
         let revision = store.revision();
+        assert_eq!(
+            ScanQuery.involving_any(&store, "unknown", &[]),
+            Err(MerosError::SchemaNotFound("unknown".into()))
+        );
+        assert!(ScanQuery.involving_any(&store, "loop", &[])?.is_empty());
         assert_eq!(
             ScanQuery.involving_any(&store, "loop", &[node, node])?,
             [first, second]
