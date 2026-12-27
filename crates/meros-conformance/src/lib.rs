@@ -1753,27 +1753,7 @@ impl StoreWrite for SnapshotStore {
         bindings: &[(&str, ObjectId)],
         provenance: Provenance,
     ) -> Result<RelationId, MerosError> {
-        let schema = self
-            .state
-            .schemas
-            .get(schema_key)
-            .cloned()
-            .ok_or_else(|| MerosError::SchemaNotFound(schema_key.to_owned()))?;
-        schema.validate(bindings, self, &self.state.schemas)?;
-        let id = self.state.allocate();
-        let stored: Vec<(String, ObjectId)> = bindings
-            .iter()
-            .map(|(r, o)| ((*r).to_owned(), *o))
-            .collect();
-        self.state.objects.push(Entry {
-            id,
-            kind: EntryKind::Relation {
-                schema_key: schema_key.to_owned(),
-                bindings: stored,
-                provenance,
-            },
-        });
-        Ok(RelationId::from_object_id(id))
+        self.write_relation(schema_key, bindings, provenance, None)
     }
     fn create_scope<I: IntoIterator<Item = ObjectId>>(
         &mut self,
@@ -1841,6 +1821,92 @@ pub struct SnapshotTx<'a> {
 }
 
 impl SnapshotStore {
+    // Only new products require two live witnesses. Deleting an input later
+    // leaves the recorded IDs intact, even when a parallel edge survives.
+    fn validate_witnesses(
+        &self,
+        schema: &SchemaDef,
+        product: &[(String, ObjectId)],
+        rule: &AlgebraicAnnotation,
+        inputs: &BTreeSet<ObjectId>,
+    ) -> Result<(), MerosError> {
+        use MerosError::InvalidDerivationPlan;
+        if schema.algebra() != Some(rule) || inputs.len() != 2 {
+            return Err(InvalidDerivationPlan);
+        }
+        let AlgebraicAnnotation::Transitive { r_from, r_to } = rule;
+        let endpoints = |fact: &[(String, ObjectId)]| match fact {
+            [(a, x), (b, y)] if a == r_from.as_ref() && b == r_to.as_ref() => Some((*x, *y)),
+            [(a, x), (b, y)] if b == r_from.as_ref() && a == r_to.as_ref() => Some((*y, *x)),
+            _ => None,
+        };
+        let witness = |id: &ObjectId| match &find_entry(&self.state.objects, *id)?.kind {
+            EntryKind::Relation {
+                schema_key,
+                bindings,
+                ..
+            } if schema_key == schema.key() => endpoints(bindings),
+            _ => None,
+        };
+        let (x, z) = endpoints(product).ok_or(InvalidDerivationPlan)?;
+        let (a, b) = inputs
+            .first()
+            .and_then(witness)
+            .ok_or(InvalidDerivationPlan)?;
+        let (c, d) = inputs
+            .last()
+            .and_then(witness)
+            .ok_or(InvalidDerivationPlan)?;
+        // Input IDs are sorted by identity, not path order.
+        if (a == x && b == c && d == z) || (c == x && d == a && b == z) {
+            Ok(())
+        } else {
+            Err(InvalidDerivationPlan)
+        }
+    }
+
+    fn write_relation(
+        &mut self,
+        schema_key: &str,
+        bindings: &[(&str, ObjectId)],
+        provenance: Provenance,
+        witnesses: Option<(AlgebraicAnnotation, BTreeSet<ObjectId>)>,
+    ) -> Result<RelationId, MerosError> {
+        let schema = self
+            .state
+            .schemas
+            .get(schema_key)
+            .ok_or_else(|| MerosError::SchemaNotFound(schema_key.to_owned()))?;
+        schema.validate(bindings, self, &self.state.schemas)?;
+        let stored: Vec<(String, ObjectId)> = bindings
+            .iter()
+            .map(|(r, o)| ((*r).to_owned(), *o))
+            .collect();
+        let lineage = if let Some((rule, inputs)) = witnesses {
+            self.validate_witnesses(schema, &stored, &rule, &inputs)?;
+            Some(Lineage::new(
+                rule,
+                inputs,
+                self.revision().after_one_advance(),
+            ))
+        } else {
+            None
+        };
+        let id = self.state.allocate();
+        self.state.objects.push(Entry {
+            id,
+            kind: EntryKind::Relation {
+                schema_key: schema_key.to_owned(),
+                bindings: stored,
+                provenance,
+            },
+        });
+        if let Some(lineage) = lineage {
+            self.state.lineages.insert(id, lineage);
+        }
+        Ok(RelationId::from_object_id(id))
+    }
+
     fn set_membership(
         &mut self,
         scope: ObjectId,
@@ -2052,13 +2118,14 @@ impl TransactionWrite for SnapshotTx<'_> {
         rule: AlgebraicAnnotation,
         inputs: BTreeSet<ObjectId>,
     ) -> Result<RelationId, MerosError> {
-        let id = self.insert_relation(schema_key, bindings, Provenance::Derived)?;
-        let produced_at = self.revision().after_one_advance();
-        self.store
-            .state
-            .lineages
-            .insert(id.object_id(), Lineage::new(rule, inputs, produced_at));
-        Ok(id)
+        self.mutate(|store| {
+            store.write_relation(
+                schema_key,
+                bindings,
+                Provenance::Derived,
+                Some((rule, inputs)),
+            )
+        })
     }
 
     fn remove(&mut self, id: ObjectId) -> Result<(), MerosError> {
