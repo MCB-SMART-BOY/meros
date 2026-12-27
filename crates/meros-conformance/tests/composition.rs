@@ -89,7 +89,7 @@ fn export_requires_a_settled_transaction_on_both_stores() {
 }
 
 #[test]
-fn snapshot_checks_live_witnesses_before_issuing_product_ids() -> Result<(), MerosError> {
+fn both_stores_check_live_witnesses_before_issuing_product_ids() -> Result<(), MerosError> {
     fn exercise<S: TransactionalStore + CodecState + Default>() -> Result<(), MerosError>
     where
         for<'a> S::Tx<'a>: std::ops::Deref<Target = S>,
@@ -160,6 +160,7 @@ fn snapshot_checks_live_witnesses_before_issuing_product_ids() -> Result<(), Mer
         assert_eq!(store.lineage_of(product).unwrap().inputs(), &inputs);
         Ok(())
     }
+    exercise::<Store>()?;
     exercise::<SnapshotStore>()
 }
 
@@ -350,6 +351,9 @@ impl<S: StoreRead + ?Sized, const DROP_INCOMING: bool> QueryEngine<S>
         schema_key: &str,
         objects: &[ObjectId],
     ) -> Result<Vec<ObjectId>, MerosError> {
+        if objects.is_empty() && store.schema(schema_key).is_none() {
+            return Err(MerosError::SchemaNotFound(schema_key.to_owned()));
+        }
         let mut out = BTreeSet::new();
         for &object in objects {
             for id in self.involving(store, schema_key, object)? {

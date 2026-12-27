@@ -936,6 +936,12 @@ where
             "involving_role b expected incoming [{second:?}, {third:?}], got {role_b:?}"
         ));
     }
+    if query.involving_any(&store, "conformance.query", &[]) != Ok(Vec::new())
+        || query.involving_any(&store, "absent", &[])
+            != Err(MerosError::SchemaNotFound("absent".into()))
+    {
+        return Err("involving_any must validate the schema even for an empty union".into());
+    }
     let any = query
         .involving_any(&store, "conformance.query", &[item, other])
         .map_err(|e| e.to_string())?;
