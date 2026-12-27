@@ -32,11 +32,11 @@ pub fn check(root: &Path) -> Result<()> {
         errors.push("harness.toml: project.harness_version must be 1".to_string());
     }
     if let Err(error) = root_relative(root, &harness.project.entrypoint, "project.entrypoint") {
-        errors.push(error.0);
+        errors.push(error.to_string());
     }
     for (label, configured) in discoveries {
         if let Err(error) = root_relative(&agents, configured, label) {
-            errors.push(error.0);
+            errors.push(error.to_string());
         }
     }
     if let Some(state) = harness.state.directory.as_deref()

@@ -58,7 +58,7 @@ pub(crate) fn check_schemas(
                 Some(id) => errors.push(format!("{}: duplicate schema id {id}", rel(root, path))),
                 None => errors.push(format!("{}: schema missing $id", rel(root, path))),
             },
-            Err(error) => errors.push(error.0),
+            Err(error) => errors.push(error.to_string()),
         }
     }
     for kind in ["task", "result", "handoff", "evidence"] {
@@ -88,16 +88,14 @@ pub(crate) fn check_schemas(
                     ));
                 }
             }
-            Err(error) => errors.push(error.0),
+            Err(error) => errors.push(error.to_string()),
         }
     }
 }
 
 pub fn validate(root: &Path, kind: &str, input_path: &Path) -> Result<()> {
     if !matches!(kind, "task" | "result" | "handoff" | "evidence") {
-        return Err(Failure::new(format!(
-            "validate: unknown schema kind {kind}"
-        )));
+        return Err(Failure::new("validate: unknown schema kind"));
     }
     let input = read_json(input_path)?;
     let schemas_dir = root.join(".agents/schemas");
@@ -137,13 +135,14 @@ pub fn validate(root: &Path, kind: &str, input_path: &Path) -> Result<()> {
         .map_err(|error| Failure::new(format!("schema {kind}: {error}")))?;
     match validator.validate(&input) {
         Ok(()) => {
-            println!("validate {kind}: ok ({})", input_path.display());
+            println!("validate {kind}: ok");
             Ok(())
         }
-        Err(error) => Err(Failure::new(format!(
-            "{}: invalid {kind} document at {}: {error}",
-            input_path.display(),
-            error.instance_path()
-        ))),
+        // A schema path identifies the failed check without copying the
+        // supplied value or instance key into a CLI diagnostic.
+        Err(error) => Err(Failure::Document {
+            kind: kind.to_owned(),
+            rule: error.schema_path().to_string(),
+        }),
     }
 }

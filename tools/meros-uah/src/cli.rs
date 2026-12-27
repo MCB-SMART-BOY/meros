@@ -25,7 +25,7 @@ pub fn main_entry() -> ExitCode {
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => fail(error.0),
+        Err(error) => fail(error.to_string()),
     }
 }
 

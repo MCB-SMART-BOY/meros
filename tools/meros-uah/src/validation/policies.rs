@@ -94,7 +94,7 @@ pub fn check_permission_policy(
     let policy: PolicyFile = match read_toml(&path) {
         Ok(policy) => policy,
         Err(error) => {
-            errors.push(error.0);
+            errors.push(error.to_string());
             return;
         }
     };
