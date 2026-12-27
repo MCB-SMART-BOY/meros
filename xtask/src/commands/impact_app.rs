@@ -30,6 +30,7 @@ const FILES: &[&str] = &[
     "xtask/Cargo.toml",
     "xtask/src/main.rs",
     "src/main.rs",
+    "src/error.rs",
     "src/metadata.rs",
     "src/delta.rs",
     "tests/cli.rs",
@@ -50,7 +51,58 @@ const FILES: &[&str] = &[
     "evidence/cargo-deny-0.22.2-to-0.22.3.linux.diff.json",
 ];
 
-fn pack(dir: &Path, name: &str, binary: Option<&Path>) -> Result<Vec<u8>> {
+const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
+// Strip the development path only in the standalone attachment. Keep the
+// locked dependency graph and let Cargo verify it again after extraction.
+fn standalone_input(file: &Path, bytes: Vec<u8>, version: &str, checksum: &str) -> Result<Vec<u8>> {
+    let mut table: toml::Table = match file.to_str() {
+        Some("Cargo.toml" | "Cargo.lock") => std::str::from_utf8(&bytes)?.parse()?,
+        _ => return Ok(bytes),
+    };
+    if file == Path::new("Cargo.toml") {
+        let graph = table
+            .get_mut("dependencies")
+            .and_then(|v| v.get_mut("meros-graph"))
+            .and_then(toml::Value::as_table_mut)
+            .context("missing graph dependency")?;
+        ensure!(
+            graph.remove("path").as_ref().and_then(toml::Value::as_str)
+                == Some("../meros-proto/graph")
+                && graph.get("version").and_then(toml::Value::as_str)
+                    == Some(format!("={version}").as_str()),
+            "expected an exact in-tree graph dependency"
+        );
+    } else {
+        let mut graphs = table
+            .get_mut("package")
+            .and_then(toml::Value::as_array_mut)
+            .context("missing locked packages")?
+            .iter_mut()
+            .filter(|p| p.get("name").and_then(toml::Value::as_str) == Some("meros-graph"));
+        let graph = graphs
+            .next()
+            .and_then(toml::Value::as_table_mut)
+            .context("missing locked graph")?;
+        ensure!(
+            graphs.next().is_none()
+                && graph.get("version").and_then(toml::Value::as_str) == Some(version)
+                && !graph.contains_key("source")
+                && !graph.contains_key("checksum"),
+            "expected one local graph in development lock"
+        );
+        graph.insert("source".into(), REGISTRY.into());
+        graph.insert("checksum".into(), checksum.into());
+    }
+    Ok(toml::to_string(&table)?.into_bytes())
+}
+
+fn pack(
+    dir: &Path,
+    name: &str,
+    binary: Option<&Path>,
+    graph: Option<(&str, &str)>,
+) -> Result<Vec<u8>> {
     let mut files = Vec::new();
     if let Some(bin) = binary {
         for file in ["LICENSE-APACHE", "LICENSE-MIT", "README.md"] {
@@ -84,7 +136,10 @@ fn pack(dir: &Path, name: &str, binary: Option<&Path>) -> Result<Vec<u8>> {
         } else {
             path.strip_prefix(dir)?
         };
-        let bytes = fs::read(&path)?;
+        let mut bytes = fs::read(&path)?;
+        if let Some((version, checksum)) = graph {
+            bytes = standalone_input(relative, bytes, version, checksum)?;
+        }
         let mut header = Header::new_gnu();
         header.set_mode(if executable { 0o755 } else { 0o644 });
         header.set_size(bytes.len() as u64);
@@ -177,8 +232,9 @@ fn check_workspace(app: &Path, metadata: &serde_json::Value) -> Result<()> {
         }
     }
     ensure!(
-        packages.iter().all(|p| members.contains(&p["id"])
-            || p["source"] == "registry+https://github.com/rust-lang/crates.io-index"),
+        packages
+            .iter()
+            .all(|p| members.contains(&p["id"]) || p["source"] == REGISTRY),
         "expected only crates.io dependencies outside the two workspace members"
     );
     let mut graphs = packages.iter().filter(|p| p["name"] == "meros-graph");
@@ -362,12 +418,23 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         Some(dir) => tempfile::tempdir_in(root.join(dir))?,
         None => tempfile::tempdir_in(&work)?,
     };
-    let archive = pack(&source, &name, None)?;
+    let graph = super::publishable_members(root)
+        .map_err(anyhow::Error::msg)?
+        .into_iter()
+        .find(|pkg| pkg.name == "meros-graph")
+        .context("missing graph crate")?;
+    let checksum = super::published_audit::verified_graph_checksum(&graph).with_context(|| {
+        format!(
+            "standalone release requires published meros-graph {} and matching cached sources",
+            graph.version
+        )
+    })?;
+    let archive = pack(&source, &name, None, Some((&graph.version, &checksum)))?;
     Archive::new(GzDecoder::new(&archive[..])).unpack(&work)?;
     let app = work.join(&name);
     let tools = build(&app, &target.path().canonicalize()?, host)?;
     let exe = format!("{APP}{}", env::consts::EXE_SUFFIX);
-    let binary = pack(&app, &release, Some(&tools.join(&exe)))?;
+    let binary = pack(&app, &release, Some(&tools.join(&exe)), None)?;
     Archive::new(GzDecoder::new(&binary[..])).unpack(&work)?;
     verify(
         root,
@@ -392,6 +459,36 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_conversion_requires_the_exact_local_source() -> Result<()> {
+        let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/cargo-impact-map");
+        let version: toml::Table =
+            fs::read_to_string(app.join("../meros-proto/graph/Cargo.toml"))?.parse()?;
+        let version = version["package"]["version"].as_str().unwrap();
+        let checksum = "a".repeat(64);
+        for file in ["Cargo.toml", "Cargo.lock"] {
+            let data = fs::read(app.join(file))?;
+            let convert = |input, v| standalone_input(Path::new(file), input, v, &checksum);
+            assert!(convert(data.clone(), "99.0.0").is_err());
+            let output = convert(data, version)?;
+            let table: toml::Table = std::str::from_utf8(&output)?.parse()?;
+            if file == "Cargo.toml" {
+                assert!(table["dependencies"]["meros-graph"].get("path").is_none());
+            } else {
+                let graph = table["package"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|p| p["name"].as_str() == Some("meros-graph"))
+                    .unwrap();
+                assert_eq!(graph["source"].as_str(), Some(REGISTRY));
+                assert_eq!(graph["checksum"].as_str(), Some(checksum.as_str()));
+            }
+            assert!(convert(output, version).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn validate_both_graph_checks_before_execution() {

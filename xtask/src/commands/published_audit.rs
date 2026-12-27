@@ -127,6 +127,26 @@ fn audit(
     Ok(())
 }
 
+/// Only a real, locally cached release can supply the checksum for the
+/// standalone app. Its package sources must match the sibling development crate.
+pub(super) fn verified_graph_checksum(graph: &Member) -> anyhow::Result<String> {
+    let registry = cargo_home().join("registry");
+    let checksum = check_release(graph, &registry)?;
+    let name = format!("meros-graph-{}.crate", graph.version);
+    let archive = CRATES_IO
+        .iter()
+        .map(|id| registry.join("cache").join(id).join(&name))
+        .find(|p| p.is_file())
+        .context("cache the published meros-graph archive first")?;
+    let drift = compare_crate(graph, &archive, &checksum)
+        .map_err(|_| anyhow::anyhow!("cannot verify the published meros-graph archive"))?;
+    ensure!(
+        drift.is_empty(),
+        "local meros-graph differs from the release"
+    );
+    Ok(checksum)
+}
+
 fn cargo_home() -> PathBuf {
     if let Some(value) = std::env::var_os("CARGO_HOME") {
         return PathBuf::from(value);

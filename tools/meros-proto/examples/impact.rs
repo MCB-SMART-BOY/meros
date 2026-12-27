@@ -45,6 +45,7 @@ struct Diagnostic {
     code: String,
     stage: String,
     record_index: Option<usize>,
+    side: Option<String>,
 }
 
 struct Rejected {
@@ -58,6 +59,9 @@ impl fmt::Display for Rejected {
         write!(f, "cargo-impact-map failed ({})", self.status)?;
         if let Some(d) = &self.diagnostic {
             write!(f, " {} at {}", d.code, d.stage)?;
+            if let Some(side @ ("old" | "new")) = d.side.as_deref() {
+                write!(f, " side={side}")?;
+            }
             if let Some(index) = d.record_index {
                 write!(f, " record_index={index}")?;
             }
@@ -258,13 +262,17 @@ mod tests {
         let err = response(
             output(
                 2,
-                br#"{"code":"impact.invalid_argument","stage":"arguments","extra":"private/path"}"#,
+                br#"{"code":"impact.invalid_argument","stage":"arguments","side":"old","extra":"private/path"}"#,
             ),
             broken(),
         )
         .unwrap_err();
         let failure = err.downcast_ref::<Rejected>().unwrap();
         assert_eq!(failure.status.code(), Some(2));
+        assert_eq!(
+            failure.diagnostic.as_ref().unwrap().side.as_deref(),
+            Some("old")
+        );
         assert_eq!(
             failure.diagnostic.as_ref().unwrap().code,
             "impact.invalid_argument"

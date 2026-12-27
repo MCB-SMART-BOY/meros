@@ -247,6 +247,7 @@ fn repository_manifest_validates() {
         "graph-serde",
         "graph-std",
         "graph-all",
+        "impact-dev",
         "fallible-store-tests",
         "fmt-evidence",
         "lint-evidence",

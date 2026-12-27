@@ -249,6 +249,11 @@ description = "Compare manifest, configuration and input changes with fresh and 
 argv = ["cargo", "run", "--release", "-q", "--locked", "--manifest-path", "tools/meros-audit/Cargo.toml", "--example", "refresh", "--", "--runtime"]
 effect = "read-only"
 
+[tasks.impact-dev]
+description = "Check the in-tree Cargo impact app and replay its independent fixtures"
+argv = ["cargo", "run", "--locked", "--manifest-path", "tools/cargo-impact-map/xtask/Cargo.toml", "--", "verify"]
+effect = "read-only"
+
 [tasks.impact-app]
 description = "Verify the standalone Cargo impact source and host binary archives"
 argv = ["cargo", "xtask", "impact-app"]
@@ -661,6 +666,7 @@ tasks = [
     "graph-serde",
     "graph-std",
     "graph-all",
+    "impact-dev",
     "fallible-store-tests",
     "evidence-tests",
     "audit-tests",
