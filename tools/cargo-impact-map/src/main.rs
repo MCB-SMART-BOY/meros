@@ -1,19 +1,22 @@
 //! Read Cargo's resolved package dependencies once. Hand off the graph to
 //! disconnected consumers, keeping scope-specific relations independent.
 mod delta;
+mod error;
 mod metadata;
 
+use error::Error;
 use meros_graph::{Delivery, Kind, Profile, Record, View};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
+    ffi::OsString,
     fmt::Write as _,
     io::{self, Read, Write},
     process::ExitCode,
 };
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const USAGE: &str = "cargo-impact-map export | list | edges | deps PACKAGE | impact PACKAGE | diff [PACKAGE] | --version\nRead JSON from stdin. diff reads two full snapshots, old then new. PACKAGE is NAME, NAME@VERSION or '#local_id' (single snapshot only).";
+type Result<T> = std::result::Result<T, Error>;
+const USAGE: &str = "cargo-impact-map [--diagnostic-format=json] export | list | edges | deps PACKAGE | impact PACKAGE | diff [PACKAGE] | --version\nRead JSON from stdin. diff reads two full snapshots, old then new. PACKAGE is NAME, NAME@VERSION or '#local_id' (single snapshot only).";
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const ROLES: &[(&str, &str)] = &[
     ("from", "package"),
@@ -58,34 +61,34 @@ fn validate(data: &Delivery) -> Result<View<'_>> {
         c if c == IMPACT.contract => &IMPACT,
         _ => &SNAPSHOT,
     };
-    let view = data.check(profile).map_err(|e| e.to_string())?;
+    let view = data.check(profile).map_err(Error::Graph)?;
     let roots = view.records().filter(|r| r.kind() == "selection").count();
     if roots != usize::from(data.contract != SNAPSHOT.contract) {
-        return Err("expected a single root on a projection and none on a snapshot".into());
+        return Err(Error::RootCount);
     }
     let mut packages = 0;
     for row in view.records() {
         if let Record::Named { name, kind, .. } = row {
             if name.chars().any(char::is_control) {
-                return Err("control character in display label".into());
+                return Err(Error::ControlCharacter(row.id().into()));
             }
             if kind == "package" {
                 let Some((pkg, version)) = name.split_once('@') else {
-                    return Err("missing version".into());
+                    return Err(Error::InvalidLabel(row.id().into()));
                 };
                 if pkg.is_empty()
                     || pkg.starts_with('#')
                     || version.is_empty()
                     || version.contains('@')
                 {
-                    return Err("invalid package label".into());
+                    return Err(Error::InvalidLabel(row.id().into()));
                 }
                 packages += 1;
             }
         }
     }
     if packages == 0 {
-        return Err("empty package selection".into());
+        return Err(Error::NoPackages);
     }
     Ok(view)
 }
@@ -100,9 +103,9 @@ fn select(view: &View<'_>, query: &str, reverse: bool) -> Result<Delivery> {
             }
             named(r) == query || named(r).split_once('@').unwrap().0 == query
         });
-    let seed = matching.next().ok_or("package not found, use list")?.id();
+    let seed = matching.next().ok_or(Error::PackageNotFound)?.id();
     if matching.next().is_some() {
-        return Err("ambiguous package, use list and choose '#local_id'".into());
+        return Err(Error::AmbiguousPackage);
     }
 
     let (start, end, contract) = if reverse {
@@ -150,7 +153,7 @@ fn table(view: &View<'_>, edges: bool) -> Result<String> {
     let mut text = String::new();
     for record in view.records() {
         if !edges && record.kind() == "package" {
-            writeln!(text, "#{}\t{}", record.id(), named(record))?;
+            writeln!(text, "#{}\t{}", record.id(), named(record)).expect("writing to a String");
         } else if edges && record.role("from").is_some() {
             let item = |role| view.get(record.role(role).unwrap()).unwrap();
             let (a, b) = (item("from"), item("to"));
@@ -165,36 +168,42 @@ fn table(view: &View<'_>, edges: bool) -> Result<String> {
                 record.kind(),
                 named(item("alias")),
                 named(item("target"))
-            )?;
+            )
+            .expect("writing to a String");
         }
         if text.len() as u64 > MAX_BYTES {
-            return Err("report exceeds 64 MiB".into());
+            return Err(Error::OutputLimit);
         }
     }
     Ok(text)
 }
 
-fn run() -> Result<()> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    // Cargo passes the subcommand name as its first argument.
-    let args = match args.as_slice() {
-        [name, tail @ ..] if name == "impact-map" => tail,
-        other => other,
-    };
-    let (mode, query) = match args {
-        [one] if one == "--version" || one == "-V" => {
-            println!("cargo-impact-map {}", env!("CARGO_PKG_VERSION"));
-            return Ok(());
+fn write_output(output: &[u8]) -> Result<()> {
+    let mut stdout = io::stdout().lock();
+    stdout
+        .write_all(output)
+        .and_then(|_| stdout.flush())
+        .map_err(Error::Write)
+}
+
+fn run(args: &[OsString], stdin: impl Read) -> Result<()> {
+    let args = args
+        .iter()
+        .map(|arg| arg.to_str())
+        .collect::<Option<Vec<_>>>()
+        .ok_or(Error::InvalidArgument)?;
+    let (mode, query) = match args.as_slice() {
+        ["--version" | "-V"] => {
+            return write_output(
+                concat!("cargo-impact-map ", env!("CARGO_PKG_VERSION"), "\n").as_bytes(),
+            );
         }
-        [one] if one == "--help" || one == "-h" => {
-            println!("{USAGE}");
-            return Ok(());
-        }
-        [one] if matches!(one.as_str(), "export" | "list" | "edges" | "diff") => (one.as_str(), ""),
-        [op, query] if matches!(op.as_str(), "deps" | "impact" | "diff") && !query.is_empty() => {
-            (op.as_str(), query.as_str())
-        }
-        _ => return Err(USAGE.into()),
+        ["--help" | "-h"] => return write_output(format!("{USAGE}\n").as_bytes()),
+        [mode @ ("export" | "list" | "edges" | "diff")] => (*mode, ""),
+        ["diff", ""] => return Err(Error::EmptyFocus),
+        ["deps" | "impact"] | ["deps" | "impact", ""] => return Err(Error::MissingPackage),
+        [mode @ ("deps" | "impact" | "diff"), query] => (*mode, *query),
+        _ => return Err(Error::InvalidArgument),
     };
     let limit = if mode == "diff" {
         2 * MAX_BYTES
@@ -202,42 +211,100 @@ fn run() -> Result<()> {
         MAX_BYTES
     };
     let mut input = Vec::new();
-    io::stdin().lock().take(limit + 1).read_to_end(&mut input)?;
+    stdin
+        .take(limit + 1)
+        .read_to_end(&mut input)
+        .map_err(Error::Read)?;
     if input.len() as u64 > limit {
-        return Err("input limit exceeded".into());
+        return Err(Error::InputLimit);
     }
     let mut output = if mode == "diff" {
         delta::compare(&input, query)?
     } else if mode == "export" {
-        serde_json::to_vec(&metadata::export(&input)?)?
+        serde_json::to_vec(&metadata::export(&input)?).map_err(Error::Encode)?
     } else {
-        let data: Delivery = serde_json::from_slice(&input)?;
+        let data: Delivery = serde_json::from_slice(&input).map_err(Error::Decode)?;
         let view = validate(&data)?;
         if mode == "list" || mode == "edges" {
             table(&view, mode == "edges")?.into_bytes()
         } else {
             if data.contract != SNAPSHOT.contract {
-                return Err("query requires the original snapshot".into());
+                return Err(Error::SnapshotRequired);
             }
-            serde_json::to_vec(&select(&view, query, mode == "impact")?)?
+            serde_json::to_vec(&select(&view, query, mode == "impact")?).map_err(Error::Encode)?
         }
     };
     if !matches!(mode, "list" | "edges") {
         output.push(b'\n');
     }
     if output.len() as u64 > MAX_BYTES {
-        return Err("output exceeds 64 MiB".into());
+        return Err(Error::OutputLimit);
     }
-    io::stdout().lock().write_all(&output)?;
-    Ok(())
+    write_output(&output)
 }
 
 fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("cargo-impact-map: {e}");
-            ExitCode::FAILURE
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    // Cargo inserts the subcommand name before global options.
+    let args = match args.as_slice() {
+        [name, tail @ ..] if name == "impact-map" => tail,
+        other => other,
+    };
+    let (json, args) = match args {
+        [flag, tail @ ..] if flag == "--diagnostic-format=json" => (true, tail),
+        _ => (false, args),
+    };
+    if let Err(error) = run(args, io::stdin().lock()) {
+        let mut stderr = io::stderr().lock();
+        if json {
+            if serde_json::to_writer(&mut stderr, &error.diagnostic()).is_ok() {
+                let _ = writeln!(stderr);
+            }
+        } else {
+            let _ = writeln!(stderr, "cargo-impact-map: {error}");
         }
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error as _;
+
+    #[test]
+    fn empty_arguments_leave_input_untouched() {
+        for cmd in ["diff", "deps", "impact"] {
+            let input = b"not JSON";
+            let mut reader = input.as_slice();
+            let error = run(&[cmd.into(), "".into()], &mut reader).unwrap_err();
+            assert!(matches!(error, Error::EmptyFocus | Error::MissingPackage));
+            assert_eq!(reader, input);
+        }
+    }
+
+    #[test]
+    fn original_failures_remain_available_even_when_the_cli_redacts_them() {
+        let invalid = br#"{"wire":"meros-trial/1","contract":"cargo-impact-map/snapshot/1","records":[{"id":"r","kind":"selection","roles":{"root":"missing"}}]}"#;
+        let error = delta::compare(&[invalid.as_slice(), invalid].concat(), "").unwrap_err();
+        let graph = error.source().unwrap().source().unwrap();
+        assert!(graph.is::<meros_graph::GraphError>());
+        assert!(matches!(
+            graph
+                .source()
+                .unwrap()
+                .downcast_ref::<meros_graph::RecordError>(),
+            Some(meros_graph::RecordError::MissingTarget { role: "root", .. })
+        ));
+        let error = delta::compare(b"{", "").unwrap_err();
+        assert!(
+            error
+                .source()
+                .unwrap()
+                .source()
+                .unwrap()
+                .is::<serde_json::Error>()
+        );
     }
 }

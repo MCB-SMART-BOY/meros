@@ -61,7 +61,13 @@ fn compact(input: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     if input.len() as u64 > LIMIT {
         return Err("input exceeds 64 MiB".into());
     }
-    let mut data: Metadata = serde_json::from_slice(input)?;
+    let mut data: Metadata = serde_json::from_slice(input).map_err(|error| {
+        format!(
+            "invalid Cargo metadata at line {} column {}",
+            error.line(),
+            error.column()
+        )
+    })?;
     let root = &data.resolve.root;
     if data.version != 1 || !data.packages.iter().any(|p| &p.id == root) {
         return Err("expected Cargo metadata v1 with a root package".into());
@@ -138,11 +144,12 @@ fn check(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let out = cmd
             .arg("--manifest-path")
             .arg(dir.join(project).join("Cargo.toml"))
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::null())
             .output()?;
-        if !out.status.success()
-            || compact(&out.stdout)? != fs::read(base.join("examples").join(file))?
-        {
+        if !out.status.success() {
+            return Err(format!("cargo metadata failed for {file} ({})", out.status).into());
+        }
+        if compact(&out.stdout)? != fs::read(base.join("examples").join(file))? {
             return Err(format!("failed to reproduce {file}").into());
         }
         println!("verified {file}");
@@ -166,6 +173,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn malformed_metadata_does_not_echo_the_source_id() {
+        let error = compact(br#"{"version":"path+file:///private/project"}"#).unwrap_err();
+        assert!(!error.to_string().contains("private"));
+    }
 
     #[test]
     fn only_one_local_root_and_known_sources_may_be_redacted() {

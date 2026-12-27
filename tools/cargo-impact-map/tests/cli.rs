@@ -19,7 +19,6 @@ fn invoke(args: &[&str], data: &str) -> (io::Result<()>, Output) {
 
 fn execute(args: &[&str], data: &str, success: bool) -> String {
     let (written, result) = invoke(args, data);
-    written.unwrap();
     assert_eq!(
         result.status.code(),
         Some(i32::from(!success)),
@@ -27,6 +26,7 @@ fn execute(args: &[&str], data: &str, success: bool) -> String {
     );
     assert_eq!(result.stdout.is_empty(), !success, "{result:?}");
     assert_eq!(result.stderr.is_empty(), success, "{result:?}");
+    written.unwrap();
     String::from_utf8(result.stdout).unwrap()
 }
 
@@ -333,18 +333,243 @@ fn reject_invalid_display_labels_and_wrong_role_types_before_writing() {
 #[test]
 fn invalid_diff_argument_can_be_rejected_before_reading_stdin() {
     let snapshot = run(&["export"], &versioned());
-    // More than a pipe buffer of legal JSON whitespace before two valid snapshots.
     let input = format!("{}{snapshot}{snapshot}", " ".repeat(2 * 1024 * 1024));
-    let (written, result) = invoke(&["diff", ""], &input);
-    // Only this usage error can close the pipe before the input is consumed.
+    let (written, result) = invoke(&["impact-map", JSON, "diff", ""], &input);
+    let err = diagnostic(&result);
+    assert_eq!(err["code"], "impact.invalid_argument");
+    assert_eq!(err["stage"], "arguments");
+    assert_eq!(err["action"], "omit_or_name_focus");
+    assert_eq!(err["argument"], "package");
+    // A closed reader is secondary to the reason it exited.
     if let Err(error) = written {
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     }
+}
+
+const JSON: &str = "--diagnostic-format=json";
+
+fn diagnostic(result: &Output) -> Value {
     assert_eq!(result.status.code(), Some(1));
     assert!(result.stdout.is_empty());
+    let line = std::str::from_utf8(&result.stderr).unwrap();
     assert!(
-        result
-            .stderr
-            .starts_with(b"cargo-impact-map: cargo-impact-map export |")
+        line.ends_with('\n') && line.lines().count() == 1,
+        "{line:?}"
     );
+    let error: Value = serde_json::from_str(line).unwrap();
+    for key in ["code", "stage", "action"] {
+        let value = error[key].as_str().unwrap();
+        assert!(!value.is_empty());
+        assert!(
+            value
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || matches!(b, b'.' | b'_'))
+        );
+    }
+    error
+}
+
+fn reject(args: &[&str], input: &str) -> Value {
+    let (written, output) = invoke(&[&[JSON][..], args].concat(), input);
+    let error = diagnostic(&output);
+    written.unwrap();
+    error
+}
+
+#[test]
+fn diff_distinguishes_role_failures_at_the_same_id_on_either_side() {
+    let valid = run(&["export"], &versioned());
+    let records = valid["records"].as_array().unwrap();
+    let i = records.iter().position(|r| r["kind"] == "normal").unwrap();
+    let alias = records[i]["roles"]["alias"].clone();
+    for (target, reason, action) in [
+        (None, "missing_role", "add_role"),
+        (Some(json!("missing")), "missing_target", "resolve_target"),
+        (Some(alias), "wrong_target_kind", "change_target"),
+    ] {
+        let mut broken = valid.clone();
+        let roles = broken["records"][i]["roles"].as_object_mut().unwrap();
+        if let Some(value) = target {
+            roles.insert("to".to_owned(), value);
+        } else {
+            roles.remove("to");
+        }
+        for (side, pair) in [
+            ("old", format!("{broken}{valid}")),
+            ("new", format!("{valid}\n{broken}")),
+        ] {
+            let e = reject(&["diff", "lib@3"], &pair);
+            assert_eq!(e["code"], format!("impact.{reason}"));
+            assert_eq!(e["stage"], "validate");
+            assert_eq!(e["action"], action);
+            assert_eq!(e["side"], side);
+            assert_eq!(e["record_index"], i);
+            assert_eq!(e["record"], records[i]["id"]);
+            assert_eq!(e["role"], "to");
+            if reason != "missing_role" {
+                assert_eq!(e["expected"], "package");
+            }
+        }
+        let e = reject(&["deps", "#p1"], &broken.to_string());
+        assert_eq!(e["code"], format!("impact.{reason}"));
+        assert!(e.get("side").is_none());
+    }
+}
+
+#[test]
+fn locate_decode_contract_and_label_errors_without_guessing_from_serde() {
+    let valid = run(&["export"], &versioned());
+    let duplicate = valid
+        .to_string()
+        .replacen("\"to\":", "\"to\":\"p0\",\"to\":", 1);
+    let projection = run(&["impact", "tool"], &valid);
+    let collision = run(&["export"], &fixture());
+    for (bad, reason) in [
+        (duplicate, "invalid_shape"),
+        ("!".to_owned(), "invalid_json"),
+        (projection.to_string(), "snapshot_required"),
+        (collision.to_string(), "duplicate_package_label"),
+    ] {
+        for (side, pair) in [
+            ("old", format!("{bad}{valid}")),
+            ("new", format!("{valid}\n{bad}")),
+        ] {
+            let e = reject(&["diff"], &pair);
+            assert_eq!(e["side"], side);
+            assert_eq!(e["code"], format!("impact.{reason}"));
+        }
+    }
+    for (side, input) in [("old", String::new()), ("new", valid.to_string())] {
+        let e = reject(&["diff"], &input);
+        assert_eq!(e["side"], side);
+        assert_eq!(e["code"], "impact.incomplete_json");
+    }
+    assert_eq!(
+        reject(&["diff", "lib"], &format!("{valid}{valid}"))["action"],
+        "specify_version"
+    );
+    assert_eq!(
+        reject(&["impact", "lib"], &valid.to_string())["action"],
+        "choose_local_id"
+    );
+}
+
+#[test]
+fn diagnostics_omit_input_paths_unknown_roles_and_decoder_messages() {
+    let secret = "/private/secret\n\"\\\u{1b}";
+    let valid = run(&["export"], &versioned());
+    let mut broken = valid.clone();
+    let edge = broken["records"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r["kind"] == "normal")
+        .unwrap();
+    let roles = edge["roles"].as_object_mut().unwrap();
+    let target = roles.remove("to").unwrap();
+    roles.insert(secret.repeat(100), target);
+    for (args, data, code) in [
+        (vec!["list"], broken.to_string(), "impact.unknown_role"),
+        (
+            vec!["deps", secret],
+            valid.to_string(),
+            "impact.package_not_found",
+        ),
+        (
+            vec!["list"],
+            json!({secret: secret}).to_string(),
+            "impact.invalid_shape",
+        ),
+        (
+            vec!["export"],
+            json!({"version":secret}).to_string(),
+            "impact.invalid_shape",
+        ),
+    ] {
+        let e = reject(&args, &data);
+        assert_eq!(e["code"], code);
+        assert!(!e.to_string().contains("private"));
+        assert!(e.get("role").is_none());
+        let (_, result) = invoke(&args, &data);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+        let text = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        assert!(!text.contains("private") && !text.contains('\u{1b}'));
+    }
+}
+
+#[test]
+fn diagnostic_option_keeps_success_bytes_and_checks_metadata() {
+    let input = versioned().to_string();
+    let snapshot = execute(&["export"], &input, true);
+    let pair = format!("{snapshot}{snapshot}");
+    for (args, data) in [
+        (vec!["export"], &input),
+        (vec!["impact", "lib@2"], &snapshot),
+        (vec!["list"], &snapshot),
+        (vec!["diff"], &pair),
+    ] {
+        assert_eq!(
+            execute(&[&[JSON][..], &args].concat(), data, true),
+            execute(&args, data, true)
+        );
+    }
+    let mut data = versioned();
+    data["resolve"]["nodes"][0]["dependencies"] = json!([]);
+    let e = reject(&["export"], &data.to_string());
+    assert_eq!(e["code"], "impact.inconsistent_dependencies");
+    assert_eq!(e["stage"], "metadata");
+    assert!(!e.to_string().contains("private"));
+}
+
+#[test]
+fn graph_validation_preserves_original_order_and_rejects_unsafe_identifiers() {
+    let valid = run(&["export"], &versioned());
+    let mut broken = valid.clone();
+    let rows = broken["records"].as_array_mut().unwrap();
+    rows.reverse();
+    rows[0]["kind"] = json!("unrecognized");
+    rows[1]["id"] = json!("/private/secret\n");
+    let error = reject(&["diff"], &format!("{valid}{broken}"));
+    assert_eq!(error["side"], "new");
+    assert_eq!(error["record_index"], 1);
+    assert_eq!(error["code"], "impact.invalid_id");
+    assert!(error.get("record").is_none());
+    assert!(!error.to_string().contains("private"));
+    let id = broken["records"][0]["id"].clone();
+    broken["records"][1]["id"] = id.clone();
+    let error = reject(&["list"], &broken.to_string());
+    assert_eq!(error["record_index"], 1);
+    assert_eq!(error["code"], "impact.duplicate_id");
+    assert_eq!(error["record"], id);
+}
+
+#[cfg(unix)]
+#[test]
+fn invalid_unicode_argument_is_a_single_redacted_rejection() {
+    use std::os::unix::ffi::OsStrExt;
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-impact-map"))
+        .args([JSON, "diff"])
+        .arg(std::ffi::OsStr::from_bytes(b"/private/\xff"))
+        .output()
+        .unwrap();
+    let error = diagnostic(&output);
+    assert_eq!(error["code"], "impact.invalid_argument");
+    assert!(!error.to_string().contains("private"));
+}
+
+#[cfg(unix)]
+#[test]
+fn closed_output_pipe_is_reported_without_a_panic() {
+    let (reader, writer) = io::pipe().unwrap();
+    drop(reader);
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-impact-map"))
+        .args([JSON, "--version"])
+        .stdout(writer)
+        .output()
+        .unwrap();
+    let error = diagnostic(&output);
+    assert_eq!(error["code"], "impact.write_failed");
+    assert_eq!(error["stage"], "write");
 }

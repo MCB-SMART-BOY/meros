@@ -1,7 +1,7 @@
 //! Compare the *observed* packages and relation instances in two snapshots.
 //! The sender must establish common package sources and comparable scopes.
 //! Local record IDs never leave the view in which they were resolved.
-use crate::{MAX_BYTES, Result, SNAPSHOT, named, validate};
+use crate::{Error, MAX_BYTES, Result, SNAPSHOT, error::Side, named, validate};
 use meros_graph::{Delivery, View};
 use serde::Serialize;
 use std::{
@@ -38,7 +38,7 @@ impl<'a> Graph<'a> {
         let mut edges = vec![];
         for row in view.records() {
             if row.kind() == "package" && !packages.insert(named(row)) {
-                return Err("diff requires unique name@version labels in each snapshot".into());
+                return Err(Error::DuplicateLabel(row.id().into()));
             }
             if row.role("from").is_some() {
                 let field = |role| named(view.get(row.role(role).unwrap()).unwrap());
@@ -200,9 +200,9 @@ fn resolve<'a>(
                 .flatten()
                 .any(|p| p == query || package(p) == query)
         });
-    let (old, new) = candidates.next().ok_or("focus package not found")?;
+    let (old, new) = candidates.next().ok_or(Error::PackageNotFound)?;
     if candidates.next().is_some() {
-        return Err("ambiguous diff focus, use name@version".into());
+        return Err(Error::AmbiguousFocus);
     }
     Ok(Some(Pair { old, new }))
 }
@@ -229,7 +229,7 @@ struct Buffer(Vec<u8>);
 impl Write for Buffer {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self.0.len() + bytes.len() >= MAX_BYTES as usize {
-            return Err(io::Error::other("diff report exceeds 64 MiB"));
+            return Err(io::ErrorKind::FileTooLarge.into());
         }
         self.0.extend_from_slice(bytes);
         Ok(bytes.len())
@@ -243,19 +243,30 @@ pub fn compare(bytes: &[u8], query: &str) -> Result<Vec<u8>> {
     // Preserve raw keys for the graph decoder on both sides.
     let mut values =
         serde_json::Deserializer::from_slice(bytes).into_iter::<serde::de::IgnoredAny>();
-    values.next().ok_or("expected old and new snapshots")??;
+    let old_input = |error| Error::Snapshot(Side::Old, Box::new(error));
+    let new_input = |error| Error::Snapshot(Side::New, Box::new(error));
+    if let Some(value) = values.next() {
+        value.map_err(|e| old_input(Error::Decode(e)))?;
+    }
     let (a, b) = bytes.split_at(values.byte_offset());
-    if a.len() > MAX_BYTES as usize || b.trim_ascii_start().len() > MAX_BYTES as usize {
-        return Err("snapshot exceeds 64 MiB".into());
+    if a.len() > MAX_BYTES as usize {
+        return Err(old_input(Error::InputLimit));
     }
-    let (a, b): (Delivery, Delivery) = (serde_json::from_slice(a)?, serde_json::from_slice(b)?);
-    if a.contract != SNAPSHOT.contract || b.contract != SNAPSHOT.contract {
-        return Err("diff requires two full snapshots".into());
+    if b.trim_ascii_start().len() > MAX_BYTES as usize {
+        return Err(new_input(Error::InputLimit));
     }
-    let old_view = validate(&a)?;
-    let old = Graph::read(&old_view)?;
-    let new_view = validate(&b)?;
-    let new = Graph::read(&new_view)?;
+    let a: Delivery = serde_json::from_slice(a).map_err(|e| old_input(Error::Decode(e)))?;
+    let b: Delivery = serde_json::from_slice(b).map_err(|e| new_input(Error::Decode(e)))?;
+    if a.contract != SNAPSHOT.contract {
+        return Err(old_input(Error::SnapshotRequired));
+    }
+    if b.contract != SNAPSHOT.contract {
+        return Err(new_input(Error::SnapshotRequired));
+    }
+    let old_view = validate(&a).map_err(old_input)?;
+    let old = Graph::read(&old_view).map_err(old_input)?;
+    let new_view = validate(&b).map_err(new_input)?;
+    let new = Graph::read(&new_view).map_err(new_input)?;
     let (packages, matched) = align(&old.packages, &new.packages);
     let edges = instances(&old, &new, &matched);
     let focus = resolve(query, &matched, &packages)?;
@@ -297,6 +308,7 @@ pub fn compare(bytes: &[u8], query: &str) -> Result<Vec<u8>> {
             edges,
             impact: Impact { old, new, retained },
         },
-    )?;
+    )
+    .map_err(Error::Encode)?;
     Ok(output.0)
 }

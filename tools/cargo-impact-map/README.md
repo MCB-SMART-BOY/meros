@@ -1,16 +1,14 @@
-# cargo-impact-map 0.2.1
+# cargo-impact-map 0.3.0 开发版
 
 两次解析结果各有 188 个包和 372 条依赖，升级后还需要复核哪些调用方？`cargo-deny` 从 0.22.2 升到 0.22.3 时，四条 Windows 依赖换了目标版本。`windows-sys@0.61.2` 的反向可达范围从 21 个包降为 10 个，`0.52.0` 则从 6 个增到 18 个。两个版本都一直存在。单看包名和总数会遗漏这次变化。
 
-这个命令行工具从 `cargo metadata` 导出快照，之后可以离线查依赖、找调用方、比较两个版本。使用 crates.io 的 [meros-graph 0.1.1](https://crates.io/crates/meros-graph/0.1.1) 及其 `serde` 特性，拥有独立的源码树与锁文件。主机程序使用标准库。
+这个命令行工具从 `cargo metadata` 导出快照，之后可以离线查依赖、找调用方、比较两个版本。应用和 Rust 工程工具 [xtask](xtask/src/main.rs) 组成独立 Cargo 工作区，共用一份 `Cargo.lock`，跟随最新 stable Rust。
 
-## 安装与升级
+## 构建与升级
 
-解压与主机匹配的二进制附件，将其中的 `cargo-impact-map` 所在目录加入 `PATH`。也可以单独解压源码包，或进入 Meros 仓库的 `tools/cargo-impact-map` 目录，从这里运行 `cargo build --release --locked`。构建时无需检出 Meros 的其他目录。单独使用二进制查询已有快照时无需安装 Cargo。
+从 Meros 仓库的 `tools/cargo-impact-map` 目录运行 `cargo build --release --locked`。开发版依赖同一检出中 `../meros-proto/graph` 的 meros-graph 0.2.0 和它的 `serde` 特性。保留这两个工具的相对位置。运行 Meros 根工作区的宿主检查时，另在 Meros 仓库旁并排检出对应的 libmeros 0.2.0 源码。旧版注册表图包缺少新的错误类型。独立源码归档须等新版图包发布并通过发行检查。
 
-源码包是独立的 Cargo 工作区。`rust-toolchain.toml` 跟随最新 stable Rust，并声明 rustfmt 和 Clippy。应用和 Rust 工程工具 [xtask](xtask/src/main.rs) 共享一份 `Cargo.lock`，默认只构建应用。两者都禁止不安全代码，均不发布到 crates.io。
-
-从 0.1.0 或 0.2.0 升级可以直接读取旧快照。0.2.1 增加版本查询，并将样本采集和两类独立复核迁到 Rust。运行 `cargo-impact-map --version` 和 `cargo impact-map --version` 应当都得到 `cargo-impact-map 0.2.1`。如果结果不同，请检查 Cargo 安装目录和 `PATH` 中的旧程序。
+快照格式沿用 0.1.0 的契约。0.3.0 增加可选的 JSON 诊断。单独使用二进制查询已有快照无需安装 Cargo。通过 Cargo 调用时，可用 `cargo-impact-map --version` 和 `cargo impact-map --version` 检查是否选择了同一版本。
 
 ## 先比较两个真实版本
 
@@ -68,6 +66,28 @@ cargo-impact-map impact serde < "$work/snapshot.json" | cargo-impact-map list
 - 每个输入对象及输出上限均为 64 MiB。一个快照最多 100,000 条记录，子图允许额外一条标识起点的记录。非法引用、重复编号或角色、歧义焦点、对比时传入局部子图等都会在输出结果前失败。管道使用方须检查退出状态。
 - 默认不传递绝对路径、源码库地址、作者或其他包元数据。项目名、依赖别名和目标条件仍会出现在交付中，分享前请检查。
 
+### 在脚本中处理失败
+
+`cargo-impact-map --diagnostic-format=json diff` 和 `cargo impact-map --diagnostic-format=json diff` 都在子命令前接收全局选项。成功时 stdout 与普通模式逐字节相同，stderr 为空。失败时退出 1，stderr 只写一行 JSON。默认模式显示面向使用者的说明。两种模式都省略路径、原始输入、查询值和底层错误原文。
+
+例如，新快照第 4 条记录的 `to` 没有指向任何已交付记录时，诊断可以是
+
+```json
+{"code":"impact.missing_target","stage":"validate","action":"resolve_target","side":"new","record_index":3,"record":"e1","role":"to","expected":"package"}
+```
+
+脚本按 `code`、`stage` 和 `action` 判断。旧档和新档的解码、校验失败分别带 `side=old` 和 `side=new`。有证据时附上原始 `records` 的零基 `record_index`、格式合法的局部编号 `record`、已声明的 `role` 和期望的目标种类 `expected`。未知角色只给出按角色键排序后的零基 `role_index`。解码的行列由解析器在当前输入片段内给出。重复角色键可能只得到 `impact.invalid_shape`，此时没有可靠的图记录定位。
+
+| code | 处置 |
+| --- | --- |
+| `impact.invalid_argument` | `diff ""` 在读取 stdin 前失败。省略焦点或写明包名 |
+| `impact.missing_role` | 补上缺失的角色 |
+| `impact.missing_target` | 核对引用的局部编号及目标记录是否存在 |
+| `impact.wrong_target_kind` | 改为指向期望种类的记录 |
+| `impact.ambiguous_package` | 根据 `action` 选择单快照局部编号或跨版本的名字和版本 |
+
+输入与业务校验失败时 stdout 为空。输出管道自身出错后已发送的字节无法撤回，调用方应丢弃不完整结果。向子进程写入时遇到 `BrokenPipe` 仍要等待子进程并读取其诊断。子进程失败是主错误，写端问题另记。只有子进程成功且输入发送完整才能采用结果。
+
 ## 跨版本的对应规则
 
 `diff` 输出应用自己的 JSON 契约 `cargo-impact-map/diff/1`。先检查两份完整交付，再对照记录。**局部编号只在各自快照中有效。** 声明相同包名和版本来自同一来源是本次比较的前提。若可能发生路径替换、同名包从另一个注册表取得、Git 修订替换等情况，应先检查原始来源。仅凭当前快照发现不了同名同版本背后的源码替换。
@@ -109,7 +129,7 @@ cargo-impact-map edges < examples/cargo-deny.map.json | grep 'cargo-deny@.*tame-
 
 ### 完整复核
 
-在应用根目录运行 `cargo xtask check`，检查整个工作区的格式和 Clippy 警告，并以 release 配置测试所有目标。完整复核包含这些检查，还会构建主机程序和示例。xtask 从 Cargo 的 JSON 构建消息中找到本次生成的程序和复核器，将可执行文件路径直接传给复核器。每次查询都在空目录运行，子进程的 `PATH` 为空。
+在应用根目录运行 `cargo xtask check`，检查整个工作区的格式和 Clippy 警告，并以 release 配置测试所有目标。完整复核包含这些检查，还会构建主机程序和示例。xtask 从 Cargo 的 JSON 构建消息中找到本次生成的程序和复核器，将可执行文件路径直接传给复核器。每次查询都在空目录运行，子进程的 `PATH` 为空。复核器先向空焦点调用写入 2 MiB 输入，检查拒绝原因和退出状态。
 
 ```bash
 cargo xtask verify
@@ -121,7 +141,7 @@ cargo xtask verify
 - [跨版本复核](examples/verify/diff.rs)从两份 Cargo 输入独立对齐包，由有序列表逐次删除相同依赖，再重建影响范围。对照[历史报告摘要](evidence/comparisons.json)核对 28 份整体报告，含十个相邻转换、十个逆向、两组首尾比较、六组同版本切换平台，以及相邻转换下所有 1,810 个包级焦点。向复核器传入第二个参数可改用同名的原始元数据目录。
 - [Rust 测试](tests/cli.rs)覆盖全量重编号、记录重排、同名多版本或多来源、平行关系、重复实例、别名和种类变化、循环引用、错误角色、焦点之外的损坏引用、局部子图和第三份输入等情形。
 
-在完整 Meros 仓库根目录运行 `cargo xtask impact-app`，会打包并解压源码，从独立锁构建主机程序，再解压二进制附件，检查直接调用和 Cargo 子命令，执行上述复核以及 `graph-impact`、`graph-diff` 两项外部验证。附加 `--out DIR` 可保存本次通过验收的两个 `.tar.gz`，同名文件已存在时命令拒绝覆盖。此任务不安装或上传软件。
+在 Meros 根目录可用本地构建的程序分别核对两项宿主检查。将 `CARGO_IMPACT_MAP_BIN` 设为该程序的绝对路径，将 `CARGO_IMPACT_MAP_DIR` 设为本目录的绝对路径，然后运行 `cargo xtask smoke graph-impact` 和 `cargo xtask smoke graph-diff`。独立发行另用 `cargo xtask impact-app` 验证源码归档、注册表依赖和主机附件。开发阶段的本地路径依赖不能通过这项发行检查。
 
 最初的 Python 与 SQLite 对照脚本保留在 [Wave10](https://github.com/MCB-SMART-BOY/meros/releases/download/meros-preview-wave10/cargo-impact-map-0.1.0.zip) 和 [Wave11](https://github.com/MCB-SMART-BOY/meros/releases/download/meros-preview-wave11/cargo-impact-map-0.2.0.zip) 源码归档。见[来源与摘要](examples/SOURCES.md)。
 
