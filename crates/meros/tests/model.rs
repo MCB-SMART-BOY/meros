@@ -228,3 +228,36 @@ fn distinguish_target_multiplicity_and_role_even_without_rows() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn direction_requires_the_same_two_distinct_roles() -> Test {
+    let model: Model = Model::new().links(USES, RoleTarget::Any, RoleTarget::Any);
+    let store = model.store()?;
+    let revision = store.revision();
+    for from in ["file", "dependency", "other"] {
+        for to in ["file", "dependency", "other"] {
+            let expected = match (from, to) {
+                ("file", "dependency") => Ok(()),
+                ("dependency", "file") => Err(ModelError::Schema {
+                    schema: "uses".into(),
+                    reason: SchemaMismatch::Direction,
+                }),
+                (a, b) if a == b => Err(ModelError::Schema {
+                    schema: "uses".into(),
+                    reason: SchemaMismatch::Roles,
+                }),
+                _ => Err(ModelError::Store(MerosError::UnknownRole {
+                    schema: "uses".into(),
+                    role: "other".into(),
+                })),
+            };
+            assert_eq!(
+                model.validate_link(&store, Links::new("uses", from, to)),
+                expected,
+                "{from} -> {to}"
+            );
+        }
+    }
+    assert_eq!(store.revision(), revision);
+    Ok(())
+}

@@ -306,10 +306,24 @@ impl<S: StoreWrite> Model<S> {
             return Err(MerosError::SchemaExists(links.schema().into()).into());
         }
         if rel.links != links {
-            return Err(ModelError::Schema {
+            let mismatch = |reason| ModelError::Schema {
                 schema: links.schema().into(),
-                reason: SchemaMismatch::Direction,
-            });
+                reason,
+            };
+            let roles = [rel.links.source_role(), rel.links.target_role()];
+            if links.source_role() == links.target_role() || roles[0] == roles[1] {
+                return Err(mismatch(SchemaMismatch::Roles));
+            }
+            for role in [links.source_role(), links.target_role()] {
+                if !roles.contains(&role) {
+                    return Err(MerosError::UnknownRole {
+                        schema: links.schema().into(),
+                        role: role.into(),
+                    }
+                    .into());
+                }
+            }
+            return Err(mismatch(SchemaMismatch::Direction));
         }
         rel.validate(store)
     }
