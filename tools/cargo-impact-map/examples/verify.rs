@@ -14,7 +14,7 @@ use std::{
     env, fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
 };
 
 struct App {
@@ -23,8 +23,9 @@ struct App {
 }
 
 impl App {
-    fn run(&self, input: &[u8], args: &[&str]) -> Vec<u8> {
+    fn invoke(&self, input: &[u8], args: &[&str]) -> io::Result<(Output, io::Result<()>)> {
         let mut child = Command::new(&self.program)
+            .arg("--diagnostic-format=json")
             .args(args)
             .current_dir(self.work.path())
             .env_clear()
@@ -32,15 +33,58 @@ impl App {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.take().unwrap().write_all(input).unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert!(
-            out.status.success() && out.stderr.is_empty(),
-            "{args:?}: {out:?}"
-        );
-        out.stdout
+            .spawn()?;
+        let sent = child.stdin.take().unwrap().write_all(input);
+        Ok((child.wait_with_output()?, sent))
+    }
+
+    fn run(&self, input: &[u8], args: &[&str]) -> io::Result<Vec<u8>> {
+        let (out, sent) = self.invoke(input, args)?;
+        // Only show a bounded product code. Never print the query, stdout
+        // or arbitrary diagnostics emitted by a different binary.
+        if !out.status.success() {
+            let diagnostic = serde_json::from_slice::<Value>(&out.stderr).ok();
+            let code = diagnostic
+                .as_ref()
+                .and_then(|d| d["code"].as_str())
+                .filter(|s| {
+                    s.strip_prefix("impact.").is_some_and(|reason| {
+                        !reason.is_empty()
+                            && reason.len() <= 48
+                            && reason.bytes().all(|c| c.is_ascii_lowercase() || c == b'_')
+                    })
+                })
+                .unwrap_or("unrecognized diagnostic");
+            let mut message = format!("cargo-impact-map failed ({}) {code}", out.status);
+            if let Err(e) = sent {
+                message.push_str(&format!(", input pipe also failed ({:?})", e.kind()));
+            }
+            return Err(io::Error::other(message));
+        }
+        sent?;
+        if !out.stderr.is_empty() {
+            return Err(io::Error::other("unexpected stderr on success"));
+        }
+        Ok(out.stdout)
+    }
+
+    fn check_early_rejection(&self) -> io::Result<()> {
+        let (out, sent) = self.invoke(&vec![b' '; 2 * 1024 * 1024], &["diff", ""])?;
+        let diagnostic = serde_json::from_slice::<Value>(&out.stderr).unwrap_or_default();
+        if out.status.code() != Some(1)
+            || !out.stdout.is_empty()
+            || diagnostic["code"] != "impact.invalid_argument"
+            || diagnostic["stage"] != "arguments"
+            || diagnostic["action"] != "omit_or_name_focus"
+        {
+            return Err(io::Error::other("unexpected empty focus result"));
+        }
+        if let Err(error) = sent
+            && error.kind() != io::ErrorKind::BrokenPipe
+        {
+            return Err(error);
+        }
+        Ok(())
     }
 }
 
@@ -58,7 +102,7 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
-fn single(app: &App, sample: &Sample) -> Value {
+fn single(app: &App, sample: &Sample) -> io::Result<Value> {
     let graph = &sample.raw;
     let observed = Observed::read(&sample.snapshot).unwrap();
     assert_eq!(observed.mode, "snapshot");
@@ -78,7 +122,7 @@ fn single(app: &App, sample: &Sample) -> Value {
     for direction in ["deps", "impact"] {
         for (id, label) in &observed.packages {
             let expected = graph.reach(Labels::from([label.clone()]), direction == "impact");
-            let slice = Observed::read(&app.run(&sample.snapshot, &[direction, label])).unwrap();
+            let slice = Observed::read(&app.run(&sample.snapshot, &[direction, label])?).unwrap();
             assert_eq!(slice.mode, direction);
             assert_eq!(slice.root.as_ref(), Some(id));
             assert_eq!(slice.packages.len(), expected.len());
@@ -99,16 +143,18 @@ fn single(app: &App, sample: &Sample) -> Value {
         }
     }
     let n = observed.packages.len();
-    json!({"packages":n,"dependencies":graph.edges.len(),"kinds":kinds,
+    Ok(
+        json!({"packages":n,"dependencies":graph.edges.len(),"kinds":kinds,
         "parallel_pairs":pairs.values().filter(|&&n|n>1).count(),
         "queries":{"deps":n,"impact":n},"getrandom_impact":examples,
-        "snapshot_sha256":hex(&Sha256::digest(&sample.snapshot))})
+        "snapshot_sha256":hex(&Sha256::digest(&sample.snapshot))}),
+    )
 }
 
-fn compare(app: &App, old: &Sample, new: &Sample, all: bool) -> (Value, Vec<u8>) {
+fn compare(app: &App, old: &Sample, new: &Sample, all: bool) -> io::Result<(Value, Vec<u8>)> {
     let input = [old.snapshot.as_slice(), &new.snapshot].concat();
     let plan = Plan::new(&old.raw, &new.raw);
-    let output = app.run(&input, &["diff"]);
+    let output = app.run(&input, &["diff"])?;
     let report: Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(report, plan.report(None));
     let mut stats = json!({"report_sha256":hex(&Sha256::digest(&output)),"focus_queries":0});
@@ -125,7 +171,7 @@ fn compare(app: &App, old: &Sample, new: &Sample, all: bool) -> (Value, Vec<u8>)
         let mut digest = Sha256::new();
         for pair in &plan.queries {
             let query = pair.0.as_ref().or(pair.1.as_ref()).unwrap();
-            let bytes = app.run(&input, &["diff", query]);
+            let bytes = app.run(&input, &["diff", query])?;
             assert_eq!(
                 serde_json::from_slice::<Value>(&bytes).unwrap(),
                 plan.report(Some(pair)),
@@ -136,7 +182,7 @@ fn compare(app: &App, old: &Sample, new: &Sample, all: bool) -> (Value, Vec<u8>)
         stats["focus_sha256"] = json!(hex(&digest.finalize()));
         stats["focus_queries"] = json!(plan.queries.len());
     }
-    (stats, output)
+    Ok((stats, output))
 }
 
 fn replay(app: &App, samples: &Path) -> io::Result<()> {
@@ -144,14 +190,15 @@ fn replay(app: &App, samples: &Path) -> io::Result<()> {
     let evidence = base.join("evidence");
     let examples = base.join("examples");
     let expected: Value = serde_json::from_slice(&fs::read(evidence.join("checks.json"))?)?;
+    app.check_early_rejection()?;
     let mut snapshots = BTreeMap::new();
     let mut queries = 0;
     for (file, stats) in expected.as_object().unwrap() {
         let input = fs::read(samples.join(file))?;
         let raw = Graph::cargo(&serde_json::from_slice(&input)?);
-        let snapshot = app.run(&input, &["export"]);
+        let snapshot = app.run(&input, &["export"])?;
         let sample = Sample { raw, snapshot };
-        assert_eq!(single(app, &sample), *stats, "{file}");
+        assert_eq!(single(app, &sample)?, *stats, "{file}");
         queries += 2 * sample.raw.packages.len();
         if file == "cargo-deny-0.22.3.metadata.json" {
             assert_eq!(
@@ -159,7 +206,7 @@ fn replay(app: &App, samples: &Path) -> io::Result<()> {
                 fs::read(examples.join("cargo-deny.map.json"))?
             );
             assert_eq!(
-                app.run(&sample.snapshot, &["impact", "getrandom@0.4.3"]),
+                app.run(&sample.snapshot, &["impact", "getrandom@0.4.3"])?,
                 fs::read(examples.join("getrandom-impact.json"))?
             );
         }
@@ -178,7 +225,7 @@ fn replay(app: &App, samples: &Path) -> io::Result<()> {
         let get = |version: &str| &snapshots[&format!("cargo-deny-{version}.metadata.json")];
         let (old, new) = (get(a), get(b));
         let all = stats["focus_queries"] != 0;
-        let (actual, output) = compare(app, old, new, all);
+        let (actual, output) = compare(app, old, new, all)?;
         assert_eq!(actual, *stats, "{key}");
         focused += actual["focus_queries"].as_u64().unwrap();
         let file = match key.as_str() {
@@ -192,7 +239,7 @@ fn replay(app: &App, samples: &Path) -> io::Result<()> {
         if key == "0.22.1..0.22.2" {
             let pair = [old.snapshot.as_slice(), &new.snapshot].concat();
             assert_eq!(
-                app.run(&pair, &["diff", "tame-index"]),
+                app.run(&pair, &["diff", "tame-index"])?,
                 fs::read(evidence.join("tame-index.diff.json"))?
             );
         }

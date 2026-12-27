@@ -1,4 +1,4 @@
-//! Keep the source archive independently testable without the Meros checkout.
+//! Verify the locked application workspace, examples and selected executable.
 use serde_json::Value;
 use std::{
     env,
@@ -16,29 +16,32 @@ fn cargo(args: &[&str]) -> Command {
     cmd
 }
 
-fn run(cmd: &mut Command) -> Result<()> {
+fn run(step: &str, cmd: &mut Command) -> Result<()> {
     let status = cmd.status()?;
     if !status.success() {
-        return Err(format!("{cmd:?} failed ({status})").into());
+        return Err(format!("{step} failed ({status})").into());
     }
     Ok(())
 }
 
 fn check() -> Result<()> {
-    run(&mut cargo(&["fmt", "--all", "--check"]))?;
+    run("fmt", &mut cargo(&["fmt", "--all", "--check"]))?;
     for (tool, options) in [
         ("clippy", &["--", "-D", "warnings"][..]),
         ("test", &["--release"][..]),
     ] {
-        run(cargo(&[
+        run(
             tool,
-            "--workspace",
-            "--locked",
-            "--all-targets",
-            "--target",
-            "host-tuple",
-        ])
-        .args(options))?;
+            cargo(&[
+                tool,
+                "--workspace",
+                "--locked",
+                "--all-targets",
+                "--target",
+                "host-tuple",
+            ])
+            .args(options),
+        )?;
     }
     Ok(())
 }
@@ -93,7 +96,7 @@ fn verify() -> Result<()> {
         return Err(format!("cargo build failed ({})", build.status).into());
     }
     let (app, verifier) = executables(&build.stdout)?;
-    run(Command::new(verifier).arg(app))
+    run("replay", Command::new(verifier).arg(app))
 }
 
 fn main() -> Result<()> {
