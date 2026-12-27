@@ -13,6 +13,19 @@ use std::{
     time::Duration,
 };
 
+#[derive(Debug, PartialEq, Eq)]
+enum ReviewError {
+    Store(MerosError),
+    Changed,
+    Rejected,
+}
+
+impl From<MerosError> for ReviewError {
+    fn from(error: MerosError) -> Self {
+        Self::Store(error)
+    }
+}
+
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 // Bound even blocking operations such as execute, wait and shutdown.
@@ -70,11 +83,10 @@ fn queued_publication_rechecks_the_reviewed_draft_on_the_owner() {
                 (draft, published.object_id())
             })
             .unwrap();
-        type ReviewError = Box<dyn std::error::Error + Send + Sync>;
         let publish = |reviewed: u32| {
             rt.submit_commit(move |tx| -> Result<(), ReviewError> {
                 if *tx.get::<u32>(draft)? != reviewed {
-                    return Err("draft changed".into());
+                    return Err(ReviewError::Changed);
                 }
                 tx.add_member(published, draft)?;
                 Ok(())
@@ -92,10 +104,7 @@ fn queued_publication_rechecks_the_reviewed_draft_on_the_owner() {
         let stale = publish(1);
         release.send(()).unwrap();
         let edited = edit.wait().unwrap();
-        assert_eq!(
-            stale.wait().unwrap().unwrap_err().to_string(),
-            "draft changed"
-        );
+        assert_eq!(stale.wait().unwrap().unwrap_err(), ReviewError::Changed);
         rt.execute(move |store| {
             assert_eq!(store.revision(), edited);
             assert!(!store.contains_member(published, draft).unwrap());
@@ -225,9 +234,9 @@ fn commit_rolls_back_domain_errors_and_reports_the_first_failed_write() {
     let mut store = Store::new();
     let rejected = commit(&mut store, |tx| {
         tx.create_scope([], Provenance::Declared)?;
-        Err::<(), Box<dyn std::error::Error>>("rejected".into())
+        Err::<(), _>(ReviewError::Rejected)
     });
-    assert_eq!(rejected.unwrap_err().to_string(), "rejected");
+    assert_eq!(rejected.unwrap_err(), ReviewError::Rejected);
     let missing = ObjectId::from_raw(99).unwrap();
     let failed = commit(&mut store, |tx| {
         tx.create_scope([], Provenance::Declared)?;

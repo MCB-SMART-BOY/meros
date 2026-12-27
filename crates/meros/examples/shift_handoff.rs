@@ -1,8 +1,40 @@
 //! 实验室冰柜报警时，通知当班人和自行订阅的人。
 //! 运行 `cargo run -p meros --example shift_handoff`。
 
-use meros::{Links, Provenance::Declared, RelationId, ScopeRead, Store, commit};
-use std::error::Error;
+use meros::{Links, MerosError, Provenance::Declared, RelationId, ScopeRead, Store, commit};
+use std::{error::Error, fmt};
+
+#[derive(Debug, PartialEq, Eq)]
+enum HandoffError {
+    Roster,
+    Subscription(RelationId),
+    Store(MerosError),
+}
+
+impl From<MerosError> for HandoffError {
+    fn from(error: MerosError) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl fmt::Display for HandoffError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Roster => f.write_str("名册不符"),
+            Self::Subscription(_) => f.write_str("值班订阅不符"),
+            Self::Store(_) => f.write_str("无法完成交接"),
+        }
+    }
+}
+
+impl Error for HandoffError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Store(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut db = Store::new();
@@ -26,15 +58,15 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // 在同一笔事务里复核交接条件，变更名册及生效中的订阅。旧记录留作查阅。
     let handoff = |db: &mut Store, outgoing, incoming, previous: RelationId| {
-        commit(db, |tx| -> Result<_, Box<dyn Error>> {
+        commit(db, |tx| -> Result<_, HandoffError> {
             if !tx.contains_member(roster, outgoing)? || tx.contains_member(roster, incoming)? {
-                return Err("名册不符".into());
+                return Err(HandoffError::Roster);
             }
             if previous == personal
                 || !tx.contains_member(active, previous.object_id())?
                 || alerts.endpoints(tx, previous)? != Some((freezer, outgoing))
             {
-                return Err("值班订阅不符".into());
+                return Err(HandoffError::Subscription(previous));
             }
             tx.remove_member(roster, outgoing)?;
             tx.add_member(roster, incoming)?;
@@ -51,7 +83,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let change = handoff(&mut db, outgoing, incoming, previous)?;
         shift = change.value;
         let duplicate = handoff(&mut db, outgoing, incoming, previous).unwrap_err();
-        assert_eq!(duplicate.to_string(), "名册不符");
+        assert_eq!(duplicate, HandoffError::Roster);
         assert_eq!(db.revision(), change.revision);
         assert_eq!(db.scope_members(roster)?, [incoming]);
         assert_eq!(db.scope_members(active)?.len(), 2);
@@ -75,7 +107,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert!(!db.contains_member(active, first_shift.object_id())?);
     let before = db.revision();
     let stale = handoff(&mut db, lin, chen, first_shift).unwrap_err();
-    assert_eq!(stale.to_string(), "值班订阅不符");
+    assert_eq!(stale, HandoffError::Subscription(first_shift));
     assert_eq!(db.revision(), before);
     println!(
         "小林的个人订阅 {} 一直有效，第一班的订阅 {} 没有恢复。",
