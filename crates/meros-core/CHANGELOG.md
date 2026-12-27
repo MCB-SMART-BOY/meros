@@ -1,9 +1,13 @@
 # Changelog — meros-core
 
-## Unreleased
+## 0.6.0
 
-- Share `libmeros 0.2` errors through the existing imports. Match `RoleTarget`, `ActualType`, `Multiplicity` and `AnnotationReason` directly. Inspect the stage, optional product index and reason on `InvalidDerivationPlan`.
-- Implement `TransactionWrite::insert_derived_relation_at` in custom backends to retain the product index across transaction abort and rollback. Recover the original semantic cause from `CodecError::source()` through the `Error` trait. The CSR format is unchanged.
+Upgrade existing `meros_core` imports with `cargo +stable add meros-core@0.6.0`. See the [migration guide](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/releases/v0.5.md) if you also use the application or conformance crate.
+
+- Match errors from `libmeros 0.2` by variant and field. Check `RoleTarget`, `ActualType`, `Multiplicity` and `AnnotationReason` directly.
+- Inspect the stage, optional product index and reason on `InvalidDerivationPlan`. A required edge supplied in a later schema group can now report `SchemaOrder` with the blocking product's index. A missing edge carries its endpoints.
+- Implement `TransactionWrite::insert_derived_relation_at` in custom stores. Preserve the supplied index with the first rejected write so later operations and commit can report the original cause.
+- Recover the semantic cause of a failed snapshot import through `core::error::Error::source` on `CodecError::Semantic`. The CSR format is unchanged.
 
 ## 0.5.1
 
@@ -25,7 +29,7 @@
 
 - Re-export `TransitiveSession`. `DerivationRead::derivation_bindings_of` now returns an iterator of borrowed role names and object IDs.
 
-- Re-export `apply_derivation_plan` for applying a checked plan inside a transaction over the same state. See the [custom engine migration](../../docs/releases/changelog.md#v030).
+- Re-export `apply_derivation_plan` for applying a checked plan inside a transaction over the same state. See the [custom engine migration](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/releases/changelog.md#v030).
 
 ## 0.3.0
 
