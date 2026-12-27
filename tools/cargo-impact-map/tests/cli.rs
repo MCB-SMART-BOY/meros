@@ -299,7 +299,7 @@ fn both_snapshots_must_be_complete_and_unambiguous_before_focusing() {
             execute(&["diff", "lib@3"], &input, false);
         }
     }
-    for query in ["#p0", "missing", "lib"] {
+    for query in ["missing", "lib"] {
         execute(&["diff", query], &format!("{valid}{valid}"), false);
     }
 }
@@ -572,4 +572,68 @@ fn closed_output_pipe_is_reported_without_a_panic() {
     let error = diagnostic(&output);
     assert_eq!(error["code"], "impact.write_failed");
     assert_eq!(error["stage"], "write");
+}
+
+#[test]
+fn local_ids_only_select_within_a_single_snapshot() {
+    let single = json!({"wire":"meros-trial/1", "contract":"cargo-impact-map/snapshot/1",
+        "records":[{"id":"p1","kind":"package","name":"pkg@1"}]});
+    let pair = format!("{single}\n{single}");
+    for input in ["", "bad JSON", &pair] {
+        let (sent, result) = invoke(&[JSON, "diff", "#p1"], input);
+        let e = diagnostic(&result);
+        assert_eq!(e["code"], "impact.invalid_argument");
+        assert_eq!(e["stage"], "arguments");
+        assert_eq!(e["argument"], "package");
+        assert_eq!(e["action"], "use_name_or_versioned_name");
+        assert!(e.get("side").is_none());
+        if let Err(error) = sent {
+            assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        }
+    }
+    for cmd in ["deps", "impact"] {
+        assert_eq!(run(&[cmd, "#p1"], &single), run(&[cmd, "pkg"], &single));
+    }
+    assert_eq!(
+        diff(&single, &single, Some("pkg")),
+        diff(&single, &single, Some("pkg@1"))
+    );
+}
+
+#[test]
+fn diff_distinguishes_unknown_headers_from_valid_projections() {
+    let valid = run(&["export"], &versioned());
+    let mut unknown = valid.clone();
+    unknown["contract"] = json!("/private/unknown");
+    let mut bad_wire = unknown.clone();
+    bad_wire["wire"] = json!("/private/wire");
+    let mut broken = run(&["deps", "tool"], &valid);
+    broken["records"][0]["id"] = json!("invalid.");
+    for (input, code, action) in [
+        (unknown, "unknown_contract", "check_contract"),
+        (bad_wire, "unknown_wire", "check_wire"),
+        (broken, "invalid_id", "fix_id"),
+        (
+            run(&["deps", "tool"], &valid),
+            "snapshot_required",
+            "use_snapshot",
+        ),
+        (
+            run(&["impact", "tool"], &valid),
+            "snapshot_required",
+            "use_snapshot",
+        ),
+    ] {
+        for (side, pair) in [
+            ("old", format!("{input}{valid}")),
+            ("new", format!("{valid}{input}")),
+        ] {
+            let error = reject(&["diff"], &pair);
+            assert_eq!(error["side"], side);
+            assert_eq!(error["code"], format!("impact.{code}"));
+            assert_eq!(error["stage"], "validate");
+            assert_eq!(error["action"], action);
+            assert!(!error.to_string().contains("private"));
+        }
+    }
 }

@@ -13,6 +13,7 @@ pub enum Side {
 pub enum Error {
     InvalidArgument,
     EmptyFocus,
+    LocalFocus,
     MissingPackage,
     Read(io::Error),
     InputLimit,
@@ -93,23 +94,23 @@ impl Error {
                 "check_usage",
                 "invalid arguments, see --help",
             ),
-            EmptyFocus | MissingPackage => {
+            EmptyFocus | LocalFocus | MissingPackage => {
                 d.argument = Some("package");
-                if matches!(self, EmptyFocus) {
-                    (
-                        "invalid_argument",
-                        "arguments",
+                let (action, message) = match self {
+                    EmptyFocus => (
                         "omit_or_name_focus",
                         "omit the empty diff focus or specify a package",
-                    )
-                } else {
-                    (
-                        "invalid_argument",
-                        "arguments",
+                    ),
+                    LocalFocus => (
+                        "use_name_or_versioned_name",
+                        "local IDs are snapshot-specific, use NAME or NAME@VERSION for diff",
+                    ),
+                    _ => (
                         "name_package",
                         "provide a nonempty package name or local ID",
-                    )
-                }
+                    ),
+                };
+                ("invalid_argument", "arguments", action, message)
             }
             Read(_) => (
                 "read_failed",
