@@ -15,6 +15,7 @@ pub enum Error {
     EmptyFocus,
     LocalFocus,
     MissingPackage,
+    MalformedPackage,
     Read(io::Error),
     InputLimit,
     Decode(serde_json::Error),
@@ -94,7 +95,7 @@ impl Error {
                 "check_usage",
                 "invalid arguments, see --help",
             ),
-            EmptyFocus | LocalFocus | MissingPackage => {
+            EmptyFocus | LocalFocus | MissingPackage | MalformedPackage => {
                 d.argument = Some("package");
                 let (action, message) = match self {
                     EmptyFocus => (
@@ -104,6 +105,10 @@ impl Error {
                     LocalFocus => (
                         "use_name_or_versioned_name",
                         "local IDs are snapshot-specific, use NAME or NAME@VERSION for diff",
+                    ),
+                    MalformedPackage => (
+                        "use_name_or_versioned_name",
+                        "use NAME or NAME@VERSION with a nonempty name and version separated by a single '@'",
                     ),
                     _ => (
                         "name_package",

@@ -55,6 +55,14 @@ fn named(row: &Record) -> &str {
     name
 }
 
+// A versioned selector has the same shape as a package label in a
+// snapshot. Neither part is restricted to Cargo names or SemVer.
+fn valid_package_label(label: &str) -> bool {
+    label.split_once('@').is_some_and(|(name, version)| {
+        !name.is_empty() && !name.starts_with('#') && !version.is_empty() && !version.contains('@')
+    })
+}
+
 fn validate(data: &Delivery) -> Result<View<'_>> {
     let profile = match data.contract.as_str() {
         c if c == DEPS.contract => &DEPS,
@@ -73,14 +81,7 @@ fn validate(data: &Delivery) -> Result<View<'_>> {
                 return Err(Error::ControlCharacter(row.id().into()));
             }
             if kind == "package" {
-                let Some((pkg, version)) = name.split_once('@') else {
-                    return Err(Error::InvalidLabel(row.id().into()));
-                };
-                if pkg.is_empty()
-                    || pkg.starts_with('#')
-                    || version.is_empty()
-                    || version.contains('@')
-                {
+                if !valid_package_label(name) {
                     return Err(Error::InvalidLabel(row.id().into()));
                 }
                 packages += 1;
@@ -203,7 +204,12 @@ fn run(args: &[OsString], stdin: impl Read) -> Result<()> {
         ["diff", ""] => return Err(Error::EmptyFocus),
         ["diff", query] if query.starts_with('#') => return Err(Error::LocalFocus),
         ["deps" | "impact"] | ["deps" | "impact", ""] => return Err(Error::MissingPackage),
-        [mode @ ("deps" | "impact" | "diff"), query] => (*mode, *query),
+        [mode @ ("deps" | "impact" | "diff"), query] => {
+            if query.contains('@') && !valid_package_label(query) {
+                return Err(Error::MalformedPackage);
+            }
+            (*mode, *query)
+        }
         _ => return Err(Error::InvalidArgument),
     };
     let limit = if mode == "diff" {
@@ -276,13 +282,24 @@ mod tests {
 
     #[test]
     fn invalid_arguments_leave_input_untouched() {
-        for (cmd, query) in [("diff", ""), ("diff", "#p1"), ("deps", ""), ("impact", "")] {
+        for (cmd, query) in [
+            ("diff", ""),
+            ("diff", "#p1"),
+            ("deps", ""),
+            ("impact", ""),
+            ("diff", "pkg@"),
+            ("deps", "@1"),
+            ("impact", "pkg@1@2"),
+        ] {
             let input = b"not JSON";
             let mut reader = input.as_slice();
             let error = run(&[cmd.into(), query.into()], &mut reader).unwrap_err();
             assert!(matches!(
                 error,
-                Error::EmptyFocus | Error::LocalFocus | Error::MissingPackage
+                Error::EmptyFocus
+                    | Error::LocalFocus
+                    | Error::MissingPackage
+                    | Error::MalformedPackage
             ));
             assert_eq!(reader, input);
         }

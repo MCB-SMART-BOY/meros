@@ -637,3 +637,49 @@ fn diff_distinguishes_unknown_headers_from_valid_projections() {
         }
     }
 }
+
+#[test]
+fn malformed_package_labels_are_rejected_before_input() {
+    let single = json!({"wire":"meros-trial/1","contract":"cargo-impact-map/snapshot/1",
+        "records":[{"id":"p1","kind":"package","name":"pkg@1"}]});
+    let pair = format!("{single}{single}");
+    let single = single.to_string();
+    for cmd in ["deps", "impact", "diff"] {
+        let valid = if cmd == "diff" { &pair } else { &single };
+        for query in ["pkg@", "@1", "pkg@1@2"] {
+            for input in ["", "!", valid] {
+                let (sent, output) = invoke(&[JSON, cmd, query], input);
+                let error = diagnostic(&output);
+                assert_eq!(error["code"], "impact.invalid_argument");
+                assert_eq!(error["stage"], "arguments");
+                assert_eq!(error["argument"], "package");
+                assert_eq!(error["action"], "use_name_or_versioned_name");
+                assert!(error.get("side").is_none());
+                if let Err(error) = sent {
+                    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn custom_snapshot_names_and_versions_are_not_restricted_to_cargo_syntax() {
+    let single = json!({"wire":"meros-trial/1","contract":"cargo-impact-map/snapshot/1",
+        "records":[{"id":"p1","kind":"package","name":"A B#c＠@v 1+β"}]});
+    for cmd in ["deps", "impact"] {
+        let selected = run(&[cmd, "#p1"], &single);
+        for query in ["A B#c＠", "A B#c＠@v 1+β"] {
+            assert_eq!(run(&[cmd, query], &single), selected);
+        }
+    }
+    for focus in ["A B#c＠", "A B#c＠@v 1+β"] {
+        let report = diff(&single, &single, Some(focus));
+        assert_eq!(
+            report["focus"],
+            json!({"old":"A B#c＠@v 1+β","new":"A B#c＠@v 1+β"})
+        );
+    }
+    let missing = reject(&["diff", "other@1"], &format!("{single}{single}"));
+    assert_eq!(missing["code"], "impact.package_not_found");
+}
