@@ -1,10 +1,10 @@
 # meros-core
 
-**Keep existing `meros_core` imports when sharing a store with [meros](https://crates.io/crates/meros) or [libmeros](https://docs.rs/libmeros/0.1/libmeros/composition/).** Since 0.5 this crate re-exports the builder, stores, traits, IDs and errors from `libmeros::composition`. New applications can depend directly on `meros` for application helpers or on `libmeros` for the underlying components.
+**Keep existing `meros_core` imports when sharing a store with [meros](https://github.com/MCB-SMART-BOY/meros/tree/master/crates/meros) or [libmeros](https://github.com/MCB-SMART-BOY/libmeros).** Since 0.5 this crate re-exports the builder, stores, traits, IDs and errors from `libmeros::composition`. New applications can depend directly on `meros` for application helpers or on `libmeros` for the underlying components.
 
 ## Share a store across crates
 
-Upgrade packages that exchange values together. Use the applicable members of the `meros-core 0.5`, `meros 0.4`, `meros-conformance 0.4` and `libmeros 0.1` families. Earlier `meros-core` releases define distinct types. Check `cargo tree -i libmeros` in the consuming project. All paths must lead to one package from the same source. A local checkout and a registry copy can define different Rust types even at the same version.
+This development workspace pairs `meros-core 0.6`, `meros 0.5` and `meros-conformance 0.5` with `libmeros 0.2`. Check out the matching `meros` and `libmeros` source trees side by side. Run `cargo tree -i libmeros` in the consuming project. All paths must lead to one package from the same source. A local checkout and a registry copy can define different Rust types even at the same version.
 
 | Existing import | Equivalent import |
 | --- | --- |
@@ -13,12 +13,25 @@ Upgrade packages that exchange values together. Use the applicable members of th
 | `meros_core::DefaultBoundStore` | `libmeros::BoundStore` |
 | `meros_core::GenericBoundStore<S, C>` | `libmeros::composition::ModularBoundStore<S, C>` |
 
-The [Rust example](https://docs.rs/meros-core/0.5/meros_core/) passes a store and ID directly to a reader written against `libmeros`. The recovery test writes a snapshot through the default alias, edits it in a child process using `libmeros` and opens it again through the generic alias. It also checks that the child skips an ID issued before rollback. Run both from the repository root.
+The [Rust example](src/lib.rs) passes a store and ID directly to a reader written against `libmeros`. The recovery test writes a snapshot through the default alias, edits it in a child process using `libmeros` and opens it again through the generic alias. It also checks that the child skips an ID issued before rollback. Run both from the repository root.
 
 ```sh
 cargo test --locked -p meros-core --doc
 cargo test --locked -p meros-core --test codec_file_recovery
 ```
+
+## Diagnose a rejected operation
+
+Match the fields on `MerosError` directly. The [campus example](examples/tour.rs) checks the schema, role, `Multiplicity::ExactlyOne` and the actual count before treating a rejected assignment as expected. Other failures propagate to the caller. Keep identifiers and diagnostic text within the authorized store view.
+
+| Operation | Evidence for the caller | Effect |
+| --- | --- | --- |
+| Bind a role | `TypeMismatch` carries the required `RoleTarget` and the observed `ActualType`. `MultiplicityViolation` carries a `Multiplicity` and a count. | Invalid bindings consume no ID. |
+| Declare a rule | `IncompatibleAnnotation` gives an `AnnotationReason`. | An existing rule stays in place. |
+| Run a replacement deriver | `InvalidDerivationPlan` gives a `DerivationStage`, a `DerivationReason` and a zero-based product index when available. A missing edge has endpoints and a schema, with no product index. | Plan and closure checks precede writes. The store rolls back a failed write batch and retains its ID high-water mark. |
+| Recover a snapshot | `CodecError::Semantic` contains the same `MerosError` available through `core::error::Error::source`. | A rejected snapshot yields no partial store. |
+
+`MerosCore::derive` requires a complete closure. For an intentional partial batch, use `apply_derivation_plan` in a transaction over the planning view. A custom store implements `TransactionWrite::insert_derived_relation_at` and records the supplied index with the first write error. Direct writes through `insert_derived_relation` have no batch index.
 
 ## Compare two stores
 
@@ -41,14 +54,14 @@ Both stores still have two notes, one member in the group and one link. `relatio
 
 | Change | Builder method | Default | Where to check the result |
 | --- | --- | --- | --- |
-| Where records and their indexes live | `store` | [`Store`](https://docs.rs/libmeros/0.1/libmeros/composition/struct.Store.html) | `core.store()` and `core.transaction(...)` |
-| How queries find matching records | `query` | [`IndexedQuery`](https://docs.rs/libmeros/0.1/libmeros/composition/struct.IndexedQuery.html) | `core.relations_of(...)` and `core.objects_of_type(...)` |
-| How rules produce new links | `derivation` | [`TransitiveDeriver`](https://docs.rs/libmeros/0.1/libmeros/composition/struct.TransitiveDeriver.html) | `core.derive()` |
-| How a complete snapshot is encoded | `codec` | [`CsrCodec`](https://docs.rs/libmeros/0.1/libmeros/composition/struct.CsrCodec.html) | `core.codec()` returns the selected implementation |
+| Where records and their indexes live | `store` | `Store` | `core.store()` and `core.transaction(...)` |
+| How queries find matching records | `query` | `IndexedQuery` | `core.relations_of(...)` and `core.objects_of_type(...)` |
+| How rules produce new links | `derivation` | `TransitiveDeriver` | `core.derive()` |
+| How a complete snapshot is encoded | `codec` | `CsrCodec` | `core.codec()` returns the selected implementation |
 
 `meros::query::Query::new(core.store())` reads the store directly. It won't exercise a replacement query engine. Similarly, `DefaultBoundStore` always pairs `Store` with `CsrCodec`. To export with your chosen store and codec, take them from `core.into_parts()` and pass them to `ModularBoundStore::bind_with_codec` with a store ID.
 
-The store supplies transactions. `StoreTransaction` supplies the session and [`TransactionalStore`](https://docs.rs/libmeros/0.1/libmeros/composition/trait.TransactionalStore.html) controls the batch. If a write fails and the closure later returns a different error, the first write error takes precedence. Use `libmeros` 0.1.3 or later in the 0.1 series for that behavior with the default trait implementation.
+The store supplies transactions. `StoreTransaction` supplies the session and `TransactionalStore` controls the batch. If a write fails and the closure later returns a different error, the first write error takes precedence.
 
 ## Using the workspace version without the standard library
 
@@ -64,8 +77,8 @@ This checks the default composition. A replacement component may have additional
 
 [Meros Composition Contract 1.0](https://github.com/MCB-SMART-BOY/meros/blob/master/specs/README.md) · `composition.default`
 
-The Rust compiler checks the component interfaces. At `build()` time the builder checks each component's declared standard name, version and profiles (named sets of capabilities). A missing or misplaced capability returns `BuildError`. The [validator](https://docs.rs/libmeros/0.1/libmeros/composition/fn.validate_capability.html) accepts the exact standard version string `"1.0"`. The [crate version and dependencies](https://github.com/MCB-SMART-BOY/meros/blob/master/crates/meros-core/Cargo.toml) evolve independently.
+The Rust compiler checks the component interfaces. At `build()` time the builder checks each component's declared standard name, version and profiles (named sets of capabilities). A missing or misplaced capability returns `BuildError`. The `validate_capability` function accepts the exact standard version string `"1.0"`. The [crate version and dependencies](https://github.com/MCB-SMART-BOY/meros/blob/master/crates/meros-core/Cargo.toml) evolve independently.
 
 Use the [compatibility matrix](https://github.com/MCB-SMART-BOY/meros/blob/master/docs/architecture/compatibility.md) to identify required profiles and tests. Check [object identity](https://github.com/MCB-SMART-BOY/meros/blob/master/specs/object-model.md), [query results](https://github.com/MCB-SMART-BOY/meros/blob/master/specs/query-and-invariants.md) and [snapshot recovery](https://github.com/MCB-SMART-BOY/meros/blob/master/specs/codec-and-identity.md) against the relevant contracts.
 
-[Public API](https://docs.rs/meros-core/0.5/meros_core/) · [Conformance suites](https://github.com/MCB-SMART-BOY/meros/blob/master/crates/meros-conformance/README.md) · [Changelog](https://github.com/MCB-SMART-BOY/meros/blob/master/crates/meros-core/CHANGELOG.md) · [Documentation](https://github.com/MCB-SMART-BOY/meros/blob/master/docs/README.md) · [Contributing](https://github.com/MCB-SMART-BOY/meros/blob/master/CONTRIBUTING.md)
+[Public imports](src/lib.rs) · [Conformance suites](https://github.com/MCB-SMART-BOY/meros/blob/master/crates/meros-conformance/README.md) · [Changelog](https://github.com/MCB-SMART-BOY/meros/blob/master/crates/meros-core/CHANGELOG.md) · [Documentation](https://github.com/MCB-SMART-BOY/meros/blob/master/docs/README.md) · [Contributing](https://github.com/MCB-SMART-BOY/meros/blob/master/CONTRIBUTING.md)

@@ -1,5 +1,10 @@
 # Changelog — meros-core
 
+## Unreleased
+
+- Share `libmeros 0.2` errors through the existing imports. Match `RoleTarget`, `ActualType`, `Multiplicity` and `AnnotationReason` directly. Inspect the stage, optional product index and reason on `InvalidDerivationPlan`.
+- Implement `TransactionWrite::insert_derived_relation_at` in custom backends to retain the product index across transaction abort and rollback. Recover the original semantic cause from `CodecError::source()` through the `Error` trait. The CSR format is unchanged.
+
 ## 0.5.1
 
 - Keep the existing imports and both bound-store aliases. Show how to share a store with `libmeros` and verify that all consumers resolve the same package.
