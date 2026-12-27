@@ -201,6 +201,7 @@ fn run(args: &[OsString], stdin: impl Read) -> Result<()> {
         ["--help" | "-h"] => return write_output(format!("{USAGE}\n").as_bytes()),
         [mode @ ("export" | "list" | "edges" | "diff")] => (*mode, ""),
         ["diff", ""] => return Err(Error::EmptyFocus),
+        ["diff", query] if query.starts_with('#') => return Err(Error::LocalFocus),
         ["deps" | "impact"] | ["deps" | "impact", ""] => return Err(Error::MissingPackage),
         [mode @ ("deps" | "impact" | "diff"), query] => (*mode, *query),
         _ => return Err(Error::InvalidArgument),
@@ -274,12 +275,15 @@ mod tests {
     use std::error::Error as _;
 
     #[test]
-    fn empty_arguments_leave_input_untouched() {
-        for cmd in ["diff", "deps", "impact"] {
+    fn invalid_arguments_leave_input_untouched() {
+        for (cmd, query) in [("diff", ""), ("diff", "#p1"), ("deps", ""), ("impact", "")] {
             let input = b"not JSON";
             let mut reader = input.as_slice();
-            let error = run(&[cmd.into(), "".into()], &mut reader).unwrap_err();
-            assert!(matches!(error, Error::EmptyFocus | Error::MissingPackage));
+            let error = run(&[cmd.into(), query.into()], &mut reader).unwrap_err();
+            assert!(matches!(
+                error,
+                Error::EmptyFocus | Error::LocalFocus | Error::MissingPackage
+            ));
             assert_eq!(reader, input);
         }
     }

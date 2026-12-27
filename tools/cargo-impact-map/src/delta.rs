@@ -239,6 +239,16 @@ impl Write for Buffer {
     }
 }
 
+// Preserve the two header checks before traversing either full snapshot.
+// Only a valid projection warrants advice to obtain the original snapshot.
+fn check_snapshot_contract(data: &Delivery) -> Result<()> {
+    if data.contract != SNAPSHOT.contract {
+        validate(data)?;
+        return Err(Error::SnapshotRequired);
+    }
+    Ok(())
+}
+
 pub fn compare(bytes: &[u8], query: &str) -> Result<Vec<u8>> {
     // Preserve raw keys for the graph decoder on both sides.
     let mut values =
@@ -257,12 +267,8 @@ pub fn compare(bytes: &[u8], query: &str) -> Result<Vec<u8>> {
     }
     let a: Delivery = serde_json::from_slice(a).map_err(|e| old_input(Error::Decode(e)))?;
     let b: Delivery = serde_json::from_slice(b).map_err(|e| new_input(Error::Decode(e)))?;
-    if a.contract != SNAPSHOT.contract {
-        return Err(old_input(Error::SnapshotRequired));
-    }
-    if b.contract != SNAPSHOT.contract {
-        return Err(new_input(Error::SnapshotRequired));
-    }
+    check_snapshot_contract(&a).map_err(old_input)?;
+    check_snapshot_contract(&b).map_err(new_input)?;
     let old_view = validate(&a).map_err(old_input)?;
     let old = Graph::read(&old_view).map_err(old_input)?;
     let new_view = validate(&b).map_err(new_input)?;

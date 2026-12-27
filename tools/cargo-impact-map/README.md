@@ -80,7 +80,9 @@ cargo-impact-map impact serde < "$work/snapshot.json" | cargo-impact-map list
 
 | code | 处置 |
 | --- | --- |
-| `impact.invalid_argument` | `diff ""` 在读取 stdin 前失败。省略焦点或写明包名 |
+| `impact.invalid_argument` | `diff ""` 和 `diff '#p1'` 在读取 stdin 前失败。可省略焦点或使用包名、`名字@版本`。局部编号只用于单快照查询 |
+| `impact.unknown_contract` | 检查交付的契约标识 |
+| `impact.snapshot_required` | 将合法的 `deps` 或 `impact` 子图换为原始完整快照 |
 | `impact.missing_role` | 补上缺失的角色 |
 | `impact.missing_target` | 核对引用的局部编号及目标记录是否存在 |
 | `impact.wrong_target_kind` | 改为指向期望种类的记录 |
