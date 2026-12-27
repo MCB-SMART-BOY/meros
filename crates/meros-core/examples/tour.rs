@@ -211,12 +211,12 @@ fn main() -> Result<(), MerosError> {
         )?
         .object_id();
     match store.remove(canceled) {
-        Err(MerosError::Referenced { blockers, .. }) => {
-            assert!(blockers.contains(&draft_scope));
-            assert!(blockers.contains(&draft_assignment));
+        Err(MerosError::Referenced { object, blockers }) if object == canceled => {
+            assert_eq!(blockers, [draft_scope, draft_assignment]);
             println!("   删除被阻断，阻断者（id 升序）：{blockers:?}");
         }
-        other => panic!("expected Referenced, got {other:?}"),
+        Err(error) => return Err(error),
+        Ok(()) => panic!("仍有引用的任务不应被删除"),
     }
     // 显式拆解引用之后才能删本体；Core 没有级联删除或墓碑。
     store.remove(draft_assignment)?;
@@ -228,7 +228,6 @@ fn main() -> Result<(), MerosError> {
     println!("── 7 事务原子性");
     let rev_before = store.revision();
     let (next_report, next_scope) = store.transaction(|t| {
-        // RYOW：事务内的读能看到本事务已写入的内容。
         let r = t.insert(
             Task {
                 title: "下周组会材料",
@@ -236,35 +235,36 @@ fn main() -> Result<(), MerosError> {
             },
             Provenance::Declared,
         )?;
-        let s = t.create_scope([r], Provenance::Declared)?;
+        let s = t.create_scope([r], Provenance::Declared)?; // 使用刚写入的任务
         Ok((r, s))
     })?;
-    assert!(store.exists(next_report));
-    assert!(store.exists(next_scope.object_id()));
-    // 整批只推进一次 Revision。
+    assert!(store.contains_member(next_scope.object_id(), next_report)?);
     assert_eq!(store.revision().as_u64(), rev_before.as_u64() + 1);
 
-    // 失败的事务自动回滚：undo log 逆序重放，零痕迹、不推进 Revision。
-    let ghost = ObjectId::from_raw(999).unwrap();
+    // 一条指派只能填一项任务。尝试把两项放进同一条，先前的插入也应回滚。
     let count_before = store.objects_of_type("campus.task").count();
-    let err = store.transaction(|t| {
-        t.insert(
-            Task {
-                title: "不会落库的任务",
-                priority: 1,
-            },
-            Provenance::Declared,
-        )?;
-        t.create_scope([ghost], Provenance::Declared) // 成员不存在 → NotFound，整笔回滚
+    let result = store.transaction(|t| {
+        let draft = Task {
+            title: "不会落库的任务",
+            priority: 1,
+        };
+        let id = t.insert(draft, Provenance::Declared)?;
+        let bindings = [("task", id), ("task", next_report), ("owner", me)];
+        t.insert_relation("campus.assigned_to", &bindings, Provenance::Declared)
     });
-    assert!(matches!(err, Err(MerosError::NotFound(_))));
+    let count = match result {
+        Err(MerosError::MultiplicityViolation {
+            schema,
+            role,
+            expected: Multiplicity::ExactlyOne,
+            actual,
+        }) if schema == "campus.assigned_to" && role == "task" && actual > 1 => actual,
+        Err(error) => return Err(error),
+        Ok(_) => panic!("一条指派不应接受两项任务"),
+    };
     assert_eq!(store.revision().as_u64(), rev_before.as_u64() + 1);
-    assert_eq!(
-        store.objects_of_type("campus.task").count(),
-        count_before,
-        "回滚后不应留下任何可见对象",
-    );
-    println!("   提交路径与回滚路径都验证通过（失败事务零痕迹）");
+    assert_eq!(store.objects_of_type("campus.task").count(), count_before);
+    println!("   一条指派只能包含一项任务。这次导入包含 {count} 项，已整笔回滚。");
 
     // ── 8. 快照：「按早上看到的周清单做决定，不受下午变更影响」 ─────
     println!("── 8 时点快照");
@@ -307,11 +307,11 @@ fn main() -> Result<(), MerosError> {
 
     // 谓词是唯一事实来源：直接成员变更被拒绝。
     match store.add_member(hot.object_id(), report) {
-        Err(MerosError::PredicateDefinedMembership(_)) => println!(
-            "   动态 Scope {}：求值随 Revision 失效重算；拒绝直接成员变更",
-            hot.object_id(),
-        ),
-        other => panic!("expected PredicateDefinedMembership, got {other:?}"),
+        Err(MerosError::PredicateDefinedMembership(id)) if id == hot.object_id() => {
+            println!("   动态 Scope {id}：求值随 Revision 失效重算；拒绝直接成员变更");
+        }
+        Err(error) => return Err(error),
+        Ok(()) => panic!("动态 Scope 不应接受直接成员变更"),
     }
 
     // ── 10. RoleJoin：「谁负责哪些事？」一张配对表 ──────────────────

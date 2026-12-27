@@ -11,7 +11,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use meros_core::{MerosError, Multiplicity, ObjectId, Provenance, RoleTarget, Store, Transaction};
+use meros_core::{
+    ActualType, MerosError, Multiplicity, ObjectId, Provenance, RoleTarget, Store, Transaction,
+};
 
 // -- payload types -----------------------------------------------------------
 
@@ -78,75 +80,39 @@ enum ModelObj {
 }
 
 impl ModelObj {
-    /// The kind string used in `TypeMismatch` errors, mirroring the store.
-    fn kind(&self) -> &'static str {
-        match self {
-            Self::Payload { .. } => "data object",
-            Self::Scope { .. } => "scope",
-            Self::Relation { .. } => "relation instance",
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum ModelTarget {
-    Any,
-    Data(&'static str),
-    AnyScope,
-    AnyRelation,
-    RelationOf(&'static str),
-}
-
-impl ModelTarget {
-    fn description(&self) -> String {
-        match self {
-            Self::Any => "any object".to_owned(),
-            Self::Data(key) => format!("a data object of type '{key}'"),
-            Self::AnyScope => "a scope object".to_owned(),
-            Self::AnyRelation => "a relation instance".to_owned(),
-            Self::RelationOf(key) => format!("an instance of schema '{key}'"),
-        }
-    }
-
-    fn satisfied_by(&self, record: &ModelObj) -> bool {
-        match (self, record) {
-            (Self::Any, _) => true,
-            (Self::Data(key), ModelObj::Payload { key: actual, .. }) => actual == key,
-            (Self::AnyScope, ModelObj::Scope { .. }) => true,
-            (Self::AnyRelation, ModelObj::Relation { .. }) => true,
-            (Self::RelationOf(schema), ModelObj::Relation { schema: bound, .. }) => bound == schema,
+    // The declarations are shared inputs. Decide acceptance from the model's
+    // own object table without calling RoleTarget::check or SchemaDef::validate.
+    fn matches(&self, target: &RoleTarget) -> bool {
+        match (target, self) {
+            (RoleTarget::Any, _)
+            | (RoleTarget::AnyScope, Self::Scope { .. })
+            | (RoleTarget::AnyRelation, Self::Relation { .. }) => true,
+            (RoleTarget::Data(expected), Self::Payload { key, .. }) => expected.as_str() == *key,
+            (RoleTarget::RelationOf(expected), Self::Relation { schema, .. }) => {
+                expected.as_str() == schema
+            }
             _ => false,
+        }
+    }
+
+    fn actual_type(&self) -> ActualType {
+        match self {
+            Self::Payload { key, .. } => ActualType::Data(Some((*key).into())),
+            Self::Scope { .. } => ActualType::Scope,
+            Self::Relation { schema, .. } => ActualType::Relation(Some(schema.as_str().into())),
         }
     }
 }
 
 struct ModelRole {
     name: &'static str,
-    target: ModelTarget,
+    target: RoleTarget,
     multiplicity: Multiplicity,
 }
 
 struct ModelSchema {
     key: &'static str,
     roles: Vec<ModelRole>,
-}
-
-fn satisfied(multiplicity: Multiplicity, count: usize) -> bool {
-    match multiplicity {
-        Multiplicity::ExactlyOne => count == 1,
-        Multiplicity::AtMostOne => count <= 1,
-        Multiplicity::ZeroOrMore => true,
-        Multiplicity::OneOrMore => count >= 1,
-    }
-}
-
-fn mult_description(multiplicity: Multiplicity) -> &'static str {
-    match multiplicity {
-        Multiplicity::ExactlyOne => "exactly one",
-        Multiplicity::AtMostOne => "at most one",
-        Multiplicity::ZeroOrMore => "zero or more",
-        Multiplicity::OneOrMore => "one or more",
-    }
 }
 
 fn object(raw: u64) -> ObjectId {
@@ -216,12 +182,12 @@ impl Model {
                 })?;
             match self.objects.get(bound) {
                 None => return Err(MerosError::NotFound(object(*bound))),
-                Some(record) if !spec.target.satisfied_by(record) => {
+                Some(record) if !record.matches(&spec.target) => {
                     return Err(MerosError::TypeMismatch {
                         object: object(*bound),
                         role: Some(role.clone()),
-                        expected: spec.target.description(),
-                        actual: Some(record.kind().to_owned()),
+                        expected: spec.target.clone(),
+                        actual: record.actual_type(),
                     });
                 }
                 Some(_) => {}
@@ -239,27 +205,23 @@ impl Model {
                 .iter()
                 .filter(|&(role, _)| role == spec.name)
                 .count();
-            if !satisfied(spec.multiplicity, count) {
-                return Err(
-                    if count == 0
-                        && matches!(
-                            spec.multiplicity,
-                            Multiplicity::ExactlyOne | Multiplicity::OneOrMore
-                        )
-                    {
-                        MerosError::MissingRole {
-                            schema: schema.key.to_owned(),
-                            role: spec.name.to_owned(),
-                        }
-                    } else {
-                        MerosError::MultiplicityViolation {
-                            schema: schema.key.to_owned(),
-                            role: spec.name.to_owned(),
-                            expected: mult_description(spec.multiplicity),
-                            actual: count,
-                        }
-                    },
-                );
+            use Multiplicity::{AtMostOne, ExactlyOne, OneOrMore};
+            match (spec.multiplicity, count) {
+                (ExactlyOne | OneOrMore, 0) => {
+                    return Err(MerosError::MissingRole {
+                        schema: schema.key.to_owned(),
+                        role: spec.name.to_owned(),
+                    });
+                }
+                (ExactlyOne | AtMostOne, 2..) => {
+                    return Err(MerosError::MultiplicityViolation {
+                        schema: schema.key.to_owned(),
+                        role: spec.name.to_owned(),
+                        expected: spec.multiplicity,
+                        actual: count,
+                    });
+                }
+                _ => {}
             }
         }
         let id = self.next_id;
@@ -352,8 +314,8 @@ impl Model {
             return Err(MerosError::TypeMismatch {
                 object: object(id),
                 role: None,
-                expected: expected_key.to_owned(),
-                actual: Some(object_key.to_owned()),
+                expected: RoleTarget::Data(expected_key.into()),
+                actual: ActualType::Data(Some(object_key.into())),
             });
         }
         match self.objects.get_mut(&id) {
@@ -449,121 +411,50 @@ fn setup() -> (Store, Vec<ModelSchema>) {
     store.register_type::<Beta>(BETA).unwrap();
     store.register_type::<Gamma>(GAMMA).unwrap();
 
-    let link = store
-        .register_schema(
-            "sm.link",
-            [
-                (
-                    "src",
-                    RoleTarget::Data(ALPHA.into()),
-                    Multiplicity::ExactlyOne,
-                ),
-                ("dsts", RoleTarget::Any, Multiplicity::ZeroOrMore),
-            ],
-        )
-        .unwrap();
-    store
-        .register_schema(
-            "sm.ref",
-            [
-                (
-                    "target",
-                    RoleTarget::RelationOf(link),
-                    Multiplicity::ExactlyOne,
-                ),
-                (
-                    "note",
-                    RoleTarget::Data(GAMMA.into()),
-                    Multiplicity::ZeroOrMore,
-                ),
-            ],
-        )
-        .unwrap();
-    store
-        .register_schema(
-            "sm.bag",
-            [
-                ("items", RoleTarget::Any, Multiplicity::OneOrMore),
-                (
-                    "tag",
-                    RoleTarget::Data(BETA.into()),
-                    Multiplicity::AtMostOne,
-                ),
-            ],
-        )
-        .unwrap();
-    store
-        .register_schema(
-            "sm.wrap",
-            [
-                ("inner", RoleTarget::AnyScope, Multiplicity::ExactlyOne),
-                ("meta", RoleTarget::AnyRelation, Multiplicity::ZeroOrMore),
-            ],
-        )
-        .unwrap();
-
+    use Multiplicity::{AtMostOne, ExactlyOne, OneOrMore, ZeroOrMore};
+    use RoleTarget::{Any, AnyRelation, AnyScope, Data, RelationOf};
+    let role = |name, target, multiplicity| ModelRole {
+        name,
+        target,
+        multiplicity,
+    };
     let models = vec![
         ModelSchema {
             key: "sm.link",
             roles: vec![
-                ModelRole {
-                    name: "src",
-                    target: ModelTarget::Data(ALPHA),
-                    multiplicity: Multiplicity::ExactlyOne,
-                },
-                ModelRole {
-                    name: "dsts",
-                    target: ModelTarget::Any,
-                    multiplicity: Multiplicity::ZeroOrMore,
-                },
+                role("src", Data(ALPHA.into()), ExactlyOne),
+                role("dsts", Any, ZeroOrMore),
             ],
         },
         ModelSchema {
             key: "sm.ref",
             roles: vec![
-                ModelRole {
-                    name: "target",
-                    target: ModelTarget::RelationOf("sm.link"),
-                    multiplicity: Multiplicity::ExactlyOne,
-                },
-                ModelRole {
-                    name: "note",
-                    target: ModelTarget::Data(GAMMA),
-                    multiplicity: Multiplicity::ZeroOrMore,
-                },
+                role("target", RelationOf("sm.link".into()), ExactlyOne),
+                role("note", Data(GAMMA.into()), ZeroOrMore),
             ],
         },
         ModelSchema {
             key: "sm.bag",
             roles: vec![
-                ModelRole {
-                    name: "items",
-                    target: ModelTarget::Any,
-                    multiplicity: Multiplicity::OneOrMore,
-                },
-                ModelRole {
-                    name: "tag",
-                    target: ModelTarget::Data(BETA),
-                    multiplicity: Multiplicity::AtMostOne,
-                },
+                role("items", Any, OneOrMore),
+                role("tag", Data(BETA.into()), AtMostOne),
             ],
         },
         ModelSchema {
             key: "sm.wrap",
             roles: vec![
-                ModelRole {
-                    name: "inner",
-                    target: ModelTarget::AnyScope,
-                    multiplicity: Multiplicity::ExactlyOne,
-                },
-                ModelRole {
-                    name: "meta",
-                    target: ModelTarget::AnyRelation,
-                    multiplicity: Multiplicity::ZeroOrMore,
-                },
+                role("inner", AnyScope, ExactlyOne),
+                role("meta", AnyRelation, ZeroOrMore),
             ],
         },
     ];
+    for schema in &models {
+        let roles = schema
+            .roles
+            .iter()
+            .map(|r| (r.name, r.target.clone(), r.multiplicity));
+        store.register_schema(schema.key, roles).unwrap();
+    }
     (store, models)
 }
 
@@ -1653,13 +1544,18 @@ fn full_check(store: &Store, model: &Model, models: &[ModelSchema]) {
                     "sm.beta" => assert_eq!(store.get::<Beta>(id).unwrap().0, *value),
                     _ => assert_eq!(store.get::<Gamma>(id).unwrap().0, *value),
                 }
-                // A wrong-type read is an exact TypeMismatch carrying the object.
-                let wrong = match *key {
-                    "sm.alpha" => store.get::<Beta>(id).err(),
-                    _ => store.get::<Alpha>(id).err(),
+                let (requested, wrong) = match *key {
+                    ALPHA => (BETA, store.get::<Beta>(id).unwrap_err()),
+                    _ => (ALPHA, store.get::<Alpha>(id).unwrap_err()),
                 };
-                assert!(
-                    matches!(&wrong, Some(MerosError::TypeMismatch { object, .. }) if *object == id)
+                assert_eq!(
+                    wrong,
+                    MerosError::TypeMismatch {
+                        object: id,
+                        role: None,
+                        expected: RoleTarget::Data(requested.into()),
+                        actual: record.actual_type(),
+                    }
                 );
             }
             ModelObj::Scope { members } => {

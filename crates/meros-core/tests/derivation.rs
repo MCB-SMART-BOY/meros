@@ -21,8 +21,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use meros_core::{
-    AlgebraicAnnotation, DeriveExt, DeriveTransactionExt, Lineage, MerosError, Multiplicity,
-    ObjectId, Provenance, RoleTarget, Store,
+    AlgebraicAnnotation, DerivationInput, DerivationPlan, DerivationProduct, DerivationReason,
+    DerivationStage, DeriveExt, DeriveTransactionExt, Lineage, MerosError, Multiplicity, ObjectId,
+    Provenance, RoleTarget, Store,
 };
 
 #[derive(Debug)]
@@ -427,29 +428,65 @@ fn aborted_transaction_rejects_even_empty_derivation() {
     let error = tx.remove(missing).unwrap_err();
     assert_eq!(tx.derive(), Err(error.clone()));
     assert_eq!(
-        meros_core::apply_derivation_plan(&mut tx, &meros_core::DerivationPlan::default()),
+        meros_core::apply_derivation_plan(&mut tx, &DerivationPlan::default()),
         Err(error.clone())
     );
     assert_eq!(tx.commit(), Err(error));
 }
 
-#[test]
-fn aborted_transaction_rejects_derivation_with_the_first_error() {
+fn four_node_chain() -> (Store, [ObjectId; 4], [ObjectId; 3]) {
     let mut store = base_store();
     annotated_schema(&mut store);
-    chain(&mut store, 3);
-    let ghost = ObjectId::from_raw(99).unwrap();
+    let nodes @ [a, b, c, d] = [1, 2, 3, 4].map(|v| node(&mut store, v));
+    let edges = [(a, b), (b, c), (c, d)].map(|(x, y)| edge(&mut store, x, y));
+    (store, nodes, edges)
+}
 
-    let mut t = store.begin_transaction();
-    assert!(matches!(
-        t.insert_relation(SCHEMA, &[(SRC, ghost), (DST, ghost)], Provenance::Declared),
-        Err(MerosError::NotFound(_))
-    ));
-    // The abort state replays the first error instead of running the step.
-    assert!(matches!(t.derive(), Err(MerosError::NotFound(_))));
-    drop(t);
-    // Only the two declared chain edges exist; nothing was applied.
-    assert_eq!(store.relations_of(SCHEMA).unwrap().count(), 2);
+fn proposed(endpoints: [ObjectId; 2], inputs: [DerivationInput; 2]) -> DerivationProduct {
+    DerivationProduct {
+        schema_key: SCHEMA.into(),
+        rule: annotation(),
+        endpoints,
+        inputs,
+    }
+}
+
+#[test]
+fn aborted_transaction_rejects_derivation_with_the_first_error() {
+    use DerivationInput::{Existing, Planned};
+
+    let (mut store, [a, _, c, d], [ab, bc, cd]) = four_node_chain();
+    let before = store.revision();
+
+    // Partial application writes a→c first. Its new ID and c→d cannot prove d→a.
+    let ac = ObjectId::from_raw(cd.as_raw() + 1).unwrap();
+    let plan = DerivationPlan::try_new(vec![
+        proposed([a, c], [Existing(ab), Existing(bc)]),
+        proposed([d, a], [Planned(0), Existing(cd)]),
+    ])
+    .unwrap();
+    let error = MerosError::InvalidDerivationPlan {
+        stage: DerivationStage::Write,
+        product_index: Some(1),
+        reason: DerivationReason::InvalidWitness {
+            inputs: [cd, ac],
+            endpoints: [d, a],
+        },
+    };
+    let mut tx = store.begin_transaction();
+    assert_eq!(
+        meros_core::apply_derivation_plan(&mut tx, &plan),
+        Err(error.clone())
+    );
+    assert_eq!(tx.derive(), Err(error.clone()));
+    assert_eq!(tx.commit(), Err(error));
+    assert_eq!(store.revision(), before);
+    assert_eq!(
+        store.relations_of(SCHEMA).unwrap().collect::<Vec<_>>(),
+        [ab, bc, cd]
+    );
+    assert_eq!(store.lineage_of(ac), None);
+    assert_eq!(node(&mut store, 5).as_raw(), ac.as_raw() + 1);
 }
 
 // -- Maintainer M-007 point 5.1: produced_at is the commit boundary -----------
@@ -558,36 +595,124 @@ fn empty_and_instance_less_states_derive_nothing() {
 mod transitive_plan {
     use std::cell::{Cell, RefCell};
 
-    use meros_core::{DerivationInput, DerivationRead, Deriver, SchemaDef, TransitiveDeriver};
+    use meros_core::{
+        Capability, CapabilityProvider, DerivationRead, Deriver, MerosCore, SchemaDef,
+        TransitiveDeriver,
+    };
 
     use super::*;
+
+    // A component written against libmeros plugs directly into the meros-core host.
+    struct Proposal(Vec<DerivationProduct>);
+
+    impl CapabilityProvider for Proposal {
+        fn capability() -> Capability {
+            TransitiveDeriver::capability()
+        }
+    }
+
+    impl libmeros::composition::Deriver for Proposal {
+        fn plan<R: DerivationRead + ?Sized>(
+            &self,
+            _: &R,
+        ) -> Result<DerivationPlan, libmeros::MerosError> {
+            DerivationPlan::try_new(self.0.clone())
+        }
+    }
 
     #[test]
     fn rejects_bad_triggers_before_any_plan_can_be_applied() {
         use DerivationInput::{Existing, Planned};
-        use meros_core::{DerivationPlan, SchemaId};
+        use DerivationReason::*;
+        use DerivationStage::{Closure, Plan};
 
-        let mut store = base_store();
-        annotated_schema(&mut store);
-        let [a, b, c, d] = [1, 2, 3, 4].map(|value| node(&mut store, value));
-        let ab = edge(&mut store, a, b);
-        edge(&mut store, b, c);
-        edge(&mut store, c, d);
-        let plan = TransitiveDeriver.plan(&store).unwrap();
-        for bad in [Existing(ab), Planned(1), Planned(2), Planned(usize::MAX)] {
-            let mut products = plan.products().to_vec();
-            products[1].inputs = [Existing(ab), bad];
+        let (mut store, [a, b, c, d], edges) = four_node_chain();
+        let [ab, bc, cd] = edges.map(Existing);
+        let ac = proposed([a, c], [ab, bc]);
+        let bd = proposed([b, d], [bc, cd]);
+        let ad = proposed([a, d], [Planned(0), cd]);
+        let before = store.revision();
+
+        // Reuse the same store so the first valid write detects any IDs consumed
+        // during planning. All expected products are independent of the planner.
+        let mut reject = |proposal, stage, product_index, reason| {
+            let mut core = MerosCore::builder()
+                .store(std::mem::take(&mut store))
+                .derivation(Proposal(proposal))
+                .build()
+                .unwrap();
             assert_eq!(
-                DerivationPlan::try_new(products),
-                Err(MerosError::InvalidDerivationPlan)
+                core.derive(),
+                Err(MerosError::InvalidDerivationPlan {
+                    stage,
+                    product_index,
+                    reason,
+                })
+            );
+            assert_eq!(core.revision(), before);
+            assert!(derived_ids(core.store()).is_empty());
+            store = core.into_parts().0;
+        };
+        for index in [1, 2, usize::MAX] {
+            reject(
+                vec![ac.clone(), proposed([b, d], [bc, Planned(index)])],
+                Plan,
+                Some(1),
+                ForwardReference { index },
             );
         }
-        let mut products = plan.products().to_vec();
-        products[1].schema_key = SchemaId::new("t.other");
-        products[1].inputs = [Existing(ab), Planned(0)];
+        let mut cross = ad.clone();
+        cross.schema_key = "t.other".into();
+        reject(
+            vec![ac.clone(), cross],
+            Plan,
+            Some(1),
+            CrossSchemaReference { index: 0 },
+        );
+        reject(
+            vec![proposed([a, c], [ab, ab])],
+            Plan,
+            Some(0),
+            ReusedInput { input: ab },
+        );
+        for (items, endpoints) in [(vec![], [a, c]), (vec![ac.clone(), bd.clone()], [a, d])] {
+            reject(
+                items,
+                Closure,
+                None,
+                MissingEdge {
+                    schema: SCHEMA.into(),
+                    endpoints,
+                },
+            );
+        }
+        reject(
+            vec![ac.clone(), ac.clone()],
+            Closure,
+            Some(1),
+            DuplicateProduct { endpoints: [a, c] },
+        );
+        reject(
+            vec![ac.clone(), proposed([d, a], [Planned(0), cd])],
+            Closure,
+            Some(1),
+            EndpointMismatch {
+                expected: [a, d],
+                actual: [d, a],
+            },
+        );
+
+        let mut core = MerosCore::builder()
+            .store(store)
+            .derivation(Proposal(vec![ac, bd, ad]))
+            .build()
+            .unwrap();
+        assert_eq!(core.derive(), Ok(3));
+        assert_eq!(core.revision().as_u64(), before.as_u64() + 1);
+        assert_eq!(derived_ids(core.store())[0].as_raw(), edges[2].as_raw() + 1);
         assert_eq!(
-            DerivationPlan::try_new(products),
-            Err(MerosError::InvalidDerivationPlan)
+            products(core.store()),
+            BTreeSet::from([(1, 3), (2, 4), (1, 4)])
         );
     }
 
@@ -788,10 +913,12 @@ mod session_tests {
         session.remove(bd).unwrap();
         let revision = session.view().revision();
         assert_eq!(session.remove(bd), Err(MerosError::NotFound(bd)));
-        assert!(
-            session
-                .insert_relation(SCHEMA, &[(SRC, a)], Provenance::Declared)
-                .is_err()
+        assert_eq!(
+            session.insert_relation(SCHEMA, &[(SRC, a)], Provenance::Declared),
+            Err(MerosError::MissingRole {
+                schema: SCHEMA.into(),
+                role: DST.into()
+            })
         );
         assert_eq!(session.view().revision(), revision);
         assert_eq!(check_and_derive(&mut session), 1);

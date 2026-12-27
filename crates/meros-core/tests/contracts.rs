@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use meros_core::{
-    AlgebraicAnnotation, MerosError, Multiplicity, ObjectId, Provenance, RoleTarget, Store,
+    ActualType, AlgebraicAnnotation, AnnotationReason, MerosError, Multiplicity, ObjectId,
+    Provenance, RoleTarget, Store,
 };
 
 // Deliberately arbitrary, non-domain names: the core must not know any
@@ -311,25 +312,21 @@ fn ac07_type_validity_rejections() {
         .unwrap()
         .object_id();
 
-    // Wrong data type.
-    let err = store
-        .insert_relation("arb.typed", &[("value", o)], Provenance::Declared)
-        .unwrap_err();
-    assert!(
-        matches!(&err, MerosError::TypeMismatch { object, role, expected, actual }
-        if *object == o && role.as_deref() == Some("value")
-            && expected == "a data object of type 'arb.zibble'"
-            && actual.as_deref() == Some("data object"))
-    );
-
-    // A scope bound to a typed role has no data type.
-    let err = store
-        .insert_relation("arb.typed", &[("value", scope)], Provenance::Declared)
-        .unwrap_err();
-    assert!(
-        matches!(&err, MerosError::TypeMismatch { object, actual, .. }
-        if *object == scope && actual.as_deref() == Some("scope"))
-    );
+    // Keep the actual key for data, and the kind for objects without a key.
+    for (object, actual) in [
+        (o, ActualType::Data(Some("arb.zorble".into()))),
+        (scope, ActualType::Scope),
+    ] {
+        assert_eq!(
+            store.insert_relation("arb.typed", &[("value", object)], Provenance::Declared),
+            Err(MerosError::TypeMismatch {
+                object,
+                role: Some("value".into()),
+                expected: RoleTarget::Data("arb.zibble".into()),
+                actual,
+            })
+        );
+    }
 
     // Nonexistent bound object.
     let err = store
@@ -387,62 +384,47 @@ fn ac07_type_validity_rejections() {
         .unwrap_err();
     assert!(matches!(&err, MerosError::UnregisteredTypeKey(key) if key == "arb.missing"));
 
-    // AtMostOne violated by two bindings.
-    store
-        .register_schema(
-            "arb.atmost",
-            [(
-                "r",
-                RoleTarget::Data("arb.zibble".into()),
-                Multiplicity::AtMostOne,
-            )],
-        )
-        .unwrap();
-    let err = store
-        .insert_relation("arb.atmost", &[("r", z), ("r", z2)], Provenance::Declared)
-        .unwrap_err();
-    assert!(matches!(&err, MerosError::MultiplicityViolation { actual, .. } if *actual == 2));
-
-    // The same object twice under one role is rejected as a duplicate pair
-    // before any multiplicity counting (Set semantics).
-    let err = store
-        .insert_relation("arb.atmost", &[("r", z), ("r", z)], Provenance::Declared)
-        .unwrap_err();
-    assert!(
-        matches!(&err, MerosError::DuplicateBinding { role, object } if role == "r" && *object == z)
-    );
-
-    // ExactlyOne violated by two bindings (excess, not missing).
-    store
-        .register_schema(
-            "arb.exactly",
-            [(
-                "r",
-                RoleTarget::Data("arb.zibble".into()),
-                Multiplicity::ExactlyOne,
-            )],
-        )
-        .unwrap();
-    let err = store
-        .insert_relation("arb.exactly", &[("r", z), ("r", z2)], Provenance::Declared)
-        .unwrap_err();
-    assert!(matches!(&err, MerosError::MultiplicityViolation { actual, .. } if *actual == 2));
-
-    // OneOrMore violated by zero bindings.
-    store
-        .register_schema(
-            "arb.oneormore",
-            [(
-                "r",
-                RoleTarget::Data("arb.zibble".into()),
-                Multiplicity::OneOrMore,
-            )],
-        )
-        .unwrap();
-    let err = store
-        .insert_relation("arb.oneormore", &[], Provenance::Declared)
-        .unwrap_err();
-    assert!(matches!(&err, MerosError::MissingRole { role, .. } if role == "r"));
+    for (schema, expected) in [
+        ("arb.atmost", Multiplicity::AtMostOne),
+        ("arb.exactly", Multiplicity::ExactlyOne),
+        ("arb.oneormore", Multiplicity::OneOrMore),
+    ] {
+        store
+            .register_schema(
+                schema,
+                [("r", RoleTarget::Data("arb.zibble".into()), expected)],
+            )
+            .unwrap();
+        let before = store.revision();
+        if expected == Multiplicity::OneOrMore {
+            assert_eq!(
+                store.insert_relation(schema, &[], Provenance::Declared),
+                Err(MerosError::MissingRole {
+                    schema: schema.into(),
+                    role: "r".into()
+                })
+            );
+        } else {
+            assert_eq!(
+                store.insert_relation(schema, &[("r", z), ("r", z2)], Provenance::Declared),
+                Err(MerosError::MultiplicityViolation {
+                    schema: schema.into(),
+                    role: "r".into(),
+                    expected,
+                    actual: 2,
+                })
+            );
+            // A repeated pair fails before counting bindings.
+            assert_eq!(
+                store.insert_relation(schema, &[("r", z), ("r", z)], Provenance::Declared),
+                Err(MerosError::DuplicateBinding {
+                    role: "r".into(),
+                    object: z
+                })
+            );
+        }
+        assert_eq!(store.revision(), before);
+    }
 
     // Empty schema key, empty role name, and zero-role schemas are refused.
     assert_eq!(
@@ -466,25 +448,26 @@ fn ac07_type_validity_rejections() {
         Err(MerosError::EmptyKey("type key"))
     );
 
-    // RoleTarget kind constraints: a scope cannot bind where a relation is
-    // required, and vice versa.
     store
         .register_schema(
             "arb.relation_only",
             [("r", RoleTarget::AnyRelation, Multiplicity::ExactlyOne)],
         )
         .unwrap();
-    let err = store
-        .insert_relation("arb.relation_only", &[("r", scope)], Provenance::Declared)
-        .unwrap_err();
-    assert!(
-        matches!(&err, MerosError::TypeMismatch { object, actual, .. }
-        if *object == scope && actual.as_deref() == Some("scope"))
-    );
-    let err = store
-        .insert_relation("arb.relation_only", &[("r", z)], Provenance::Declared)
-        .unwrap_err();
-    assert!(matches!(&err, MerosError::TypeMismatch { object, .. } if *object == z));
+    for (object, actual) in [
+        (scope, ActualType::Scope),
+        (z, ActualType::Data(Some("arb.zibble".into()))),
+    ] {
+        assert_eq!(
+            store.insert_relation("arb.relation_only", &[("r", object)], Provenance::Declared),
+            Err(MerosError::TypeMismatch {
+                object,
+                role: Some("r".into()),
+                expected: RoleTarget::AnyRelation,
+                actual,
+            })
+        );
+    }
 
     // RelationOf: only instances of the target schema pass.
     store
@@ -512,7 +495,15 @@ fn ac07_type_validity_rejections() {
     let err = store
         .insert_relation("arb.refs_target", &[("r", foreign)], Provenance::Declared)
         .unwrap_err();
-    assert!(matches!(&err, MerosError::TypeMismatch { .. }));
+    assert_eq!(
+        err,
+        MerosError::TypeMismatch {
+            object: foreign,
+            role: Some("r".into()),
+            expected: RoleTarget::RelationOf("arb.target".into()),
+            actual: ActualType::Relation(Some("arb.other".into())),
+        }
+    );
     store
         .insert_relation(
             "arb.refs_target",
@@ -1443,89 +1434,56 @@ fn declare_algebra_unknown_role_beats_structural_checks() {
 
 #[test]
 fn declare_algebra_structural_incompatibility_four_paths() {
+    use AnnotationReason::{RepeatedRole, RoleCount};
+
     let mut store = store_with_types();
-
-    // Path 1 — single-role schema. The fixture also names one role twice; the
-    // frozen enumeration order reports same-role before count mismatch.
-    store
-        .register_schema(
-            "arb.single",
-            [("from", RoleTarget::Any, Multiplicity::ExactlyOne)],
-        )
-        .unwrap();
-    assert_eq!(
-        store
-            .declare_algebra("arb.single", transitive("from", "from"))
-            .unwrap_err(),
-        MerosError::IncompatibleAnnotation {
-            schema: "arb.single".to_owned(),
-            r_from: "from".to_owned(),
-            r_to: "from".to_owned(),
-            reason: "annotation names the same role twice; the two roles must be distinct"
-        }
-    );
-
-    // Path 2 — three-role schema, both annotation roles declared.
-    store
-        .register_schema(
+    // The single-role case also violates the count. RepeatedRole wins.
+    for (schema, roles, from, to, reason) in [
+        ("arb.single", &["from"][..], "from", "from", RepeatedRole),
+        (
             "arb.triple",
-            [
-                ("a", RoleTarget::Any, Multiplicity::ExactlyOne),
-                ("b", RoleTarget::Any, Multiplicity::ExactlyOne),
-                ("c", RoleTarget::Any, Multiplicity::ExactlyOne),
-            ],
-        )
-        .unwrap();
-    assert_eq!(
+            &["a", "b", "c"],
+            "a",
+            "b",
+            RoleCount { actual: 3 },
+        ),
+        ("arb.pair", &["from", "to"], "from", "from", RepeatedRole),
+    ] {
         store
-            .declare_algebra("arb.triple", transitive("a", "b"))
-            .unwrap_err(),
-        MerosError::IncompatibleAnnotation {
-            schema: "arb.triple".to_owned(),
-            r_from: "a".to_owned(),
-            r_to: "b".to_owned(),
-            reason: "Transitive requires a schema declaring exactly two distinct roles"
-        }
-    );
+            .register_schema(
+                schema,
+                roles
+                    .iter()
+                    .map(|&name| (name, RoleTarget::Any, Multiplicity::ExactlyOne)),
+            )
+            .unwrap();
+        let before = store.revision();
+        assert_eq!(
+            store.declare_algebra(schema, transitive(from, to)),
+            Err(MerosError::IncompatibleAnnotation {
+                schema: schema.into(),
+                r_from: from.into(),
+                r_to: to.into(),
+                reason,
+            })
+        );
+        assert_eq!(store.revision(), before);
+        assert_eq!(store.schema(schema).unwrap().algebra(), None);
+    }
 
-    // Path 3 — two-role schema, same role named twice.
-    store
-        .register_schema(
-            "arb.pair",
-            [
-                ("from", RoleTarget::Any, Multiplicity::ExactlyOne),
-                ("to", RoleTarget::Any, Multiplicity::ExactlyOne),
-            ],
-        )
-        .unwrap();
+    // A second valid declaration still cannot replace the first.
+    let first = transitive("from", "to");
+    store.declare_algebra("arb.pair", first.clone()).unwrap();
     assert_eq!(
-        store
-            .declare_algebra("arb.pair", transitive("from", "from"))
-            .unwrap_err(),
-        MerosError::IncompatibleAnnotation {
-            schema: "arb.pair".to_owned(),
-            r_from: "from".to_owned(),
-            r_to: "from".to_owned(),
-            reason: "annotation names the same role twice; the two roles must be distinct"
-        }
+        store.declare_algebra("arb.pair", transitive("to", "from")),
+        Err(MerosError::IncompatibleAnnotation {
+            schema: "arb.pair".into(),
+            r_from: "to".into(),
+            r_to: "from".into(),
+            reason: AnnotationReason::AlreadyAnnotated,
+        })
     );
-
-    // Path 4 — re-declaration on an already-annotated schema, even with a
-    // structurally valid (swapped) annotation.
-    store
-        .declare_algebra("arb.pair", transitive("from", "to"))
-        .unwrap();
-    assert_eq!(
-        store
-            .declare_algebra("arb.pair", transitive("to", "from"))
-            .unwrap_err(),
-        MerosError::IncompatibleAnnotation {
-            schema: "arb.pair".to_owned(),
-            r_from: "to".to_owned(),
-            r_to: "from".to_owned(),
-            reason: "schema already carries an algebraic annotation"
-        }
-    );
+    assert_eq!(store.schema("arb.pair").unwrap().algebra(), Some(&first));
 }
 
 #[test]

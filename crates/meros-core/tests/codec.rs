@@ -334,7 +334,7 @@ fn assert_same_query_state(left: &BoundStore, right: &BoundStore) {
         for (l, r) in left_def.roles().iter().zip(right_def.roles()) {
             assert_eq!(l.name(), r.name());
             assert_eq!(l.multiplicity(), r.multiplicity());
-            assert_eq!(format!("{:?}", l.target()), format!("{:?}", r.target()));
+            assert_eq!(l.target(), r.target());
         }
     }
     // Derived lineage including the deleted historical input.
@@ -676,6 +676,32 @@ fn type_binding_payload_codec_and_version_strictness() {
     assert_eq!(
         BoundStore::recover(&bytes, store.store_id(), &bad_decoder).unwrap_err(),
         CodecError::Payload("decode failure".into())
+    );
+}
+
+#[test]
+fn recovery_exposes_the_core_validation_error_as_its_source() {
+    use std::error::Error;
+
+    let (store, registry, ..) = rich_store();
+    let mut bytes = store.export(&registry).unwrap();
+    // Change the binding after the declaration, preserving all CSR lengths.
+    // The optional relation becomes a second distinct binding of "any".
+    let offset = bytes.windows(3).rposition(|name| name == b"rel").unwrap();
+    bytes[offset..offset + 3].copy_from_slice(b"any");
+    let err = BoundStore::recover(&bytes, store.store_id(), &registry).unwrap_err();
+    let CodecError::Semantic(cause) = &err else {
+        panic!("expected a schema validation failure, got {err:?}");
+    };
+    assert!(matches!(
+        cause,
+        MerosError::MultiplicityViolation { schema, role, actual: 2, expected: Multiplicity::ExactlyOne }
+            if schema == "t.hub" && role == "any"
+    ));
+    assert_eq!(
+        err.source()
+            .and_then(|e| e.downcast_ref::<libmeros::MerosError>()),
+        Some(cause)
     );
 }
 
