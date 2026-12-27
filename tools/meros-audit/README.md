@@ -6,7 +6,7 @@
 
 ## 先用 xtask 复现
 
-在仓库根目录运行两份计划和两种联合验收。测试经 `meros-core` 的重导出使用 crates.io 上的 `libmeros`。审计另核对文档索引与 Store 消费者实际解析到的依赖。
+在仓库根目录运行两份计划和两种联合验收。测试经 `meros-core` 的重导出使用同级检出的 `libmeros`。审计另核对文档索引与 Store 消费者实际解析到的依赖。
 
 ```sh
 cargo xtask run verify-evidence verify-evidence-76
@@ -163,7 +163,7 @@ jq '{complete,undeclared:.guard.undeclared,failures:(.observed | with_entries(se
 
 [版本判断](src/audit.rs)使用规范与测试源码的已审 SHA-256。扩展计划接受规范末尾额外的空行，并保留原始摘要。已审历史版本只允许按列明的方向继承指定断言。未知版本必须重新核对。`requires` 记录跨规范依赖，`presence` 要求文件存在，`c073` 还依赖许可、任务表、文档布局等发布材料。
 
-[依赖采集器](src/registry.rs)用 `cargo metadata --locked` 查找唯一的 crates.io `libmeros`，核对主工作区、文档索引和本次选用的独立消费者。解析版本或来源不一致、用本地路径替换、关键文件缺失时都会停止。摘要使用包身份和包内相对路径，不记录本机缓存目录。锁文件、包身份、清单、公共机制或相关工具变化时，整批旧证据失效。
+[依赖采集器](src/registry.rs)用 `cargo metadata --locked` 查找唯一的同级 `../libmeros`，核对主工作区、文档索引和本次选用的独立消费者。解析版本或来源不一致、引用了另一份源码、关键文件缺失时都会停止。摘要使用包身份和包内相对路径，不记录本机缓存目录。锁文件、包身份、清单、公共机制或相关工具变化时，整批旧证据失效。
 
 扩展计划保留原有组件名。四组实现分别对应 `libmeros` 的 `csr`、`transitive`、`indexed`、`memory` 模块文件及其子目录，另有 `xtask/src/`。Store 模式单列 `memory/dynamic.rs`，调用方模式还单列 `transitive/session.rs`。改变目标调用路径时应同时复审映射。测试源码、计划和规范版本变化时须核对断言后再更新摘要。本次 `c073` 仍检查八份冻结规范文件是否存在，更新的[审查摘要](obligations.json)覆盖新模块索引和发布清单测试。
 

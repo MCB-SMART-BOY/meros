@@ -12,9 +12,21 @@
 
 [crates.io](https://crates.io/crates/meros) · [API](https://docs.rs/meros/0.4.6/meros/) · [使用指南](docs/README.md) · [从 0.3 升级](docs/releases/v0.4.md) · [设计哲学](docs/philosophy.md) · [路线图](docs/roadmap.md)
 
+## 从源码使用开发版
+
+当前源码中，`meros 0.5.0`、`meros-core 0.6.0` 和 `meros-conformance 0.5.0` 共用同级目录的 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 0.2.0。按[贡献指南](CONTRIBUTING.md)并排检出这两个仓库，或把已核验的一对源码归档解压到同一目录下的 `meros/` 和 `libmeros/`。进入 `meros/` 运行：
+
+```sh
+cargo +stable metadata --locked --format-version 1
+cargo +stable xtask quick
+cargo +stable xtask verify
+```
+
+新错误接口见[变更记录](docs/releases/changelog.md)。例如严格导入遇到不完整的关系时，从 `StrictEdgeError.relation` 获取记录编号，从 `source` 判断缺少哪个角色，无需再次扫描。正式打包另行核验已发布的上游版本。
+
 ## 快速开始
 
-源码构建跟随[最新稳定版 Rust](rust-toolchain.toml)。已有 Rust 项目直接运行最后一行。
+以下示例使用已发布的 0.4.6。源码构建跟随[最新稳定版 Rust](rust-toolchain.toml)。已有 Rust 项目直接运行最后一行。
 
 ```sh
 cargo new meros-demo

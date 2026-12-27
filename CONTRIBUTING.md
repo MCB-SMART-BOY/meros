@@ -4,7 +4,7 @@
 
 如果只想了解 Meros 能做什么，从[首页](README.md)和[上手指南](docs/guides/getting-started.md)读起。下面用的是你下载的仓库源码；只需会在终端运行命令、用编辑器查找文字，第一次练习用不到 Rust 语法。
 
-本仓库维护 `meros` 的应用接口、DAG、兼容导出、一致性测试、规范和参考工具。底层实现与类型在 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 维护。修改底层行为时先在独立库补回归测试，运行[下游对照](docs/engineering/verification.md#candidates)，通过后发布底层库，再在这里升级依赖，按[职责划分](docs/engineering/architecture.md#modules)和[迁移对照](docs/guides/library-choice.md#migration)复核调用方。
+本仓库维护 `meros` 的应用接口、DAG、兼容导出、一致性测试、规范和参考工具。底层实现与类型在 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 维护。修改底层行为时先在独立库补回归测试，在并列检出的工作区运行[下游对照](docs/engineering/verification.md#candidates)，按[职责划分](docs/engineering/architecture.md#modules)和[迁移对照](docs/guides/library-choice.md#migration)复核调用方。
 
 ## 在本地试一次小改动
 
@@ -12,12 +12,19 @@
 
 **只做练习**，用[入门指南](docs/guides/getting-started.md)下载的固定发布版 `v0.4.6` 就够了。**准备贡献改动**，请用当前开发版。已有所需源码，可以跳过下载，直接运行下面的 `cargo run` 命令。
 
-首次下载开发版时，在存放项目的文件夹里打开终端。如果已经有 `meros` 文件夹，就在它的上一级操作。确认这里还没有 `meros-dev` 文件夹，再逐行运行。第一行用 [Git](https://git-scm.com/downloads) 下载默认分支（当前为 `master`）的最新代码，第二行进入新副本：
+用 [Git](https://git-scm.com/downloads) 在新目录并排检出一对配套源码。可从已经含有这批提交的本地 Git 仓库克隆。以下以两个公开默认分支都已包含相应版本时为例，已有源码请先确认各自的提交：
 
 ```sh
-git clone https://github.com/MCB-SMART-BOY/meros.git meros-dev
-cd meros-dev
+git clone --branch main https://github.com/MCB-SMART-BOY/libmeros.git libmeros
+git clone --branch master https://github.com/MCB-SMART-BOY/meros.git meros
+cd meros
+git rev-parse HEAD
+git -C ../libmeros rev-parse HEAD
+cargo +stable metadata --locked --format-version 1
+cargo +stable xtask quick
 ```
+
+当前开发组合要求 `../libmeros` 为 0.2.0。复现实验时带上两个提交号，分别检出再验证。Cargo 锁文件不记录路径依赖的源码提交。只跑 `metadata --no-deps` 无法确认完整依赖树。常规 CI 运行 `cargo xtask verify`，手动发行检查另要求注册表上游已就绪。发行时先核对计算库和独立机制包，再核对依赖它们的归档。
 
 在仓库根目录（同时能看到 `Cargo.toml` 和 `xtask/tasks.toml` 的那一层）运行示例：
 

@@ -2,7 +2,7 @@
 
 如果改的是链接，就检查读者能不能打开它；如果改的是事务，就要检查写到一半出错后还能查到什么。先挑一项能暴露这次错误的检查，确认它实际跑到了，再决定还要覆盖哪些调用方。
 
-本仓库的 [`meros`](../../crates/meros/Cargo.toml)、[`meros-core`](../../crates/meros-core/Cargo.toml) 和 [`meros-conformance`](../../crates/meros-conformance/Cargo.toml) 共用 crates.io 的 `libmeros`。[依赖检查](dependencies.md#检查一次变更)核对实际选中的来源和功能。在 [libmeros 的独立仓库](https://github.com/MCB-SMART-BOY/libmeros)里可运行 `cargo xtask quick` 检查计算库自身，用 `cargo xtask portable` 验证两种裸机配置。
+本仓库的 [`meros`](../../crates/meros/Cargo.toml)、[`meros-core`](../../crates/meros-core/Cargo.toml) 和 [`meros-conformance`](../../crates/meros-conformance/Cargo.toml) 共用同级检出的 `../libmeros` 0.2.0。先在根目录执行 `cargo +stable metadata --locked --format-version 1`，随后运行 `cargo +stable xtask verify`。常规检查含同仓图应用的 `impact-dev`，独立归档检查另外要求上游已发布。[依赖检查](dependencies.md#检查一次变更)核对实际选中的来源和功能。在 [libmeros 的独立仓库](https://github.com/MCB-SMART-BOY/libmeros)里可运行 `cargo xtask quick` 检查计算库自身，用 `cargo xtask portable` 验证两种裸机配置。
 
 ## 第一次运行
 
@@ -57,7 +57,9 @@ cargo xtask replay --projects .. --before v0.4.2 --after v0.4.3 \
 <a id="candidates"></a>
 ## 发布前用三个调用方验证本地库
 
-在**升级下游锁文件之前**运行。基线取自每个调用方当前的 `Cargo.lock`。先用同一份应用源码构建锁定的 crates.io 版本，再换入本地 `libmeros`、`meros` 和 `meros-dag`。无需预先安装旧版程序。三个调用方的回放程序各用独立构建目录，避免同名的 `xtask` 可执行文件被另一仓库覆盖。
+当前主线及其调用方直接使用同级源码。记录每个仓库的提交，逐仓执行完整的 `cargo +stable metadata --locked --format-version 1` 和相应的 `cargo +stable xtask quick`。运行 `cargo +stable xtask replay` 复核本地组合，外部输入对照见 `cargo +stable xtask replay --help`。
+
+以下 `candidates` 流程只适用于仍锁定注册表版本、且源码能同时编译两组接口的历史调用方。在**升级下游锁文件之前**运行。基线取自每个调用方当前的 `Cargo.lock`。先用同一份应用源码构建锁定的 crates.io 版本，再换入本地 `libmeros`、`meros` 和 `meros-dag`。无需预先安装旧版程序。三个调用方的回放程序各用独立构建目录，避免同名的 `xtask` 可执行文件被另一仓库覆盖。
 
 在 Linux 上准备 Rust、Git、tar 及各应用的构建依赖。使用可信的五个 Git 工作区，目录并列，保留 Meros 的这两个标签。使用带有回放入口的 [索引工具 0.2.3](https://github.com/MCB-SMART-BOY/meros-repo-index/tree/v0.2.3)、[集合工具 0.1.2](https://github.com/MCB-SMART-BOY/meros-collections/tree/v0.1.2)、[mcbtodo 0.7.4](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.7.4) 或兼容源码。进入 `meros`，将 `--projects` 指向包含另四个目录的父目录。
 

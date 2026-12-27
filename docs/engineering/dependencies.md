@@ -13,7 +13,7 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 | 解析 JSON、TOML 或其他文件语法 | 独立工具、基准或应用 | 可以复用成熟 Rust 库。例如负责运行仓库任务的 [`xtask`](../../xtask/Cargo.toml) 用 `serde` 和 `toml` 读取配置 |
 | 写文件或数据库、远程传输 | 独立存储实现或应用 | 应用决定怎样可靠保存、出错后怎样恢复以及谁能访问。Meros 的快照字节格式（CSR）单独版本化 |
 
-[根工作区](../../Cargo.toml)包含四个公开包和不发布的 `xtask`。应用入口 `meros`、`meros-core` 和 `meros-conformance` 都需要 `libmeros = "0.1.3"`。三个包由同一份[锁文件](../../Cargo.lock)解析到 crates.io 的 `libmeros 0.1.3`。
+[根工作区](../../Cargo.toml)包含四个公开包和不发布的 `xtask`。应用入口 `meros`、`meros-core` 和 `meros-conformance` 从工作区继承 `libmeros = { path = "../libmeros", version = "0.2.0" }`。三个包由同一份[锁文件](../../Cargo.lock)解析到唯一的同级计算库。
 
 | 包 | 普通依赖 | 用途 |
 | --- | --- | --- |
@@ -42,15 +42,15 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 [持续失败固件](../../tools/meros-virt/README.md#endurance)的 `endurance` 依赖 `joint`。`cargo xtask smoke firmware-endurance` 另用 RISC-V 指令计数器和 QEMU `-icount`，常规计算库不读取这些计数。
 
-[libmeros 的 CI](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.2/.github/workflows/ci.yml)和发行版本由独立仓库维护。本工作区的 `xtask` 通过使用方验证实际选中的版本。修改另一份本地 `libmeros` 源码不会改变本仓库的依赖。要试用两份库的本地改动，在升级调用方的锁文件前运行[候选版本验证](verification.md#candidates)。临时目录、Cargo 构建消息解析和错误上下文由 `xtask` 的 `tempfile`、`serde_json` 与 `anyhow` 提供。离线发行核对只在 `xtask` 引入 `semver` 和 `sha2`，分别用于稳定版本排序和校验归档。两种使用入口见[选库指南](../guides/library-choice.md)。
+[libmeros 的 CI](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.2/.github/workflows/ci.yml)和发行版本由独立仓库维护。本工作区的 `xtask` 通过使用方验证实际选中的版本。同级源码修改会直接影响开发构建。按[验证指南](verification.md#candidates)区分源码回放和发行基线对照。临时目录、Cargo 构建消息解析和错误上下文由 `xtask` 的 `tempfile`、`serde_json` 与 `anyhow` 提供。离线发行核对只在 `xtask` 引入 `semver` 和 `sha2`，分别用于稳定版本排序和校验归档。两种使用入口见[选库指南](../guides/library-choice.md)。
 
 在[更小的只读接口提案](../proposals/libmeros.md#host)中，借用式操作先检查能否只用 Rust `core`，需要动态内存的实现再使用 `alloc`。带 `std` 的宿主按需接入工作线程、文件、管道和其他系统能力。先分别编译和测试这些组合，避免宿主或测试依赖掩盖计算库对 `std` 的需求。
 
 [记录图与主机读写](reservations-reuse.md#graph)共用[独立工作区](../../tools/meros-proto/Cargo.toml)与锁文件。依赖方向为 `meros-proto` → `meros-graph`。两个包和计算库之间没有相互依赖。应用可以同时调用两端。
 
-- [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已独立发布到 crates.io。主机源码现要求 0.1.1，以便直接反序列化时拒绝重复角色名。[默认配置](../../tools/meros-proto/graph/Cargo.toml)使用 `no_std + alloc`，没有第三方依赖。启用可选的 `serde` 仍可脱离 `std` 编译。`cargo xtask profile portable` 检查这两种目标构建。`cargo xtask run graph-tests package-graph` 分别测试独立图包和验证本地打包结果，不上传。
+- [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已独立发布到 crates.io。主机源码现要求 0.2.0，可以从图错误取出记录位置和结构化原因。[默认配置](../../tools/meros-proto/graph/Cargo.toml)使用 `no_std + alloc`，没有第三方依赖。启用可选的 `serde` 仍可脱离 `std` 编译。`cargo xtask profile portable` 检查这两种目标构建。`cargo xtask run graph-tests package-graph` 分别测试独立图包和验证本地打包结果，不上传。
 - [`meros-proto`](../../tools/meros-proto/README.md) 保持 `publish = false`。它按版本和本地路径引用 `meros-graph`，启用图包的 `std` 和 `serde`，并重新导出原有图类型。主机输入输出使用 `serde` 与 `serde_json`。`cargo xtask run proto-tests` 检查主机组合。[早期联合试验](joint-trial.md)只加载可信样本，参考库另验[重复键、预算和跨程序失败](reference-handoff.md)。
-- [cargo-impact-map](../../tools/cargo-impact-map/README.md) 有独立清单和锁文件，读取注册表的图包。应用从源码归档构建，验收时使用解压后的程序和样本。运行 `cargo xtask impact-app` 不需要在系统安装命令。
+- [cargo-impact-map](../../tools/cargo-impact-map/README.md) 有独立清单和锁文件，开发时使用同仓图包，运行 `cargo xtask run impact-dev`。生成独立源码归档时先核对注册表图包与本地源码，再移除路径并验证解压后的程序和样本。运行 `cargo xtask impact-app` 不需要在系统安装命令。
 - 单独调用 `cargo xtask smoke graph-impact` 或 `cargo xtask smoke graph-diff` 时，用 `CARGO_IMPACT_MAP_BIN` 指定可执行文件，缺省从 `PATH` 寻找。后者还要用 `CARGO_IMPACT_MAP_DIR` 指向[配套样本目录](../../tools/meros-proto/README.md#diff)所在的应用源码根目录。
 
 若程序同时使用两个包，可直接沿用 `meros_proto::Delivery`。另行引入 `meros_graph::Delivery` 时要[核对图包来源和版本](../../tools/meros-proto/README.md#选择依赖)。本地路径和 crates.io 上的同名同版本包会产生不同的 Rust 类型。
@@ -63,7 +63,7 @@ Rust 把独立编译的库或程序称为 crate。一个包使用另一个库，
 
 - `cargo xtask smoke verify-guard` 另需 `rustup component add llvm-tools`。[`meros-trace`](../../tools/meros-audit/src/bin/meros-trace.rs) 以 `-C instrument-coverage` 构建测试，逐项执行，用 `llvm-profdata` 和 `llvm-cov` 核对已解析的计算库中 `src/indexed.rs` 与 `src/transitive/session.rs` 的命中记录。常规 CI 和离线读者均无需安装 LLVM 工具。
 - `cargo xtask smoke audit-runtime` 在隔离副本中构建 `runtime_evidence`，比较不同配置和输入。普通离线读者不访问工作区。复核外部归档时还可用 Python 标准库[独立重算](unknown-runtime.md#verify)。
-- 第五至第十批的六个[故障注入实验](verification.md#历史源码实验)会修改临时副本中的旧实现包。复现时要使用 [`meros-preview-wave11` 的驱动与读者](../../tools/meros-audit/README.md#重放旧版源码实验)。当前采集器只读 Cargo 选中的注册表源码。
+- 第五至第十批的六个[故障注入实验](verification.md#历史源码实验)会修改临时副本中的旧实现包。复现时要使用 [`meros-preview-wave11` 的驱动与读者](../../tools/meros-audit/README.md#重放旧版源码实验)。当前采集器只读 Cargo 选中的同级计算库源码。
 
 ## 检查一次变更
 
@@ -78,7 +78,7 @@ cargo xtask run core-dependency-boundary dependency-graph
 
 第一条命令核对上表的普通依赖。第二条命令还会显示 `meros` 的开发依赖 `meros-conformance`。开启 `runtime` 不会带入外部运行库。第三条从 `libmeros` 反查使用者，确认 `meros/fallible-writes` 启用了计算库的同名功能。
 
-最后一条命令运行两项检查。[依赖边界](../../xtask/tests/boundaries.rs)核对三个包对 `libmeros` 的声明和锁文件中的唯一注册表来源。[工作区依赖图](../../xtask/tests/dependencies.rs)核对成员、依赖方向、无环性、本地路径、功能转发以及开发和构建依赖。独立工具还要在各自工作区运行[对应检查](verification.md)。多个应用遇到相同难题时，再查[接口分工](api-friction.md)。
+最后一条命令运行两项检查。[依赖边界](../../xtask/tests/boundaries.rs)核对三个包对 `libmeros` 的声明和锁文件中的唯一同级路径来源。[工作区依赖图](../../xtask/tests/dependencies.rs)核对成员、依赖方向、无环性、本地路径、功能转发以及开发和构建依赖。独立工具还要在各自工作区运行[对应检查](verification.md)。多个应用遇到相同难题时，再查[接口分工](api-friction.md)。
 
 ## 工具链和接口变化
 

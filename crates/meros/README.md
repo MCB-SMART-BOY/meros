@@ -6,7 +6,11 @@ Record a citation once and look it up as an outgoing link or a backlink. Each ci
 
 Add `meros` for the application API. It uses [libmeros](https://crates.io/crates/libmeros) directly. Values from the same resolved version of `libmeros` work here without conversion.
 
-## Installation
+## Development checkout
+
+For the unreleased 0.5.0 API, check out the matching Meros and libmeros 0.2.0 sources in sibling directories named `meros` and `libmeros`. In `meros`, run `cargo +stable metadata --locked --format-version 1` and `cargo +stable xtask quick`. A downstream project beside them can use `meros = { path = "../meros/crates/meros", version = "0.5.0" }`.
+
+## Installation of the 0.4.6 release
 
 ```sh
 cargo add meros@0.4.6

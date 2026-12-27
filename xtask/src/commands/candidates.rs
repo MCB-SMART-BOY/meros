@@ -384,7 +384,18 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             );
         }
     }
-    println!("locked registry vs {sources:?}, inputs: {refs:?}, consumers: {APPS:?}");
+    for app in APPS {
+        invariant_lock(
+            &fs::read_to_string(projects.join(app).join("Cargo.lock"))?,
+            false,
+        )
+        .with_context(|| {
+            format!(
+                "{app} needs a registry baseline for candidates, use replay for sibling sources"
+            )
+        })?;
+    }
+    println!("locked registry vs local sources, inputs: {refs:?}, consumers: {APPS:?}");
     if dry {
         println!("dry-run: no builds or replays");
         return Ok(());
