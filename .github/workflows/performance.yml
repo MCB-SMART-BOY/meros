@@ -10,19 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: meros
     steps:
       - uses: actions/checkout@v4
         with:
-          path: meros
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: MCB-SMART-BOY/libmeros
-          ref: main
-          path: libmeros
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:

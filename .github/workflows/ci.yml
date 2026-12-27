@@ -18,25 +18,19 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: meros
     steps:
       - uses: actions/checkout@v4
         with:
-          path: meros
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: MCB-SMART-BOY/libmeros
-          ref: main
-          path: libmeros
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Verify checked-out development sources and locks
-        run: cargo xtask verify
+      - name: Verify the workspace and locked consumers
+        run: |
+          cargo +stable metadata --locked --format-version 1 > /dev/null
+          cargo +stable xtask verify
       - name: Require published upstreams for archive verification
         if: github.event_name == 'workflow_dispatch'
-        run: cargo xtask run package-check package-graph impact-app
+        run: |
+          (cd "$RUNNER_TEMP" && cargo +stable info --registry crates-io meros-graph@0.2.0)
+          cargo +stable xtask run package-check package-graph impact-app

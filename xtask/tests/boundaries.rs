@@ -36,9 +36,11 @@ fn license_and_dependency_boundaries_hold() {
 
     let workspace = parse(&root.join("Cargo.toml"));
     let dependency = &workspace["workspace"]["dependencies"]["libmeros"];
-    assert_eq!(dependency["path"].as_str(), Some("../libmeros"));
-    let sibling = parse(&root.join("../libmeros/Cargo.toml"));
-    assert_eq!(dependency["version"], sibling["package"]["version"]);
+    let registry = "registry+https://github.com/rust-lang/crates.io-index";
+    let version = dependency
+        .as_str()
+        .expect("use the released libmeros version");
+    let mut verified_checksum = None;
     for name in ["meros", "meros-core", "meros-conformance"] {
         let manifest = parse(&root.join("crates").join(name).join("Cargo.toml"));
         assert_eq!(
@@ -48,13 +50,13 @@ fn license_and_dependency_boundaries_hold() {
         );
     }
 
-    // Each live consumer has its own lock. A stale registry entry with the
-    // same version still creates a second Rust type identity.
+    // All consumers must select the same release. The graph crate, in
+    // contrast, lives here and is checked independently before packaging.
     let graph = parse(&root.join("tools/meros-proto/graph/Cargo.toml"));
-    for (name, package, consumers) in [
+    for (name, expected, consumers) in [
         (
             "libmeros",
-            &sibling,
+            version,
             &[
                 ".",
                 "benchmarks/meros-equivalent-control",
@@ -65,7 +67,7 @@ fn license_and_dependency_boundaries_hold() {
         ),
         (
             "meros-graph",
-            &graph,
+            graph["package"]["version"].as_str().unwrap(),
             &[
                 "tools/meros-proto",
                 "tools/cargo-impact-map",
@@ -87,13 +89,23 @@ fn license_and_dependency_boundaries_hold() {
                 .next()
                 .unwrap_or_else(|| panic!("missing {name} in {dir}"));
             assert!(packages.next().is_none(), "multiple {name} in {dir}");
-            assert!(library.get("source").is_none(), "nonlocal {name} in {dir}");
-            assert_eq!(library["version"], package["package"]["version"], "{dir}");
+            assert_eq!(library["version"].as_str(), Some(expected), "{dir}");
             if name == "libmeros" {
+                assert_eq!(library["source"].as_str(), Some(registry), "{dir}");
+                let checksum = library["checksum"].as_str().expect("registry checksum");
+                assert_eq!(checksum.len(), 64);
+                assert!(checksum.bytes().all(|b| b.is_ascii_hexdigit()));
+                assert_eq!(
+                    verified_checksum.get_or_insert_with(|| checksum.to_owned()),
+                    checksum,
+                    "{dir}"
+                );
                 assert!(
                     library.get("dependencies").is_none(),
                     "libmeros must remain a leaf"
                 );
+            } else {
+                assert!(library.get("source").is_none(), "nonlocal {name} in {dir}");
             }
         }
     }

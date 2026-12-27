@@ -105,8 +105,6 @@ fn main() -> Result<()> {
     fs::create_dir(&lab.out)?;
     fs::create_dir(&lab.offline)?;
     checkout(&repo, &lab.source)?;
-    let library = meros_audit::registry::resolve(&repo.join("Cargo.toml"))?;
-    checkout(&library.directory, &root.join("libmeros"))?;
     execute(
         Command::new("cargo")
             .current_dir(&lab.source)

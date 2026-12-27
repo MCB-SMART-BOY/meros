@@ -38,7 +38,7 @@ fn workspace_members_and_dependency_dag_are_frozen_and_acyclic() {
     ];
     assert_eq!(members.len(), expected.len());
 
-    // Workspace order is topological. The sibling library is a leaf
+    // Workspace order is topological. The registry library is a leaf
     // (checked against Cargo.lock in boundaries.rs).
     let mut available = BTreeSet::from(["libmeros"]);
     for (member, (path, name, allowed)) in members.iter().zip(expected) {

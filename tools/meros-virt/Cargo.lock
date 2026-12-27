@@ -5,6 +5,8 @@ version = 4
 [[package]]
 name = "libmeros"
 version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dd53364fbd55a3f72e0c0de4eb71c57371e7d4069235cbdf0c93921c53df033"
 
 [[package]]
 name = "meros"
