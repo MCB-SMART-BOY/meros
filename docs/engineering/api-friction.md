@@ -145,7 +145,7 @@ assert_eq!(keys, [("test", "shared_store"), ("spec", "object-model")]);
 | 从目标查来源 | [`Query`](../../crates/meros/src/query.rs) 的 `involving_role`、`binding_pair` | 前者列出关系编号；后者要求这条记录恰好有两个不同角色、各填一个对象，并按指定角色顺序返回两个编号。形状或名称不符时返回 `Ok(None)`，读取失败另报错。多个值或更多角色用 `bindings_of` |
 | 按类型枚举和批量读取 | `bound.objects_of_type(...)`、`Query` 的 `get_many` 和 `get_many_each` | `BoundStore` 可解引用到内部存储。批量读取可选遇错即停或逐项报告结果。[早期报告](../../tools/projection-prototype/docs/l2-validation.md#api-friction-points-observed)中关于接口缺失的说法已更正 |
 | 注册类型与 Schema | [`SchemaBuilder`、`Registry`](../../crates/meros/src/registry.rs) | 存储实现负责校验、处理重复注册和报告错误。要保存业务数据，还得提供带版本的编解码器（Codec），说明如何把数据转为字节并读回来 |
-| 在错误中指出文档位置 | [`ResultContext`](../../crates/meros/src/error.rs) 的 `context` 与 `with_context` | 保留原始 `MerosError` 或 `CodecError` 及来源链。路径、行号与业务诊断码由调用方提供 |
+| 在错误中指出文档位置 | 由应用[保留输入行号](../../crates/meros/examples/facade_helpers.rs)，用 `map_err` 包住原错 | 保留原始 `MerosError` 或 `CodecError` 及来源链。路径、行号与业务诊断码由调用方提供 |
 | 允许整组关系换编号 | [`replace_relations_involving`](../../crates/meros/src/relations.rs) | 在一笔事务中删除再插入，失败时全部撤销。若原关系仍被引用，删除可能遭拒 |
 | 保留没改动的关系编号 | [`BinaryRelation`](../../crates/meros/src/relations/reconcile.rs) | 要求调用方独占管理这些来源发出的关系，每对端点唯一，来源标记一致。已知完整目标列表时，`diff` 先算增删项，`reconcile_batch` 可在事务内批量更新，每个来源只比较最后一次完整声明。只知道一对端点的变化时，内存实现可用 `insert_edge` 或 `remove_edge` |
 | 两页都指向某目标，撤掉一条后还有没有引用 | [`support_deltas`](../../crates/meros/src/relations/support.rs) | 按调用方选的键合并直接引用数的增减。应用决定起始计数、过滤和是否保存结果。关系以外的业务状态改变时还需应用更新 |

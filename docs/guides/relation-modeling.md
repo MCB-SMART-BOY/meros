@@ -212,7 +212,7 @@ for target in targets {
 
 <a id="上下文错误contextualerror"></a>
 
-导入文件时，往往还要指出错误发生在哪一行。已知路径 `path` 和行号 `line` 时，在可能失败的调用后加 `.with_context(|| format!("{path}:{line}"))`，只在失败时构造位置。这个方法来自 [`ResultContext`](../../crates/meros/src/error.rs)。带说明的 `MerosContextError` 仍保留原始 `MerosError`，可用 `into_source()` 取回。
+导入文件时，应用知道输入行号。可以像[批量读取示例](../../crates/meros/examples/facade_helpers.rs)那样，用 `map_err(|source| InputError { line, source })` 一起保存行号和原始原因。界面可以按行号定位，按 `source` 的变体分流。路径和载荷只留给获准查看的本地调用者。
 
 </details>
 

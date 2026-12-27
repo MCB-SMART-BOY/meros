@@ -13,8 +13,7 @@ use libmeros::composition::{MerosError, Multiplicity, RoleTarget, SchemaId, Stor
 
 /// Register a Rust payload type `T` under `key`.
 ///
-/// This is a free-function alias for [`StoreWrite::register_type`], useful
-/// when piping results with `.context(...)` from [`crate::error`].
+/// This is a free-function alias for [`StoreWrite::register_type`].
 pub fn register_type<T: Any + Send + Sync, S: StoreWrite>(
     store: &mut S,
     key: &str,

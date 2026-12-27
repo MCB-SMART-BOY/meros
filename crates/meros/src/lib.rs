@@ -28,9 +28,6 @@
 //! - [`registry`]: [`registry::SchemaRole`], [`registry::SchemaBuilder`],
 //!   [`registry::Registry`], [`registry::register_type`] and
 //!   [`registry::register_schema`] for concise type/schema setup.
-//! - [`error`]: [`error::ContextualError`] and [`error::ResultContext`] for
-//!   attaching operation or `path:line` context without changing Core error
-//!   types.
 //! - [`relations::replace_relations_involving`]: transactional remove+insert
 //!   replacement of relation instances (relation identity is not preserved).
 //!
@@ -85,7 +82,6 @@ pub use objects::{Objects, put};
 mod window;
 pub use commit::{Commit, commit};
 pub use window::{ChangeWindow, Transition, VersionMismatch};
-pub mod error;
 pub mod query;
 pub mod registry;
 pub mod relations;
@@ -96,7 +92,6 @@ pub mod runtime;
 ///
 /// Import with `use meros::prelude::*;`.
 pub mod prelude {
-    pub use crate::error::{CodecContextError, ContextualError, MerosContextError, ResultContext};
     pub use crate::query::Query;
     pub use crate::registry::{
         Registry, SchemaBuilder, SchemaRole, register_schema, register_type,
@@ -110,6 +105,7 @@ pub mod prelude {
         TransactionControl, TransactionWrite, TransactionalStore, TypeKey,
     };
     pub use crate::{
-        Commit, Links, Model, ModelError, ObjectMap, Objects, SchemaMismatch, commit, put,
+        Commit, Links, Model, ModelError, ObjectMap, Objects, SchemaMismatch, StrictEdgeError,
+        commit, put,
     };
 }

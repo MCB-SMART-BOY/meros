@@ -1,5 +1,5 @@
 //! Facade helper example: unified Query, schema registration helpers,
-//! contextual errors and transactional relation replacement.
+//! input positions and transactional relation replacement.
 //!
 //! Run with: `cargo run -p meros --example facade_helpers`
 
@@ -64,7 +64,7 @@ fn main() -> Result<(), MerosError> {
         .collect::<Vec<_>>();
     assert_eq!(texts, ["alpha", "gamma"]);
 
-    // Contextual errors attach path:line context and preserve MerosError.
+    // Keep the input position local. The caller can inspect the original error.
     let missing = ObjectId::from_raw(9_999).expect("non-zero id");
     let each = query.get_many_each::<Note>(&[alpha, missing]);
     assert_eq!(each.len(), 2);
@@ -72,26 +72,18 @@ fn main() -> Result<(), MerosError> {
         each[0].as_ref().map(|value| value.text.as_str()),
         Ok("alpha")
     );
-    assert!(each[1].is_err());
-    let path = "notes.vault";
-    let line = 42_u32;
-    let err: MerosContextError = query
-        .get::<Note>(missing)
-        .context(format!("{path}:{line}"))
+    struct InputError {
+        line: u32,
+        source: MerosError,
+    }
+    let err = each
+        .into_iter()
+        .nth(1)
+        .unwrap()
+        .map_err(|source| InputError { line: 42, source })
         .unwrap_err();
-    assert_eq!(err.context(), format!("{path}:{line}"));
-    assert_eq!(err.source(), &MerosError::NotFound(missing));
-    assert_eq!(
-        err.to_string(),
-        format!("{path}:{line}: object {missing} not found")
-    );
-    assert!(std::error::Error::source(&err).is_some());
-    assert_eq!(err.into_source(), MerosError::NotFound(missing));
-    let lazy = query
-        .get::<Note>(missing)
-        .with_context(|| format!("{path}:{}", line + 1))
-        .unwrap_err();
-    assert_eq!(lazy.context(), format!("{path}:{}", line + 1));
+    assert_eq!(err.line, 42);
+    assert_eq!(err.source, MerosError::NotFound(missing));
 
     assert!(
         query

@@ -2,6 +2,7 @@
 
 ## 0.5.0 (unreleased)
 
+- Removed the generic `meros::error` string wrappers. Keep file positions in your application and use `map_err` to retain the underlying error.
 - `Links::strict_edges` returns `StrictEdgeError`. Inspect `relation` for the first failing row and `source` for the original `MerosError`. Errors before the first row carry no ID.
 - Match `SchemaMismatch` on `ModelError::Schema` to distinguish shape, target, multiplicity, algebra and direction. Inspect `source()` for store and codec errors.
 - Match both `source` and `target` on `ReconcileError::DuplicateTarget` and `ParallelEdges`. Propagate failures out of the transaction to roll back earlier edits.

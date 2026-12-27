@@ -81,7 +81,7 @@ The **facade** is the set of shortcuts `meros` offers on top of the component in
 | Read many typed values | `Query::get_many` or `Query::get_many_each` | Choose first error or individual results in input order |
 | Extract a pair of roles | `Query::binding_pair` | An extra role or object yields `Ok(None)`. Use `bindings_of` to read all role/object pairs |
 | Replace outgoing links | `replace_relations_involving` | All matching old instances are removed. Replacement IDs are fresh. An empty input clears matches |
-| Add file and line context | `ResultContext::with_context` | Retain the original error for handling |
+| Locate an input row | `Result::map_err` | Store the line number and original error in the application |
 
 The [facade helpers example](examples/facade_helpers.rs) uses links between notes to show what survives a failed replacement, how to clear all matches and how to add context to errors.
 
