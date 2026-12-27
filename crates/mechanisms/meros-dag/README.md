@@ -55,7 +55,7 @@ assert_eq!(unresolved, 1);
 assert_eq!(&*witness, &[2, 3, 2]);
 ```
 
-`unresolved` is the least blocked key. Each adjacent pair in `witness` identifies a prerequisite and its dependent. The witness starts and ends with the least key on one cycle. A self-loop gives `[k, k]`. To choose a cycle deterministically, follow the least blocked prerequisite from `unresolved` until a key repeats, then report the loop in edge direction. Rebuilding and proposing the same final graph give the same witness. The diagnostic uses temporary storage proportional to the number of blocked nodes only when a cycle is rejected. Display omits keys. Check authorization before sharing them.
+`unresolved` is the least blocked key. Each adjacent pair in `witness` identifies a prerequisite and its dependent. The witness starts and ends with the least key on one cycle. A self-loop gives `[k, k]`. To choose a cycle deterministically, follow the least blocked prerequisite from `unresolved` until a key repeats, then report the loop in edge direction. Rebuilding and proposing the same final graph give the same witness. The diagnostic uses temporary storage proportional to the number of blocked nodes only when a cycle is rejected. Display and Debug omit keys. Check authorization before sharing them.
 
 - `reordered()` bounds the replaced interval and may include unchanged positions. Sorted successor vectors can shift on insert or removal.
 - Leaf insertion uses binary search when the order is ascending. For other orders a new maximum goes last, and smaller keys may require a linear search after the last prerequisite. Insertion and removal can still shift and reindex a suffix. When the resulting order is ascending, one traversal of the affected map entries updates their positions.

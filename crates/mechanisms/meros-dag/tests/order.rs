@@ -515,10 +515,11 @@ fn deep_cycles_and_blocked_tails_use_bounded_stack() {
 }
 
 #[test]
-fn display_keeps_application_keys_private() {
+fn formatting_keeps_application_keys_private() {
     let cycle = Dag::build([("private", ["private"])]).unwrap_err();
     let missing = Dag::build([("private", ["private-dependency"])]).unwrap_err();
     for error in [cycle, missing] {
         assert!(!error.to_string().contains("private"));
+        assert!(!format!("{error:?}").contains("private"));
     }
 }
