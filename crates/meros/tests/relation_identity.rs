@@ -143,7 +143,7 @@ fn exact_pairs_reject_stale_or_parallel_edges_and_rollback_the_batch() -> Result
         .object_id();
     let revision = store.revision();
     assert!(
-        matches!(commit(&mut store,|tx|LINKS.remove_edge(tx,a,d)),Err(ReconcileError::ParallelEdges(id)) if id==d)
+        matches!(commit(&mut store,|tx|LINKS.remove_edge(tx,a,d)),Err(ReconcileError::ParallelEdges{source, target}) if (source,target)==(a,d))
     );
     assert_eq!(store.revision(), revision);
     assert_eq!(
@@ -205,7 +205,24 @@ fn callers_cannot_silently_collapse_or_take_over_parallel_instances() {
         .unwrap()
         .object_id();
     let base = store.revision();
-    assert_eq!(LINKS.diff(&store, a, [c, c]), Err(DuplicateTarget(c)));
+    assert_eq!(
+        LINKS.diff(&store, a, [c, c]),
+        Err(DuplicateTarget {
+            source: a,
+            target: c
+        })
+    );
+    // A duplicate at the second source rolls back the first edit too.
+    assert_eq!(
+        commit(&mut store, |tx| LINKS
+            .reconcile_batch(tx, [(b, vec![a, a]), (a, vec![])])),
+        Err(DuplicateTarget {
+            source: b,
+            target: a
+        })
+    );
+    assert_eq!(store.revision(), base);
+    assert!(store.exists(first));
     for roles in [("to", "to"), ("from", "missing")] {
         let invalid = BinaryRelation::new("links", roles.0, roles.1, Provenance::Observed);
         assert_eq!(invalid.diff(&store, b, []), Err(InvalidRoles));
@@ -231,7 +248,10 @@ fn callers_cannot_silently_collapse_or_take_over_parallel_instances() {
     let base = store.revision();
     assert_eq!(
         commit(&mut store, |tx| LINKS.reconcile(tx, a, [b])),
-        Err(ParallelEdges(b))
+        Err(ParallelEdges {
+            source: a,
+            target: b
+        })
     );
     assert_eq!(store.revision(), base);
     assert_eq!(store.relations_of("links").unwrap().count(), 2);

@@ -92,8 +92,8 @@ pub enum ReconcileError {
     InvalidRoles,
     InvalidBindings(ObjectId),
     ProvenanceMismatch(ObjectId),
-    DuplicateTarget(ObjectId),
-    ParallelEdges(ObjectId),
+    DuplicateTarget { source: ObjectId, target: ObjectId },
+    ParallelEdges { source: ObjectId, target: ObjectId },
     StalePair { source: ObjectId, target: ObjectId },
 }
 
@@ -112,11 +112,15 @@ impl fmt::Display for ReconcileError {
             }
             Self::InvalidBindings(id) => write!(f, "unexpected bindings for relation {id}"),
             Self::ProvenanceMismatch(id) => write!(f, "unexpected provenance for relation {id}"),
-            Self::DuplicateTarget(id) => write!(f, "duplicate requested target {id}"),
+            Self::DuplicateTarget { source, target } => {
+                write!(f, "duplicate request for {source} -> {target}")
+            }
             Self::StalePair { source, target } => {
                 write!(f, "unexpected membership for {source} -> {target}")
             }
-            Self::ParallelEdges(id) => write!(f, "multiple outgoing relations to {id}"),
+            Self::ParallelEdges { source, target } => {
+                write!(f, "multiple relations for {source} -> {target}")
+            }
         }
     }
 }
@@ -215,7 +219,10 @@ impl<'a> BinaryRelation<'a> {
         let mut wanted: Vec<_> = targets.into_iter().collect();
         wanted.sort_unstable();
         if let Some(dup) = wanted.windows(2).find(|w| w[0] == w[1]) {
-            return Err(ReconcileError::DuplicateTarget(dup[0]));
+            return Err(ReconcileError::DuplicateTarget {
+                source,
+                target: dup[0],
+            });
         }
         let read = |relation| {
             let edge = self.read_edge(store, relation)?;
@@ -258,7 +265,7 @@ impl<'a> BinaryRelation<'a> {
         let mut pending = wanted.into_iter().peekable();
         for (target, relation) in old {
             if previous.replace(target) == Some(target) {
-                return Err(ReconcileError::ParallelEdges(target));
+                return Err(ReconcileError::ParallelEdges { source, target });
             }
             while let Some(id) = pending.next_if(|&id| id < target) {
                 add.push(id);
@@ -320,7 +327,7 @@ impl<'a> BinaryRelation<'a> {
                 .next()
                 .ok_or(ReconcileError::StalePair { source, target })?;
             if matches.next().is_some() {
-                return Err(ReconcileError::ParallelEdges(target));
+                return Err(ReconcileError::ParallelEdges { source, target });
             }
             first
         };

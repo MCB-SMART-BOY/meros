@@ -7,6 +7,29 @@ use crate::{
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
 use core::{any::TypeId, fmt};
 
+/// The first discrepancy between a declared binary link and a model.
+/// Role names come from the model, never from a decoded payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchemaMismatch {
+    Roles,
+    Target { role: &'static str },
+    Multiplicity { role: &'static str },
+    Algebra,
+    Direction,
+}
+
+impl fmt::Display for SchemaMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Roles => f.write_str("must declare two distinct roles"),
+            Self::Target { role } => write!(f, "has an incompatible target for {role}"),
+            Self::Multiplicity { role } => write!(f, "requires exactly one binding for {role}"),
+            Self::Algebra => f.write_str("has incompatible algebra"),
+            Self::Direction => f.write_str("does not match the requested direction"),
+        }
+    }
+}
+
 /// A required application declaration or business key did not match.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -18,7 +41,7 @@ pub enum ModelError {
     /// The declaration under this schema name differs from the model.
     Schema {
         schema: String,
-        reason: &'static str,
+        reason: SchemaMismatch,
     },
     /// Two local objects would share a business key.
     DuplicateKey { first: ObjectId, second: ObjectId },
@@ -124,7 +147,7 @@ impl Binary {
         };
         let roles = schema.roles();
         if roles.len() != 2 || self.links.source_role() == self.links.target_role() {
-            return Err(invalid("must declare exactly two distinct roles"));
+            return Err(invalid(SchemaMismatch::Roles));
         }
         for (role, target) in self.links.bindings(&self.source, &self.target) {
             let spec =
@@ -135,14 +158,15 @@ impl Binary {
                         schema: name.into(),
                         role: role.into(),
                     })?;
-            if !same_target(spec.target(), target)
-                || spec.multiplicity() != Multiplicity::ExactlyOne
-            {
-                return Err(invalid("has an incompatible role target or multiplicity"));
+            if !same_target(spec.target(), target) {
+                return Err(invalid(SchemaMismatch::Target { role }));
+            }
+            if spec.multiplicity() != Multiplicity::ExactlyOne {
+                return Err(invalid(SchemaMismatch::Multiplicity { role }));
             }
         }
         if schema.algebra() != self.rule.as_ref() {
-            return Err(invalid("has incompatible algebra"));
+            return Err(invalid(SchemaMismatch::Algebra));
         }
         Ok(())
     }
@@ -294,7 +318,7 @@ impl<S: StoreWrite> Model<S> {
         if rel.links != links {
             return Err(ModelError::Schema {
                 schema: links.schema().into(),
-                reason: "does not match the requested direction",
+                reason: SchemaMismatch::Direction,
             });
         }
         rel.validate(store)

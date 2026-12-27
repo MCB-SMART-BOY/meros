@@ -1,5 +1,11 @@
 # Changelog — meros
 
+## 0.5.0 (unreleased)
+
+- Match `SchemaMismatch` on `ModelError::Schema` to distinguish shape, target, multiplicity, algebra and direction. Inspect `source()` for store and codec errors.
+- Match both `source` and `target` on `ReconcileError::DuplicateTarget` and `ParallelEdges`. Propagate failures out of the transaction to roll back earlier edits.
+- `shutdown` reports `OwnerPanicked`. A missing reply still reports `ResponseLost`. Confirm the operation before considering a retry.
+
 ## 0.4.6
 
 - Require libmeros 0.1.3 for first-error handling even if a transaction closure returns a different error.

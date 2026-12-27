@@ -1,6 +1,6 @@
 use meros::{
     BoundStore, CodecError, Links, MerosError, Model, ModelError, Multiplicity, Objects,
-    Provenance::Declared, RoleTarget, Store, StoreId,
+    Provenance::Declared, RoleTarget, SchemaMismatch, Store, StoreId,
 };
 
 const PATH: Objects<String> = Objects::new("path");
@@ -46,9 +46,15 @@ fn legacy_csr_and_model_produce_the_same_snapshot() -> Test {
     assert_eq!(new.revision(), restored.revision());
     assert_eq!(USES.strict_edges(&new)?, USES.strict_edges(&restored)?);
     assert_eq!(model.export(&restored)?, bytes);
+    let mismatch = model
+        .recover(&bytes, &StoreId::new("foreign")?)
+        .err()
+        .unwrap();
     assert!(matches!(
-        model.recover(&bytes, &StoreId::new("foreign")?),
-        Err(ModelError::Codec(CodecError::StoreIdMismatch { .. }))
+        std::error::Error::source(&mismatch)
+            .unwrap()
+            .downcast_ref::<CodecError>(),
+        Some(CodecError::StoreIdMismatch { .. })
     ));
     assert!(model.recover(&bytes[..bytes.len() - 1], &id).is_err());
     Ok(())
@@ -138,7 +144,10 @@ fn well_formed_csr_without_a_required_rule_is_rejected_even_when_empty() -> Test
     assert!(BoundStore::recover(&bytes, &id, m.registry()).is_ok());
     assert!(matches!(
         m.recover(&bytes, &id),
-        Err(ModelError::Schema { .. })
+        Err(ModelError::Schema {
+            reason: SchemaMismatch::Algebra,
+            ..
+        })
     ));
     assert!(m.export(&db).is_err());
     assert_eq!(bytes, db.export(m.registry())?);
@@ -166,9 +175,12 @@ fn validates_required_roles_by_name_and_allows_unrelated_schemas() -> Test {
     )?;
     m.validate(&db)?;
     m.validate_link(&db, USES)?;
-    assert!(
-        m.validate_link(&db, Links::new("uses", "dependency", "file"))
-            .is_err()
+    assert_eq!(
+        m.validate_link(&db, Links::new("uses", "dependency", "file")),
+        Err(ModelError::Schema {
+            schema: "uses".into(),
+            reason: SchemaMismatch::Direction
+        })
     );
     let wrong: Model = Model::new()
         .objects(PATH)
@@ -178,5 +190,41 @@ fn validates_required_roles_by_name_and_allows_unrelated_schemas() -> Test {
     assert!(duplicate.validate_link(&db, USES).is_err());
     assert!(duplicate.validate(&db).is_err());
     assert!(duplicate.store().is_err());
+    Ok(())
+}
+
+#[test]
+fn distinguish_target_multiplicity_and_role_even_without_rows() -> Test {
+    let m: Model = Model::new().links(USES, RoleTarget::Any, RoleTarget::Any);
+    let failure = |target, multiplicity| -> Result<ModelError, MerosError> {
+        let mut store = Store::new();
+        store.register_schema(
+            "uses",
+            [
+                ("file", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("dependency", target, multiplicity),
+            ],
+        )?;
+        let before = store.revision();
+        let error = m.validate(&store).unwrap_err();
+        assert_eq!(store.revision(), before);
+        Ok(error)
+    };
+    let target = failure(RoleTarget::AnyScope, Multiplicity::ExactlyOne)?;
+    let multiplicity = failure(RoleTarget::Any, Multiplicity::ZeroOrMore)?;
+    let mismatch = |reason| ModelError::Schema {
+        schema: "uses".into(),
+        reason,
+    };
+    let role = "dependency";
+    assert_eq!(target, mismatch(SchemaMismatch::Target { role }));
+    assert_eq!(
+        multiplicity,
+        mismatch(SchemaMismatch::Multiplicity { role })
+    );
+    assert_eq!(
+        target,
+        failure(RoleTarget::AnyScope, Multiplicity::ZeroOrMore)?
+    );
     Ok(())
 }

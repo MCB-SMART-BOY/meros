@@ -76,7 +76,7 @@ pub use meros_dag as dag;
 mod commit;
 mod links;
 mod model;
-pub use model::{Model, ModelError};
+pub use model::{Model, ModelError, SchemaMismatch};
 mod object_map;
 mod objects;
 pub use links::Links;
@@ -109,5 +109,7 @@ pub mod prelude {
         SchemaId, SchemaRead, ScopeRead, Store, StoreId, StoreRead, StoreTransaction, StoreWrite,
         TransactionControl, TransactionWrite, TransactionalStore, TypeKey,
     };
-    pub use crate::{Commit, Links, Model, ModelError, ObjectMap, Objects, commit, put};
+    pub use crate::{
+        Commit, Links, Model, ModelError, ObjectMap, Objects, SchemaMismatch, commit, put,
+    };
 }

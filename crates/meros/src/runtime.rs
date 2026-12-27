@@ -52,6 +52,8 @@ pub enum RuntimeError {
     Reentrant,
     /// An admitted job lost its owner. Its effects may have happened.
     ResponseLost,
+    /// Joining the owner at shutdown failed. Earlier receipts remain valid.
+    OwnerPanicked,
 }
 
 impl fmt::Display for RuntimeError {
@@ -60,7 +62,8 @@ impl fmt::Display for RuntimeError {
             Self::Full => "Meros runtime queue full",
             Self::Closed => "Meros runtime closed",
             Self::Reentrant => "recursive call to the same Meros owner",
-            Self::ResponseLost => "Meros owner stopped before replying",
+            Self::ResponseLost => "Meros owner stopped before replying, operation outcome unknown",
+            Self::OwnerPanicked => "Meros owner panicked during execution",
         })
     }
 }
@@ -140,7 +143,7 @@ impl<S: 'static> Runtime<S> {
     pub fn shutdown(self) -> Result<(), RuntimeError> {
         self.check_owner()?;
         drop(self.sender);
-        self.owner.join().map_err(|_| RuntimeError::ResponseLost)
+        self.owner.join().map_err(|_| RuntimeError::OwnerPanicked)
     }
 }
 

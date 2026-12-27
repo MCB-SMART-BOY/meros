@@ -164,7 +164,7 @@ fn failed_wake_during_owner_unwind_still_leaves_a_terminal_result() {
         let mut context = Context::from_waker(&waker);
         assert_eq!(Pin::new(&mut ticket).poll(&mut context), Poll::Pending);
         release.send(()).unwrap();
-        assert_eq!(rt.shutdown(), Err(RuntimeError::ResponseLost));
+        assert_eq!(rt.shutdown(), Err(RuntimeError::OwnerPanicked));
         assert_eq!(
             Pin::new(&mut ticket).poll(&mut context),
             Poll::Ready(Err(RuntimeError::ResponseLost))
@@ -176,14 +176,22 @@ fn failed_wake_during_owner_unwind_still_leaves_a_terminal_result() {
 fn panic_loses_active_and_queued_replies_and_closes_admission() {
     bounded(|| {
         let rt = Runtime::new("panic", 1, || ()).unwrap();
-        let (release, active) = gated(&rt, |_| -> () { panic!("owner panic") });
-        let queued = rt.submit(|_| 42).unwrap();
+        let receipt = rt.execute(|_| 7).unwrap();
+        let (effects, observed) = mpsc::channel();
+        let pending = effects.clone();
+        let (release, active) = gated(&rt, move |_| -> () {
+            effects.send("executed").unwrap();
+            panic!("owner panic")
+        });
+        let queued = rt.submit(move |_| pending.send("queued").unwrap()).unwrap();
         release.send(()).unwrap();
         assert_eq!(active.wait(), Err(RuntimeError::ResponseLost));
         assert_eq!(queued.wait(), Err(RuntimeError::ResponseLost));
+        assert_eq!(receipt, 7);
+        assert_eq!(observed.try_iter().collect::<Vec<_>>(), ["executed"]);
         assert_eq!(rt.submit(|_| ()).err(), Some(RuntimeError::Closed));
         assert_eq!(rt.execute(|_| ()), Err(RuntimeError::Closed));
-        assert_eq!(rt.shutdown(), Err(RuntimeError::ResponseLost));
+        assert_eq!(rt.shutdown(), Err(RuntimeError::OwnerPanicked));
     });
 }
 

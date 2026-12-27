@@ -20,7 +20,10 @@ fn endpoints_and_instances_can_cross_the_api_boundary() -> Result<(), MerosError
     assert_ne!(first, second);
     assert_eq!(
         CITES.managed(Declared).diff(&db, a, [b]),
-        Err(meros::relations::ReconcileError::ParallelEdges(b))
+        Err(meros::relations::ReconcileError::ParallelEdges {
+            source: a,
+            target: b
+        })
     );
     assert!(CITES.sources(&db, b)?.eq([(first, a), (second, a)]));
     assert!(CITES.targets(&db, a)?.eq([(first, b), (second, b)]));
