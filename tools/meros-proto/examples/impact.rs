@@ -4,8 +4,9 @@ use meros_proto::{Delivery, Kind, Profile, Record, read_object};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::Write,
-    process::{Command, Stdio},
+    fmt,
+    io::{self, Write},
+    process::{Command, ExitStatus, Output, Stdio},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -38,21 +39,73 @@ struct Node {
     dependencies: Vec<String>,
 }
 
+/// Never echo arguments, working paths or arbitrary child stderr.
+#[derive(Deserialize)]
+struct Diagnostic {
+    code: String,
+    stage: String,
+    record_index: Option<usize>,
+}
+
+struct Rejected {
+    status: ExitStatus,
+    diagnostic: Option<Diagnostic>,
+    write_warning: Option<io::Error>,
+}
+
+impl fmt::Display for Rejected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "cargo-impact-map failed ({})", self.status)?;
+        if let Some(d) = &self.diagnostic {
+            write!(f, " {} at {}", d.code, d.stage)?;
+            if let Some(index) = d.record_index {
+                write!(f, " record_index={index}")?;
+            }
+        }
+        if let Some(warning) = &self.write_warning {
+            write!(f, ", input pipe also failed ({:?})", warning.kind())?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for Rejected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for Rejected {}
+
+fn response(output: Output, sent: io::Result<()>) -> Result<Vec<u8>> {
+    if !output.status.success() {
+        let token = |s: &str| {
+            !s.is_empty() && s.len() <= 48 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        };
+        let diagnostic = read_object::<Diagnostic>(&output.stderr[..], 4096)
+            .ok()
+            .filter(|d| d.code.strip_prefix("impact.").is_some_and(token) && token(&d.stage));
+        return Err(Box::new(Rejected {
+            status: output.status,
+            diagnostic,
+            write_warning: sent.err(),
+        }));
+    }
+    sent?;
+    Ok(output.stdout)
+}
+
 fn invoke(args: &[&str], bytes: &[u8]) -> Result<Vec<u8>> {
     let bin = std::env::var_os("CARGO_IMPACT_MAP_BIN").unwrap_or_else(|| "cargo-impact-map".into());
-    let mut child = Command::new(&bin)
+    let mut child = Command::new(bin)
+        .arg("--diagnostic-format=json")
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot run {bin:?} (set CARGO_IMPACT_MAP_BIN or PATH): {e}"))?;
+        .stderr(Stdio::piped())
+        .spawn()?;
     let sent = child.stdin.take().unwrap().write_all(bytes);
-    let output = child.wait_with_output()?;
-    sent?;
-    if !output.status.success() {
-        return Err(format!("cargo-impact-map {args:?} failed").into());
-    }
-    Ok(output.stdout)
+    response(child.wait_with_output()?, sent)
 }
 
 fn verify(
@@ -75,7 +128,7 @@ fn verify(
         ],
     };
     let data: Delivery = read_object(graph, LIMIT)?;
-    let view = data.check(&profile).map_err(|e| e.to_string())?;
+    let view = data.check(&profile)?;
     let mut roots = Vec::new();
     let mut packages = BTreeSet::new();
     for r in view.records() {
@@ -100,7 +153,15 @@ fn verify(
 
 #[path = "impact/diff.rs"]
 mod diff;
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
+    if let Err(error) = run() {
+        eprintln!("impact: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+fn run() -> Result<()> {
     match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => (),
         [flag] if flag == "--diff" => return diff::check(),
@@ -118,7 +179,7 @@ fn main() -> Result<()> {
         ])
         .output()?;
     if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).into());
+        return Err(format!("Cargo metadata failed ({})", output.status).into());
     }
     let resolution: Resolution = serde_json::from_slice(&output.stdout)?;
     let snapshot = invoke(&["export"], &output.stdout)?;
@@ -179,4 +240,52 @@ fn closure(resolution: &Resolution, root: &Package, mode: &str) -> Result<BTreeS
                 .ok_or_else(|| "unresolved dependency".into())
         })
         .collect()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn rejection_precedes_broken_pipe_and_success_requires_complete_input() {
+        let output = |code, text: &[u8]| Output {
+            status: ExitStatus::from_raw(code << 8),
+            stdout: vec![42],
+            stderr: text.to_vec(),
+        };
+        let broken = || Err(io::ErrorKind::BrokenPipe.into());
+        let err = response(
+            output(
+                2,
+                br#"{"code":"impact.invalid_argument","stage":"arguments","extra":"private/path"}"#,
+            ),
+            broken(),
+        )
+        .unwrap_err();
+        let failure = err.downcast_ref::<Rejected>().unwrap();
+        assert_eq!(failure.status.code(), Some(2));
+        assert_eq!(
+            failure.diagnostic.as_ref().unwrap().code,
+            "impact.invalid_argument"
+        );
+        assert_eq!(
+            failure.write_warning.as_ref().unwrap().kind(),
+            io::ErrorKind::BrokenPipe
+        );
+        for rejection in [
+            err,
+            response(output(1, b"private/path"), Ok(())).unwrap_err(),
+        ] {
+            assert!(!format!("{rejection:?}").contains("private/path"));
+        }
+        assert_eq!(
+            response(output(0, b""), broken())
+                .unwrap_err()
+                .downcast_ref::<io::Error>()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::BrokenPipe
+        );
+    }
 }

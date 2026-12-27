@@ -1,4 +1,6 @@
-use meros_proto::{Delivery, Kind, Profile, Record, read_json, write_json};
+use meros_proto::{
+    Delivery, GraphError, Kind, Profile, Record, RecordError, read_json, write_json,
+};
 
 const PROFILE: Profile = Profile {
     contract: "local/steps/1",
@@ -45,12 +47,35 @@ fn facade_keeps_the_graph_type_wire_bytes_and_io_errors() {
     let checked: std::io::Result<meros_proto::View<'_>> = decoded.validate(&PROFILE);
     let error = checked.err().unwrap();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
-    assert_eq!(error.to_string(), "s: invalid or missing role item");
+    let graph = error
+        .get_ref()
+        .unwrap()
+        .downcast_ref::<GraphError>()
+        .unwrap();
+    let reason = RecordError::MissingTarget {
+        role: "item",
+        target: Some("i".into()),
+        expected: "item",
+    };
     assert_eq!(
-        decoded.check(&PROFILE).err(),
-        Some(meros_proto::GraphError::InvalidRole {
-            id: "s",
-            role: "item"
+        std::error::Error::source(&error)
+            .unwrap()
+            .downcast_ref::<RecordError>(),
+        Some(&reason)
+    );
+    assert_eq!(
+        *graph,
+        GraphError::Record {
+            record_index: 0,
+            id: "s".into(),
+            reason
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(graph).unwrap(),
+        serde_json::json!({
+            "code":"record", "record_index":0, "id":"s",
+            "reason":{"code":"missing_target", "role":"item", "target":"i", "expected":"item"}
         })
     );
 }

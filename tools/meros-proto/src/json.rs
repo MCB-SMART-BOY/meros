@@ -4,8 +4,63 @@ use serde_json::{Map, Value};
 use std::fmt;
 use std::io::{self, Read, Write};
 
-fn invalid(message: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, message.into())
+/// Inspect with `io::Error::get_ref` and `downcast_ref::<JsonError>()`.
+/// The display text is safe for the terminal. Keep sources local, as a
+/// deserializer may include a supplied value or key in its diagnostic.
+pub enum JsonError {
+    InputLimit { limit: usize },
+    Parse(serde_json::Error),
+    Decode(serde_json::Error),
+    OutputLimit { limit: usize },
+    Encode(serde_json::Error),
+    Write(io::Error),
+    Flush(io::Error),
+}
+
+impl fmt::Display for JsonError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InputLimit { limit } => write!(f, "JSON input exceeds {limit} bytes"),
+            Self::Parse(error) => write!(
+                f,
+                "invalid JSON at line {}, column {}",
+                error.line(),
+                error.column()
+            ),
+            Self::Decode(_) => f.write_str("JSON does not match the requested type"),
+            Self::OutputLimit { limit } => write!(f, "JSON output exceeds {limit} bytes"),
+            Self::Encode(_) => f.write_str("cannot encode a valid JSON document"),
+            Self::Write(_) => f.write_str("JSON write failed, destination may contain a prefix"),
+            Self::Flush(_) => f.write_str("JSON flush failed after writing all bytes"),
+        }
+    }
+}
+
+impl fmt::Debug for JsonError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for JsonError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Parse(e) | Self::Decode(e) | Self::Encode(e) => Some(e),
+            Self::Write(e) | Self::Flush(e) => Some(e),
+            Self::InputLimit { .. } | Self::OutputLimit { .. } => None,
+        }
+    }
+}
+
+impl From<JsonError> for io::Error {
+    fn from(error: JsonError) -> Self {
+        let kind = match &error {
+            JsonError::Write(e) | JsonError::Flush(e) => e.kind(),
+            JsonError::Parse(e) if e.is_eof() => io::ErrorKind::UnexpectedEof,
+            _ => io::ErrorKind::InvalidData,
+        };
+        io::Error::new(kind, error)
+    }
 }
 
 // Do not materialize an ordinary serde_json::Value until every nested key
@@ -72,17 +127,17 @@ pub fn read_json<T: DeserializeOwned>(reader: impl Read, limit: usize) -> io::Re
         .take((limit as u64).saturating_add(1))
         .read_to_end(&mut bytes)?;
     if bytes.len() > limit {
-        return Err(invalid("JSON input exceeds byte limit"));
+        return Err(JsonError::InputLimit { limit }.into());
     }
-    let unique: Unique = serde_json::from_slice(&bytes).map_err(io::Error::from)?;
-    serde_json::from_value(unique.0).map_err(io::Error::from)
+    let unique: Unique = serde_json::from_slice(&bytes).map_err(JsonError::Parse)?;
+    serde_json::from_value(unique.0).map_err(|error| JsonError::Decode(error).into())
 }
 
 /// Require a named JSON object even if the target Rust struct would also
 /// deserialize from a positional sequence.
 pub fn read_object<T: DeserializeOwned>(reader: impl Read, limit: usize) -> io::Result<T> {
     let fields: Map<String, Value> = read_json(reader, limit)?;
-    serde_json::from_value(Value::Object(fields)).map_err(io::Error::from)
+    serde_json::from_value(Value::Object(fields)).map_err(|error| JsonError::Decode(error).into())
 }
 
 struct Stage {
@@ -93,7 +148,7 @@ struct Stage {
 impl Write for Stage {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if buf.len() > self.limit - self.bytes.len() {
-            return Err(invalid("JSON output exceeds byte limit"));
+            return Err(JsonError::OutputLimit { limit: self.limit }.into());
         }
         self.bytes.extend_from_slice(buf);
         Ok(buf.len())
@@ -112,8 +167,17 @@ pub fn write_json(mut writer: impl Write, value: &impl Serialize, limit: usize) 
         bytes: Vec::new(),
         limit,
     };
-    serde_json::to_writer(&mut stage, value).map_err(io::Error::from)?;
-    serde_json::from_slice::<Unique>(&stage.bytes).map_err(io::Error::from)?;
-    writer.write_all(&stage.bytes)?;
-    writer.flush()
+    // Propagate the stage's typed limit error through serde_json.
+    serde_json::to_writer(&mut stage, value).map_err(|error| {
+        if error.is_io() {
+            io::Error::from(error)
+        } else {
+            JsonError::Encode(error).into()
+        }
+    })?;
+    serde_json::from_slice::<Unique>(&stage.bytes).map_err(JsonError::Encode)?;
+    writer.write_all(&stage.bytes).map_err(JsonError::Write)?;
+    writer
+        .flush()
+        .map_err(|error| JsonError::Flush(error).into())
 }

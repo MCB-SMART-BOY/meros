@@ -5,6 +5,6 @@
 #![forbid(unsafe_code)]
 
 mod json;
-pub use json::{read_json, read_object, write_json};
+pub use json::{JsonError, read_json, read_object, write_json};
 
-pub use meros_graph::{Delivery, GraphError, Kind, Profile, Record, View};
+pub use meros_graph::{Delivery, GraphError, Kind, Profile, Record, RecordError, View};

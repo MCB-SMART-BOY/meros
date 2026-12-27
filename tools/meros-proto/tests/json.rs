@@ -1,6 +1,10 @@
-use meros_proto::{read_json, write_json};
+use meros_proto::{JsonError, read_json, write_json};
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};
+
+fn failure(error: &io::Error) -> &JsonError {
+    error.get_ref().unwrap().downcast_ref().unwrap()
+}
 
 #[test]
 fn byte_limit_includes_whitespace_and_requires_eof() {
@@ -10,10 +14,16 @@ fn byte_limit_includes_whitespace_and_requires_eof() {
         read_json::<String>(&padded[..], padded.len()).unwrap(),
         "云"
     );
-    assert!(read_json::<String>(&padded[..], padded.len() - 1).is_err());
+    assert!(matches!(
+        failure(&read_json::<String>(&padded[..], padded.len() - 1).unwrap_err()),
+        JsonError::InputLimit { limit: 65_535 }
+    ));
 
     // A valid prefix cannot hide a second value or a transport failure.
-    assert!(read_json::<Value>(&b"{} []"[..], 5).is_err());
+    assert!(
+        matches!(failure(&read_json::<Value>(&b"{} []"[..], 5).unwrap_err()),
+        JsonError::Parse(e) if (e.line(), e.column()) == (1, 4))
+    );
     struct Fault;
     impl Read for Fault {
         fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
@@ -80,8 +90,14 @@ fn invalid_or_oversize_output_never_reaches_the_destination() {
     let mut output = Vec::new();
     let value = "云";
     let expected = "\"云\"".as_bytes();
-    assert!(write_json(&mut output, &value, expected.len() - 1).is_err());
-    assert!(write_json(&mut output, &[1.5], 64).is_err());
+    assert!(matches!(
+        failure(&write_json(&mut output, &value, expected.len() - 1).unwrap_err()),
+        JsonError::OutputLimit { limit: 4 }
+    ));
+    assert!(matches!(
+        failure(&write_json(&mut output, &[1.5], 64).unwrap_err()),
+        JsonError::Encode(_)
+    ));
     // Flatten can emit two identical object keys even from a typed struct.
     #[derive(serde::Serialize)]
     struct Collision {
@@ -104,6 +120,7 @@ fn destination_failure_is_observable_even_after_a_successful_write() {
     let mut prefix = [0; 2];
     let error = write_json(&mut prefix[..], &true, 4).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+    assert!(matches!(failure(&error), JsonError::Write(_)));
     assert_eq!(&prefix, b"tr");
 
     struct FailsOnFlush;
@@ -115,8 +132,24 @@ fn destination_failure_is_observable_even_after_a_successful_write() {
             Err(io::ErrorKind::BrokenPipe.into())
         }
     }
-    assert_eq!(
-        write_json(FailsOnFlush, &true, 4).unwrap_err().kind(),
-        io::ErrorKind::BrokenPipe
+    let error = write_json(FailsOnFlush, &true, 4).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    assert!(matches!(failure(&error), JsonError::Flush(_)));
+}
+
+#[test]
+fn rejected_fields_never_enter_public_json_diagnostics() {
+    #[derive(serde::Deserialize, Debug)]
+    #[serde(deny_unknown_fields)]
+    struct Empty {}
+    let input = br#"{"private_attribute_abc":1}"#;
+    let error = meros_proto::read_object::<Empty>(&input[..], 256).unwrap_err();
+    assert!(matches!(failure(&error), JsonError::Decode(_)));
+    assert!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .is::<serde_json::Error>()
     );
+    assert!(!format!("{error:?}").contains("private_attribute_abc"));
+    assert!(!error.to_string().contains("private_attribute_abc"));
 }
