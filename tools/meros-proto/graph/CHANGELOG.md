@@ -1,10 +1,11 @@
 # meros-graph
 
-## Unreleased (0.2.0)
+## 0.2.0
 
 - Replace the borrowed `GraphError` with an owned diagnostic. Match `GraphError::Record` and its `RecordError` to locate the failing input and distinguish missing bindings, unresolved references and kind mismatches.
 - Preserve the original diagnostic in the host `InvalidData` error. With `serde`, encode structured reasons separately from the bounded human display.
 - Keep the delivery format, validation order and reference closure unchanged.
+- Run `cargo +stable run --locked --example review_path` from the crate directory to trace a retained document back to the review that selected it.
 
 ## 0.1.1
 
