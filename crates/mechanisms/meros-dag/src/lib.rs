@@ -19,8 +19,8 @@ use alloc::{
 };
 use core::{fmt, ops::Range};
 
-/// Graph keys are available for local diagnosis. Display omits them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Graph keys are available for local diagnosis. Display and Debug omit them.
+#[derive(Clone, PartialEq, Eq)]
 pub enum DagError<K> {
     DuplicateNode(K),
     UnknownNode(K),
@@ -60,7 +60,14 @@ impl<K> fmt::Display for DagError<K> {
         })
     }
 }
-impl<K: fmt::Debug> core::error::Error for DagError<K> {}
+
+impl<K> fmt::Debug for DagError<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "DagError({self})")
+    }
+}
+
+impl<K> core::error::Error for DagError<K> {}
 
 // Only after rejection, use the edges leaving unresolved nodes. Their targets
 // are also unresolved, and each has at least one unresolved prerequisite.
