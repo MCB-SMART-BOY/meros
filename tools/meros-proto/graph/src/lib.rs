@@ -7,50 +7,24 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+mod error;
 #[cfg(feature = "serde")]
 mod roles;
+
+pub use error::{GraphError, RecordError};
 
 use alloc::collections::{BTreeMap, btree_map::Entry};
 use alloc::string::String;
 use alloc::vec::Vec;
+#[cfg(feature = "serde")]
 use core::fmt;
 
-/// A rejected graph. Diagnostic identifiers borrow from the input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GraphError<'a> {
-    /// The format identifier or the application contract does not match.
-    UnknownWireOrContract,
-    /// The supplied delivery exceeds the application's record limit.
-    RecordLimit,
-    /// An ID is empty, too long, or contains a disallowed character.
-    InvalidId,
-    /// Another record in this delivery already uses this local ID.
-    DuplicateId(&'a str),
-    /// The kind, record shape, name, or number of roles is invalid.
-    InvalidRecord(&'a str),
-    /// A role is unknown or its target is missing or of the wrong kind.
-    InvalidRole {
-        /// Local ID of the referring relation.
-        id: &'a str,
-        /// Role on the referring relation.
-        role: &'a str,
-    },
+fn valid_id(id: &str) -> bool {
+    (1..=32).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
-
-impl fmt::Display for GraphError<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnknownWireOrContract => f.write_str("unknown wire or contract"),
-            Self::RecordLimit => f.write_str("record limit exceeded"),
-            Self::InvalidId => f.write_str("invalid local id"),
-            Self::DuplicateId(id) => write!(f, "duplicate local id {id}"),
-            Self::InvalidRecord(id) => write!(f, "{id}: invalid kind, name or roles"),
-            Self::InvalidRole { id, role } => write!(f, "{id}: invalid or missing role {role}"),
-        }
-    }
-}
-
-impl core::error::Error for GraphError<'_> {}
 
 /// A trusted, application-supplied vocabulary. Every listed role is required
 /// exactly once. Its second component is the required target kind.
@@ -121,6 +95,70 @@ impl Record {
             Self::Relation { roles, .. } => roles.get(key).map(String::as_str),
         }
     }
+
+    fn error(&self, record_index: usize, reason: RecordError) -> GraphError {
+        GraphError::Record {
+            record_index,
+            id: self.id().into(),
+            reason,
+        }
+    }
+
+    fn check(&self, profile: &Profile, index: &BTreeMap<&str, &Record>) -> Result<(), RecordError> {
+        let (_, kind) = profile
+            .kinds
+            .iter()
+            .find(|(key, _)| *key == self.kind())
+            .ok_or(RecordError::UnknownKind)?;
+        let (roles, required) = match (self, kind) {
+            (Self::Named { name, .. }, Kind::Named) if name.is_empty() => {
+                return Err(RecordError::EmptyName);
+            }
+            (Self::Named { .. }, Kind::Named) => return Ok(()),
+            (Self::Named { .. }, Kind::Relation(_)) => return Err(RecordError::ExpectedRoles),
+            (Self::Relation { .. }, Kind::Named) => return Err(RecordError::ExpectedName),
+            (Self::Relation { roles, .. }, Kind::Relation(required)) => (roles, required),
+        };
+
+        // Preserve the cardinality check before looking up any targets.
+        if roles.len() < required.len() {
+            return Err(
+                match required.iter().find(|(role, _)| !roles.contains_key(*role)) {
+                    Some(&(role, _)) => RecordError::MissingRole { role },
+                    None => RecordError::DuplicateProfileRole,
+                },
+            );
+        }
+        for (role_index, (key, id)) in roles.iter().enumerate() {
+            let Some(&(role, expected)) = required.iter().find(|(name, _)| key == name) else {
+                return Err(RecordError::UnknownRole {
+                    role_index,
+                    role: valid_id(key).then(|| key.as_str().into()),
+                });
+            };
+            // A larger map must contain an undeclared role. Locate it first.
+            if roles.len() > required.len() {
+                continue;
+            }
+            let Some(target) = index.get(id.as_str()) else {
+                return Err(RecordError::MissingTarget {
+                    role,
+                    target: valid_id(id).then(|| id.as_str().into()),
+                    expected,
+                });
+            };
+            let actual = target.kind();
+            if actual != expected {
+                return Err(RecordError::WrongTargetKind {
+                    role,
+                    target: id.as_str().into(),
+                    expected,
+                    actual: valid_id(actual).then(|| actual.into()),
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Raw wire data. Validate against the caller's profile before using any row.
@@ -185,65 +223,43 @@ impl Delivery {
         }
     }
 
-    /// The host facade maps graph errors to `InvalidData`.
+    /// Check once and keep the owned [GraphError] inside an `InvalidData` error.
+    /// Use `error.get_ref()?.downcast_ref::<GraphError>()` to inspect it.
     #[cfg(feature = "std")]
     pub fn validate(&self, profile: &Profile) -> std::io::Result<View<'_>> {
-        use alloc::string::ToString;
         use std::io::{Error, ErrorKind};
         self.check(profile)
-            .map_err(|error| Error::new(ErrorKind::InvalidData, error.to_string()))
+            .map_err(|error| Error::new(ErrorKind::InvalidData, error))
     }
 
-    /// Index all local IDs first, then check all role targets, even if the
-    /// consumer only wants a projection of the input.
-    pub fn check(&self, profile: &Profile) -> Result<View<'_>, GraphError<'_>> {
-        if self.wire != "meros-trial/1" || self.contract != profile.contract {
-            return Err(GraphError::UnknownWireOrContract);
+    /// Check headers and the record limit, index all IDs, then validate each
+    /// record in input order. A broken unselected record also blocks the view.
+    pub fn check(&self, profile: &Profile) -> Result<View<'_>, GraphError> {
+        if self.wire != "meros-trial/1" {
+            return Err(GraphError::UnknownWire);
+        }
+        if self.contract != profile.contract {
+            return Err(GraphError::UnknownContract);
         }
         if self.records.len() > profile.max_records {
-            return Err(GraphError::RecordLimit);
+            return Err(GraphError::RecordLimit {
+                limit: profile.max_records,
+                actual: self.records.len(),
+            });
         }
         let mut index = BTreeMap::new();
-        for row in &self.records {
+        for (record_index, row) in self.records.iter().enumerate() {
             let id = row.id();
-            if !(1..=32).contains(&id.len())
-                || !id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            {
-                return Err(GraphError::InvalidId);
+            if !valid_id(id) {
+                return Err(GraphError::InvalidId { record_index });
             }
             if index.insert(id, row).is_some() {
-                return Err(GraphError::DuplicateId(id));
+                return Err(row.error(record_index, RecordError::DuplicateId));
             }
         }
-        for row in &self.records {
-            let kind = profile
-                .kinds
-                .iter()
-                .find(|(k, _)| *k == row.kind())
-                .map(|(_, k)| k);
-            match (row, kind) {
-                (Record::Named { name, .. }, Some(Kind::Named)) if !name.is_empty() => {}
-                (Record::Relation { roles, .. }, Some(Kind::Relation(required)))
-                    if roles.len() == required.len() =>
-                {
-                    for (key, id) in roles {
-                        let expected = required.iter().find(|(name, _)| key == name);
-                        if !matches!((expected,index.get(id.as_str())),
-                            (Some((_,target)),Some(row)) if row.kind() == *target)
-                        {
-                            return Err(GraphError::InvalidRole {
-                                id: row.id(),
-                                role: key,
-                            });
-                        }
-                    }
-                }
-                _ => {
-                    return Err(GraphError::InvalidRecord(row.id()));
-                }
-            }
+        for (record_index, row) in self.records.iter().enumerate() {
+            row.check(profile, &index)
+                .map_err(|reason| row.error(record_index, reason))?;
         }
         Ok(View {
             delivery: self,
