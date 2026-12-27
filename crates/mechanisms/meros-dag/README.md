@@ -2,7 +2,7 @@
 
 Which task should appear first when several tasks are ready? `meros-dag` puts prerequisites before the tasks that need them. At every step it takes the smallest ready key, so editing a list and rebuilding it from scratch give the same order. A circular dependency is rejected: this is a **directed acyclic graph** (DAG).
 
-If ordering is all you need, run `cargo add meros-dag@0.1.2` in a Rust project. This crate has no dependencies. If you already use [meros](https://crates.io/crates/meros), import `meros::dag::Dag` instead. The graph is separate from stored Meros relations, which may contain cycles.
+This crate has no dependencies. To use the development version from a local Meros checkout, run `cargo add --path ../meros/crates/mechanisms/meros-dag` from a sibling Rust project. Applications using the same checkout of [meros](../../../README.md) can import `meros::dag::Dag`. Stored Meros relations may contain cycles.
 
 Starting with 0.1.1, `meros-dag` builds with `no_std` by default. It uses `alloc` for graph storage and `Arc` to share a state token between the graph and its plans. The final executable must provide an allocator, and the target must support pointer-width atomics.
 
@@ -44,7 +44,20 @@ Check unknown IDs before filtering. The graph orders dependencies. Your applicat
 
 ## Interpreting results and costs
 
-- `Cycle(key)` identifies the least unresolved key. It can be a descendant of the cycle. `reordered()` bounds the replaced interval and may include unchanged positions. Sorted successor vectors can shift on insert or removal.
+Suppose task 1 waits for task 3, and tasks 2 and 3 wait for each other. Changing task 1 alone cannot break the cycle.
+
+```rust
+use meros_dag::{Dag, DagError};
+
+let error = Dag::build([(1, [3]), (2, [3]), (3, [2])]).unwrap_err();
+let DagError::Cycle { unresolved, witness } = error else { panic!() };
+assert_eq!(unresolved, 1);
+assert_eq!(&*witness, &[2, 3, 2]);
+```
+
+`unresolved` is the least blocked key. Each adjacent pair in `witness` identifies a prerequisite and its dependent. The witness starts and ends with the least key on one cycle. A self-loop gives `[k, k]`. To choose a cycle deterministically, follow the least blocked prerequisite from `unresolved` until a key repeats, then report the loop in edge direction. Rebuilding and proposing the same final graph give the same witness. The diagnostic uses temporary storage proportional to the number of blocked nodes only when a cycle is rejected. Display omits keys. Check authorization before sharing them.
+
+- `reordered()` bounds the replaced interval and may include unchanged positions. Sorted successor vectors can shift on insert or removal.
 - Leaf insertion uses binary search when the order is ascending. For other orders a new maximum goes last, and smaller keys may require a linear search after the last prerequisite. Insertion and removal can still shift and reindex a suffix. When the resulting order is ascending, one traversal of the affected map entries updates their positions.
 - `plan_changes` avoids comparing a full declaration. General repairs visit affected descendants and merge them with surviving ranks. Full replacement can be cheaper when clearing an entire star. See the [comparison](../../../docs/engineering/performance-matrix.md#dag-topology).
 

@@ -1,5 +1,10 @@
 # Changelog — meros-dag
 
+## 0.2.0 (unreleased)
+
+- Match `DagError::Cycle { unresolved, witness }` in place of `Cycle(key)`. The former key is `unresolved`. The new `Box<[K]>` traces one directed cycle in the final candidate graph, repeating the first key at the end.
+- Owning the witness removes `Copy` from `DagError`. Borrow the error, move the witness out, or clone the error when `K: Clone`. Display omits application keys.
+
 ## 0.1.2
 
 - Maintain adjacent order comparisons locally on leaf edits. For an ascending order, locate the insertion point by binary search and reindex shifted nodes in a single map traversal. In other orders a new maximum can go straight to the end.

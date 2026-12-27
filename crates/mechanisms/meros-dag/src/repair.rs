@@ -1,4 +1,4 @@
-use super::{Dag, DagError, Plan};
+use super::{Dag, DagError, Plan, cycle};
 use alloc::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
     vec::Vec,
@@ -92,12 +92,15 @@ impl<K: Copy + Ord> Dag<K> {
         }
         // One inserted edge closes a cycle exactly when its source is
         // already reachable from the dependent. Every descendant then
-        // remains blocked, so we already know the canonical diagnostic.
-        if let [(from, _)] = plan.added[..]
+        // remains blocked. Include the proposed edge in the witness.
+        if let [(from, to)] = plan.added[..]
             && plan.removed.is_empty()
             && affected.contains_key(&from)
         {
-            return Err(DagError::Cycle(*affected.first_key_value().unwrap().0));
+            let old = affected
+                .keys()
+                .flat_map(|&id| self.nodes[&id].outgoing.iter().map(move |&next| (id, next)));
+            return Err(cycle(old.chain([(from, to)])));
         }
         // Run Kahn only on the affected nodes. A node needing unaffected
         // predecessors cannot enter the ready set before the last such
@@ -166,8 +169,11 @@ impl<K: Copy + Ord> Dag<K> {
                     }
                 }
             } else if left != 0 && ready.is_empty() && waiting.is_empty() {
-                let (&id, _) = affected.iter().find(|(_, n)| n.count != 0).unwrap();
-                return Err(DagError::Cycle(id));
+                // These successor lists already reflect the entire batch.
+                let blocked = affected.iter().filter(|(_, n)| n.count != 0);
+                return Err(cycle(blocked.flat_map(|(&from, n)| {
+                    n.successors.iter().map(move |&to| (from, to))
+                })));
             } else if left != 0 || cursor < end {
                 plan.replacement.push(self.order[cursor]);
                 cursor += 1;
