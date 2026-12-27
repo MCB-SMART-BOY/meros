@@ -1,8 +1,8 @@
 # Meros 变更记录
 
-## 开发中
+## v0.5.0
 
-- 开发版与同级 `libmeros 0.2.0` 配对，准备方式见[贡献指南](../../CONTRIBUTING.md)。`meros 0.5.0`、`meros-core 0.6.0` 与 `meros-conformance 0.5.0` 共用同一套类型。快照仍使用 CSR v1。
+- 升级到 crates.io 的 `libmeros 0.2.0`。按[迁移指南](v0.5.md)调整应用和测试。`meros 0.5.0`、`meros-core 0.6.0` 与 `meros-conformance 0.5.0` 共用同一套类型。快照仍使用 CSR v1。
 - 移除 `meros::error` 通用字符串包装层。用 `map_err` 把原始错误和输入侧、行号等位置一起留在应用层。
 - 链接声明区分角色重复、未知角色与反向。严格导入失败时，`StrictEdgeError` 保留首个坏实例编号和底层错误。线程回复丢失时先核对执行结果，避免重复写入。
 - `meros-dag 0.2.0` 返回闭环见证。`meros-graph 0.2.0` 保留记录位置与具体失败原因，`meros-proto` 区分 JSON 输入、类型、编码、写入和刷新失败。

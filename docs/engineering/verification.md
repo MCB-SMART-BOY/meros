@@ -2,7 +2,7 @@
 
 如果改的是链接，就检查读者能不能打开它；如果改的是事务，就要检查写到一半出错后还能查到什么。先挑一项能暴露这次错误的检查，确认它实际跑到了，再决定还要覆盖哪些调用方。
 
-本仓库的 [`meros`](../../crates/meros/Cargo.toml)、[`meros-core`](../../crates/meros-core/Cargo.toml) 和 [`meros-conformance`](../../crates/meros-conformance/Cargo.toml) 共用同级检出的 `../libmeros` 0.2.0。先在根目录执行 `cargo +stable metadata --locked --format-version 1`，随后运行 `cargo +stable xtask verify`。常规检查含同仓图应用的 `impact-dev`，独立归档检查另外要求上游已发布。[依赖检查](dependencies.md#检查一次变更)核对实际选中的来源和功能。在 [libmeros 的独立仓库](https://github.com/MCB-SMART-BOY/libmeros)里可运行 `cargo xtask quick` 检查计算库自身，用 `cargo xtask portable` 验证两种裸机配置。
+本仓库的 [`meros`](../../crates/meros/Cargo.toml)、[`meros-core`](../../crates/meros-core/Cargo.toml) 和 [`meros-conformance`](../../crates/meros-conformance/Cargo.toml) 共用 crates.io 的 `libmeros 0.2.0`。先在根目录执行 `cargo +stable metadata --locked --format-version 1`，随后运行 `cargo +stable xtask verify`。常规检查含同仓图应用的 `impact-dev`，独立归档检查另外要求上游已发布。[依赖检查](dependencies.md#检查一次变更)核对实际选中的来源和功能。在 [libmeros 的独立仓库](https://github.com/MCB-SMART-BOY/libmeros)里可运行 `cargo xtask quick` 检查计算库自身，用 `cargo xtask portable` 验证两种裸机配置。
 
 ## 第一次运行
 
@@ -32,7 +32,7 @@ cargo test --locked -p meros-core --test transaction explicit_rollback_restores_
 
 ## 模型、业务键和五个仓库的联合复验
 
-只改 Meros 时，在当前开发版根目录运行 `cargo xtask replay`。任务来自 [replay 检查清单](../../xtask/tasks.toml)。它执行模型、业务键和共享 Store 三个测试目标，再运行 [keyed](../../crates/meros/examples/keyed.rs) 与 [recover](../../crates/meros/examples/recover.rs) 两个示例。常规 CI 通过工作区测试覆盖这些目标，另行执行示例各一次。无需检出其他仓库。
+只改 Meros 时，在当前开发版根目录运行 `cargo xtask replay`。任务来自 [replay 检查清单](../../xtask/tasks.toml)。它执行模型、业务键和共享 Store 三个测试目标，再运行 [keyed](../../crates/meros/examples/keyed.rs)、[shift_handoff](../../crates/meros/examples/shift_handoff.rs)、[review](../../crates/meros/examples/review.rs) 和 [recover](../../crates/meros/examples/recover.rs) 四个示例。常规 CI 通过工作区测试覆盖这些目标，另行执行示例各一次。无需检出其他仓库。
 
 要一起复验底层库和三个独立程序，在 Linux 上准备含各自 `xtask` 的可信开发版检出、Git、tar 和一个旧版 mcbtodo 可执行文件。以下示例在 Meros 根目录运行，假定 `libmeros`、`meros-repo-index`、`meros-collections` 与 `mcbtodo` 都在上一级目录。首次获取旧程序可下载 [0.7.2 发行包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.2)并核对同名校验文件，或用第一行安装到独立目录。旧程序保留在候选构建目录之外即可重复使用。
 
@@ -57,7 +57,7 @@ cargo xtask replay --projects .. --before v0.4.2 --after v0.4.3 \
 <a id="candidates"></a>
 ## 发布前用三个调用方验证本地库
 
-当前主线及其调用方直接使用同级源码。记录每个仓库的提交，逐仓执行完整的 `cargo +stable metadata --locked --format-version 1` 和相应的 `cargo +stable xtask quick`。运行 `cargo +stable xtask replay` 复核本地组合，外部输入对照见 `cargo +stable xtask replay --help`。
+先用每个调用方的锁文件确认实际选中的包、版本和来源。记录每个仓库的提交，逐仓执行完整的 `cargo +stable metadata --locked --format-version 1` 和相应的 `cargo +stable xtask quick`。运行 `cargo +stable xtask replay` 复核本地组合，外部输入对照见 `cargo +stable xtask replay --help`。
 
 以下 `candidates` 流程只适用于仍锁定注册表版本、且源码能同时编译两组接口的历史调用方。在**升级下游锁文件之前**运行。基线取自每个调用方当前的 `Cargo.lock`。先用同一份应用源码构建锁定的 crates.io 版本，再换入本地 `libmeros`、`meros` 和 `meros-dag`。无需预先安装旧版程序。三个调用方的回放程序各用独立构建目录，避免同名的 `xtask` 可执行文件被另一仓库覆盖。
 
@@ -205,7 +205,7 @@ Cargo 把一起构建和测试的一组包叫作工作区。[根工作区](../..
 | 同端点的两条引用能否独立被评审 | `cargo xtask run composition-trial` | 在[组合实验](../../tools/composition-trial/tests/joint.rs)中核对评审指向的关系实例、原始记录和选出的记录 |
 | 替换模块 | `cargo xtask run dependency-graph conformance` | 核对依赖方向，用[一致性测试](../../crates/meros-conformance/README.md)比较不同实现对同样操作的结果。留意跳过的可选能力 |
 | 交付前完整检查 | `cargo xtask verify` 或 `cargo xtask ci` | 两者等价。检查格式、Clippy、全特性工作区测试、两份测试计划、默认 Store 行为、不开启线程的应用入口、严格接口文档、[协作配置工具](../../tools/meros-uah/README.md)、示例、文档索引、等价对照和 10,000 步回放 |
-| 复核发布包 | `cargo xtask release-check` | [仓库的自动检查](../../.github/workflows/ci.yml)使用此入口。完整检查后验证根工作区的四个公开包、独立图包 `meros-graph` 和图应用的两份归档。`libmeros` 只作为依赖参与构建。可带未提交修改预演，不打标签或上传 |
+| 复核发布包 | `cargo xtask release-check` | [手动触发的 CI](../../.github/workflows/ci.yml)分步执行这些检查。完整检查后验证根工作区的四个公开包、独立图包 `meros-graph` 和图应用的两份归档。`libmeros` 只作为依赖参与构建。可带未提交修改预演，不打标签或上传 |
 
 [生成清单](verification.generated.md)列出本次源码的任务组合与库包版本，不记录测试通过数。`cargo xtask evidence --check` 只检查清单与[兼容矩阵](../architecture/compatibility.md)，不重跑测试。改动组合或版本后用 `cargo xtask evidence --write` 更新清单，检查差异。已发布的版本查[变更记录](../releases/changelog.md)。
 
@@ -233,6 +233,15 @@ Cargo 把一起构建和测试的一组包叫作工作区。[根工作区](../..
 | 测试文件没改，哪些结果仍相符 | `cargo xtask smoke audit-evolution` | 需要 `llvm-tools`。逐版保留独立缓存，对照[16 次转换和完整 76 项](rollback-evolution.md#versions)。用[保存命令](../../tools/meros-audit/README.md#evolution)复核开销 |
 
 ## 如何解读发布证据
+
+`impact-app` 在打包前会核对本机缓存中的正式图包。首次运行时，在工作区外下载对应版本，再从仓库根目录运行完整检查。临时目录只用于让 Cargo 从注册表选择图包。
+
+```sh
+scratch=$(mktemp -d)
+(cd "$scratch" && cargo +stable info --registry crates-io meros-graph@0.2.0)
+rmdir "$scratch"
+cargo +stable xtask release-check
+```
 
 反复验证同一个未发布版本时，Cargo 的临时注册表可能复用之前解开的同名依赖。若工作区编译通过而解包后缺少新接口，给这一轮 `cargo xtask release-check` 设置一个空目录作为 `CARGO_TARGET_DIR`，同时核对归档中的锁文件和依赖版本。
 

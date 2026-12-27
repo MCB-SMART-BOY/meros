@@ -10,21 +10,17 @@
 
 用 [rustup](https://rustup.rs/) 安装 Rust。仓库的 [rust-toolchain.toml](rust-toolchain.toml) 选择 `stable` 通道，包含 rustfmt 和 Clippy。用 `rustup update stable` 获取最新稳定版，用 `cargo xtask doctor` 查看实际版本。开发和 CI 使用同一套 Cargo 任务。
 
-**只做练习**，用[入门指南](docs/guides/getting-started.md)下载的固定发布版 `v0.4.6` 就够了。**准备贡献改动**，请用当前开发版。已有所需源码，可以跳过下载，直接运行下面的 `cargo run` 命令。
-
-用 [Git](https://git-scm.com/downloads) 在新目录并排检出一对配套源码。可从已经含有这批提交的本地 Git 仓库克隆。以下以两个公开默认分支都已包含相应版本时为例，已有源码请先确认各自的提交：
+练习请跟随[入门指南](docs/guides/getting-started.md)使用固定版本 `v0.5.0`。准备贡献改动时，用 [Git](https://git-scm.com/downloads) 检出主分支。已有源码可从检查提交号开始。
 
 ```sh
-git clone --branch main https://github.com/MCB-SMART-BOY/libmeros.git libmeros
 git clone --branch master https://github.com/MCB-SMART-BOY/meros.git meros
 cd meros
 git rev-parse HEAD
-git -C ../libmeros rev-parse HEAD
-cargo +stable metadata --locked --format-version 1
+cargo +stable metadata --locked --format-version 1 > /dev/null
 cargo +stable xtask quick
 ```
 
-当前开发组合要求 `../libmeros` 为 0.2.0。复现实验时带上两个提交号，分别检出再验证。Cargo 锁文件不记录路径依赖的源码提交。只跑 `metadata --no-deps` 无法确认完整依赖树。常规 CI 运行 `cargo xtask verify`，手动发行检查另要求注册表上游已就绪。发行时先核对计算库和独立机制包，再核对依赖它们的归档。
+单独检出本仓库即可。根工作区和四个独立调用方的锁文件都记录了 crates.io 上 `libmeros 0.2.0` 的校验值。保留上面输出的提交号，方便复验。常规 CI 运行 `cargo +stable xtask verify`。打包前另按[发布检查](docs/engineering/verification.md#如何解读发布证据)准备图包缓存。
 
 在仓库根目录（同时能看到 `Cargo.toml` 和 `xtask/tasks.toml` 的那一层）运行示例：
 

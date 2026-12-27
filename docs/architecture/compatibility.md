@@ -6,7 +6,7 @@
 
 如果只想在自己的程序里查任务，用 [meros](../../crates/meros/README.md) 就够了，按[入门练习](../guides/getting-started.md)跑一遍。本页给要替换组件、核对版本或判断测试覆盖范围的人用。看懂上面的例子就可以开始查表；实现新组件需要熟悉 Rust 的接口（trait）和泛型。
 
-[当前包版本](#当前源码中的包版本)列出根工作区的四个公开包和独立发布的图包。[锁文件](../../Cargo.lock)中还有一个同级源码仓库中的计算库 `libmeros 0.2.0`（开发版）。应用入口、兼容入口和一致性测试共用它的存储、编号、错误和接口。选依赖见[选库指南](../guides/library-choice.md)，设计依据见[模块取舍](../engineering/architecture.md#modules)。
+[当前包版本](#当前源码中的包版本)列出根工作区的四个公开包和独立发布的图包。[锁文件](../../Cargo.lock)中还有一个来自 crates.io 的计算库 `libmeros 0.2.0`。应用入口、兼容入口和一致性测试共用它的存储、编号、错误和接口。选依赖见[选库指南](../guides/library-choice.md)，设计依据见[模块取舍](../engineering/architecture.md#modules)。
 
 **这里的兼容性指库内组件。** 模块可以替换、库能在某个平台运行、两个程序能互读，分别需要不同证据。
 
@@ -18,7 +18,7 @@
 
 ## 换一种存储，先查哪几列？
 
-1. **找到要换的实现。** [组合接口](https://docs.rs/libmeros/0.1.2/libmeros/composition/)中的 `StoreRead` 和 `StoreWrite` 定义读写，`TransactionalStore` 规定怎样提交和撤销。默认内存实现是 `Store`。可以先在[双存储示例](../../crates/meros/examples/modular_architecture.rs)中替换它。
+1. **找到要换的实现。** [组合接口](https://docs.rs/libmeros/0.2.0/libmeros/composition/)中的 `StoreRead` 和 `StoreWrite` 定义读写，`TransactionalStore` 规定怎样提交和撤销。默认内存实现是 `Store`。可以先在[双存储示例](../../crates/meros/examples/modular_architecture.rs)中替换它。
 2. **区分必需和可选。** 标准规定调用者能观察到的行为。一组能单独声明的能力称为一个 Profile。查[组合前的检查](#组合前的检查)中存储（Store）一行：读写和事务都必需。按函数计算集合成员的能力 `scope.dynamic` 可选。本周计划直接列出三项任务，不需要它。
 3. **用同样的操作比较结果。** 先跑[存储一致性测试](#public-conformance-suites)，再检查应用实际使用的查询。若应用还会保存并重新打开数据，另测一次导出和恢复。通过存储基本检查，不能说明新实现已经支持恢复。
 
@@ -45,7 +45,7 @@
 
 ### 组合前的检查
 
-Rust 编译器先检查实现有没有提供所需接口。表中 `S` 代表所选存储类型。四个组件还要实现 `CapabilityProvider`，让 [MerosCore::builder()](https://docs.rs/libmeros/0.1.2/libmeros/composition/struct.MerosCore.html#method.builder) 在 `build()` 时读取各自声明的标准名、版本和能力。包清单 `Cargo.toml` 的 `[package.metadata.meros]` 另行记录分发信息，不能代替代码里的声明。
+Rust 编译器先检查实现有没有提供所需接口。表中 `S` 代表所选存储类型。四个组件还要实现 `CapabilityProvider`，让 [MerosCore::builder()](https://docs.rs/libmeros/0.2.0/libmeros/composition/struct.MerosCore.html#method.builder) 在 `build()` 时读取各自声明的标准名、版本和能力。包清单 `Cargo.toml` 的 `[package.metadata.meros]` 另行记录分发信息，不能代替代码里的声明。
 
 | 组件标准 | 类型约束 | 组合必需 | 可选 |
 | --- | --- | --- | --- |
@@ -57,7 +57,7 @@ Rust 编译器先检查实现有没有提供所需接口。表中 `S` 代表所�
 当 `build()` 返回 `BuildError` 时，按错误名排查。
 
 - `WrongStandard` 表示标准名和组件不符。逐字核对第一列。
-- `UnsupportedStandard` 表示版本不符。当前[版本检查](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.2/src/composition.rs#L190-L207)要求 `Capability` 的 `version` 字段恰好是 `"1.0"`。填 `"1.0.0"`、`"^1.0"` 或包版本都会被拒绝。
+- `UnsupportedStandard` 表示版本不符。当前[版本检查](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/composition.rs#L190-L207)要求 `Capability` 的 `version` 字段恰好是 `"1.0"`。填 `"1.0.0"`、`"^1.0"` 或包版本都会被拒绝。
 - `UnknownProfile` 表示能力名不属于这个组件。例如，存储维护查询用的索引，但 `query.indexed` 由使用索引的查询引擎声明。
 - `MissingCapability` 表示缺少「组合必需」列中的能力。比如存储只声明 `store.base`，就缺了 `store.transactional`。
 
@@ -65,7 +65,7 @@ Rust 编译器先检查实现有没有提供所需接口。表中 `S` 代表所�
 
 ### 实现边界
 
-**存储和事务。** 存储通过 `StoreTransaction` 提供一次事务期间的读写环境。[组合模块](https://docs.rs/libmeros/0.1.2/libmeros/composition/)用 `TransactionalStore` 和 `TransactionCoordinator` 协调提交和撤销。事务中能读到自己刚写入的记录。组合时只有表中的四个位置，事务随存储一起换。`ComponentKind::Transaction` 和 `transaction.base` 用于单独校验事务标准声明。
+**存储和事务。** 存储通过 `StoreTransaction` 提供一次事务期间的读写环境。[组合模块](https://docs.rs/libmeros/0.2.0/libmeros/composition/)用 `TransactionalStore` 和 `TransactionCoordinator` 协调提交和撤销。事务中能读到自己刚写入的记录。组合时只有表中的四个位置，事务随存储一起换。`ComponentKind::Transaction` 和 `transaction.base` 用于单独校验事务标准声明。
 
 **写入预留。** 内存 Store 的 [`fallible-writes`](fallible-reservations.md) 是默认关闭的 Cargo 功能，Store 1.0 的能力声明保持不变。[应用入口](../../crates/meros/Cargo.toml)将这一功能转发给 `libmeros`。开启后，内存 Store 能把撤销日志和关系绑定的预留失败报告为 `MerosError::AllocationFailed`。事务中后续写入和提交应返回首个错误，失败的步骤不消耗新编号。先前成功发出的临时编号在回滚后也不能复用。用[定点注入](../engineering/reservations-reuse.md#recovery)检查这个实现的可恢复范围。
 
@@ -94,8 +94,8 @@ cargo test --locked -p meros-conformance --test composition
 
 **下表中的「两种存储」怎样撤销修改？** 只改一个任务时，两者为回滚保存的内容不同。
 
-- [对象模型的「变更原子性」](../../specs/object-model.md#变更原子性)对原 `Store` 明确要求增量撤销，「禁止每笔事务全库深拷贝」。[默认内存实现](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.2/src/memory/transaction.rs)只为实际改动的记录和索引键保存撤销信息，回滚时逆序重放。
-- `SnapshotStore` 是[替换实验用的对照实现](mmas-001-modular-architecture.md#161-已落地结构)。它在[事务开始时](../../crates/meros-conformance/src/lib.rs#L1872-L1886)保存整份状态的快照，回滚时恢复记录和修订号。即使只改一个任务，也会复制对象列表等结构，但[应用数据通过 `Arc` 共享](../../crates/meros-conformance/src/lib.rs#L1265-L1325)，无需深拷贝每个任务的内容。
+- [对象模型的「变更原子性」](../../specs/object-model.md#变更原子性)对原 `Store` 明确要求增量撤销，「禁止每笔事务全库深拷贝」。[默认内存实现](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/memory/transaction.rs)只为实际改动的记录和索引键保存撤销信息，回滚时逆序重放。
+- `SnapshotStore` 是[替换实验用的对照实现](mmas-001-modular-architecture.md#161-已落地结构)。它在[事务开始时](../../crates/meros-conformance/src/lib.rs#L2114-L2126)保存整份状态的快照，回滚时恢复记录和修订号。即使只改一个任务，也会复制对象列表等结构，但[应用数据通过 `Arc` 共享](../../crates/meros-conformance/src/lib.rs#L1425-L1431)，无需深拷贝每个任务的内容。
 
 [Transaction 标准](../../specs/transaction/standard.md#state)列出这两种机制。按[互操作要求](../../specs/transaction/standard.md#interoperability)和 MMAS-001 的[回滚分工](mmas-001-modular-architecture.md#82-权责矩阵)、[事务生命周期](mmas-001-modular-architecture.md#84-活动事务生命周期与调用者边界)，替代后端可以用不同机制，但必须保证原子提交和回滚，对外行为与安全边界一致。例如，事务内能读到刚创建的任务；回滚后任务消失，修订号不变，已发的编号也不复用。
 
@@ -172,7 +172,7 @@ cargo test --locked -p meros-conformance --test composition
 
 ### 从旧接口升级时查什么？
 
-- 开发版使用同级的 `libmeros 0.2.0`。从 `ModelError::Schema` 的 `reason` 匹配 `SchemaMismatch`，从 `StrictEdgeError` 读取首个错误关系与原始原因。DAG 的 `unresolved` 可能在环外，定位实际环路请使用 `witness`。按 `Skip`、`Failure` 的名称与原因检查一致性报告。
+- 0.5 系列使用 crates.io 上的 `libmeros 0.2.0`。从 `ModelError::Schema` 的 `reason` 匹配 `SchemaMismatch`，从 `StrictEdgeError` 读取首个错误关系与原始原因。DAG 的 `unresolved` 可能在环外，定位实际环路请使用 `witness`。按 `Skip`、`Failure` 的名称与原因检查一致性报告。
 - 已发布的 `meros 0.4.6`、`meros-core 0.5.1` 和 `meros-conformance 0.4.1` 共同依赖 crates.io 的 `libmeros = "0.1.3"`。旧的分包导入可改用 `meros::composition` 或 `libmeros::composition`。例如，把 `use meros_store::StoreRead` 改为 `use meros::composition::StoreRead`。可恢复写入改由 `meros/fallible-writes` 启用。
 - [同一份 Store 的测试](../../crates/meros/tests/shared_store.rs)让两个入口在同一笔事务里读写并验证回滚。前提是 Cargo 只解析出一份相同来源和版本的 `libmeros`。旧版分包或不同来源的同名类型仍须迁移。两个存储实例中的编号即使类型、数值都相同，也不能据此认定对象相同。
 - 单独使用第八批图包预览的程序改用 Cargo 包名 `meros-graph` 和 Rust 名 `meros_graph`。通过 `meros-proto` 使用图类型的程序仍可用 `meros_proto::Delivery`。若两种方式并用，须[核对版本和依赖来源](../../tools/meros-proto/README.md#选择依赖)。
@@ -188,7 +188,7 @@ cargo test --locked -p meros-conformance --test composition
 | [tools/meros-proto](../../tools/meros-proto/Cargo.toml) | [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0) 已[独立发布](../engineering/reservations-reuse.md#graph)，默认使用 `no_std + alloc`。`meros-proto` 仍为源码预览，启用本地 `meros-graph 0.2.0` 的 `serde` 和 `std`，保留原有读写和图类型入口 |
 | [tools/evidence-index](../../tools/evidence-index/Cargo.toml) | 使用本地 `meros` 构建文档索引，用本地 `meros-proto` 交付引用关系 |
 | [tools/meros-evidence](../../tools/meros-evidence/Cargo.toml) 和 [tools/meros-audit](../../tools/meros-audit/Cargo.toml) | 使用本地 `meros-proto`。采集时按需调用仓库中的测试或独立程序，离线复核无需链接 Store |
-| [tools/cargo-impact-map](../../tools/cargo-impact-map/README.md) | 0.3.0 开发版以独立锁文件使用同仓图包。生成独立归档前需核对注册表图包，支持单图和双快照检查 |
+| [tools/cargo-impact-map](../../tools/cargo-impact-map/README.md) | 0.3.0 在仓库内使用同仓图包，独立归档锁定 crates.io 的 0.2.0。生成独立归档前需核对注册表图包，支持单图和双快照检查 |
 | [tools/projection-prototype](../../tools/projection-prototype/Cargo.toml) | 历史原型，锁文件选用 crates.io 的 `meros-core 0.3.0` |
 | [benchmarks/meros-equivalent-control](../../benchmarks/meros-equivalent-control/Cargo.toml) | 通过相对路径使用本仓库的 `meros-core`。开发依赖含本地 `meros`、`meros-conformance`、`meros-proto` 及 `serde`，供示例与测试使用 |
 | [tools/composition-trial](../../tools/composition-trial/Cargo.toml) | 通过本地 `meros` 读取同一视图，另用 `serde` 和 `serde_json` 交付结果 |
