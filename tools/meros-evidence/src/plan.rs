@@ -228,7 +228,7 @@ fn evaluate(input: Input) -> Check<Value> {
     }))
 }
 
-pub(crate) fn reconcile(input: Value) -> Result<Value, String> {
+pub(crate) fn reconcile(input: Value) -> crate::Result<Value> {
     // Require named objects even where serde would accept positional arrays.
     if !input["base"].is_object()
         || !(input["head"].is_null() || input["head"].is_object())
@@ -240,8 +240,8 @@ pub(crate) fn reconcile(input: Value) -> Result<Value, String> {
     {
         return Err("expected a plan with named base, changes, receipts and optional head".into());
     }
-    let input = serde_json::from_value(input).map_err(|e| e.to_string())?;
-    evaluate(input).map_err(String::from)
+    let input = serde_json::from_value(input).map_err(meros_proto::JsonError::Decode)?;
+    Ok(evaluate(input)?)
 }
 
 #[cfg(test)]
@@ -262,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_revision_stops_replay_even_when_local_tests_pass() -> Result<(), String> {
+    fn a_missing_revision_stops_replay_even_when_local_tests_pass() -> crate::Result<()> {
         let mut doc = sample();
         doc["changes"].as_array_mut().unwrap().pop();
         let report = reconcile(doc.clone())?;
@@ -282,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn no_head_means_as_of_even_at_the_same_observed_revision() -> Result<(), String> {
+    fn no_head_means_as_of_even_at_the_same_observed_revision() -> crate::Result<()> {
         let mut doc = sample();
         let report = reconcile(doc.clone())?;
         assert_eq!(report["mode"], "confirmed");
@@ -298,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn receipt_must_close_and_cover_even_cancelled_cases() -> Result<(), String> {
+    fn receipt_must_close_and_cover_even_cancelled_cases() -> crate::Result<()> {
         let mut doc = sample();
         doc["changes"][1]["set"]["a"] = json!("X");
         doc["receipts"][0]["closed"] = json!(false);
@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicates_preserve_array_order_and_conflicts_beyond_holes_are_invalid() -> Result<(), String>
+    fn duplicates_preserve_array_order_and_conflicts_beyond_holes_are_invalid() -> crate::Result<()>
     {
         let mut doc = sample();
         let receipt = &doc["receipts"][0];

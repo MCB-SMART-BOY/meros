@@ -39,6 +39,48 @@ struct Batch<'a> {
     min_bytes: usize,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum EventIssue {
+    Attempt,
+    Unknown,
+    Binding,
+    Case,
+    Status,
+    ResultConflict,
+    EndCount,
+    EndState,
+    EndConflict,
+    Kind,
+    Overflow,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct RejectedEvent {
+    index: usize,
+    reason: EventIssue,
+}
+
+impl std::error::Error for RejectedEvent {}
+
+impl std::fmt::Display for RejectedEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let detail = match self.reason {
+            EventIssue::Attempt => "missing attempt ID",
+            EventIssue::Unknown => "unknown attempt",
+            EventIssue::Binding => "invalid event fields, snapshot or build",
+            EventIssue::Case => "case outside attempt batch",
+            EventIssue::Status => "invalid result status",
+            EventIssue::ResultConflict => "conflicting result",
+            EventIssue::EndCount => "invalid end count",
+            EventIssue::EndState => "invalid end state or count",
+            EventIssue::EndConflict => "conflicting end",
+            EventIssue::Kind => "invalid event kind",
+            EventIssue::Overflow => "more distinct results than declared",
+        };
+        write!(f, "event {}: {detail}", self.index + 1)
+    }
+}
+
 struct Attempt<'a> {
     issue: &'a Issue,
     batch: Rc<Batch<'a>>,
@@ -50,27 +92,27 @@ struct Attempt<'a> {
 impl<'a> Attempt<'a> {
     // Both event shapes have exactly six required fields. The caller has
     // matched "attempt"; check each remaining one before accepting a slot.
-    fn receive(&mut self, event: &'a Value) -> Result<bool, String> {
+    fn receive(&mut self, event: &'a Value) -> Result<bool, EventIssue> {
         let cases = &self.batch.cases;
         if event.as_object().is_none_or(|row| row.len() != 6)
             || event["snapshot"] != self.snapshot
             || event["build"] != self.issue.build
         {
-            return Err("invalid event fields, snapshot or build".into());
+            return Err(EventIssue::Binding);
         }
         let duplicate = match event["kind"].as_str() {
             Some("result") => {
                 let case = event["case"]
                     .as_str()
                     .filter(|c| cases.contains(c))
-                    .ok_or("case outside attempt batch")?;
+                    .ok_or(EventIssue::Case)?;
                 let pass = match event["status"].as_str() {
                     Some("pass") => true,
                     Some("fail") => false,
-                    _ => return Err("invalid result status".into()),
+                    _ => return Err(EventIssue::Status),
                 };
                 match self.results.insert(case, pass) {
-                    Some(old) if old != pass => return Err("conflicting result".into()),
+                    Some(old) if old != pass => return Err(EventIssue::ResultConflict),
                     old => old.is_some(),
                 }
             }
@@ -78,21 +120,21 @@ impl<'a> Attempt<'a> {
                 let count = event["count"]
                     .as_u64()
                     .filter(|&n| n <= 1_000_000)
-                    .ok_or("invalid end count")? as usize;
+                    .ok_or(EventIssue::EndCount)? as usize;
                 let state = match event["state"].as_str() {
                     Some("finished") if count == cases.len() => "finished",
                     Some("aborted") if count <= cases.len() => "aborted",
-                    _ => return Err("invalid end state or count".into()),
+                    _ => return Err(EventIssue::EndState),
                 };
                 match self.end.replace((state, count)) {
-                    Some(old) if old != (state, count) => return Err("conflicting end".into()),
+                    Some(old) if old != (state, count) => return Err(EventIssue::EndConflict),
                     old => old.is_some(),
                 }
             }
-            _ => return Err("invalid event kind".into()),
+            _ => return Err(EventIssue::Kind),
         };
         if self.end.is_some_and(|(_, n)| self.results.len() > n) {
-            return Err("more distinct results than declared".into());
+            return Err(EventIssue::Overflow);
         }
         Ok(duplicate)
     }
@@ -191,7 +233,7 @@ fn schedule(cp: &Checkpoint) -> Result<Schedule<'_>, String> {
     })
 }
 
-pub(crate) fn reconcile(checkpoint: Value, events: Value) -> Result<Value, String> {
+pub(crate) fn reconcile(checkpoint: Value, events: Value) -> crate::Result<Value> {
     // Derived structs also accept positional arrays; this format requires names.
     if !checkpoint["issued"]
         .as_array()
@@ -199,15 +241,19 @@ pub(crate) fn reconcile(checkpoint: Value, events: Value) -> Result<Value, Strin
     {
         return Err("expected checkpoint with an array of issued attempt objects".into());
     }
-    let cp: Checkpoint = serde_json::from_value(checkpoint).map_err(|e| e.to_string())?;
+    let cp: Checkpoint =
+        serde_json::from_value(checkpoint).map_err(meros_proto::JsonError::Decode)?;
     let mut plan = schedule(&cp)?;
     let mut duplicates = 0usize;
-    for event in events.as_array().ok_or("expected an event array")? {
-        let key = event["attempt"].as_str().ok_or("missing attempt ID")?;
-        let attempt = plan.attempts.get_mut(key).ok_or("unknown attempt")?;
-        if attempt.receive(event)? {
-            duplicates += 1;
-        }
+    let events = events.as_array().ok_or("expected an event array")?;
+    for (index, event) in events.iter().enumerate() {
+        let duplicate = event["attempt"]
+            .as_str()
+            .ok_or(EventIssue::Attempt)
+            .and_then(|key| plan.attempts.get_mut(key).ok_or(EventIssue::Unknown))
+            .and_then(|attempt| attempt.receive(event))
+            .map_err(|reason| RejectedEvent { index, reason })?;
+        duplicates += usize::from(duplicate);
     }
 
     let mut attempts = serde_json::Map::new();
@@ -291,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn selection_precedes_deliveries() -> Result<(), String> {
+    fn selection_precedes_deliveries() -> crate::Result<()> {
         let mut events = delivery();
         for event in events.as_array_mut().unwrap() {
             event["attempt"] = json!("prior");
@@ -306,7 +352,7 @@ mod tests {
     }
 
     #[test]
-    fn delivery_order_and_duplicates_do_not_change_verdicts() -> Result<(), String> {
+    fn delivery_order_and_duplicates_do_not_change_verdicts() -> crate::Result<()> {
         let e = delivery();
         let events = json!([e[0], e[1], e[0], e[1]]);
         let partial = reconcile(checkpoint(), events)?;
@@ -324,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn aborted_even_with_all_results_stays_pending() -> Result<(), String> {
+    fn aborted_even_with_all_results_stays_pending() -> crate::Result<()> {
         let mut e = delivery();
         e[0]["state"] = json!("aborted");
         let result = reconcile(checkpoint(), e.clone())?;
@@ -343,7 +389,15 @@ mod tests {
         event["snapshot"] = json!("T");
         let mut other = event.clone();
         other["status"] = json!("pass");
-        assert!(reconcile(checkpoint(), json!([event, other])).is_err());
+        assert_eq!(
+            reconcile(checkpoint(), json!([event, other]))
+                .unwrap_err()
+                .downcast_ref::<RejectedEvent>(),
+            Some(&RejectedEvent {
+                index: 1,
+                reason: EventIssue::ResultConflict
+            })
+        );
         for seq in [json!(0), json!(1), json!(3), json!(2.0), json!(true)] {
             let mut cp = checkpoint();
             cp["issued"][0]["seq"] = seq;
@@ -361,11 +415,20 @@ mod tests {
     }
 
     #[test]
+    fn reject_untrusted_fields_without_repeating_them() {
+        let mut cp = checkpoint();
+        cp["private_key"] = json!("secret");
+        let failure = reconcile(cp, json!([])).unwrap_err();
+        assert!(failure.source().unwrap().is::<serde_json::Error>());
+        assert!(!failure.to_string().contains("private_key"));
+    }
+
+    #[test]
     fn reject_oversized_history_before_enumerating_unseen_cases() {
         let mut cp = checkpoint();
         cp["batches"]["only"] = json!(["a".repeat(crate::LIMIT / 3 + 1)]);
         assert_eq!(
-            reconcile(cp, json!([])).unwrap_err(),
+            reconcile(cp, json!([])).unwrap_err().to_string(),
             "attempt history exceeds output limit"
         );
     }

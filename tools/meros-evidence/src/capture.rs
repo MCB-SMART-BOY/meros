@@ -41,7 +41,7 @@ fn parse(text: &str, exit: Option<i32>, scope: Scope) -> Result<Vec<(String, Str
                 ignored += 1;
                 "ignored"
             }
-            _ => return Err(format!("unsupported libtest result for {name}").into()),
+            _ => return Err("unsupported libtest result".into()),
         };
         rows.push((name.to_owned(), status.into()));
     }
@@ -83,14 +83,10 @@ fn parse(text: &str, exit: Option<i32>, scope: Scope) -> Result<Vec<(String, Str
 pub fn capture(run: &str, plan: &[Case], scope: Scope) -> Result<Receipt> {
     let root = std::env::current_dir()?;
     let metadata = Command::new("cargo")
-        .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
+        .args(["metadata", "--locked", "--format-version", "1"])
         .output()?;
     if !metadata.status.success() {
-        return Err(format!(
-            "cargo metadata: {}",
-            String::from_utf8_lossy(&metadata.stderr)
-        )
-        .into());
+        return Err(format!("cargo metadata failed ({})", metadata.status).into());
     }
     let meta: serde_json::Value = serde_json::from_slice(&metadata.stdout)?;
     if meta["workspace_root"].as_str().map(Path::new) != Some(root.as_path()) {
@@ -157,10 +153,8 @@ pub fn capture(run: &str, plan: &[Case], scope: Scope) -> Result<Receipt> {
         let output = command.output()?;
         let text = std::str::from_utf8(&output.stdout)?;
         if !output.status.success() {
-            eprintln!(
-                "{package}/{target}:\n{text}{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            // libtest failure reports may contain payloads and local paths.
+            eprintln!("{package}/{target} exited with {}", output.status);
         }
         let results = parse(text, output.status.code(), scope)
             .map_err(|e| format!("{package}/{target}: {e}"))?;
