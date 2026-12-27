@@ -39,7 +39,8 @@ pub enum GraphError {
 
 /// Why a record was rejected. Known role names and expected kinds come from
 /// the trusted profile. Optional input tokens obey the same bounds as IDs.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// Inspect them by matching the variant. Formatting omits unverified input.
+#[derive(Clone, Eq, PartialEq)]
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize),
@@ -135,6 +136,14 @@ impl fmt::Display for GraphError {
                 label(id)
             ),
         }
+    }
+}
+
+// Rust prints Debug when main returns a Result. Use the same disclosure
+// rules there as when a host prints the error explicitly.
+impl fmt::Debug for RecordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
     }
 }
 

@@ -189,10 +189,9 @@ fn role_errors_distinguish_omissions_from_untrusted_keys() {
         reject(relation([])),
         at(1, "r", RecordError::MissingRole { role: "target" })
     );
-    assert_eq!(
-        reject(relation([("other", "a")])),
-        unknown(0, Some("other".into()))
-    );
+    let unrecognized = reject(relation([("private_key", "a")]));
+    assert_eq!(unrecognized, unknown(0, Some("private_key".into())));
+    assert!(!format!("{unrecognized:?}").contains("private_key"));
     // Wrong cardinality is rejected before dereferencing the first role.
     let err = reject(relation([("target", "absent"), (&unsafe_key, "a")]));
     assert_eq!(err, unknown(1, None));
