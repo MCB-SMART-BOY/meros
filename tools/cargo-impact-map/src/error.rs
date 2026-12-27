@@ -10,7 +10,6 @@ pub enum Side {
     New,
 }
 
-#[derive(Debug)]
 pub enum Error {
     InvalidArgument,
     EmptyFocus,
@@ -311,6 +310,14 @@ impl<'a> Diagnostic<'a> {
     }
 }
 
+// Rust also uses Debug to report a Result returned by a program. Keep
+// untrusted decoder and I/O details available only through source().
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let d = self.diagnostic();
@@ -340,5 +347,26 @@ impl fmt::Display for Error {
             write!(f, " (expected {expected})")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error as _;
+
+    #[test]
+    fn formatting_does_not_disclose_decoder_or_io_sources() {
+        let decode =
+            serde_json::from_slice::<meros_graph::Delivery>(br#"{"/private/source":null}"#)
+                .unwrap_err();
+        for error in [
+            Error::Snapshot(Side::New, Box::new(Error::Decode(decode))),
+            Error::Read(io::Error::other("/private/source")),
+        ] {
+            assert!(error.source().is_some());
+            assert!(!format!("{error}").contains("/private/source"));
+            assert!(!format!("{error:?}").contains("/private/source"));
+        }
     }
 }
