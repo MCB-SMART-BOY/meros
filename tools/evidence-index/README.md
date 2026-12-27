@@ -19,7 +19,7 @@ cargo run --locked --quiet --manifest-path tools/evidence-index/Cargo.toml -- up
 cargo run --locked --quiet --manifest-path tools/evidence-index/Cargo.toml -- query --state target/evidence-index-demo --root . --backlinks docs/README.md
 ```
 
-每条命令返回一行 JSON（用字段名标明每项结果的文本）。在新目录里第一次 `update` 的 `mode` 为 `fresh`。`query` 的输出可能很长，先在末尾找这两处：
+命令成功时在标准输出返回一行 JSON。在新目录里第一次 `update` 的 `mode` 为 `fresh`。`query` 的输出可能很长，可以先看末尾的两个字段。
 
 - `backlinks` 列出直接链接到目标的来源页，按路径排序。例如打开结果里的[工程架构](../../docs/engineering/architecture.md)，页尾的「文档目录」就指向 `docs/README.md`。换目标时，`--backlinks` 后填写相对于仓库根目录的路径，不带 `./` 或章节名。
 - `drift` 比较**已保存的索引**和**现在的文件**。`clean` 为 `true` 表示此次扫描未发现差异。若为 `false`，看 `missing`、`changed`、`added`，分别是消失、内容有变和新增的路径。**加 `--root` 只是比较，`backlinks` 仍来自旧索引。** 要看新结果，先重跑 `update`，再查一次。省略 `--root` 时不做比较，`drift` 为 `null`。
@@ -32,7 +32,9 @@ cargo run --locked --quiet --manifest-path tools/evidence-index/Cargo.toml -- qu
 cargo run --locked --quiet --manifest-path tools/evidence-index/Cargo.toml -- scan --root .
 ```
 
-`scan` 直接读当前文件。看 `broken_link_count` 和 `broken_links`：`target` 是找不到的路径，`source` 是还写着这个链接的文档。打开来源页修正路径，再运行 `scan`。扫描成功不代表断链数为零。
+`scan` 直接读当前文件。看 `broken_link_count` 和 `broken_links`：`target` 是找不到的路径，`source` 是还写着这个链接的文档。打开来源页修正路径，再运行 `scan`。扫描成功不代表断链数为零。报告省略仓库根路径，断链仍按仓库相对路径列出。
+
+扫描要求 Markdown 路径和内容均为 UTF-8。Unix 文件名中的反斜杠会与目录分隔符混淆，扫描时拒绝。允许缺少 `docs` 或 `specs`，但同名普通文件会阻止更新，避免把误读空目录当成删除。读取、编码或路径检查失败都会保留原索引。
 
 为什么不能只反查旧路径？索引把改名视为旧文件消失、新文件出现。更新后，旧文件已经不在索引中，查旧路径会得到空列表，即使某些页面还写着旧链接。断链报告会保留这些引用。
 
@@ -137,23 +139,33 @@ Arch Linux 的 AUR 软件包 `meros-evidence-index` 安装的命令名是 `evide
 <a id="rebuilding-after-the-state-format-change"></a>
 ## 从旧状态格式重建
 
-旧版 `metadata.txt` 和 `store.csr` 及其备份不能作为 v2 状态加载。只有旧文件时会返回 `corrupt_state`，原文件保留。请保留旧目录，在前述命令中为 `update` 换一个空的状态目录，从源文档重新导入。
+旧版 `metadata.txt` 和 `store.csr` 及其备份不能作为 v2 状态加载。只有旧文件时会返回 `legacy_state`，原文件保留。请保留旧目录，在前述命令中为 `update` 换一个空的状态目录，从源文档重新导入。
 
 新导入会重置索引版本和库内修订历史，重新分配对象编号，并丢弃旧删除记录。先用 `recover` 确认能加载，再用[前面的反查命令](#从扫描到反查)核对新索引与源文件，抽查反向引用后再切换。回退到早期快照后，快照之后分配过的编号也可能重新出现。两种情况下都要按路径重新查找编号。
 
 <a id="diagnostics-and-error-locations"></a>
 ## 排查失败
 
-`scan`、`update`、`recover` 和 `query` 运行失败时退出码为 1，JSON 中包含 `"outcome":"error"`、`code` 和 `message`。先按 `code` 查下表。`export` 和 `read` 把诊断写到标准错误，校验失败时标准输出为空，退出码为 1。写出中途失败可能只留下前缀，调用方应检查退出状态再发布文件。参数错误退出码为 2。
+**先看退出码，再决定能否使用标准输出。** 成功为 0，运行失败为 1，参数错误为 2。六个命令统一在标准错误写一行 JSON 诊断。失败时 `outcome` 为 `error`，校验失败时标准输出为空。写出失败可能留下部分数据，丢弃这次输出。旧版读取标准输出错误或解析 `message` 的程序应改读标准错误的 `code`、`stage`、`action`。
 
-| 诊断码 | 先检查 |
+例如下列诊断指向第一篇文档中第 11 个字节。修正文件编码后再更新。
+
+```json
+{"outcome":"error","code":"invalid_markdown_utf8","stage":"read_document","action":"fix_encoding","offset":10,"document_index":0}
+```
+
+| 情况 | 处置 |
 | --- | --- |
-| `state_missing` | 路径是否正确，是否已运行 `update` |
-| `root_mismatch` | 当前仓库根路径是否与创建索引时相同 |
-| `corrupt_state` | 主文件、备份和旧版文件。快照错误会尽量给出字节偏移 |
-| `io_error` | 诊断所指的文件、目录或读取权限 |
-| `meros_error` | 文档路径、对象 ID、链接下标或关系对。`ResultContext` 保留底层错误 |
-| `injected_failure` | 测试注入的失败 |
+| `source_io`、`invalid_source_path`、`invalid_markdown_utf8` | 按 `stage` 检查根目录、目录项或文件。`document_index` 从 0 开始，按扫描到的根相对路径排序，`offset` 为从 0 开始的字节偏移 |
+| `state_missing`、`root_mismatch`、`legacy_state` | 分别检查状态目录、使用原仓库根目录、保留旧文件另建索引 |
+| `truncated`、`checksum_mismatch`、`invalid_csr`、`inconsistent_state` | `file` 为 `primary` 或 `backup`。保留两份文件。校验和偏移指向校验字段，CSR 偏移指向嵌入区起点。两份都失败时 `secondary` 记录备份错误码 |
+| `state_io`、`meros_error` | 根据阶段检查读取、事务、临时文件、轮换或发布。临时文件删除失败另记 `secondary=cleanup_failed` |
+| `invalid_json`、`invalid_snapshot`、`missing_target`、`wrong_target_kind` | 检查整份交付。图错误可带原记录的 0 基 `record_index` 与预定义 `role`，无须从文字猜测 |
+| `action=recover_and_compare` | 先 `recover` 并用 `query --root` 核对代次和差异。禁止根据失败退出码自动重发更新 |
+
+使用备份成功时，标准输出仍是业务结果，标准错误另报 `outcome=warning`、`action=verify_backup` 和备份的 `generation`。若本次还发布了增量，业务结果会给出新的代次。目录同步失败时 `publication=visible_sync_failed` 表示换名已成功，掉电后的持久性未知。更新成功后写标准输出失败时，`publication=published` 或 `unchanged` 与 `generation` 分别说明已发布或无需写入。
+
+Rust 调用方直接匹配 [Error](src/error.rs)，通过 `std::error::Error::source` 取得原始 I/O、Meros、关系、编解码或图错误。`EvidenceIndex::backup_warning()`、`UpdateReport::backup` 和 `QueryReport::backup` 标明回退。只有获准访问输入的本机调用方才应读取路径与底层详情。[命令行诊断](src/diagnostic.rs)不回显路径、标题、正文、参数、内部编号或宿主错误文本。成功结果包含业务所需的路径与状态，交付前仍需确认读取权限。
 
 <a id="dependency-boundary"></a>
 ## 开发依赖

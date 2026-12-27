@@ -6,9 +6,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use evidence_index::{
-    EvidenceDocument, EvidenceIndex, INJECTED_FAILURE, SCHEMA_LINKS_TO, UpdateMode, UpdateOptions,
-    UpdateReport, load_state_dir, recover_state_dir, scan_repo, update_state_dir,
-    update_state_dir_with_options,
+    Error, EvidenceDocument, EvidenceIndex, FormatIssue, SCHEMA_LINKS_TO, SnapshotFile, SourceOp,
+    StateOp, UpdateMode, UpdateOptions, UpdateReport, load_state_dir, recover_state_dir, scan_repo,
+    update_state_dir, update_state_dir_with_options,
 };
 use meros::ChangeWindow;
 use meros::prelude::{ObjectId, ObjectRead, Provenance, Query};
@@ -450,7 +450,7 @@ fn independent_backlinks_follow_committed_generations_until_a_gap_or_reload() {
             },
         )
         .unwrap_err();
-    assert_eq!(error.code, INJECTED_FAILURE);
+    assert!(matches!(error, Error::Injected { mutations: 1 }));
     assert_eq!(index.generation(), cursor.1);
     assert_eq!(index.backlinks(target).unwrap().len(), count);
     for remaining in [1, 0] {
@@ -598,7 +598,7 @@ fn injected_failure_rolls_back_and_preserves_old_state() {
                 },
             )
             .unwrap_err();
-        assert_eq!(error.code, INJECTED_FAILURE);
+        assert!(matches!(error, Error::Injected { mutations } if mutations == limit));
         assert_eq!(index.generation(), old.generation());
         assert_eq!(index.revision(), old.revision());
         assert_eq!(index.directory(), old.directory());
@@ -646,11 +646,20 @@ fn corrupt_snapshots_are_rejected_with_byte_offsets() {
     let check = |bytes: &[u8]| {
         fs::write(&file, bytes).unwrap();
         let error = recover_state_dir(state.path()).unwrap_err();
-        assert_eq!(error.code, evidence_index::CORRUPT_STATE);
-        assert!(
-            error.message.contains("index.bin") && error.message.contains("byte offset"),
-            "{error}"
-        );
+        let Error::Snapshot {
+            file: SnapshotFile::Primary,
+            source,
+            backup: None,
+        } = error
+        else {
+            panic!("{error}")
+        };
+        let (want, pos) = if bytes.len() < 8 {
+            (FormatIssue::Truncated, bytes.len())
+        } else {
+            (FormatIssue::Checksum, bytes.len() - 8)
+        };
+        assert!(matches!(*source,Error::Format {issue,offset} if (issue,offset)==(want,pos)));
     };
 
     for length in [0, 1, valid.len() / 2, valid.len() - 1] {
@@ -664,20 +673,21 @@ fn corrupt_snapshots_are_rejected_with_byte_offsets() {
     let mut trailing = valid;
     trailing.push(0);
     check(&trailing);
-    assert_eq!(
-        update_state_dir(state.path(), root.path())
-            .unwrap_err()
-            .code,
-        evidence_index::CORRUPT_STATE
-    );
+    assert!(matches!(
+        update_state_dir(state.path(), root.path()),
+        Err(Error::Snapshot {
+            file: SnapshotFile::Primary,
+            ..
+        })
+    ));
     assert_eq!(fs::read(&file).unwrap(), trailing);
 
     fs::remove_file(file).unwrap();
     assert!(load_state_dir(state.path()).unwrap().is_none());
-    assert_eq!(
-        recover_state_dir(state.path()).unwrap_err().code,
-        evidence_index::STATE_MISSING
-    );
+    assert!(matches!(
+        recover_state_dir(state.path()),
+        Err(Error::StateMissing)
+    ));
 }
 
 #[test]
@@ -692,12 +702,14 @@ fn legacy_files_are_never_treated_as_an_empty_state_directory() {
     ] {
         let state = TempDir::new("legacy-state");
         write(state.path(), name, "legacy");
-        assert_eq!(
-            recover_state_dir(state.path()).unwrap_err().code,
-            evidence_index::CORRUPT_STATE
-        );
-        let error = update_state_dir(state.path(), root.path()).unwrap_err();
-        assert_eq!(error.code, evidence_index::CORRUPT_STATE);
+        assert!(matches!(
+            recover_state_dir(state.path()),
+            Err(Error::LegacyState)
+        ));
+        assert!(matches!(
+            update_state_dir(state.path(), root.path()),
+            Err(Error::LegacyState)
+        ));
         assert_eq!(state_files(state.path()), [name]);
         assert_eq!(fs::read(state.path().join(name)).unwrap(), b"legacy");
     }
@@ -788,10 +800,15 @@ fn cli_scan_update_recover_query_roundtrip_and_drift() {
     // A corrupt snapshot in a new process produces a JSON error.
     let corrupt = TempDir::new("corrupt-cli");
     fs::write(corrupt.path().join("index.bin"), b"broken").unwrap();
-    let (status, out, _) = run(&["recover", "--state", corrupt.path().to_str().unwrap()]);
-    assert!(!status.success());
-    assert!(out.contains("\"outcome\":\"error\""));
-    assert!(out.contains("\"code\":\"corrupt_state\""));
+    let failed = Command::new(env!("CARGO_BIN_EXE_evidence-index"))
+        .args(["recover", "--state"])
+        .arg(corrupt.path())
+        .output()
+        .unwrap();
+    let reason = diagnostic(&failed, 1);
+    assert_eq!(reason.code, "truncated");
+    assert_eq!(reason.file.as_deref(), Some("primary"));
+    assert_eq!(reason.offset, Some(6));
 }
 
 #[test]
@@ -817,46 +834,22 @@ fn store_id_is_stable_for_root_and_distinct_between_roots() {
 }
 
 #[test]
-fn source_diagnostics_include_path_and_offset() {
-    let root_temp = TempDir::new("diag-root");
-    let root = root_temp.path();
-
-    // Unreadable/missing source root carries the source path and offset.
-    let missing_root = root.join("does-not-exist");
-    let error = scan_repo(&missing_root).unwrap_err();
-    assert_eq!(error.code, evidence_index::IO_ERROR);
-    assert!(
-        error.message.contains(&missing_root.display().to_string()),
-        "missing source path: {}",
-        error.message
-    );
-    assert!(
-        error.message.contains("offset 0"),
-        "missing source offset: {}",
-        error.message
-    );
-
-    // Non-UTF-8 Markdown filenames report the source path.
-    #[cfg(unix)]
-    {
-        use std::ffi::OsString;
-        use std::os::unix::ffi::OsStringExt;
-        let non_utf8_root = TempDir::new("diag-utf8");
-        fs::create_dir_all(non_utf8_root.path().join("docs")).unwrap();
-        let name = OsString::from_vec(b"bad-\xff.md".to_vec());
-        fs::write(non_utf8_root.path().join("docs").join(name), "# Bad\n").unwrap();
-        let error = scan_repo(non_utf8_root.path()).unwrap_err();
-        assert_eq!(error.code, evidence_index::IO_ERROR);
-        assert!(
-            error.message.contains("source") && error.message.contains("docs"),
-            "missing source path context: {}",
-            error.message
-        );
-        assert!(
-            error.message.contains("non-UTF-8 Markdown path"),
-            "unexpected message: {}",
-            error.message
-        );
+#[cfg(unix)]
+fn source_path_is_preserved_without_lossy_conversion() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let root = TempDir::new("PRIVATE-utf8");
+    fs::create_dir_all(root.path().join("docs")).unwrap();
+    for name in [
+        OsString::from_vec(b"PRIVATE-\xff.md".to_vec()),
+        OsString::from(r"PRIVATE\a.md"),
+    ] {
+        let file = root.path().join("docs").join(name);
+        fs::write(&file, "# Bad\n").unwrap();
+        let error = scan_repo(root.path()).unwrap_err();
+        assert!(matches!(error, Error::InvalidPath(ref path) if path == &file));
+        assert!(!format!("{error:?}").contains("PRIVATE"));
+        fs::remove_file(file).unwrap();
     }
 }
 
@@ -900,8 +893,28 @@ fn recovery_and_resave_keep_the_last_valid_backup() {
 
     fs::write(&backup, b"corrupt backup").unwrap();
     let error = recover_state_dir(state).unwrap_err();
-    assert_eq!(error.code, evidence_index::CORRUPT_STATE);
-    assert!(error.message.contains("index.bin"), "{error}");
+    let Error::Snapshot {
+        file: SnapshotFile::Primary,
+        source,
+        backup: Some(second),
+    } = error
+    else {
+        panic!("{error}")
+    };
+    assert!(matches!(
+        *source,
+        Error::Format {
+            issue: FormatIssue::Checksum,
+            offset: 5
+        }
+    ));
+    assert!(matches!(
+        *second,
+        Error::Format {
+            issue: FormatIssue::Checksum,
+            offset: 6
+        }
+    ));
 }
 
 #[test]
@@ -917,7 +930,14 @@ fn failed_backup_rotation_keeps_primary_and_removes_temporary_file() {
     fs::create_dir(&backup).unwrap();
     write(root.path(), "docs/a.md", "# Changed\n");
     let error = update_state_dir(state.path(), root.path()).unwrap_err();
-    assert_eq!(error.code, evidence_index::IO_ERROR);
+    assert!(matches!(
+        error,
+        Error::StateIo {
+            op: StateOp::Rotate,
+            cleanup: None,
+            ..
+        }
+    ));
     assert_eq!(fs::read(&primary).unwrap(), before);
     assert_eq!(state_files(state.path()), ["index.bin", "index.bin.bak"]);
     assert_eq!(recover_state_dir(state.path()).unwrap().generation(), 1);
@@ -980,7 +1000,7 @@ fn noop_and_failed_update_do_not_rewrite_or_rotate_snapshots() {
         },
     )
     .unwrap_err();
-    assert_eq!(error.code, INJECTED_FAILURE);
+    assert!(matches!(error, Error::Injected { mutations: 1 }));
     check_unchanged();
 }
 
@@ -999,18 +1019,22 @@ fn stale_snapshot_and_unreadable_primary_cannot_revert_a_newer_generation() {
     let old = recover_state_dir(state.path()).unwrap();
     write(root.path(), "docs/new.md", "# New\n");
     update_state_dir(state.path(), root.path()).unwrap();
-    assert!(old.save_state_dir(state.path()).is_err());
+    assert!(matches!(
+        old.save_state_dir(state.path()),
+        Err(Error::StaleState)
+    ));
     assert_eq!(recover_state_dir(state.path()).unwrap().generation(), 2);
     assert_eq!(fs::read(&old_temp).unwrap(), b"interrupted");
     let first = fs::read(&backup).unwrap();
     fs::remove_file(&primary).unwrap();
     fs::create_dir(&primary).unwrap();
-    assert_eq!(
-        update_state_dir(state.path(), root.path())
-            .unwrap_err()
-            .code,
-        evidence_index::IO_ERROR
-    );
+    assert!(matches!(
+        update_state_dir(state.path(), root.path()),
+        Err(Error::StateIo {
+            op: StateOp::ReadPrimary,
+            ..
+        })
+    ));
     assert_eq!(fs::read(backup).unwrap(), first);
 }
 
@@ -1115,7 +1139,7 @@ fn direct_dependencies_stay_on_the_checkout_facade_and_delivery_boundary() {
     );
 
     let lock = fs::read_to_string(manifest_dir.join("Cargo.lock")).unwrap();
-    for name in ["meros", "meros-proto"] {
+    for name in ["meros", "libmeros", "meros-proto", "meros-graph"] {
         let package = lock
             .split("[[package]]")
             .find(|p| p.lines().any(|line| line == format!("name = {name:?}")))
@@ -1322,5 +1346,216 @@ fn invalid_handoffs_publish_no_result_even_for_unrelated_queries() {
             rejected.stdout.is_empty() && !rejected.stderr.is_empty(),
             "{after}"
         );
+    }
+}
+
+#[derive(serde::Deserialize, Debug)]
+struct Diagnostic {
+    outcome: String,
+    code: String,
+    stage: String,
+    action: String,
+    file: Option<String>,
+    offset: Option<usize>,
+    record_index: Option<usize>,
+    document_index: Option<usize>,
+    role: Option<String>,
+    generation: Option<u64>,
+    publication: Option<String>,
+}
+
+fn diagnostic(output: &std::process::Output, status: i32) -> Diagnostic {
+    assert_eq!(output.status.code(), Some(status));
+    if status != 0 {
+        assert!(output.stdout.is_empty());
+    }
+    let text = std::str::from_utf8(&output.stderr).unwrap();
+    assert_eq!(text.lines().count(), 1);
+    assert!(!text.contains("PRIVATE"), "{text}");
+    let report: Diagnostic = meros_proto::read_object(text.as_bytes(), 1024).unwrap();
+    assert_eq!(
+        report.outcome,
+        if status == 0 { "warning" } else { "error" }
+    );
+    report
+}
+
+#[test]
+fn update_and_export_keep_the_source_failure_on_the_collectors_channel() {
+    let root = TempDir::new("PRIVATE-source");
+    let state = TempDir::new("PRIVATE-state");
+    let other = TempDir::new("PRIVATE-other");
+    let run = |operation: &str, repo: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_evidence-index"))
+            .args([operation, "--state"])
+            .arg(state.path())
+            .arg("--root")
+            .arg(repo)
+            .output()
+            .unwrap()
+    };
+    let error = diagnostic(&run("update", &root.path().join("PRIVATE-absent")), 1);
+    assert_eq!(error.code, "source_io");
+    assert_eq!(error.stage, "resolve_root");
+    assert_eq!(error.action, "check_source");
+    assert!(error.offset.is_none());
+    assert!(state_files(state.path()).is_empty());
+
+    base_fixture(root.path());
+    let good = run("update", root.path());
+    assert!(good.status.success() && good.stderr.is_empty());
+    let original = fs::read(state.path().join("index.bin")).unwrap();
+    for operation in ["update", "export"] {
+        let error = diagnostic(&run(operation, other.path()), 1);
+        assert_eq!(error.code, "root_mismatch");
+        assert_eq!(error.action, "use_bound_root");
+    }
+    fs::write(root.path().join("docs/zPRIVATE.md"), b"# PRIVATE\n\xff").unwrap();
+    for operation in ["update", "export"] {
+        let error = diagnostic(&run(operation, root.path()), 1);
+        assert_eq!(error.code, "invalid_markdown_utf8");
+        assert_eq!(error.offset, Some(10));
+        assert_eq!(error.document_index, Some(2));
+    }
+    assert_eq!(fs::read(state.path().join("index.bin")).unwrap(), original);
+    assert_eq!(state_files(state.path()), ["index.bin"]);
+}
+
+#[test]
+fn backup_warning_keeps_valid_output_and_distinguishes_a_missing_primary() {
+    let root = TempDir::new("PRIVATE-backup");
+    let state = TempDir::new("PRIVATE-state");
+    base_fixture(root.path());
+    update_state_dir(state.path(), root.path()).unwrap();
+    let primary = state.path().join("index.bin");
+    fs::rename(&primary, state.path().join("index.bin.bak")).unwrap();
+    for (code, offset) in [("primary_missing", None), ("truncated", Some(7))] {
+        if offset.is_some() {
+            fs::write(&primary, b"PRIVATE").unwrap();
+        }
+        for op in ["recover", "query", "export", "update"] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_evidence-index"));
+            command.args([op, "--state"]).arg(state.path());
+            if op == "update" {
+                command.arg("--root").arg(root.path());
+            }
+            let output = command.output().unwrap();
+            let warning = diagnostic(&output, 0);
+            assert_eq!(warning.code, code);
+            assert_eq!(warning.action, "verify_backup");
+            assert_eq!(warning.file.as_deref(), Some("primary"));
+            assert_eq!(warning.generation, Some(1));
+            assert_eq!(warning.offset, offset);
+            assert!(!output.stdout.is_empty());
+            if op == "export" {
+                let report =
+                    evidence_index::handoff::read_backlinks(&output.stdout[..], "docs/b.md")
+                        .unwrap();
+                assert_eq!(report.backlinks, ["docs/a.md"]);
+            }
+        }
+    }
+    assert_eq!(fs::read(primary).unwrap(), b"PRIVATE");
+}
+
+#[test]
+fn bad_arguments_and_untrusted_handoffs_do_not_echo_input() {
+    let output = Command::new(env!("CARGO_BIN_EXE_evidence-index"))
+        .args(["scan", "--PRIVATE\nvalue"])
+        .output()
+        .unwrap();
+    assert_eq!(diagnostic(&output, 2).stage, "arguments");
+    let error = diagnostic(&offline_query(br#"{"PRIVATE":"PRIVATE"}"#, "docs/a.md"), 1);
+    assert_eq!(error.stage, "read_handoff");
+    let graph = br#"{"generation":1,"revision":2,"source_check":"unchecked","documents":1,"relations":1,"broken_links":0,"graph":{"wire":"meros-trial/1","contract":"urn:example:meros:evidence-links:1","records":[{"id":"a","kind":"document","name":"docs/PRIVATE.md"},{"id":"PRIVATE","kind":"link","roles":{"source":"a","target":"absent"}}]}}"#;
+    let error = diagnostic(&offline_query(graph, "docs/a.md"), 1);
+    assert_eq!(error.code, "missing_target");
+    assert_eq!(error.record_index, Some(1));
+    assert_eq!(error.role.as_deref(), Some("target"));
+}
+
+#[cfg(unix)]
+#[test]
+fn broken_stdout_after_update_does_not_undo_or_repeat_publication() {
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    let root = TempDir::new("PRIVATE-output");
+    let state = TempDir::new("PRIVATE-state");
+    base_fixture(root.path());
+    let (writer, reader) = UnixStream::pair().unwrap();
+    drop(reader);
+    let output = Command::new(env!("CARGO_BIN_EXE_evidence-index"))
+        .args(["update", "--root"])
+        .arg(root.path())
+        .arg("--state")
+        .arg(state.path())
+        .stdout(OwnedFd::from(writer))
+        .output()
+        .unwrap();
+    let error = diagnostic(&output, 1);
+    assert_eq!(error.stage, "write_output");
+    assert_eq!(error.publication.as_deref(), Some("published"));
+    assert_eq!(error.generation, Some(1));
+    assert_eq!(error.action, "recover_and_compare");
+    assert_eq!(recover_state_dir(state.path()).unwrap().generation(), 1);
+    assert_eq!(state_files(state.path()), ["index.bin"]);
+}
+
+#[test]
+fn source_io_retains_the_host_error_without_rendering_the_path() {
+    use std::error::Error as _;
+    let root = TempDir::new("PRIVATE-source");
+    let error = scan_repo(&root.path().join("missing")).unwrap_err();
+    assert!(
+        matches!(error, Error::Source { op:SourceOp::ResolveRoot,ref path,.. } if path == &root.path().join("missing"))
+    );
+    let source = error
+        .source()
+        .unwrap()
+        .downcast_ref::<std::io::Error>()
+        .unwrap();
+    assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+    assert!(!format!("{error} {error:?}").contains("PRIVATE"));
+}
+
+#[test]
+fn invalid_input_cannot_publish_a_partially_scanned_index() {
+    let root = TempDir::new("PRIVATE-source");
+    let state = TempDir::new("PRIVATE-state");
+    base_fixture(root.path());
+    update_state_dir(state.path(), root.path()).unwrap();
+    let snapshot = state.path().join("index.bin");
+    let first = fs::read(&snapshot).unwrap();
+    fs::write(root.path().join("docs/b.md"), b"# \xff").unwrap();
+    assert!(update_state_dir(state.path(), root.path()).is_err());
+    assert_eq!(fs::read(&snapshot).unwrap(), first);
+    fs::rename(root.path().join("docs"), root.path().join("saved")).unwrap();
+    write(root.path(), "docs", "not a directory");
+    assert!(update_state_dir(state.path(), root.path()).is_err());
+    assert_eq!(fs::read(snapshot).unwrap(), first);
+}
+
+#[test]
+fn successful_scan_omits_absolute_root_and_query_rejects_non_index_paths() {
+    let root = TempDir::new("PRIVATE-root");
+    let state = TempDir::new("PRIVATE-state");
+    base_fixture(root.path());
+    let cli = || Command::new(env!("CARGO_BIN_EXE_evidence-index"));
+    let scan = cli()
+        .args(["scan", "--root"])
+        .arg(root.path())
+        .output()
+        .unwrap();
+    assert!(scan.status.success());
+    assert!(!String::from_utf8(scan.stdout).unwrap().contains("PRIVATE"));
+    update_state_dir(state.path(), root.path()).unwrap();
+    for name in ["query", "read"] {
+        let mut command = cli();
+        command.arg(name).arg("--backlinks").arg("/PRIVATE.md");
+        if name == "query" {
+            command.arg("--state").arg(state.path());
+        }
+        let report = diagnostic(&command.output().unwrap(), 2);
+        assert_eq!(report.code, "invalid_query_path");
     }
 }

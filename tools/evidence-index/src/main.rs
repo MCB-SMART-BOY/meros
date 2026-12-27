@@ -3,13 +3,16 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
+mod diagnostic;
+use diagnostic::Diagnostic;
 use std::fmt::Write as _;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use evidence_index::{
-    BrokenLink, DriftReport, QueryReport, UpdateReport, recover_state_dir, scan_repo,
-    update_state_dir,
+    BackupWarning, BrokenLink, DriftReport, Error, QueryReport, UpdateReport, recover_state_dir,
+    scan_repo, update_state_dir,
 };
 
 const USAGE: &str = "usage:
@@ -48,35 +51,48 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let command = match parse_args(&args) {
+    let args = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string().map_err(|_| Usage::InvalidEncoding))
+        .collect::<Result<Vec<_>, _>>();
+    let command = match args.and_then(|args| parse_args(&args)) {
         Ok(command) => command,
-        Err(message) => {
-            eprintln!("error: {message}\n{USAGE}");
+        Err(problem) => {
+            Diagnostic::usage(problem).emit();
             return ExitCode::from(2);
         }
     };
-    let delivery = matches!(command, Command::Export { .. } | Command::Read { .. });
     match run(command) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) if delivery => {
-            eprintln!("{error}");
-            ExitCode::FAILURE
+        Ok(warning) => {
+            if let Some(warning) = warning {
+                Diagnostic::backup(warning).emit();
+            }
+            ExitCode::SUCCESS
         }
         Err(error) => {
-            println!(
-                "{{\"outcome\":\"error\",\"code\":{},\"message\":{}}}",
-                json(error.code),
-                json(&error.message)
-            );
-            ExitCode::from(1)
+            Diagnostic::failure(&error).emit();
+            if matches!(error, Error::InvalidQueryPath) {
+                ExitCode::from(2)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }
 
-fn parse_args(args: &[String]) -> Result<Command, String> {
+enum Usage {
+    InvalidEncoding,
+    MissingCommand,
+    UnknownCommand,
+    UnexpectedArgument,
+    MissingValue,
+    DuplicateOption,
+    MissingOption,
+}
+
+fn parse_args(args: &[String]) -> Result<Command, Usage> {
     let Some(first) = args.first() else {
-        return Err("missing command".into());
+        return Err(Usage::MissingCommand);
     };
     let rest = &args[1..];
     match first.as_str() {
@@ -118,67 +134,72 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         "read" => {
             let mut opts = parse_options(rest, &["--backlinks"])?;
             Ok(Command::Read {
-                path: opts.remove("--backlinks").ok_or("missing --backlinks")?,
+                path: opts.remove("--backlinks").ok_or(Usage::MissingOption)?,
             })
         }
-        other => Err(format!("unknown command {other:?}")),
+        _ => Err(Usage::UnknownCommand),
     }
 }
 
-fn parse_options(args: &[String], allowed: &[&str]) -> Result<BTreeMap<String, String>, String> {
+fn parse_options(args: &[String], allowed: &[&str]) -> Result<BTreeMap<String, String>, Usage> {
     let mut opts = BTreeMap::new();
     let mut i = 0;
     while i < args.len() {
         let key = &args[i];
         if !allowed.contains(&key.as_str()) {
-            return Err(format!("unexpected argument {key:?}"));
+            return Err(Usage::UnexpectedArgument);
         }
-        let Some(value) = args.get(i + 1) else {
-            return Err(format!("{key} requires a value"));
+        let Some(value) = args
+            .get(i + 1)
+            .filter(|v| !v.is_empty() && !v.starts_with("--"))
+        else {
+            return Err(Usage::MissingValue);
         };
         if opts.insert(key.clone(), value.clone()).is_some() {
-            return Err(format!("duplicate option {key}"));
+            return Err(Usage::DuplicateOption);
         }
         i += 2;
     }
     Ok(opts)
 }
 
-fn required_path(opts: &BTreeMap<String, String>, key: &str) -> Result<PathBuf, String> {
-    opts.get(key)
-        .map(PathBuf::from)
-        .ok_or_else(|| format!("missing required option {key}"))
+fn required_path(opts: &BTreeMap<String, String>, key: &str) -> Result<PathBuf, Usage> {
+    opts.get(key).map(PathBuf::from).ok_or(Usage::MissingOption)
 }
 
-fn run(command: Command) -> evidence_index::Result<()> {
+fn run(command: Command) -> evidence_index::Result<Option<BackupWarning>> {
+    let mut warning = None;
+    let mut update = None;
     let output = match command {
         Command::Export { state, root } => {
             let index = recover_state_dir(&state)?;
-            return evidence_index::handoff::export(
-                &index,
-                root.as_deref(),
-                std::io::stdout().lock(),
-            )
-            .map_err(handoff_error);
+            evidence_index::handoff::export(&index, root.as_deref(), std::io::stdout().lock())?;
+            return Ok(index.backup_warning());
         }
         Command::Read { path } => {
-            let report = evidence_index::handoff::read_backlinks(std::io::stdin().lock(), &path)
-                .map_err(handoff_error)?;
-            return meros_proto::write_json(
+            let report = evidence_index::handoff::read_backlinks(std::io::stdin().lock(), &path)?;
+            meros_proto::write_json(
                 std::io::stdout().lock(),
                 &report,
                 evidence_index::handoff::LIMIT,
             )
-            .map_err(handoff_error);
+            .map_err(|source| Error::WriteOutput {
+                source,
+                update: None,
+            })?;
+            return Ok(None);
         }
         Command::Scan { root } => scan_report(&root)?,
         Command::Update { state, root } => {
             let report = update_state_dir(&state, &root)?;
+            update = Some((report.mode, report.generation));
+            warning = report.backup;
             update_json(&report)
         }
         Command::Recover { state } => {
             let index = recover_state_dir(&state)?;
             let query = index.query(None)?;
+            warning = query.backup;
             format!(
                 "{{\"outcome\":\"recovered\",\"generation\":{},\"documents\":{},\"relations\":{},\"revision\":{},\"broken_link_count\":{},\"broken_links\":{},\"status_counts\":{}}}",
                 query.generation,
@@ -197,6 +218,7 @@ fn run(command: Command) -> evidence_index::Result<()> {
         } => {
             let index = recover_state_dir(&state)?;
             let query = index.query(backlinks.as_deref())?;
+            warning = query.backup;
             let drift = match root {
                 Some(root) => Some(index.detect_drift(&root)?),
                 None => None,
@@ -205,12 +227,11 @@ fn run(command: Command) -> evidence_index::Result<()> {
         }
         Command::Help => USAGE.to_owned(),
     };
-    println!("{output}");
-    Ok(())
-}
-
-fn handoff_error(error: std::io::Error) -> evidence_index::Error {
-    evidence_index::Error::new("handoff_error", error.to_string())
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "{output}")
+        .and_then(|()| stdout.flush())
+        .map_err(|source| Error::WriteOutput { source, update })?;
+    Ok(warning)
 }
 
 fn scan_report(root: &Path) -> evidence_index::Result<String> {
@@ -236,8 +257,7 @@ fn scan_report(root: &Path) -> evidence_index::Result<String> {
     }
     broken.sort();
     Ok(format!(
-        "{{\"outcome\":\"scanned\",\"root\":{},\"documents\":{},\"links\":{},\"resolved_links\":{},\"broken_link_count\":{},\"broken_links\":{},\"status_counts\":{}}}",
-        json(&root.display().to_string()),
+        "{{\"outcome\":\"scanned\",\"documents\":{},\"links\":{},\"resolved_links\":{},\"broken_link_count\":{},\"broken_links\":{},\"status_counts\":{}}}",
         docs.len(),
         links,
         resolved,

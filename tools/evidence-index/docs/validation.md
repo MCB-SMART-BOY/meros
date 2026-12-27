@@ -215,7 +215,21 @@ equivalence checks passed (0 failed), covering 53 documents, initial relations a
 added/updated/removed mutation, broken links, backlinks and status counts. The example does not add
 a crate or heavy default tests.
 
-## Verification (actually run)
+## Diagnostic checks
+
+Run `cargo xtask run fmt-consumer lint-consumer evidence-index evidence-reference` in
+the repository root with the sibling libmeros checkout. The independent model
+counts all seven adapter source files, including the delivery and diagnostic code.
+Its older line counts below describe the corresponding historical runs only.
+
+The integration tests examine structured errors and decode stderr as an object.
+They verify that invalid UTF-8 leaves the saved generation intact, a broken
+output stream can follow a successful update, and a valid backup preserves the
+export format. State tests interrupt publication on either side of the rename
+and check the recovered directory, first failure and cleanup status. These tests
+do not simulate power loss. See the [CLI contract](../README.md#diagnostics-and-error-locations).
+
+## Earlier verification
 
 ```sh
 cargo fmt --manifest-path tools/evidence-index/Cargo.toml -- --check
@@ -279,7 +293,7 @@ abstraction and does not depend on any mcbtodo/projection code.
   operations. The CSR codec can share repeated schema and role names across relations.
   The CSR and payload versions stay at v1.
 - **Error context.** The adapter adds source paths, snapshot byte offsets, payload link
-  indices and relation pairs while retaining its diagnostic codes.
+  indices and relation pairs to local typed errors. The CLI exposes only selected fields.
 - **External identity:** Meros objects have internal ids; mapping repository-relative paths (and
   canonical root hashes) to `ObjectId`/`StoreId`, preserving ids across updates and handling
   removals/tombstones is adapter-owned.

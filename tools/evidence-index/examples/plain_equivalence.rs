@@ -248,7 +248,10 @@ fn execute(source_root: &Path, work_dir: &Path) -> Result<String, String> {
     let adapter_src_loc = ADAPTER_LIB.lines().count()
         + ADAPTER_MODEL.lines().count()
         + ADAPTER_STATE.lines().count()
-        + ADAPTER_MAIN.lines().count();
+        + ADAPTER_MAIN.lines().count()
+        + include_str!("../src/handoff.rs").lines().count()
+        + include_str!("../src/error.rs").lines().count()
+        + include_str!("../src/diagnostic.rs").lines().count();
     let adapter_tests_loc = ADAPTER_TESTS.lines().count();
     let added = plain_incremental.added.len();
     let updated = plain_incremental.updated.len();
@@ -497,15 +500,15 @@ fn plain_scan_repo(root: &Path) -> Result<BTreeMap<String, PlainDoc>, String> {
     let mut docs = BTreeMap::new();
     for path in paths {
         let bytes = fs::read(canonical.join(&path)).map_err(|e| format!("read {path}: {e}"))?;
-        let content = String::from_utf8_lossy(&bytes);
+        let content = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
         let doc = PlainDoc {
             path: path.clone(),
-            title: plain_extract_title(&content, &path),
-            status: plain_extract_status(&content),
+            title: plain_extract_title(content, &path),
+            status: plain_extract_status(content),
             bytes: bytes.len(),
             lines: content.lines().count(),
             digest: format!("fnv1a64:{:016x}", plain_fnv1a64(&bytes)),
-            links: plain_extract_links(&path, &content),
+            links: plain_extract_links(&path, content),
         };
         docs.insert(path, doc);
     }

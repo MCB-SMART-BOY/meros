@@ -1,13 +1,13 @@
 //! Read-only projection of one recovered index. The receiver needs no Store,
 //! state directory or checkout. This app owns path semantics and source checks.
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, Read, Write};
+use std::io::{Read, Write};
 use std::path::Path;
 
 use meros_proto::{Delivery, Kind, Profile, Record, read_object, write_json};
 use serde::{Deserialize, Serialize};
 
-use crate::{EvidenceIndex, model::valid_index_path};
+use crate::{Error, EvidenceIndex, HandoffIssue, Result, model::valid_index_path};
 
 pub const LIMIT: usize = 16 * 1024 * 1024;
 const PROFILE: Profile = Profile {
@@ -41,7 +41,7 @@ pub enum SourceCheck {
 // alternative spelling of a successful source comparison.
 impl TryFrom<String> for SourceCheck {
     type Error = &'static str;
-    fn try_from(value: String) -> Result<Self, Self::Error> {
+    fn try_from(value: String) -> std::result::Result<Self, Self::Error> {
         match value.as_str() {
             "unchecked" => Ok(Self::Unchecked),
             "matched" => Ok(Self::Matched),
@@ -74,10 +74,6 @@ pub struct Backlinks {
     pub broken_from: Vec<String>,
 }
 
-fn invalid(message: &str) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, message)
-}
-
 #[derive(Default)]
 struct Incoming {
     indexed: bool,
@@ -88,20 +84,26 @@ struct Incoming {
 impl Snapshot {
     // Check the whole graph even when only one target was requested. Compare
     // edges by short local IDs, so many links cannot amplify path comparisons.
-    fn validate(&self, target: Option<&str>) -> io::Result<Incoming> {
+    fn validate(&self, target: Option<&str>) -> Result<Incoming> {
         if self.generation == 0 {
-            return Err(invalid("generation must be at least 1"));
+            return Err(Error::Handoff(HandoffIssue::Generation));
         }
-        let view = self.graph.validate(&PROFILE)?;
+        let view = self
+            .graph
+            .check(&PROFILE)
+            .map_err(|e| Error::Graph(Box::new(e)))?;
         let mut found = Incoming::default();
         let mut target_id = None;
         let mut names = BTreeMap::new();
         let mut unique = BTreeSet::new();
         let mut documents = 0;
-        for record in view.records() {
+        for (record_index, record) in view.records().enumerate() {
             if let Record::Named { id, kind, name } = record {
-                if !valid_index_path(name) || name.contains('\0') || !unique.insert(name.as_str()) {
-                    return Err(invalid("invalid or duplicate indexed path"));
+                if !valid_index_path(name) {
+                    return Err(Error::Handoff(HandoffIssue::InvalidPath { record_index }));
+                }
+                if !unique.insert(name.as_str()) {
+                    return Err(Error::Handoff(HandoffIssue::DuplicatePath { record_index }));
                 }
                 names.insert(id.as_str(), name.as_str());
                 if kind == "document" {
@@ -116,13 +118,13 @@ impl Snapshot {
         let mut edges = BTreeSet::new();
         let mut referenced = BTreeSet::new();
         let mut broken = 0;
-        for record in view.records() {
+        for (record_index, record) in view.records().enumerate() {
             if let Record::Relation { kind, roles, .. } = record {
                 // Profile validation guarantees these roles and their target kinds.
                 let source = roles["source"].as_str();
                 let dest = roles["target"].as_str();
                 if !edges.insert((source, dest)) {
-                    return Err(invalid("duplicate link pair"));
+                    return Err(Error::Handoff(HandoffIssue::DuplicateLink { record_index }));
                 }
                 let incoming = if kind == "link" {
                     &mut found.backlinks
@@ -139,11 +141,11 @@ impl Snapshot {
         if documents != self.documents
             || edges.len() - broken != self.relations
             || broken != self.broken_links
-            || referenced.len() != names.len() - documents
         {
-            return Err(invalid(
-                "inconsistent counts or unreferenced missing targets",
-            ));
+            return Err(Error::Handoff(HandoffIssue::Counts));
+        }
+        if referenced.len() != names.len() - documents {
+            return Err(Error::Handoff(HandoffIssue::UnreferencedTarget));
         }
         found.backlinks.sort_unstable();
         found.broken_from.sort_unstable();
@@ -153,16 +155,14 @@ impl Snapshot {
 
 /// Export all indexed paths and distinct pairs. Local names have no meaning
 /// outside this delivery. The optional scan never updates the saved index.
-pub fn export(index: &EvidenceIndex, root: Option<&Path>, out: impl Write) -> io::Result<()> {
+pub fn export(index: &EvidenceIndex, root: Option<&Path>, out: impl Write) -> Result<()> {
     let source_check = match root {
         None => SourceCheck::Unchecked,
-        Some(root) if index.detect_drift(root).map_err(io::Error::other)?.clean => {
-            SourceCheck::Matched
-        }
+        Some(root) if index.detect_drift(root)?.clean => SourceCheck::Matched,
         Some(_) => SourceCheck::Drifted,
     };
-    let links = index.links().map_err(io::Error::other)?;
-    let broken = index.broken_links().map_err(io::Error::other)?;
+    let links = index.links()?;
+    let broken = index.broken_links()?;
     let missing: BTreeSet<_> = broken.iter().map(|p| &p.target).collect();
     let mut records = Vec::new();
     let mut ids = BTreeMap::new();
@@ -205,16 +205,19 @@ pub fn export(index: &EvidenceIndex, root: Option<&Path>, out: impl Write) -> io
         graph: Delivery::new(&PROFILE, records),
     };
     snapshot.validate(None)?;
-    write_json(out, &snapshot, LIMIT)
+    write_json(out, &snapshot, LIMIT).map_err(|source| Error::WriteOutput {
+        source,
+        update: None,
+    })
 }
 
 /// Reconstruct a query solely from an exported index. Broken references to a
 /// missing target do not count as backlinks to an indexed document.
-pub fn read_backlinks(input: impl Read, path: &str) -> io::Result<Backlinks> {
-    if !valid_index_path(path) || path.contains('\0') {
-        return Err(invalid("expected an indexed Markdown path"));
+pub fn read_backlinks(input: impl Read, path: &str) -> Result<Backlinks> {
+    if !valid_index_path(path) {
+        return Err(Error::InvalidQueryPath);
     }
-    let snapshot: Snapshot = read_object(input, LIMIT)?;
+    let snapshot: Snapshot = read_object(input, LIMIT).map_err(Error::ReadHandoff)?;
     let incoming = snapshot.validate(Some(path))?;
     Ok(Backlinks {
         generation: snapshot.generation,
