@@ -8,7 +8,7 @@ use std::path::Path;
 use meros::CodecError;
 use meros::prelude::{CodecRegistry, Links, MerosError, Objects, StoreWrite};
 
-use crate::{Error, IO_ERROR, Result};
+use crate::{Error, FormatIssue, Result, SourceOp};
 
 /// Stable adapter-owned Meros type key for indexed Markdown documents.
 pub const TYPE_KEY_DOCUMENT: &str = "evidence.document/v1";
@@ -131,8 +131,8 @@ fn decode_document(bytes: &[u8]) -> std::result::Result<EvidenceDocument, CodecE
     })
 }
 
-fn payload(message: impl Into<String>) -> CodecError {
-    CodecError::Payload(message.into())
+fn payload(message: impl ToString) -> CodecError {
+    CodecError::Payload(message.to_string())
 }
 
 pub(crate) struct Reader<'a> {
@@ -145,35 +145,35 @@ impl<'a> Reader<'a> {
         self.bytes.len().saturating_sub(self.pos)
     }
 
-    pub(crate) fn take(&mut self, len: usize) -> std::result::Result<&'a [u8], String> {
+    pub(crate) fn take(&mut self, len: usize) -> Result<&'a [u8]> {
         if len > self.remaining() {
-            return Err(format!(
-                "truncated input: need {len} bytes at byte offset {} with {} remaining",
-                self.pos,
-                self.remaining()
-            ));
+            return Err(Error::Format {
+                issue: FormatIssue::Truncated,
+                offset: self.pos,
+            });
         }
         let start = self.pos;
         self.pos += len;
         Ok(&self.bytes[start..self.pos])
     }
 
-    pub(crate) fn u32(&mut self) -> std::result::Result<u32, String> {
+    pub(crate) fn u32(&mut self) -> Result<u32> {
         let raw = self.take(4)?;
         Ok(u32::from_le_bytes(raw.try_into().unwrap_or([0; 4])))
     }
 
-    pub(crate) fn u64(&mut self) -> std::result::Result<u64, String> {
+    pub(crate) fn u64(&mut self) -> Result<u64> {
         let raw = self.take(8)?;
         Ok(u64::from_le_bytes(raw.try_into().unwrap_or([0; 8])))
     }
 
-    pub(crate) fn string(&mut self) -> std::result::Result<String, String> {
-        let len_offset = self.pos;
+    pub(crate) fn string(&mut self) -> Result<String> {
         let len = self.u32()? as usize;
+        let start = self.pos;
         let raw = self.take(len)?;
-        String::from_utf8(raw.to_vec()).map_err(|error| {
-            format!("invalid UTF-8 in string at byte offset {len_offset}: {error}")
+        String::from_utf8(raw.to_vec()).map_err(|error| Error::Format {
+            issue: FormatIssue::Utf8,
+            offset: start + error.utf8_error().valid_up_to(),
         })
     }
 }
@@ -197,20 +197,24 @@ pub fn is_valid_digest(value: &str) -> bool {
     hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn source_io(path: &Path, operation: &str, error: &std::io::Error) -> Error {
-    Error::new(
-        IO_ERROR,
-        format!(
-            "source {}: offset 0: {operation} failed: {error}",
-            path.display()
-        ),
-    )
+fn source_io(path: &Path, op: SourceOp) -> impl FnOnce(std::io::Error) -> Error + '_ {
+    move |source| Error::Source {
+        op,
+        path: path.to_owned(),
+        source,
+    }
 }
 
-/// Scan `docs/` and `specs/` below `root` for Markdown files.
+pub(crate) fn canonical_root(root: &Path) -> Result<String> {
+    let path = fs::canonicalize(root).map_err(source_io(root, SourceOp::ResolveRoot))?;
+    path.into_os_string()
+        .into_string()
+        .map_err(|path| Error::InvalidPath(path.into()))
+}
+
+/// Scan the UTF-8 Markdown files below the repository's docs/ and specs/.
 pub fn scan_repo(root: &Path) -> Result<Vec<EvidenceDocument>> {
-    let canonical = fs::canonicalize(root).map_err(|e| source_io(root, "canonicalize", &e))?;
-    scan_measured(&canonical, &mut |_| {})
+    scan_measured(Path::new(&canonical_root(root)?), &mut |_| {})
 }
 
 pub(crate) fn scan_measured(
@@ -222,36 +226,39 @@ pub(crate) fn scan_measured(
         let dir = canonical.join(scope);
         match fs::metadata(&dir) {
             Ok(metadata) if metadata.is_dir() => collect_markdown(canonical, &dir, &mut paths)?,
-            Ok(_) => {}
+            Ok(_) => {
+                return Err(source_io(&dir, SourceOp::Stat)(
+                    std::io::ErrorKind::NotADirectory.into(),
+                ));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(source_io(&dir, "stat", &error)),
+            Err(error) => return Err(source_io(&dir, SourceOp::Stat)(error)),
         }
     }
     paths.sort_unstable();
     mark("walk");
     let mut documents = Vec::with_capacity(paths.len());
-    for path in paths {
+    for (document_index, path) in paths.into_iter().enumerate() {
         let absolute = canonical.join(&path);
-        let bytes = fs::read(&absolute).map_err(|e| {
-            Error::new(
-                IO_ERROR,
-                format!(
-                    "source {}: offset 0: read failed for indexed path {path}: {e}",
-                    absolute.display()
-                ),
-            )
-        })?;
+        let bytes = fs::read(&absolute).map_err(source_io(
+            &absolute,
+            SourceOp::ReadDocument { document_index },
+        ))?;
         mark("read_work");
         let fingerprint = format!("fnv1a64:{:016x}", fnv1a64(&bytes));
         mark("digest_work");
-        let content = String::from_utf8_lossy(&bytes);
+        let content = std::str::from_utf8(&bytes).map_err(|source| Error::InvalidMarkdown {
+            path: absolute,
+            document_index,
+            source,
+        })?;
         documents.push(EvidenceDocument {
-            title: extract_title(&content, &path),
-            status: extract_status(&content),
+            title: extract_title(content, &path),
+            status: extract_status(content),
             bytes: bytes.len(),
             lines: content.lines().count(),
             digest: fingerprint,
-            links: extract_links(&path, &content),
+            links: extract_links(&path, content),
             path,
         });
         mark("parse_work");
@@ -260,17 +267,9 @@ pub(crate) fn scan_measured(
 }
 
 fn collect_markdown(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
-    let entries = fs::read_dir(dir).map_err(|e| source_io(dir, "read directory", &e))?;
+    let entries = fs::read_dir(dir).map_err(source_io(dir, SourceOp::ReadDirectory))?;
     for entry in entries {
-        let entry = entry.map_err(|e| {
-            Error::new(
-                IO_ERROR,
-                format!(
-                    "source {}: offset 0: read directory entry failed: {e}",
-                    dir.display()
-                ),
-            )
-        })?;
+        let entry = entry.map_err(source_io(dir, SourceOp::ReadEntry))?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if name.starts_with('.') {
@@ -279,32 +278,16 @@ fn collect_markdown(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()
         let entry_path = entry.path();
         let file_type = entry
             .file_type()
-            .map_err(|e| source_io(&entry_path, "stat", &e))?;
+            .map_err(source_io(&entry_path, SourceOp::Stat))?;
         if file_type.is_dir() {
             collect_markdown(root, &entry_path, out)?;
         } else if file_type.is_file() && entry_path.extension().is_some_and(|e| e == "md") {
             let relative = entry_path
                 .strip_prefix(root)
-                .map_err(|_| {
-                    Error::new(
-                        IO_ERROR,
-                        format!(
-                            "source {}: offset 0: scanned file escaped root {}",
-                            entry_path.display(),
-                            root.display()
-                        ),
-                    )
-                })?
-                .to_str()
-                .ok_or_else(|| {
-                    Error::new(
-                        IO_ERROR,
-                        format!(
-                            "source {}: offset 0: non-UTF-8 Markdown path",
-                            entry_path.display()
-                        ),
-                    )
-                })?;
+                .ok()
+                .and_then(Path::to_str)
+                .filter(|p| !cfg!(unix) || !p.contains('\\'))
+                .ok_or_else(|| Error::InvalidPath(entry_path.clone()))?;
             out.push(relative.replace('\\', "/"));
         }
     }
@@ -445,7 +428,7 @@ pub fn extract_links(source_path: &str, content: &str) -> Vec<String> {
 pub(crate) fn valid_index_path(path: &str) -> bool {
     (path.starts_with("docs/") || path.starts_with("specs/"))
         && path.ends_with(".md")
-        && !path.contains('\\')
+        && !path.contains(['\\', '\0'])
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
@@ -549,18 +532,27 @@ mod tests {
         };
         let bytes = encode_document(&doc).unwrap();
         assert_eq!(decode_document(&bytes).unwrap(), doc);
-        let truncated = decode_document(&bytes[..bytes.len() - 1]).unwrap_err();
+        // The codec registry accepts text payload errors only. Check the
+        // typed offset at the reader, before it crosses that boundary.
+        let truncated = &bytes[..bytes.len() - 1];
+        let start = bytes.len() - "specs/s.md".len();
+        let mut reader = Reader {
+            bytes: truncated,
+            pos: start - 4,
+        };
         assert!(
-            format!("{truncated}").contains("byte offset"),
-            "missing offset in {truncated}"
+            matches!(reader.string(), Err(Error::Format { issue: FormatIssue::Truncated, offset }) if offset == start)
         );
-        let mut trailing = bytes.clone();
+        assert!(matches!(
+            decode_document(truncated),
+            Err(CodecError::Payload(_))
+        ));
+        let mut trailing = bytes;
         trailing.push(0);
-        let trailing_error = decode_document(&trailing).unwrap_err();
-        assert!(
-            format!("{trailing_error}").contains("byte offset"),
-            "missing offset in {trailing_error}"
-        );
+        assert!(matches!(
+            decode_document(&trailing),
+            Err(CodecError::Payload(_))
+        ));
     }
 
     #[test]

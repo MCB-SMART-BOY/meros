@@ -9,44 +9,8 @@ pub mod handoff;
 pub mod model;
 pub mod state;
 
-use std::fmt;
-
-/// State directory I/O failed.
-pub const IO_ERROR: &str = "io_error";
-/// A state artifact failed structural or cross-check validation.
-pub const CORRUPT_STATE: &str = "corrupt_state";
-/// The requested state directory or state file is absent.
-pub const STATE_MISSING: &str = "state_missing";
-/// The supplied repository root differs from the one bound to the state.
-pub const ROOT_MISMATCH: &str = "root_mismatch";
-/// A Meros Core operation failed.
-pub const MEROS_ERROR: &str = "meros_error";
-/// A test-only injected update failure rolled the transaction back.
-pub const INJECTED_FAILURE: &str = "injected_failure";
-
-/// Adapter-local error with a stable machine-readable code.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error {
-    pub code: &'static str,
-    pub message: String,
-}
-
-impl Error {
-    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-        }
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.code, self.message)
-    }
-}
-
-impl std::error::Error for Error {}
+mod error;
+pub use error::*;
 
 pub type Result<T> = std::result::Result<T, Error>;
 

@@ -9,20 +9,20 @@ use std::time::{Duration, Instant};
 
 use meros::CodecState;
 use meros::prelude::{
-    BoundStore, MerosError, ObjectId, ObjectRead, Provenance, Query, ResultContext, RoleTarget,
-    SchemaRead, StoreId, StoreRead,
+    BoundStore, ObjectId, ObjectRead, Provenance, Query, RoleTarget, SchemaRead, StoreId, StoreRead,
 };
 use meros::relations::{BinaryRelation, Edge, RelationChanges, SupportDelta};
 
 use crate::model::{
-    DOC_LINKS, EvidenceDocument, Reader, SCHEMA_LINKS_TO, TYPE_KEY_DOCUMENT, codec_registry,
-    fnv1a64, is_valid_digest, put_string, register_adapter, scan_measured, scan_repo,
+    DOC_LINKS, EvidenceDocument, Reader, SCHEMA_LINKS_TO, TYPE_KEY_DOCUMENT, canonical_root,
+    codec_registry, fnv1a64, is_valid_digest, put_string, register_adapter, scan_measured,
     valid_index_path,
 };
 use crate::{
-    CORRUPT_STATE, Error, INJECTED_FAILURE, IO_ERROR, MEROS_ERROR, ROOT_MISMATCH, Result,
-    STATE_MISSING,
+    BackupWarning, DocumentIssue, Error, FormatIssue, Invariant, PrimaryIssue, Result,
+    SnapshotFile, StateOp, StoreOp,
 };
+use Error::Inconsistent;
 
 const MAGIC: &[u8] = b"EVINDEX2";
 const SNAPSHOT: &str = "index.bin";
@@ -50,6 +50,7 @@ pub struct Tombstone {
 #[derive(Debug)]
 pub struct EvidenceIndex {
     store: BoundStore,
+    backup: Option<BackupWarning>,
     generation: u64,
     // Reconstructed by recovery validation, maintained only after commit.
     relations: usize,
@@ -86,6 +87,7 @@ impl UpdateMode {
 /// live index. Reset cursors and rebuild views after snapshot recovery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateReport {
+    pub backup: Option<BackupWarning>,
     pub mode: UpdateMode,
     pub base_generation: u64,
     pub generation: u64,
@@ -125,6 +127,7 @@ pub struct BrokenLink {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryReport {
+    pub backup: Option<BackupWarning>,
     pub generation: u64,
     pub documents: usize,
     pub relations: usize,
@@ -143,58 +146,42 @@ pub struct DriftReport {
     pub added: Vec<String>,
 }
 
-fn map_meros(error: MerosError) -> Error {
-    Error::new(MEROS_ERROR, error.to_string())
-}
-
-fn map_io(context: &str, error: std::io::Error) -> Error {
-    Error::new(IO_ERROR, format!("{context}: {error}"))
-}
-
-fn corrupt(message: impl Into<String>) -> Error {
-    Error::new(CORRUPT_STATE, message)
-}
-
-fn canonical_root(root: &Path) -> Result<String> {
-    let canonical = fs::canonicalize(root)
-        .map_err(|e| map_io(&format!("canonicalize {}: offset 0", root.display()), e))?;
-    canonical.to_str().map(str::to_owned).ok_or_else(|| {
-        Error::new(
-            IO_ERROR,
-            format!(
-                "source {}: offset 0: repository root is not valid UTF-8",
-                canonical.display()
-            ),
-        )
-    })
-}
-
 fn store_id_for_canonical(root: &str) -> Result<StoreId> {
     StoreId::new(format!("evidence-index/{:016x}", fnv1a64(root.as_bytes())))
-        .map_err(|e| Error::new(MEROS_ERROR, format!("invalid StoreId for {root}: {e}")))
+        .map_err(Error::codec(StoreOp::Register))
+}
+
+fn document_issue(path: &str, issue: DocumentIssue) -> Error {
+    Error::Document {
+        path: path.to_owned(),
+        issue,
+    }
 }
 
 fn validate_payload(doc: &EvidenceDocument) -> Result<()> {
-    let path = &doc.path;
     if !is_valid_digest(&doc.digest) {
-        return Err(corrupt(format!("invalid digest for {path}")));
+        return Err(document_issue(&doc.path, DocumentIssue::Digest));
     }
-    for (i, target) in doc.links.iter().enumerate() {
+    for (index, target) in doc.links.iter().enumerate() {
         if !valid_index_path(target) {
-            return Err(corrupt(format!(
-                "payload {path}: link[{i}] has invalid target {target:?}"
-            )));
+            return Err(document_issue(&doc.path, DocumentIssue::LinkPath { index }));
         }
-        if i > 0 && doc.links[i - 1] >= *target {
-            return Err(corrupt(format!(
-                "payload {path}: link[{i}] is duplicated or out of order"
-            )));
+        if index > 0 && doc.links[index - 1] >= *target {
+            return Err(document_issue(
+                &doc.path,
+                DocumentIssue::LinkOrder { index },
+            ));
         }
     }
     Ok(())
 }
 
 impl EvidenceIndex {
+    /// Set when this instance was recovered from the backup.
+    pub fn backup_warning(&self) -> Option<BackupWarning> {
+        self.backup
+    }
+
     pub fn store(&self) -> &BoundStore {
         &self.store
     }
@@ -226,18 +213,9 @@ impl EvidenceIndex {
     fn document(&self, path: &str, id: ObjectId) -> Result<&EvidenceDocument> {
         let doc = Query::new(&self.store)
             .get::<EvidenceDocument>(id)
-            .with_context(|| {
-                format!(
-                    "directory {path} (object {}): payload read failed",
-                    id.as_raw()
-                )
-            })
-            .map_err(|e| corrupt(e.to_string()))?;
+            .map_err(Error::store(StoreOp::Document(id)))?;
         if doc.path != path {
-            return Err(corrupt(format!(
-                "directory path {path} disagrees with payload path {}",
-                doc.path
-            )));
+            return Err(Inconsistent(Invariant::Directory));
         }
         Ok(doc)
     }
@@ -253,22 +231,16 @@ impl EvidenceIndex {
     fn endpoints(&self, relation: ObjectId) -> Result<(ObjectId, ObjectId)> {
         DOC_LINKS
             .endpoints(&self.store, relation)
-            .map_err(map_meros)?
-            .ok_or_else(|| {
-                corrupt(format!(
-                    "links_to relation {relation}: expected one source and one target"
-                ))
-            })
+            .map_err(Error::store(StoreOp::Read))?
+            .ok_or(Inconsistent(Invariant::Endpoints))
     }
 
     fn path_of(&self, id: ObjectId) -> Result<&str> {
         let doc = Query::new(&self.store)
             .get::<EvidenceDocument>(id)
-            .map_err(|e| corrupt(format!("links_to endpoint {id}: {e}")))?;
+            .map_err(Error::store(StoreOp::Document(id)))?;
         if self.directory.get(&doc.path).map(|entry| entry.object_id) != Some(id) {
-            return Err(corrupt(format!(
-                "links_to endpoint {id} is not in the directory"
-            )));
+            return Err(Inconsistent(Invariant::Endpoints));
         }
         Ok(&doc.path)
     }
@@ -278,7 +250,7 @@ impl EvidenceIndex {
         let mut pairs = BTreeSet::new();
         for relation in Query::new(&self.store)
             .relations_of(SCHEMA_LINKS_TO)
-            .map_err(map_meros)?
+            .map_err(Error::store(StoreOp::Read))?
         {
             let (source, target) = self.endpoints(relation)?;
             let pair = (
@@ -286,9 +258,7 @@ impl EvidenceIndex {
                 self.path_of(target)?.to_owned(),
             );
             if !pairs.insert(pair) {
-                return Err(corrupt(format!(
-                    "duplicate links_to relation pair {source} -> {target}"
-                )));
+                return Err(Inconsistent(Invariant::UnexpectedLink { source, target }));
             }
         }
         Ok(pairs)
@@ -301,12 +271,15 @@ impl EvidenceIndex {
     /// Look up just the incoming relations of this document. Paths determine
     /// presentation order even when documents were inserted in different scans.
     pub fn backlinks(&self, path: &str) -> Result<Vec<String>> {
+        if !valid_index_path(path) {
+            return Err(Error::InvalidQueryPath);
+        }
         let Some(entry) = self.directory.get(path) else {
             return Ok(Vec::new());
         };
         let mut sources = DOC_LINKS
             .sources(&self.store, entry.object_id)
-            .map_err(map_meros)?
+            .map_err(Error::store(StoreOp::Read))?
             .map(|(_, source)| self.path_of(source).map(str::to_owned))
             .collect::<Result<Vec<_>>>()?;
         sources.sort_unstable();
@@ -335,6 +308,7 @@ impl EvidenceIndex {
     pub fn query(&self, backlinks_for: Option<&str>) -> Result<QueryReport> {
         let (broken_links, status_counts) = self.summary()?;
         Ok(QueryReport {
+            backup: self.backup,
             generation: self.generation,
             documents: self.directory.len(),
             relations: self.relations,
@@ -351,22 +325,22 @@ impl EvidenceIndex {
     /// Cross-check directory, payloads, relations, tombstones and store graph.
     pub fn validate(&self) -> Result<()> {
         if self.validate_and_count()? != self.relations {
-            return Err(corrupt("inconsistent links_to count"));
+            return Err(Inconsistent(Invariant::LinkCount));
         }
         Ok(())
     }
 
     fn validate_and_count(&self) -> Result<usize> {
         if self.generation == 0 {
-            return Err(corrupt("generation must be at least 1"));
+            return Err(Inconsistent(Invariant::Generation));
         }
         let expected_id = store_id_for_canonical(&self.root)?;
         if self.store_id() != &expected_id {
-            return Err(corrupt("store_id does not match root or bound store"));
+            return Err(Inconsistent(Invariant::StoreId));
         }
         LINKS
             .validate_schema(&self.store)
-            .map_err(|e| corrupt(format!("links_to schema: {e}")))?;
+            .map_err(Error::relation(StoreOp::Validate))?;
         let schema = self
             .store
             .schema(SCHEMA_LINKS_TO)
@@ -374,17 +348,17 @@ impl EvidenceIndex {
         if !schema.roles().iter().all(|role| {
             matches!(role.target(), RoleTarget::Data(key) if key.as_str() == TYPE_KEY_DOCUMENT)
         }) {
-            return Err(corrupt("links_to schema requires two document endpoints"));
+            return Err(Inconsistent(Invariant::LinkSchema));
         }
         let mut expected = BTreeSet::new();
         for (path, entry) in &self.directory {
             if !valid_index_path(path) {
-                return Err(corrupt(format!("invalid directory path {path:?}")));
+                return Err(document_issue(path, DocumentIssue::InvalidPath));
             }
             let doc = self.document(path, entry.object_id)?;
             validate_payload(doc)?;
             if doc.digest != entry.digest {
-                return Err(corrupt(format!("payload digest/path mismatch for {path}")));
+                return Err(document_issue(path, DocumentIssue::Digest));
             }
             for target in &doc.links {
                 if let Some(to) = self.directory.get(target) {
@@ -395,50 +369,49 @@ impl EvidenceIndex {
         // Each distinct key matched its typed payload's own path above.
         // Thus the IDs are distinct too, and a count suffices for coverage.
         if self.store.objects_of_type(TYPE_KEY_DOCUMENT).count() != self.directory.len() {
-            return Err(corrupt("store contains an unindexed document object"));
+            return Err(Inconsistent(Invariant::UnindexedDocument));
         }
         let count = expected.len();
         for relation in Query::new(&self.store)
             .relations_of(SCHEMA_LINKS_TO)
-            .map_err(map_meros)?
+            .map_err(Error::store(StoreOp::Read))?
         {
             let edge = LINKS
                 .edge(&self.store, relation)
-                .map_err(|e| corrupt(e.to_string()))?;
+                .map_err(Error::relation(StoreOp::Validate))?;
             let pair = (edge.source, edge.target);
             if !expected.remove(&pair) {
-                return Err(corrupt(format!(
-                    "extra or duplicate links_to relation {relation}: {pair:?}"
-                )));
+                return Err(Inconsistent(Invariant::UnexpectedLink {
+                    source: edge.source,
+                    target: edge.target,
+                }));
             }
         }
-        if let Some(pair) = expected.first() {
-            return Err(corrupt(format!("missing links_to relation {pair:?}")));
+        if let Some(&(source, target)) = expected.first() {
+            return Err(Inconsistent(Invariant::MissingLink { source, target }));
         }
         let mut retired = BTreeSet::new();
         for (path, tombstone) in &self.tombstones {
             if self.directory.contains_key(path) {
-                return Err(corrupt(format!("tombstone path {path} is still active")));
+                return Err(Inconsistent(Invariant::ActiveTombstone));
             }
             if !valid_index_path(path) || !is_valid_digest(&tombstone.digest) {
-                return Err(corrupt(format!("invalid tombstone for {path}")));
+                return Err(Inconsistent(Invariant::TombstonePayload));
             }
             if tombstone.previous_generation == 0
                 || tombstone.previous_generation >= tombstone.removed_generation
                 || tombstone.removed_generation > self.generation
             {
-                return Err(corrupt(format!("invalid tombstone generations for {path}")));
+                return Err(Inconsistent(Invariant::TombstoneGeneration));
             }
             if self.store.exists(tombstone.previous_object_id) {
-                return Err(corrupt(format!(
-                    "tombstone object for {path} is still alive"
-                )));
+                return Err(Inconsistent(Invariant::ActiveTombstone));
             }
             // A future allocation must never resurrect a tombstoned identity.
             if tombstone.previous_object_id.as_raw() >= self.store.next_id_raw()
                 || !retired.insert(tombstone.previous_object_id)
             {
-                return Err(corrupt(format!("invalid tombstone object id for {path}")));
+                return Err(Inconsistent(Invariant::TombstoneId));
             }
         }
         Ok(count)
@@ -446,8 +419,9 @@ impl EvidenceIndex {
 
     /// Compare current files under `root` with the indexed directory digests.
     pub fn detect_drift(&self, root: &Path) -> Result<DriftReport> {
-        self.check_root(&canonical_root(root)?)?;
-        let scanned = scan_repo(root)?;
+        let canonical = canonical_root(root)?;
+        self.check_root(&canonical)?;
+        let scanned = scan_measured(Path::new(&canonical), &mut |_| {})?;
         let current: BTreeMap<String, String> = scanned
             .into_iter()
             .map(|doc| (doc.path, doc.digest))
@@ -478,19 +452,18 @@ impl EvidenceIndex {
     // The live path directory can be reconstructed from typed CSR payloads.
     // Only the root, generation and removed objects need separate storage.
     fn snapshot(&self, mark: &mut impl FnMut(&'static str)) -> Result<Vec<u8>> {
-        let registry = codec_registry()
-            .map_err(|e| Error::new(MEROS_ERROR, format!("codec registry: {e}")))?;
+        let registry = codec_registry().map_err(Error::codec(StoreOp::Register))?;
         let csr = self
             .store
             .export(&registry)
-            .map_err(|e| Error::new(MEROS_ERROR, format!("CSR export failed: {e}")))?;
+            .map_err(Error::codec(StoreOp::Encode))?;
         mark("csr_export");
         let mut out = Vec::with_capacity(csr.len() + self.root.len() + 32);
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&self.generation.to_le_bytes());
         put_string(&mut out, &self.root);
-        let count =
-            u32::try_from(self.tombstones.len()).map_err(|_| corrupt("too many tombstones"))?;
+        let count = u32::try_from(self.tombstones.len())
+            .map_err(|_| Inconsistent(Invariant::TombstoneCount))?;
         out.extend_from_slice(&count.to_le_bytes());
         for (path, tombstone) in &self.tombstones {
             put_string(&mut out, path);
@@ -518,10 +491,7 @@ impl EvidenceIndex {
                 || index.revision() > self.revision()
                 || index.store.next_id_raw() > self.store.next_id_raw()
             {
-                return Err(Error::new(
-                    IO_ERROR,
-                    "refusing to overwrite newer index state",
-                ));
+                return Err(Error::StaleState);
             }
         }
         self.publish(dir, source, &mut mark)
@@ -534,8 +504,7 @@ impl EvidenceIndex {
         mark: &mut impl FnMut(&'static str),
     ) -> Result<()> {
         let bytes = self.snapshot(mark)?;
-        fs::create_dir_all(dir)
-            .map_err(|e| map_io(&format!("create state dir {}", dir.display()), e))?;
+        fs::create_dir_all(dir).map_err(|e| Error::state(StateOp::CreateDirectory, e))?;
         let primary = dir.join(SNAPSHOT);
         let mut suffix = 0_u64;
         let (temp, mut file) = loop {
@@ -543,46 +512,58 @@ impl EvidenceIndex {
             match fs::File::create_new(&path) {
                 Ok(file) => break (path, file),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => suffix += 1,
-                Err(e) => return Err(map_io(&format!("create {}", path.display()), e)),
+                Err(e) => return Err(Error::state(StateOp::CreateTemp, e)),
             }
         };
         let result = (|| {
             file.write_all(&bytes)
-                .map_err(|e| map_io(&format!("write {}", temp.display()), e))?;
+                .map_err(|e| Error::state(StateOp::WriteTemp, e))?;
             mark("write");
             file.sync_all()
-                .map_err(|e| map_io(&format!("sync {}", temp.display()), e))?;
+                .map_err(|e| Error::state(StateOp::SyncTemp, e))?;
             drop(file);
             mark("write_sync");
             // A process interrupted after this rename can still load the
             // backup. Never rotate a corrupt primary over a valid fallback.
             if source == Source::Primary {
                 fs::rename(&primary, dir.join(BACKUP))
-                    .map_err(|e| map_io(&format!("back up {}", primary.display()), e))?;
+                    .map_err(|e| Error::state(StateOp::Rotate, e))?;
             }
             mark("backup");
-            fs::rename(&temp, &primary)
-                .map_err(|e| map_io(&format!("publish {}", primary.display()), e))?;
-            mark("publish");
-            fs::File::open(dir)
-                .and_then(|file| file.sync_all())
-                .map_err(|e| map_io(&format!("sync state dir {}", dir.display()), e))?;
-            mark("publish_sync");
+            fs::rename(&temp, &primary).map_err(|e| Error::state(StateOp::Publish, e))?;
             Ok(())
         })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temp);
+        if let Err(mut error) = result {
+            if let Error::StateIo { cleanup, .. } = &mut error {
+                *cleanup = fs::remove_file(&temp).err();
+            }
+            return Err(error);
         }
-        result
+        // The temp name no longer belongs to us. Even if directory sync
+        // fails, the new generation is already visible to readers.
+        mark("publish");
+        fs::File::open(dir)
+            .and_then(|file| file.sync_all())
+            .map_err(|e| {
+                Error::state(
+                    StateOp::SyncDirectory {
+                        generation: self.generation,
+                    },
+                    e,
+                )
+            })?;
+        mark("publish_sync");
+        Ok(())
     }
 
     fn empty(canonical_root: String) -> Result<Self> {
         let store_id = store_id_for_canonical(&canonical_root)?;
         let mut store = BoundStore::new(store_id);
-        register_adapter(&mut store).map_err(map_meros)?;
+        register_adapter(&mut store).map_err(Error::store(StoreOp::Register))?;
         Ok(Self {
             store,
             generation: 0,
+            backup: None,
             relations: 0,
             root: canonical_root,
             directory: BTreeMap::new(),
@@ -607,10 +588,7 @@ impl EvidenceIndex {
 
     fn check_root(&self, canonical: &str) -> Result<()> {
         if self.root != canonical {
-            return Err(Error::new(
-                ROOT_MISMATCH,
-                format!("state root {} does not match {}", self.root, canonical),
-            ));
+            return Err(Error::RootMismatch);
         }
         Ok(())
     }
@@ -637,7 +615,7 @@ impl EvidenceIndex {
         let base_generation = self.generation;
         let generation = base_generation
             .checked_add(u64::from(mode != UpdateMode::Noop))
-            .ok_or_else(|| corrupt("generation overflow"))?;
+            .ok_or(Inconsistent(Invariant::Generation))?;
         mark("plan");
         let links = if mode == UpdateMode::Noop {
             RelationChanges::default()
@@ -646,6 +624,7 @@ impl EvidenceIndex {
         };
         self.generation = generation;
         let report = UpdateReport {
+            backup: self.backup,
             mode,
             base_generation,
             generation,
@@ -696,28 +675,29 @@ impl EvidenceIndex {
             let id = self.directory[path].object_id;
             let touching: Vec<_> = tx
                 .involving(SCHEMA_LINKS_TO, id)
-                .map_err(map_meros)?
+                .map_err(Error::store(StoreOp::Transaction))?
                 .collect();
             for relation in touching {
                 let edge = LINKS
                     .edge(&*tx, relation)
-                    .map_err(|e| corrupt(e.to_string()))?;
-                tx.remove(relation).map_err(map_meros)?;
+                    .map_err(Error::relation(StoreOp::Transaction))?;
+                tx.remove(relation)
+                    .map_err(Error::store(StoreOp::Transaction))?;
                 links.removed.push(edge);
                 after_write()?;
             }
-            tx.remove(id).map_err(map_meros)?;
+            tx.remove(id).map_err(Error::store(StoreOp::Transaction))?;
             after_write()?;
         }
         for &(doc, id, _) in &plan.updated {
             tx.update_payload(id, doc.clone(), Provenance::Observed)
-                .map_err(map_meros)?;
+                .map_err(Error::store(StoreOp::Transaction))?;
             after_write()?;
         }
         for &doc in &plan.added {
             let id = tx
                 .insert(doc.clone(), Provenance::Observed)
-                .map_err(map_meros)?;
+                .map_err(Error::store(StoreOp::Transaction))?;
             inserted.insert(doc.path.as_str(), id);
             after_write()?;
         }
@@ -731,7 +711,7 @@ impl EvidenceIndex {
         let mut insert_link = |tx: &mut meros::Transaction<'_>, source, target| -> Result<()> {
             let relation = DOC_LINKS
                 .insert_in(tx, source, target, Provenance::Observed)
-                .map_err(map_meros)?
+                .map_err(Error::store(StoreOp::Transaction))?
                 .object_id();
             links.added.push(Edge {
                 relation,
@@ -746,9 +726,10 @@ impl EvidenceIndex {
             }
             let delta = LINKS
                 .diff(&*tx, source, doc.links.iter().filter_map(resolve))
-                .map_err(|e| Error::new(MEROS_ERROR, format!("links from {}: {e}", doc.path)))?;
+                .map_err(Error::relation(StoreOp::Transaction))?;
             for edge in delta.remove {
-                tx.remove(edge.relation).map_err(map_meros)?;
+                tx.remove(edge.relation)
+                    .map_err(Error::store(StoreOp::Transaction))?;
                 links.removed.push(edge);
                 after_write()?;
             }
@@ -777,7 +758,7 @@ impl EvidenceIndex {
                 }
             }
         }
-        tx.commit().map_err(map_meros)?;
+        tx.commit().map_err(Error::store(StoreOp::Transaction))?;
         mark("transaction");
         self.relations = self.relations - links.removed.len() + links.added.len();
         for path in &plan.removed {
@@ -820,14 +801,10 @@ impl EvidenceIndex {
         for doc in docs {
             let path = &doc.path;
             if !valid_index_path(path) {
-                return Err(corrupt(format!(
-                    "scanned document source {path}: offset 0: path out of scope"
-                )));
+                return Err(document_issue(path, DocumentIssue::InvalidPath));
             }
             if last.replace(path) == Some(path) {
-                return Err(corrupt(format!(
-                    "scanned document source {path}: offset 0: duplicate document path"
-                )));
+                return Err(document_issue(path, DocumentIssue::DuplicatePath));
             }
             plan.total_links += doc.links.len();
             *plan.status_counts.entry(&doc.status).or_default() += 1;
@@ -861,16 +838,9 @@ struct ScanPlan<'a> {
     status_counts: BTreeMap<&'a str, usize>,
 }
 
-fn injected(limit: usize) -> Error {
-    Error::new(
-        INJECTED_FAILURE,
-        format!("injected failure after {limit} Meros mutation(s)"),
-    )
-}
-
 fn fail_check(limit: Option<usize>, ops: usize) -> Result<()> {
     if limit == Some(ops) {
-        Err(injected(ops))
+        Err(Error::Injected { mutations: ops })
     } else {
         Ok(())
     }
@@ -894,25 +864,64 @@ fn load_measured(
     mark: &mut impl FnMut(&'static str),
 ) -> Result<(Option<EvidenceIndex>, Source)> {
     let mut primary_error = None;
-    for (name, source) in [(SNAPSHOT, Source::Primary), (BACKUP, Source::Backup)] {
-        let path = dir.join(name);
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
+    for (name, source, op) in [
+        (SNAPSHOT, Source::Primary, StateOp::ReadPrimary),
+        (BACKUP, Source::Backup, StateOp::ReadBackup),
+    ] {
+        let decoded = match fs::read(dir.join(name)) {
+            Ok(bytes) => {
+                mark("state_read");
+                decode_snapshot(&bytes, mark)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            // An unreadable primary may still be valid and newer than the backup.
-            Err(e) => return Err(map_io(&format!("read {}", path.display()), e)),
+            // An unreadable primary may be newer. Never replace it from a backup.
+            Err(e) if primary_error.is_none() => return Err(Error::state(op, e)),
+            Err(e) => Err(Error::state(op, e)),
         };
-        mark("state_read");
-        match decode_snapshot(&bytes, mark) {
-            Ok(index) => return Ok((Some(index), source)),
+        match decoded {
+            Ok(mut index) => {
+                if source == Source::Backup {
+                    let primary = match primary_error {
+                        None => PrimaryIssue::Missing,
+                        Some(Error::Format { issue, offset }) => {
+                            PrimaryIssue::Format { issue, offset }
+                        }
+                        Some(Error::Codec {
+                            op: StoreOp::Recover { offset },
+                            ..
+                        }) => PrimaryIssue::Csr { offset },
+                        Some(_) => PrimaryIssue::Validation,
+                    };
+                    index.backup = Some(BackupWarning {
+                        generation: index.generation,
+                        primary,
+                    });
+                }
+                return Ok((Some(index), source));
+            }
+            Err(error) if source == Source::Primary => primary_error = Some(error),
             Err(error) => {
-                primary_error
-                    .get_or_insert_with(|| corrupt(format!("{}: {error}", path.display())));
+                return Err(match primary_error {
+                    Some(first) => Error::Snapshot {
+                        file: SnapshotFile::Primary,
+                        source: Box::new(first),
+                        backup: Some(Box::new(error)),
+                    },
+                    None => Error::Snapshot {
+                        file: SnapshotFile::Backup,
+                        source: Box::new(error),
+                        backup: None,
+                    },
+                });
             }
         }
     }
     if let Some(error) = primary_error {
-        return Err(error);
+        return Err(Error::Snapshot {
+            file: SnapshotFile::Primary,
+            source: Box::new(error),
+            backup: None,
+        });
     }
     for name in [
         "metadata.txt",
@@ -923,29 +932,24 @@ fn load_measured(
         let path = dir.join(name);
         if path
             .try_exists()
-            .map_err(|e| map_io(&format!("stat {}", path.display()), e))?
+            .map_err(|e| Error::state(StateOp::CheckLegacy, e))?
         {
-            return Err(corrupt(format!(
-                "legacy evidence-index state at {}: rebuild from Markdown in a new state directory",
-                path.display()
-            )));
+            return Err(Error::LegacyState);
         }
     }
     Ok((None, Source::Fresh))
 }
 
-fn decode_snapshot(
-    bytes: &[u8],
-    mark: &mut impl FnMut(&'static str),
-) -> std::result::Result<EvidenceIndex, String> {
-    let (body, checksum) = bytes
-        .split_last_chunk::<8>()
-        .ok_or_else(|| format!("truncated snapshot at byte offset {}", bytes.len()))?;
+fn decode_snapshot(bytes: &[u8], mark: &mut impl FnMut(&'static str)) -> Result<EvidenceIndex> {
+    let (body, checksum) = bytes.split_last_chunk::<8>().ok_or(Error::Format {
+        issue: FormatIssue::Truncated,
+        offset: bytes.len(),
+    })?;
     if fnv1a64(body) != u64::from_le_bytes(*checksum) {
-        return Err(format!(
-            "snapshot checksum mismatch at byte offset {}",
-            body.len()
-        ));
+        return Err(Error::Format {
+            issue: FormatIssue::Checksum,
+            offset: body.len(),
+        });
     }
     mark("checksum_read");
     let mut reader = Reader {
@@ -953,48 +957,63 @@ fn decode_snapshot(
         pos: 0,
     };
     if reader.take(MAGIC.len())? != MAGIC {
-        return Err("unsupported snapshot format at byte offset 0".into());
+        return Err(Error::Format {
+            issue: FormatIssue::Magic,
+            offset: 0,
+        });
     }
     let generation = reader.u64()?;
     if generation == 0 {
-        return Err("invalid generation at byte offset 8".into());
+        return Err(Error::Format {
+            issue: FormatIssue::Generation,
+            offset: 8,
+        });
     }
     let root = reader.string()?;
     if root.is_empty() {
-        return Err("missing root at byte offset 16".into());
+        return Err(Error::Format {
+            issue: FormatIssue::Root,
+            offset: 16,
+        });
     }
-    let id = store_id_for_canonical(&root).map_err(|e| e.message)?;
+    let id = store_id_for_canonical(&root)?;
     let mut tombstones = BTreeMap::new();
     for _ in 0..reader.u32()? {
         let offset = reader.pos;
         let path = reader.string()?;
+        let id_offset = reader.pos;
         let tombstone = Tombstone {
-            previous_object_id: ObjectId::from_raw(reader.u64()?)
-                .ok_or_else(|| format!("zero tombstone id at byte offset {offset}"))?,
+            previous_object_id: ObjectId::from_raw(reader.u64()?).ok_or(Error::Format {
+                issue: FormatIssue::TombstoneId,
+                offset: id_offset,
+            })?,
             previous_generation: reader.u64()?,
             removed_generation: reader.u64()?,
             digest: reader.string()?,
         };
         if tombstones.insert(path, tombstone).is_some() {
-            return Err(format!("duplicate tombstone at byte offset {offset}"));
+            return Err(Error::Format {
+                issue: FormatIssue::DuplicateTombstone,
+                offset,
+            });
         }
     }
     mark("metadata_decode");
-    let registry = codec_registry().map_err(|e| format!("codec registry: {e}"))?;
+    let registry = codec_registry().map_err(Error::codec(StoreOp::Register))?;
     let store = BoundStore::recover(&body[reader.pos..], &id, &registry)
-        .map_err(|e| format!("CSR recovery failed at byte offset {}: {e}", reader.pos))?;
+        .map_err(Error::codec(StoreOp::Recover { offset: reader.pos }))?;
     mark("csr_recover");
     let mut directory = BTreeMap::new();
     for object_id in store.objects_of_type(TYPE_KEY_DOCUMENT) {
         let doc = store
             .get::<EvidenceDocument>(object_id)
-            .map_err(|e| format!("document {object_id}: {e}"))?;
+            .map_err(Error::store(StoreOp::Document(object_id)))?;
         let entry = DirectoryEntry {
             object_id,
             digest: doc.digest.clone(),
         };
         if directory.insert(doc.path.clone(), entry).is_some() {
-            return Err(format!("duplicate document path {:?}", doc.path));
+            return Err(document_issue(&doc.path, DocumentIssue::DuplicatePath));
         }
     }
     mark("reindex");
@@ -1002,23 +1021,19 @@ fn decode_snapshot(
         store,
         generation,
         relations: 0,
+        backup: None,
         root,
         directory,
         tombstones,
     };
-    index.relations = index.validate_and_count().map_err(|e| e.message)?;
+    index.relations = index.validate_and_count()?;
     mark("validate");
     Ok(index)
 }
 
 /// Recover state and fail if it is absent.
 pub fn recover_state_dir(dir: &Path) -> Result<EvidenceIndex> {
-    load_state_dir(dir)?.ok_or_else(|| {
-        Error::new(
-            STATE_MISSING,
-            format!("no evidence index state in {}", dir.display()),
-        )
-    })
+    load_state_dir(dir)?.ok_or(Error::StateMissing)
 }
 
 /// Query recovered state; optionally compute backlinks for one path.
@@ -1104,6 +1119,8 @@ pub fn detect_drift(state_dir: &Path, root: &Path) -> Result<DriftReport> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meros::{CodecError, MerosError, relations::ReconcileError};
+    use std::error::Error as _;
 
     fn fixture() -> EvidenceIndex {
         let root = Path::new(".");
@@ -1146,31 +1163,69 @@ mod tests {
         let mut index = fixture();
         let valid = index.snapshot(&mut |_| {}).unwrap();
         let body = &valid[..valid.len() - 8];
-        let reject = |mut data: Vec<u8>, reason: &str| {
+        let reject = |mut data: Vec<u8>| {
             data.extend_from_slice(&fnv1a64(&data).to_le_bytes());
-            let err = decode_snapshot(&data, &mut |_| {}).unwrap_err();
-            assert!(err.contains(reason), "{err}");
+            decode_snapshot(&data, &mut |_| {}).unwrap_err()
         };
         let mut wrong_format = body.to_vec();
         wrong_format[0] ^= 1;
-        reject(wrong_format, "format");
+        assert!(matches!(
+            reject(wrong_format),
+            Error::Format {
+                issue: FormatIssue::Magic,
+                offset: 0
+            }
+        ));
         let mut zero = body.to_vec();
         zero[8..16].fill(0);
-        reject(zero, "generation");
+        assert!(matches!(
+            reject(zero),
+            Error::Format {
+                issue: FormatIssue::Generation,
+                offset: 8
+            }
+        ));
         let mut wrong_root = body.to_vec();
         wrong_root[20] ^= 1;
-        reject(wrong_root, "CSR recovery");
-        reject(body[..body.len() - 1].to_vec(), "CSR recovery");
         let mut trailing = body.to_vec();
         trailing.push(0);
-        reject(trailing, "CSR recovery");
+        let cause = |data| {
+            let error = reject(data);
+            assert!(
+                matches!(error, Error::Codec {op: StoreOp::Recover{offset}, ..} if offset == 24 + index.root.len())
+            );
+            error
+                .source()
+                .unwrap()
+                .downcast_ref::<CodecError>()
+                .unwrap()
+                .clone()
+        };
+        assert!(matches!(
+            cause(wrong_root),
+            CodecError::StoreIdMismatch { .. }
+        ));
+        assert_eq!(
+            cause(body[..body.len() - 1].to_vec()),
+            CodecError::Truncated
+        );
+        assert_eq!(cause(trailing), CodecError::TrailingBytes);
 
         let duplicate = index.documents().unwrap().remove("docs/a.md").unwrap();
         index.store.insert(duplicate, Provenance::Observed).unwrap();
-        assert!(index.validate().unwrap_err().message.contains("unindexed"));
+        assert!(matches!(
+            index.validate(),
+            Err(Inconsistent(Invariant::UnindexedDocument))
+        ));
         let bytes = index.snapshot(&mut |_| {}).unwrap();
         let err = decode_snapshot(&bytes, &mut |_| {}).unwrap_err();
-        assert!(err.contains("duplicate document path"), "{err}");
+        assert!(matches!(
+            err,
+            Error::Document {
+                issue: DocumentIssue::DuplicatePath,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1184,12 +1239,8 @@ mod tests {
             .update_payload(id, doc, Provenance::Observed)
             .unwrap();
         let error = index.validate().unwrap_err();
-        assert_eq!(error.code, CORRUPT_STATE);
         assert!(
-            error.message.contains("docs/a.md")
-                && error.message.contains("link[0]")
-                && error.message.contains("outside/x.md"),
-            "{error}"
+            matches!(error, Error::Document { ref path, issue:DocumentIssue::LinkPath { index:0 } } if path == "docs/a.md")
         );
 
         let relation = Query::new(&index.store)
@@ -1199,11 +1250,11 @@ mod tests {
             .unwrap();
         index.directory.get_mut("docs/a.md").unwrap().object_id = relation;
         let error = index.documents().unwrap_err();
-        assert_eq!(error.code, CORRUPT_STATE);
-        assert!(error.message.starts_with(&format!(
-            "directory docs/a.md (object {}): payload read failed: ",
-            relation.as_raw()
-        )));
+        assert!(matches!(error, Error::Store {op:StoreOp::Document(id), ..} if id == relation));
+        assert_eq!(
+            error.source().unwrap().downcast_ref::<MerosError>(),
+            Some(&MerosError::NotADataObject(relation))
+        );
     }
 
     #[test]
@@ -1222,13 +1273,10 @@ mod tests {
                 .get_mut("docs/a.md")
                 .unwrap()
                 .previous_object_id = id;
-            assert!(
-                index
-                    .validate()
-                    .unwrap_err()
-                    .message
-                    .contains("tombstone object id")
-            );
+            assert!(matches!(
+                index.validate(),
+                Err(Inconsistent(Invariant::TombstoneId))
+            ));
         }
     }
 
@@ -1254,7 +1302,13 @@ mod tests {
             schema.register(&mut index.store).unwrap();
             let bytes = index.snapshot(&mut |_| {}).unwrap();
             let error = decode_snapshot(&bytes, &mut |_| {}).unwrap_err();
-            assert!(error.contains("links_to schema"), "{error}");
+            assert!(matches!(
+                error,
+                Error::Relation {
+                    op: StoreOp::Validate,
+                    ..
+                } | Inconsistent(Invariant::LinkSchema)
+            ));
         }
     }
 
@@ -1280,7 +1334,10 @@ mod tests {
             .unwrap();
         let bytes = index.snapshot(&mut |_| {}).unwrap();
         let error = decode_snapshot(&bytes, &mut |_| {}).unwrap_err();
-        assert!(error.contains("provenance"), "{error}");
+        assert!(matches!(
+            error.source().unwrap().downcast_ref::<ReconcileError>(),
+            Some(ReconcileError::ProvenanceMismatch(_))
+        ));
     }
 
     #[test]
@@ -1301,20 +1358,29 @@ mod tests {
         let err = index
             .apply_scan(Path::new("."), unsorted, &UpdateOptions::default())
             .unwrap_err();
-        assert!(err.message.contains("duplicate document path"));
+        assert!(
+            matches!(err, Error::Document {issue:DocumentIssue::DuplicatePath, ref path} if path == "docs/b.md")
+        );
         assert_eq!(initial, index.snapshot(&mut |_| {}).unwrap());
-        for links in [
-            vec!["outside/x.md"],
-            vec!["docs/b.md", "docs/b.md"],
-            vec!["docs/b.md", "docs/a.md"],
+        for (links, expected) in [
+            (vec!["outside/x.md"], DocumentIssue::LinkPath { index: 0 }),
+            (
+                vec!["docs/b.md", "docs/b.md"],
+                DocumentIssue::LinkOrder { index: 1 },
+            ),
+            (
+                vec!["docs/b.md", "docs/a.md"],
+                DocumentIssue::LinkOrder { index: 1 },
+            ),
         ] {
             let mut invalid = docs.clone();
             invalid[0].links = links.into_iter().map(str::to_owned).collect();
             let err = index
                 .apply_scan(Path::new("."), invalid, &UpdateOptions::default())
                 .unwrap_err();
-            assert_eq!(err.code, CORRUPT_STATE);
-            assert!(err.message.contains("link["));
+            assert!(
+                matches!(err, Error::Document { path, issue } if issue == expected && path == "docs/a.md")
+            );
             assert_eq!(initial, index.snapshot(&mut |_| {}).unwrap());
         }
     }
@@ -1333,8 +1399,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(index.backlinks("docs/a.md").unwrap(), ["docs/b.md"]);
-        assert_eq!(index.links().unwrap_err().code, CORRUPT_STATE);
-        assert!(index.validate().unwrap_err().message.contains("duplicate"));
+        for err in [index.links().unwrap_err(), index.validate().unwrap_err()] {
+            assert!(
+                matches!(err, Inconsistent(Invariant::UnexpectedLink { source, target }) if (source,target) == (a,b))
+            );
+        }
         index.store.remove(duplicate.object_id()).unwrap();
         let relation = Query::new(&index.store)
             .involving_role(SCHEMA_LINKS_TO, "source", a)
@@ -1343,11 +1412,67 @@ mod tests {
             .unwrap();
         index.store.remove(relation).unwrap();
         assert!(
-            index
-                .validate()
-                .unwrap_err()
-                .message
-                .contains("missing links_to")
+            matches!(index.validate(), Err(Inconsistent(Invariant::MissingLink { source, target })) if (source,target) == (a,b))
         );
+    }
+
+    #[test]
+    fn a_failed_sync_after_rename_retains_the_visible_generation() {
+        let dir = std::env::temp_dir().join(format!("evidence-sync-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let state = dir.join("state");
+        let visible = dir.join("visible");
+        let index = fixture();
+        let error = index
+            .publish(&state, Source::Fresh, &mut |stage| {
+                if stage == "publish" {
+                    fs::rename(&state, &visible).unwrap();
+                }
+            })
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::StateIo {
+                op: StateOp::SyncDirectory { generation: 1 },
+                cleanup: None,
+                ..
+            }
+        ));
+        assert_eq!(
+            recover_state_dir(&visible).unwrap().directory(),
+            index.directory()
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_temp_cleanup_does_not_replace_rotation_failure() {
+        let dir = std::env::temp_dir().join(format!("evidence-cleanup-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let index = fixture();
+        index.save_state_dir(&dir).unwrap();
+        fs::create_dir(dir.join(BACKUP)).unwrap();
+        let error = index
+            .publish(&dir, Source::Primary, &mut |stage| {
+                if stage == "write_sync" {
+                    let temp = dir.join(format!("{SNAPSHOT}.tmp.{}.0", std::process::id()));
+                    fs::remove_file(&temp).unwrap();
+                    fs::create_dir(temp).unwrap();
+                }
+            })
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::StateIo {
+                op: StateOp::Rotate,
+                cleanup: Some(_),
+                ..
+            }
+        ));
+        assert_eq!(
+            recover_state_dir(&dir).unwrap().directory(),
+            index.directory()
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 }
