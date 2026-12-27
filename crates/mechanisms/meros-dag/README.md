@@ -1,33 +1,85 @@
 # meros-dag
 
-Which task should appear first when several tasks are ready? `meros-dag` puts prerequisites before the tasks that need them. At every step it takes the smallest ready key, so editing a list and rebuilding it from scratch give the same order. A circular dependency is rejected: this is a **directed acyclic graph** (DAG).
+Order tasks by their prerequisites, preview a change, and find the edges that form a cycle. At each step `Dag` chooses the smallest ready key. Editing a graph and rebuilding it from the same final dependencies give the same order.
 
-This crate has no dependencies. To use the development version from a local Meros checkout, run `cargo add --path ../meros/crates/mechanisms/meros-dag` from a sibling Rust project. Applications using the same checkout of [meros](../../../README.md) can import `meros::dag::Dag`. Stored Meros relations may contain cycles.
+## Add it to a Rust project
 
-Starting with 0.1.1, `meros-dag` builds with `no_std` by default. It uses `alloc` for graph storage and `Arc` to share a state token between the graph and its plans. The final executable must provide an allocator, and the target must support pointer-width atomics.
+```sh
+cargo add meros-dag@0.2.0
+```
 
-## Try an edit before applying it
+Import `meros_dag::{Dag, DagError}`. Applications using [meros 0.5](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/README.md) can import the same types from `meros::dag`. Use a separate DAG for dependencies that must be acyclic. Ordinary Meros relations can contain cycles.
 
-Use three numbers to see the tie-break clearly. Task 2 initially needs task 1. Task 3 is independent. Reverse the first dependency: 2 is now ready alongside 3, and completing 2 makes 1 ready. The order becomes **2, 1, 3**. Paste this into a Rust test or the body of `main` and run it with Cargo; the assertions check the order.
+## Review a task change
+
+A reviewer needs verification to finish before handoff. An agent suggests making preparation wait for review. But review already depends on preparation. Which tasks should the reviewer inspect?
+
+Run the [example](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/mechanisms/meros-dag/examples/task_dependencies.rs) from the Meros repository root or from the unpacked `meros-dag-0.2.0` crate. It uses four public task names and edits only an in-memory graph.
+
+```sh
+cargo run --locked -p meros-dag --example task_dependencies
+```
+
+```text
+Before   prepare, review, handoff, verify
+Blocked  handoff
+Cycle    prepare -> review -> prepare
+Add      verify -> handoff
+After    prepare, review, verify, handoff
+```
+
+The loop explains why the first proposal fails. Changing `handoff` alone cannot break it. The example discards the rejected proposal and models the reviewer's decision to add a single prerequisite to the original graph.
+
+| Input | Meaning |
+| --- | --- |
+| `Dag::build` row `("handoff", ["review"])` | Handoff waits for review. Each node needs a unique key, including tasks with no dependencies. |
+| `plan` row `("handoff", ["review", "verify"])` | Replace all prerequisites of handoff. The last row for a task wins. An empty list clears its prerequisites. Omitted tasks keep theirs. |
+| `plan_changes([], [("verify", "handoff")])` | Add one edge from prerequisite to dependent. Both endpoints must exist. Removing and adding back the same existing edge in one batch cancels out. |
+
+## Diagnose a rejection
+
+Match the error variant to decide what to do. In this graph task 1 is blocked downstream of the cycle between tasks 2 and 3.
 
 ```rust
-use meros_dag::Dag;
+use meros_dag::{Dag, DagError};
+
+let error = Dag::build([(1, [3]), (2, [3]), (3, [2])]).unwrap_err();
+let DagError::Cycle { unresolved, witness } = error else { panic!() };
+assert_eq!(unresolved, 1);
+assert_eq!(&*witness, &[2, 3, 2]);
+```
+
+- `unresolved` is the smallest blocked key. It may lie outside every cycle.
+- `witness` traces one directed loop. For each pair `[p, n]` in `witness.windows(2)`, task `n` declares `p` as a prerequisite. The smallest key on the loop appears at both ends. A self-loop gives `[k, k]`.
+- To select a loop deterministically, the algorithm follows the smallest blocked prerequisite from `unresolved` until a key repeats. It returns the loop in edge direction. Both planning methods and a full rebuild give the same witness for the same final graph.
+- `Missing` identifies an absent prerequisite, `DuplicateEdge` a repeated dependency, and `MissingEdge` an attempted removal of a nonexistent edge. All three carry `node` and `prerequisite`.
+
+`DagError` omits application keys from both `Display` and `Debug`. Check authorization before showing the keys stored in its fields.
+
+## Apply a reviewed plan
+
+Planning leaves the graph untouched. Inspect `added()` and `removed()` before accepting a proposal. Both return pairs in edge direction. In this example, reverse a dependency in one batch.
+
+```rust
+use meros_dag::{Dag, DagError};
 
 let mut graph = Dag::build([(1, vec![]), (2, vec![1]), (3, vec![])]).unwrap();
 let change = graph.plan_changes([(1, 2)], [(2, 1)]).unwrap();
+assert_eq!(change.removed(), &[(1, 2)]);
+assert_eq!(change.added(), &[(2, 1)]);
 assert_eq!(graph.order(), &[1, 2, 3]);
 graph.apply(&change).unwrap();
 assert_eq!(graph.order(), &[2, 1, 3]);
-assert!(graph.plan([(2, [1])]).is_err());
+assert_eq!(graph.apply(&change), Err(DagError::StalePlan));
 ```
 
-- `build` takes `(node, prerequisites)` rows with unique node keys. For edits, `plan` takes complete rows for existing nodes. The last row for each node wins. Omit a node to leave it alone; give it an empty list to clear its prerequisites.
-- `plan_changes` takes exact removals and additions as `(prerequisite, dependent)` pairs. Both endpoints must exist. Removing and adding back the same existing edge cancels out. The last assertion above asks 2 to wait for 1 while 1 already waits for 2, so the proposal fails.
-- `apply` checks the plan's original graph state before making any change. A rejected operation or an accepted empty edit leaves current plans usable. Changing an edge or inserting or removing a leaf invalidates every previous plan, including empty plans. Reversing the change or rebuilding identical rows still requires fresh plans.
+A plan belongs to one graph state. A rejection or a successful empty edit preserves outstanding plans. Any effective edit invalidates them, even if the order stays the same. Rebuilding identical rows also requires a new plan.
+
+For a persistent task manager, keep approval, authorization, completion checks and revision checks in the application. Commit the approved change against the reviewed revision. After confirmation, apply the plan to the original in-memory graph. If it is stale, reload the committed state. If the write outcome is unknown, check its receipt before considering another write. A graph rejection cannot undo an external write.
 
 ## Order a selection
 
-Suppose task 2 depends on 4 and task 3 is independent. To keep the relative order of a larger graph, filter its order or use each selected key's `position`. Dropping 4 and its edges before sorting would make 2 ready immediately.
+Task 2 depends on 4 and task 3 is independent. Filtering the full order preserves the effect of 4. Rebuilding just the selected nodes without that edge makes 2 ready immediately.
 
 ```rust
 use meros_dag::Dag;
@@ -40,27 +92,16 @@ let subset = Dag::build([(2, []), (3, [])]).unwrap();
 assert_eq!(subset.order(), &[2, 3]);
 ```
 
-Check unknown IDs before filtering. The graph orders dependencies. Your application checks completion, authorization and the source revision, and handles durable writes and retries. A graph rejection cannot undo an external write.
+Check unknown keys with `position` before filtering. A task's position describes its order among dependencies. The application decides whether anyone may start it.
 
-## Interpreting results and costs
+## Storage and costs
 
-Suppose task 1 waits for task 3, and tasks 2 and 3 wait for each other. Changing task 1 alone cannot break the cycle.
+The library has no dependencies. It uses `no_std` with `alloc` and requires an allocator and pointer-width atomics for the shared graph state token.
 
-```rust
-use meros_dag::{Dag, DagError};
+- Only cycle rejection allocates temporary witness storage proportional to the number of blocked nodes.
+- `plan_changes` avoids comparing a full declaration. General repairs visit affected descendants. Replacing a full row can be cheaper when clearing many dependencies. `reordered()` bounds the replaced interval and may include unchanged positions.
+- In an ascending order, leaf insertion can locate its position by binary search. Insertion and removal can still shift and reindex a suffix. Sorted successor vectors can also shift.
 
-let error = Dag::build([(1, [3]), (2, [3]), (3, [2])]).unwrap_err();
-let DagError::Cycle { unresolved, witness } = error else { panic!() };
-assert_eq!(unresolved, 1);
-assert_eq!(&*witness, &[2, 3, 2]);
-```
+From the Meros repository root, run `cargo xtask smoke dag-edits` for the independent ordering checks and `cargo xtask bench topology` for the [comparison](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/engineering/performance-matrix.md#dag-topology). From the unpacked crate, run `cargo test --locked`.
 
-`unresolved` is the least blocked key. Each adjacent pair in `witness` identifies a prerequisite and its dependent. The witness starts and ends with the least key on one cycle. A self-loop gives `[k, k]`. To choose a cycle deterministically, follow the least blocked prerequisite from `unresolved` until a key repeats, then report the loop in edge direction. Rebuilding and proposing the same final graph give the same witness. The diagnostic uses temporary storage proportional to the number of blocked nodes only when a cycle is rejected. Display and Debug omit keys. Check authorization before sharing them.
-
-- `reordered()` bounds the replaced interval and may include unchanged positions. Sorted successor vectors can shift on insert or removal.
-- Leaf insertion uses binary search when the order is ascending. For other orders a new maximum goes last, and smaller keys may require a linear search after the last prerequisite. Insertion and removal can still shift and reindex a suffix. When the resulting order is ascending, one traversal of the affected map entries updates their positions.
-- `plan_changes` avoids comparing a full declaration. General repairs visit affected descendants and merge them with surviving ranks. Full replacement can be cheaper when clearing an entire star. See the [comparison](../../../docs/engineering/performance-matrix.md#dag-topology).
-
-Use `cargo xtask bench topology` from the repository root to compare the full and incremental paths. Conformance tests compare edits with an independent reconstruction and check that rejected edits leave the graph unchanged.
-
-**Meros DAG utility 1.0** · `dag.ordered` · [Package metadata](Cargo.toml) · [Public API](src/lib.rs) · [Changelog](CHANGELOG.md). This utility is outside the frozen Core contract.
+**Meros DAG utility 1.0** · `dag.ordered` · [API](https://docs.rs/meros-dag/0.2.0/meros_dag/) · [Changelog](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/mechanisms/meros-dag/CHANGELOG.md). This utility is outside the frozen Core contract.
