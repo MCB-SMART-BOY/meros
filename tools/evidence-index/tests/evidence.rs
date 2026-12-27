@@ -1139,13 +1139,27 @@ fn direct_dependencies_stay_on_the_checkout_facade_and_delivery_boundary() {
     );
 
     let lock = fs::read_to_string(manifest_dir.join("Cargo.lock")).unwrap();
-    for name in ["meros", "libmeros", "meros-proto", "meros-graph"] {
-        let package = lock
+    let locked = |name: &str| {
+        let key = format!("name = {name:?}");
+        let mut packages = lock
             .split("[[package]]")
-            .find(|p| p.lines().any(|line| line == format!("name = {name:?}")))
-            .expect("local dependency must be locked");
-        assert!(!package.lines().any(|line| line.starts_with("source = ")));
+            .filter(|p| p.lines().any(|line| line == key));
+        let entry = packages.next().unwrap_or_else(|| panic!("missing {name}"));
+        assert!(packages.next().is_none(), "multiple {name} entries");
+        entry
+    };
+    for name in ["meros", "meros-dag", "meros-proto", "meros-graph"] {
+        assert!(
+            !locked(name)
+                .lines()
+                .any(|line| line.starts_with("source = "))
+        );
     }
+    // An unpacked Meros source archive has no sibling libmeros checkout.
+    let library = locked("libmeros");
+    let crates_io = r#"source = "registry+https://github.com/rust-lang/crates.io-index""#;
+    assert!(library.lines().any(|line| line == crates_io));
+    assert!(library.lines().any(|line| line.starts_with("checksum = ")));
     assert!(!lock.contains("mcbtodo"));
 
     let root_toml = fs::read_to_string(manifest_dir.join("../../Cargo.toml")).unwrap();
