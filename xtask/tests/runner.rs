@@ -239,6 +239,7 @@ fn repository_manifest_validates() {
         "test-workspace",
         "example-keyed",
         "example-handoff",
+        "example-review",
         "example-recover",
         "fmt-proto",
         "lint-proto",

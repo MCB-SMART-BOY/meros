@@ -18,6 +18,7 @@ fn local_replay_is_independent_and_never_publishes() {
         "model-contracts:",
         "example-keyed:",
         "example-handoff:",
+        "example-review:",
         "example-recover:",
     ] {
         assert_eq!(plan.matches(item).count(), 1, "{plan}");
