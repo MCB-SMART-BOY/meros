@@ -1,6 +1,6 @@
 {
   "reviewed": {
-    "crates/meros-core/tests/codec.rs": "53c7a69e72dcb5332671c7881ff908007257e5022d94ada8e5a46ed8690c4753",
+    "crates/meros-core/tests/codec.rs": "4d834c0c25d2d2db4b38618a242d58e023e4b5d80f12e9bc6a603efe0241451b",
     "crates/meros-core/tests/read_consistency.rs": "c3e985490aa63dfe7e79cf1e2e3e6c8035b1bfda8eb02461bfda2ae96ae2a577"
   },
   "assignments": {

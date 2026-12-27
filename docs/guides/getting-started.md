@@ -281,7 +281,7 @@ cargo run --locked -p meros-core --example tour
 ── 6 严格阻断删除
    删除被阻断，阻断者（id 升序）：[ObjectId(13), ObjectId(14)]
 ── 7 事务原子性
-   提交路径与回滚路径都验证通过（失败事务零痕迹）
+   一条指派只能包含一项任务。这次导入包含 2 项，已整笔回滚。
 ── 8 时点快照
    快照锚定于 revision 25；拥有值在变更后保持稳定
 ── 9 动态 Scope
