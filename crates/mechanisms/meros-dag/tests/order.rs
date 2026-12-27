@@ -3,7 +3,7 @@
 use meros_dag::{Dag, DagError};
 type Row = (usize, Vec<usize>);
 
-fn oracle(rows: &[Row]) -> Result<Vec<usize>, DagError<usize>> {
+fn oracle(rows: &[Row]) -> Result<Vec<usize>, usize> {
     let mut done = vec![false; rows.len()];
     let mut order = Vec::new();
     while order.len() < rows.len() {
@@ -13,12 +13,44 @@ fn oracle(rows: &[Row]) -> Result<Vec<usize>, DagError<usize>> {
             .map(|&(k, _)| k)
             .min();
         let Some(id) = next else {
-            return Err(DagError::Cycle(done.iter().position(|&x| !x).unwrap()));
+            return Err(done.iter().position(|&x| !x).unwrap());
         };
         done[id] = true;
         order.push(id);
     }
     Ok(order)
+}
+
+fn cycle(unresolved: usize, witness: &[usize]) -> DagError<usize> {
+    DagError::Cycle {
+        unresolved,
+        witness: witness.into(),
+    }
+}
+
+// Check the actual edges in the input rows without computing a second witness.
+fn check_cycle(rows: &[Row], expected: usize, error: &DagError<usize>) {
+    let DagError::Cycle {
+        unresolved,
+        witness,
+    } = error
+    else {
+        panic!("unexpected rejection: {error:?}");
+    };
+    assert_eq!(*unresolved, expected);
+    assert!(witness.len() >= 2);
+    assert_eq!(witness.first(), witness.last());
+    assert_eq!(witness.first(), witness.iter().min());
+    let mut seen = vec![false; rows.len()];
+    for edge in witness.windows(2) {
+        let (from, to) = (edge[0], edge[1]);
+        assert!(!seen[from]);
+        seen[from] = true;
+        assert!(
+            rows.iter()
+                .any(|(k, deps)| *k == to && deps.contains(&from))
+        );
+    }
 }
 
 fn check(dag: &Dag<usize>, rows: &[Row]) {
@@ -87,7 +119,13 @@ fn step(graph: &mut Dag<usize>, old: &[Row], candidate: &[Row]) -> bool {
             assert_eq!(graph, &Dag::build(candidate.to_vec()).unwrap());
             true
         }
-        Err(e) => {
+        Err(unresolved) => {
+            let reversed = candidate
+                .iter()
+                .rev()
+                .map(|(k, v)| (*k, v.iter().rev().copied()));
+            let e = Dag::build(reversed).unwrap_err();
+            check_cycle(candidate, unresolved, &e);
             assert_eq!(r.unwrap_err(), e);
             assert_eq!(exact.unwrap_err(), e);
             assert_eq!(graph, &by_row);
@@ -116,8 +154,8 @@ fn every_four_node_graph_and_every_edge_toggle() {
             })
             .collect();
         let built = Dag::build(rows.clone().into_iter().rev());
-        if let Err(e) = oracle(&rows) {
-            assert_eq!(built.unwrap_err(), e);
+        if let Err(unresolved) = oracle(&rows) {
+            check_cycle(&rows, unresolved, &built.unwrap_err());
             continue;
         }
         accepted += 1;
@@ -220,7 +258,7 @@ fn reverting_an_edge_without_reordering_never_revives_old_plans() {
     assert!(!graph.try_remove_leaf(9));
     assert_eq!(
         graph.plan_changes([], [(0, 1), (1, 0)]).unwrap_err(),
-        DagError::Cycle(0)
+        cycle(0, &[0, 1, 0])
     );
     assert_eq!(graph, fresh());
     graph.apply(&current).unwrap();
@@ -329,13 +367,12 @@ fn validation_and_order_are_independent_of_input_position() {
             prerequisite: 2
         }
     );
-    // 0 is downstream of the 2,3 cycle. Both build and edits report the
-    // smallest unresolved key, not an arbitrary DFS witness.
+    // 0 is blocked by the cycle but cannot be used to repair it.
     let mut graph = Dag::build([(2, vec![]), (1, vec![]), (0, vec![3]), (3, vec![2])]).unwrap();
     assert_eq!(graph.order(), [1, 2, 3, 0]);
     assert_eq!(
         graph.plan_changes([], [(3, 2)]).unwrap_err(),
-        DagError::Cycle(0)
+        cycle(0, &[2, 3, 2])
     );
     let old = graph.order().to_vec();
     assert!(!graph.try_insert_leaf(4, [2, 2]));
@@ -417,5 +454,71 @@ fn leaf_edits_reuse_key_order_when_locating_and_reindexing() {
             insert < 512 && remove < 512,
             "insert {insert}, remove {remove}"
         );
+    }
+}
+
+#[test]
+fn cycles_blocking_the_same_smallest_key_are_distinguishable() {
+    let first = Dag::build([(1, [3]), (2, [3]), (3, [2])]).unwrap_err();
+    let second = Dag::build([(1, [3]), (2, [3]), (3, [3])]).unwrap_err();
+    assert_eq!(first, cycle(1, &[2, 3, 2]));
+    assert_eq!(second, cycle(1, &[3, 3]));
+}
+
+#[test]
+fn witness_uses_final_edges_and_follows_their_direction() {
+    // Remove 2 -> 4, then add 4 -> 2 and 3 -> 4. The old 2 -> 4 would
+    // supply a spurious shortcut. 5 -> 2 closes a second real cycle.
+    let mut rows = [vec![3], vec![], vec![2], vec![2], vec![2]];
+    let build = |rows: &[Vec<usize>]| {
+        Dag::build(
+            rows.iter()
+                .enumerate()
+                .map(|(i, v)| (i + 1, v.iter().copied())),
+        )
+    };
+    let graph = build(&rows).unwrap();
+    let expected = cycle(1, &[2, 3, 4, 2]);
+    assert_eq!(
+        graph
+            .plan_changes([(2, 4)], [(5, 2), (3, 4), (4, 2)])
+            .unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        graph.plan([(4, vec![3]), (2, vec![5, 4])]).unwrap_err(),
+        expected
+    );
+    rows[1] = vec![4, 5];
+    rows[3] = vec![3];
+    assert_eq!(build(&rows).unwrap_err(), expected);
+}
+
+#[test]
+fn deep_cycles_and_blocked_tails_use_bounded_stack() {
+    const N: usize = 32_768;
+    let graph = Dag::build((0..N).map(|i| (i, (i + 1 < N).then_some(i + 1)))).unwrap();
+    let long = graph.plan_changes([], [(0, N - 1)]).unwrap_err();
+    let DagError::Cycle { witness, .. } = long else {
+        panic!()
+    };
+    assert!(
+        witness
+            .iter()
+            .copied()
+            .eq([0].into_iter().chain((0..N).rev()))
+    );
+    assert_eq!(
+        graph.plan_changes([], [(N - 2, N - 1)]).unwrap_err(),
+        cycle(0, &[N - 2, N - 1, N - 2])
+    );
+}
+
+#[test]
+fn display_keeps_application_keys_private() {
+    let cycle = Dag::build([("private", ["private"])]).unwrap_err();
+    let missing = Dag::build([("private", ["private-dependency"])]).unwrap_err();
+    for error in [cycle, missing] {
+        assert!(!error.to_string().contains("private"));
     }
 }

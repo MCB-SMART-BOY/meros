@@ -12,13 +12,15 @@
 extern crate alloc;
 
 use alloc::{
+    boxed::Box,
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
     vec::Vec,
 };
 use core::{fmt, ops::Range};
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+/// Graph keys are available for local diagnosis. Display omits them.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DagError<K> {
     DuplicateNode(K),
     UnknownNode(K),
@@ -34,17 +36,62 @@ pub enum DagError<K> {
         node: K,
         prerequisite: K,
     },
-    /// Smallest unresolved key, which may be downstream of the cycle.
-    Cycle(K),
+    Cycle {
+        /// Smallest unresolved key, possibly downstream of the cycle.
+        unresolved: K,
+        /// One deterministic simple cycle in the proposed graph. Consecutive
+        /// keys run from prerequisite to dependent. The least key on this
+        /// cycle occurs at both ends, including for a self-loop `[k, k]`.
+        witness: Box<[K]>,
+    },
     StalePlan,
 }
 
-impl<K: fmt::Debug> fmt::Display for DagError<K> {
+impl<K> fmt::Display for DagError<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        f.write_str(match self {
+            Self::DuplicateNode(_) => "duplicate node",
+            Self::UnknownNode(_) => "unknown node",
+            Self::Missing { .. } => "missing prerequisite",
+            Self::DuplicateEdge { .. } => "duplicate dependency",
+            Self::MissingEdge { .. } => "dependency to remove does not exist",
+            Self::Cycle { .. } => "dependency cycle",
+            Self::StalePlan => "plan belongs to a different graph state",
+        })
     }
 }
 impl<K: fmt::Debug> core::error::Error for DagError<K> {}
+
+// Only after rejection, use the edges leaving unresolved nodes. Their targets
+// are also unresolved, and each has at least one unresolved prerequisite.
+#[cold]
+fn cycle<K: Copy + Ord>(edges: impl Iterator<Item = (K, K)>) -> DagError<K> {
+    let mut predecessor = BTreeMap::new();
+    for (from, to) in edges {
+        let prior = predecessor.entry(to).or_insert(from);
+        *prior = (*prior).min(from);
+    }
+    let unresolved = *predecessor.first_key_value().unwrap().0;
+
+    // Following the least blocked prerequisite must revisit a key. Remove
+    // entries as we go so no recursion or second visited index is needed.
+    let mut walk = Vec::new();
+    let mut key = unresolved;
+    while let Some(previous) = predecessor.remove(&key) {
+        walk.push(key);
+        key = previous;
+    }
+    let start = walk.iter().position(|&k| k == key).unwrap();
+    walk.drain(..start);
+    walk.reverse();
+    let (pivot, _) = walk.iter().enumerate().min_by_key(|&(_, k)| k).unwrap();
+    walk.rotate_left(pivot);
+    walk.push(walk[0]);
+    DagError::Cycle {
+        unresolved,
+        witness: walk.into_boxed_slice(),
+    }
+}
 
 /// Algorithmic work excluding map lookups, sorting, and vector shifts.
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
@@ -179,8 +226,10 @@ impl<K: Copy + Ord> Dag<K> {
                 }
             }
             if order.len() != nodes.len() {
-                let (&id, _) = nodes.iter().find(|(_, n)| counts[n.rank] > 0).unwrap();
-                return Err(DagError::Cycle(id));
+                let blocked = nodes.iter().filter(|(_, n)| counts[n.rank] > 0);
+                return Err(cycle(blocked.flat_map(|(&from, n)| {
+                    n.outgoing.iter().map(move |&to| (from, to))
+                })));
             }
             for (rank, key) in order.iter().enumerate() {
                 nodes.get_mut(key).unwrap().rank = rank;

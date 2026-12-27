@@ -232,7 +232,7 @@ fn rebuild<T>(
 
 fn cycle(error: DagError<Id>) -> Id {
     match error {
-        DagError::Cycle(id) => id,
+        DagError::Cycle { unresolved, .. } => unresolved,
         other => panic!("unexpected rejection: {other:?}"),
     }
 }
