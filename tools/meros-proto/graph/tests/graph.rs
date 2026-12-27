@@ -1,4 +1,4 @@
-use meros_graph::{Delivery, GraphError, Kind, Profile, Record};
+use meros_graph::{Delivery, GraphError, Kind, Profile, Record, RecordError};
 
 const PROFILE: Profile = Profile {
     contract: "local/ref/1",
@@ -17,12 +17,18 @@ fn entry(id: &str) -> Record {
     }
 }
 
-fn link(target: &str) -> Record {
+fn relation<const N: usize>(bindings: [(&str, &str); N]) -> Record {
     Record::Relation {
         id: "r".into(),
         kind: "link".into(),
-        roles: [("target".into(), target.into())].into(),
+        roles: bindings
+            .map(|(key, value)| (key.into(), value.into()))
+            .into(),
     }
+}
+
+fn link(target: &str) -> Record {
+    relation([("target", target)])
 }
 
 #[test]
@@ -35,39 +41,60 @@ fn in_memory_graph_needs_no_parser() {
     assert!(selected.check(&PROFILE).is_ok());
 }
 
+fn at(record_index: usize, id: &str, reason: RecordError) -> GraphError {
+    GraphError::Record {
+        record_index,
+        id: id.into(),
+        reason,
+    }
+}
+
 #[test]
-fn check_reports_the_first_invalid_record_or_header() {
-    let mut data = Delivery::new(&PROFILE, vec![entry("a"), entry("a"), link("missing")]);
-    assert_eq!(
-        data.check(&PROFILE).err(),
-        Some(GraphError::DuplicateId("a"))
-    );
-    data.records[1] = entry("a.");
-    assert_eq!(data.check(&PROFILE).err(), Some(GraphError::InvalidId));
-    data.records[1] = entry("b");
-    assert_eq!(
-        data.check(&PROFILE).err(),
-        Some(GraphError::InvalidRole {
-            id: "r",
-            role: "target"
-        })
-    );
-    data.records[2] = Record::Named {
-        id: "x".into(),
-        kind: "entry".into(),
-        name: String::new(),
-    };
-    assert_eq!(
-        data.check(&PROFILE).err(),
-        Some(GraphError::InvalidRecord("x"))
-    );
+fn headers_and_all_ids_precede_the_first_broken_reference() {
+    let mut data = Delivery::new(&PROFILE, vec![link("a"), entry("b"), entry("b")]);
+    let reject = |data: &Delivery| data.check(&PROFILE).err().unwrap();
+    assert_eq!(reject(&data), at(2, "b", RecordError::DuplicateId));
+    data.records[2] = entry("bad.");
+    assert_eq!(reject(&data), GraphError::InvalidId { record_index: 2 });
+    data.records.swap(0, 2);
+    assert_eq!(reject(&data), GraphError::InvalidId { record_index: 0 });
     data.records.push(entry("c"));
-    assert_eq!(data.check(&PROFILE).err(), Some(GraphError::RecordLimit));
-    data.contract.clear();
     assert_eq!(
-        data.check(&PROFILE).err(),
-        Some(GraphError::UnknownWireOrContract)
+        reject(&data),
+        GraphError::RecordLimit {
+            actual: 4,
+            limit: 3
+        }
     );
+    data.contract.clear();
+    assert_eq!(reject(&data), GraphError::UnknownContract);
+    data.wire.clear();
+    assert_eq!(reject(&data), GraphError::UnknownWire);
+}
+
+#[test]
+fn record_failures_identify_the_field_without_copying_the_name() {
+    let named = |kind: &str, name: &str| Record::Named {
+        id: "x".into(),
+        kind: kind.into(),
+        name: name.into(),
+    };
+    for (row, expected) in [
+        (named("unknown", "private"), RecordError::UnknownKind),
+        (named("entry", ""), RecordError::EmptyName),
+        (named("link", "private"), RecordError::ExpectedRoles),
+        (
+            Record::Relation {
+                id: "x".into(),
+                kind: "entry".into(),
+                roles: Default::default(),
+            },
+            RecordError::ExpectedName,
+        ),
+    ] {
+        let data = Delivery::new(&PROFILE, vec![entry("a"), row]);
+        assert_eq!(data.check(&PROFILE).err(), Some(at(1, "x", expected)));
+    }
 }
 
 #[test]
@@ -124,22 +151,99 @@ fn selection_preserves_distinct_relation_instances_and_cycles() {
 }
 
 #[test]
-fn an_unselected_invalid_target_blocks_the_view() {
-    let source = Delivery::new(&PROFILE, vec![entry("a"), link("r")]);
+fn invalid_references_preserve_the_expected_kind_and_target_when_safe() {
+    let missing = |target| RecordError::MissingTarget {
+        role: "target",
+        target,
+        expected: "entry",
+    };
+    for (id, reason) in [
+        ("b", missing(Some("b".into()))),
+        ("invalid/target", missing(None)),
+        (
+            "r",
+            RecordError::WrongTargetKind {
+                role: "target",
+                target: "r".into(),
+                expected: "entry",
+                actual: Some("link".into()),
+            },
+        ),
+    ] {
+        let source = Delivery::new(&PROFILE, vec![entry("a"), link(id)]);
+        assert_eq!(source.check(&PROFILE).err(), Some(at(1, "r", reason)));
+    }
+}
+
+#[test]
+fn role_errors_distinguish_omissions_from_untrusted_keys() {
+    let unsafe_key = "x\n\u{1b}[0msecret/\u{2028}".repeat(200);
+    let reject = |row| {
+        Delivery::new(&PROFILE, vec![entry("a"), row])
+            .check(&PROFILE)
+            .err()
+            .unwrap()
+    };
+    let unknown = |role_index, role| at(1, "r", RecordError::UnknownRole { role_index, role });
     assert_eq!(
-        source.check(&PROFILE).err(),
-        Some(GraphError::InvalidRole {
-            id: "r",
-            role: "target"
-        })
+        reject(relation([])),
+        at(1, "r", RecordError::MissingRole { role: "target" })
     );
+    assert_eq!(
+        reject(relation([("other", "a")])),
+        unknown(0, Some("other".into()))
+    );
+    // Wrong cardinality is rejected before dereferencing the first role.
+    let err = reject(relation([("target", "absent"), (&unsafe_key, "a")]));
+    assert_eq!(err, unknown(1, None));
+    let message = err.to_string();
+    assert!(!message.contains("secret"));
+    assert!(!message.contains(char::is_control));
+    assert!(message.len() < 160);
+}
+
+#[test]
+fn a_repeated_profile_role_is_not_an_omitted_binding() {
+    let malformed = Profile {
+        kinds: &[(
+            "link",
+            Kind::Relation(&[("target", "link"), ("target", "link")]),
+        )],
+        ..PROFILE
+    };
+    let data = Delivery::new(&malformed, vec![link("r")]);
+    assert_eq!(
+        data.check(&malformed).err(),
+        Some(at(0, "r", RecordError::DuplicateProfileRole))
+    );
+}
+
+#[test]
+fn profile_labels_are_bounded_and_escaped_for_display() {
+    let role = "role\n\u{1b}\u{2028}名字名字名字名字名字名字名字名字名字名字";
+    let message = RecordError::MissingRole { role }.to_string();
+    assert!(!message.contains(char::is_control));
+    assert_eq!(message.lines().count(), 1);
+    assert!(!message.contains('\u{2028}'));
+    assert!(message.contains(r"role\n"));
+    assert!(!message.contains("名字名字名字名字名字"));
 }
 
 #[cfg(feature = "std")]
 #[test]
-fn host_errors_retain_the_local_id() {
-    let source = Delivery::new(&PROFILE, vec![entry("a"), entry("a")]);
-    let err = source.validate(&PROFILE).err().unwrap();
+fn host_error_keeps_the_owned_diagnostic_and_record_source_after_input_is_dropped() {
+    use std::error::Error;
+    let err = Delivery::new(&PROFILE, vec![entry("a"), entry("a")])
+        .validate(&PROFILE)
+        .err()
+        .unwrap();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
-    assert_eq!(err.to_string(), "duplicate local id a");
+    assert_eq!(
+        err.get_ref().unwrap().downcast_ref::<GraphError>(),
+        Some(&at(1, "a", RecordError::DuplicateId))
+    );
+    assert_eq!(
+        err.source().unwrap().downcast_ref::<RecordError>(),
+        Some(&RecordError::DuplicateId)
+    );
 }

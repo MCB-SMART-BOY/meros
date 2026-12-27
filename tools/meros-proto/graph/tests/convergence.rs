@@ -1,4 +1,4 @@
-use meros_graph::{Delivery, GraphError, Kind, Profile, Record};
+use meros_graph::{Delivery, GraphError, Kind, Profile, Record, RecordError};
 
 const REVIEWS: Profile = Profile {
     contract: "local/citations/1",
@@ -73,15 +73,16 @@ fn a_wrong_target_kind_outside_the_review_cycle_rejects_the_delivery() {
     let source = reviews("second");
     assert_eq!(
         source.check(&REVIEWS).err(),
-        Some(GraphError::InvalidRole {
-            id: "first",
-            role: "to"
+        Some(GraphError::Record {
+            record_index: 3,
+            id: "first".into(),
+            reason: RecordError::WrongTargetKind {
+                role: "to",
+                target: "second".into(),
+                expected: "page",
+                actual: Some("citation".into()),
+            },
         })
-    );
-    #[cfg(feature = "std")]
-    assert_eq!(
-        source.validate(&REVIEWS).err().unwrap().kind(),
-        std::io::ErrorKind::InvalidData
     );
 }
 

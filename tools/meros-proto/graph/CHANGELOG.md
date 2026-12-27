@@ -1,5 +1,11 @@
 # meros-graph
 
+## Unreleased (0.2.0)
+
+- Replace the borrowed `GraphError` with an owned diagnostic. Match `GraphError::Record` and its `RecordError` to locate the failing input and distinguish missing bindings, unresolved references and kind mismatches.
+- Preserve the original diagnostic in the host `InvalidData` error. With `serde`, encode structured reasons separately from the bounded human display.
+- Keep the delivery format, validation order and reference closure unchanged.
+
 ## 0.1.1
 
 - Reject duplicate role names during direct `serde` decoding, including repeated bindings to the same target. A decoder that has already merged duplicate keys cannot report them to the graph.
