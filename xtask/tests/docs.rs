@@ -60,13 +60,23 @@ fn source_walk_excludes_only_generated_and_private_state() {
 
 #[test]
 fn readmes_use_the_citation_program_tested_by_rustdoc() {
-    let example = include_str!("../../crates/meros/examples/links.rs");
-    for (name, text) in [
-        ("project", include_str!("../../README.md")),
-        ("crate", include_str!("../../crates/meros/README.md")),
-    ] {
-        let (_, rest) = text.split_once("```rust\n").expect("first Rust example");
-        let (program, _) = rest.split_once("\n```").expect("closing fence");
-        assert_eq!(program, example.trim_end(), "{name} first example");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let example = fs::read_to_string(root.join("crates/meros/examples/links.rs")).unwrap();
+    for name in ["README.md", "crates/meros/README.md"] {
+        let text = fs::read_to_string(root.join(name)).unwrap();
+        let mut lines = text.lines();
+        assert!(
+            lines.any(|line| line == "```rust"),
+            "{name} first Rust fence"
+        );
+        for (index, expected) in example.lines().enumerate() {
+            assert_eq!(
+                lines.next(),
+                Some(expected),
+                "{name} first example line {}",
+                index + 1
+            );
+        }
+        assert_eq!(lines.next(), Some("```"), "{name} first example end");
     }
 }
