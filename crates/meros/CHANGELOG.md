@@ -73,7 +73,7 @@
 - Add contextual error helpers in `meros::error`: `ContextualError<E>`, lazy/eager `ResultContext`, and `MerosContextError` / `CodecContextError` aliases without changing Core error types.
 - Add `meros::relations::replace_relations_involving`, a transactional remove+insert relation replacement helper (relation identity is not preserved).
 - Export the new facade helpers from `meros::prelude` and add `examples/facade_helpers.rs`.
-- The examples and [evidence-index](../../tools/evidence-index/README.md) use this checkout. The published `0.2.0` exposes the `meros_core::*` re-export and predates these helpers.
+- The examples and [evidence-index](https://github.com/MCB-SMART-BOY/meros/blob/v0.3.0/tools/evidence-index/README.md) use the v0.3.0 checkout. The published `0.2.0` exposes the `meros_core::*` re-export and predates these helpers.
 
 ## 0.2.0
 

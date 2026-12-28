@@ -11,7 +11,7 @@
 ```sh
 work=$(mktemp -d) || exit 1
 mkdir -p "$work/demo/docs" "$work/demo/specs"
-printf '# A\n\n%s%s\n' '[说明]' '(b.md)' > "$work/demo/docs/a.md"
+printf '# A\n\n%s%s\n\n%s%s\n' '[说明]' '(b.md)' '[复查]' '(b.md)' > "$work/demo/docs/a.md"
 printf '# B\n' > "$work/demo/docs/b.md"
 
 cargo run --locked -q --manifest-path tools/evidence-index/Cargo.toml -- \
@@ -30,7 +30,7 @@ jq -c '{target:.backlinks_for,from:.backlinks,clean:.drift.clean}' "$work/answer
 {"target":"docs/b.md","from":["docs/a.md"],"clean":true}
 ```
 
-接下来删去 A 的引用，**先不更新索引**。带 `--root` 查询可以比较文件与索引。这里的管道只做显示。
+两处引用只得到一个来源页。接下来删去 A 的两处引用，**先不更新索引**。带 `--root` 查询可以比较文件与索引。这里的管道只做显示。
 
 ```sh
 set -o pipefail

@@ -44,7 +44,16 @@
 
 [索引模型](../tools/evidence-index/src/model.rs)把同一来源到同一目标的多次链接合并。适合列出改名时要修的页面，要单独评第二处请保留[引用实例](guides/citation-review.md)。如果希望导出后再选目标页，用[离线查询示例](../tools/evidence-index/README.md#handoff)。只需在内存里校验记录和引用时，可使用 [`meros-graph`](../tools/meros-proto/graph/README.md)。主机上的 JSON 读写可选用 [`meros-proto` 源码预览](../tools/meros-proto/README.md)。
 
-另一个例子是 [cargo-impact-map](../tools/cargo-impact-map/README.md#复现这次升级)。两次解析都得到 188 个包和 372 条依赖，仍然有四个直接依赖方改用了另一版 windows-sys。要索引仓库中的声明可看 [meros-repo-index](https://github.com/MCB-SMART-BOY/meros-repo-index)，比较文件集合看 [meros-collections](https://github.com/MCB-SMART-BOY/meros-collections)，由人组织任务和审核 Agent 提议看 [mcbtodo](https://github.com/MCB-SMART-BOY/mcbtodo)。它们独立发行，输入格式和人的审批规则由各自的应用说明。
+还有哪些工具适合手头的输入？
+
+| 手头的材料 | 用哪个工具 | 能验证什么 |
+| --- | --- | --- |
+| 两次 Cargo 解析的结果 | [cargo-impact-map](../tools/cargo-impact-map/README.md#复现这次升级) | 两次都是 188 个包、372 条依赖，四个直接依赖方却改用了另一版 `windows-sys` |
+| Rust 工作区的 `Cargo.toml` 和 `xtask/tasks.toml` | [meros-repo-index](https://github.com/MCB-SMART-BOY/meros-repo-index) | 哪个测试提到了这份规范，哪个检查会运行它 |
+| 文件收录清单 | [meros-collections](https://github.com/MCB-SMART-BOY/meros-collections) | 撤下一条收录记录后，哪些文件仍因其他用途保留 |
+| 人安排的任务与交给 Agent 的工作 | [mcbtodo](https://github.com/MCB-SMART-BOY/mcbtodo) | 哪些工作待处理、依赖谁、哪些决定还需要人作出 |
+
+后三项独立发行。输入格式、授权与提交范围查各应用的说明。
 
 <a id="维护与替换模块"></a>
 
