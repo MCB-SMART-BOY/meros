@@ -49,7 +49,7 @@
 | 手头的材料 | 用哪个工具 | 能验证什么 |
 | --- | --- | --- |
 | 两次 Cargo 解析的结果 | [cargo-impact-map](../tools/cargo-impact-map/README.md#复现这次升级) | 两次都是 188 个包、372 条依赖，四个直接依赖方却改用了另一版 `windows-sys` |
-| Rust 工作区的 `Cargo.toml` 和 `xtask/tasks.toml` | [meros-repo-index](https://github.com/MCB-SMART-BOY/meros-repo-index) | 哪个测试提到了这份规范，哪个检查会运行它 |
+| Rust 工作区的 `Cargo.toml` 和 `xtask/tasks.toml` | [meros-repo-index](https://github.com/MCB-SMART-BOY/meros-repo-index) | 哪个测试提到了这份规范，哪项检查声明选中了它 |
 | 文件收录清单 | [meros-collections](https://github.com/MCB-SMART-BOY/meros-collections) | 撤下一条收录记录后，哪些文件仍因其他用途保留 |
 | 人安排的任务与交给 Agent 的工作 | [mcbtodo](https://github.com/MCB-SMART-BOY/mcbtodo) | 哪些工作待处理、依赖谁、哪些决定还需要人作出 |
 

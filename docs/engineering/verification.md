@@ -238,7 +238,24 @@ Cargo 把一起构建和测试的一组包叫作工作区。[根工作区](../..
 
 ## 如何解读发布证据
 
-**验证开发改动**用 `cargo +stable xtask verify`，与 push 和 PR 的常规 CI 一致。只改图应用可先运行 `cargo +stable xtask run impact-dev`。本地验证五个库能否独立打包用 `cargo +stable xtask run package-check package-graph`。这些检查可以接受开发中的文档，不证明源码和已发包逐字相同。
+**验证开发改动**用 `cargo +stable xtask verify`，与 push 和 PR 的常规 CI 一致。只改图应用可先运行 `cargo +stable xtask run impact-dev`。本地成批验证五个库的打包结果用 `cargo +stable xtask run package-check package-graph`。这些检查可以接受开发中的文档，不证明源码和已发包逐字相同。
+
+**把门面样包带出工作区**时，还要核对包内的 `Cargo.lock`。`package-check` 用 Cargo 的临时注册表一起验证工作区成员。只改 README 也会改变归档摘要。若门面样包锁定本批重打的 `meros-dag` 和 `meros-conformance`，离开临时注册表后直接用 `--locked` 会与同版本已发包的校验值冲突。
+
+要用正式上游验证本地门面说明，在干净的源码根目录用 Bash 单独打包。前提是依赖版本已发布且能提供所需接口。下例将本地 `meros 0.5.0` 的样包与正式上游配对，在新目录里运行包内示例。
+
+```sh
+(
+  set -eu
+  tmp=$(mktemp -d)
+  cargo +stable package --locked -p meros --target-dir "$tmp/build"
+  tar -xzf "$tmp/build/package/meros-0.5.0.crate" -C "$tmp"
+  cd "$tmp/meros-0.5.0"
+  cargo +stable run --locked -q --example links
+)
+```
+
+本页配套的开发版示例输出与[首页](../../README.md#快速开始)相同。遇到校验值差异先查两边的来源、版本和真实归档，保留原锁，不要手工替换摘要。这个样包只用于本地验证。
 
 **回验 0.5.0 已发物**只在全新 `v0.5.0` 标签检出中运行。手动触发 CI 时也要选择该标签。`published-audit` 把 README 纳入源码对照，`impact-app` 在组装附件前核对正式图包。即使只改了图包说明，主线上的 `impact-app`、包含它的 `release-check` 与手动归档步骤也会拒绝。保留差异报告，回到对应标签复验。开发新版本时要先发布并核对相配的上游图包，不能把未发布的变更标为旧版本通过。
 
