@@ -5,7 +5,7 @@
     "crates/meros-core/tests/derivation_reference.rs": "6855c08a1b83275a7a6dff55075db0b5b8bc57e9642a5fc04265a2d01b583618",
     "crates/meros-core/tests/provenance.rs": "1378807273bfa21cb7b8532e9042bdf305e141ecc08601584e89f320f3fda4d5",
     "crates/meros-core/tests/snapshot_composition.rs": "c4c334f2ddd3318649111d3efb96f9bd3e9b6fb30e25751d1b1cd5ba3797ee64",
-    "specs/README.md": "b54adc42730d4e785539a6faff0c2b538476522be3c314fe726c940a4d82070b",
+    "specs/README.md": "b031a97c52a271e5633a17e941d45d72c403d0bde5475b8a758139c8dc1acfa2",
     "specs/codec-and-identity.md": "cbfa4b1be44399c762f5b94c165478eb03ade8cac1c6767e357d686679fbf29d",
     "specs/derivation/standard.md": "d8f904c18e869ac48d609633a87f47330dd0ad25389ae062d7e53ac835a4ec6c",
     "specs/object-model.md": "d22f57ce99c6f65bea02c7533e7271d872b244f186067b3ed03daeafe89a488e",

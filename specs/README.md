@@ -1,6 +1,10 @@
 # Meros Standards
 
-You create a task, get its ID, then undo the whole batch of changes. **Can the next task get that ID?** No. Undoing the batch (a *rollback*) removes the task, but the same store must never issue its ID again. See the [object model](object-model.md) for identity and the [Transaction standard](transaction/standard.md) for rollback.
+This index maps observable behavior to the rules an implementation must preserve. Start with the question your caller needs answered.
+
+- **Which citation received the review?** In the [first program](../crates/meros/examples/links.rs), two citations have the same endpoints. [Relation identity](relation-semantics.md) distinguishes the two instances. [Role constraints](schema/standard.md) restrict the review to a citation. The application still has to record which occurrence the reviewer chose.
+- **Can another process recover that choice?** The [handoff exercise](../docs/guides/citation-review.md) carries the selected instance and its endpoints. Local names, disclosure policy and the meaning of the selected subset belong to that application.
+- **Can the next task reuse an ID from a rolled-back batch?** No. Undoing the batch removes the task. The same Store must never issue that ID again. See the [object model](object-model.md) and the [Transaction standard](transaction/standard.md).
 
 If you want to try Meros first, follow the [getting-started guide (Chinese)](../docs/guides/getting-started.md). Use this index to find what callers must be able to observe, even when the code behind an operation changes.
 

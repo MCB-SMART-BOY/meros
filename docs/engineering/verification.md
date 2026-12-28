@@ -18,6 +18,8 @@ cargo xtask doctor
 
 文档检查还会逐字比较项目首页、门面包 README 的第一段 Rust 程序与 [links.rs](../../crates/meros/examples/links.rs)。该文件同时进入门面的 Rustdoc。改动后运行 `cargo +stable test --locked -p meros --doc`，在主线根目录运行 `cargo +stable run -q --locked -p meros --example links`，再用空目录按首页从 crates.io 试一次。`v0.5.0` 标签的 `links` 示例只查单次引用，读者复验新版教程请复制首页程序。
 
+修改[标准索引](../../specs/README.md)时，先核对八份冻结文件、规范条款和测试映射。仅更新导航也会改变输入摘要。复核后用 `sha256sum specs/README.md` 重算，逐项检查[登记表](../../tools/meros-audit/obligations.json)差异，运行 `cargo +stable xtask smoke verify-store-evidence`。摘要相符只证明输入未变，不能替代语义复核。
+
 `xtask docs` 本身不会运行示例。比如改了[任务示例](../../crates/meros/examples/readme_demo.rs)，再运行 `cargo run --locked -q -p meros --example readme_demo`，逐字核对引用的输出。要核对 Rust 源码注释生成的接口文档，运行 `cargo xtask run docs-build`，警告也会导致失败。
 
 **改了应用入口或升级了计算库。** 运行 `cargo test --locked -p meros --test shared_store`。这组[跨入口测试](../../crates/meros/tests/shared_store.rs)把 `libmeros::Store` 交给 `meros::Links`，保留同一对端点上的两条关系，核对按角色查询、失败后整笔回滚和重试时编号不复用。
@@ -204,7 +206,7 @@ Cargo 把一起构建和测试的一组包叫作工作区。[根工作区](../..
 | 目的 | 命令 | 范围 |
 | --- | --- | --- |
 | 改代码时快速检查相关行为 | `cargo xtask quick` | 格式、核心依赖限制、模块间依赖、关系编号、依赖排序、传递推导和文档索引。文档链接要另跑 `cargo xtask docs` |
-| 同端点的两条引用能否独立被评审 | `cargo xtask run composition-trial` | 在[组合实验](../../tools/composition-trial/tests/joint.rs)中核对评审指向的关系实例、原始记录和选出的记录 |
+| 同端点的两条引用能否独立被评审 | `cargo xtask run composition-trial` | 按[组合实验](../../tools/composition-trial/README.md)的[测试](../../tools/composition-trial/tests/joint.rs)核对评审指向的关系实例、原始记录和选出的记录 |
 | 替换模块 | `cargo xtask run dependency-graph conformance` | 核对依赖方向，用[一致性测试](../../crates/meros-conformance/README.md)比较不同实现对同样操作的结果。留意跳过的可选能力 |
 | 交付前完整检查 | `cargo xtask verify` 或 `cargo xtask ci` | 两者等价。检查格式、Clippy、全特性工作区测试、两份测试计划、默认 Store 行为、不开启线程的应用入口、严格接口文档、[协作配置工具](../../tools/meros-uah/README.md)、示例、文档索引、等价对照和 10,000 步回放 |
 | 复核发布包 | `cargo xtask release-check` | [手动触发的 CI](../../.github/workflows/ci.yml)分步执行这些检查。完整检查后验证根工作区的四个公开包、独立图包 `meros-graph` 和图应用的两份归档。`libmeros` 只作为依赖参与构建。[已发物只在对应标签复核](#如何解读发布证据)，不会自动打标签或上传 |
