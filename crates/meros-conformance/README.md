@@ -1,84 +1,72 @@
 # meros-conformance
 
-Two citations can point from the same note to the same article. A query engine that merges them by endpoint loses a citation. Use `meros-conformance` to exercise a replacement store, query engine, derivation engine or codec through its public Rust interfaces. The query suite checks that both incoming relation IDs survive.
+**笔记 A 引用 B 两次，只有第二次带评语。换掉查询引擎后，两次引用还能分别查到吗？** 只保留第一条的引擎也能答对「谁引用了 B」，却漏掉了带评语的那一次。
 
-## Test a query engine on two stores
+实现自己的存储、查询、推导或编解码器时，把 `meros-conformance` 加到开发依赖。它通过公开接口检查这些组件的行为。只想在应用里保存和查找引用，可以直接用 [meros](https://docs.rs/meros/0.5.0/meros/)。
 
-Add these development dependencies to your package's `Cargo.toml`. If your implementation already depends on `libmeros` 0.2, keep that dependency and add only `meros-conformance`.
+下面把同一个查询引擎交给两种存储。测试通过了，为什么报告里还有跳过项？
 
-```toml
-[dev-dependencies]
-libmeros = "0.2.0"
-meros-conformance = "0.5.0"
+```text
+Store passed ["query_contract_and_error_ordering"]
+Store skipped query.indexed
+SnapshotStore passed ["query_contract_and_error_ordering"]
+SnapshotStore skipped query.indexed
 ```
 
-Save this as `tests/query_contract.rs`. Start with `IndexedQuery` so you can check the test setup before swapping in your implementation.
+套件用两条端点相同的关系模拟两次引用。在两种存储上，按角色查询都返回了两个不同的关系编号。评语是否仍指向第二次引用，留给应用验证。
+
+逐条扫描也能得到相同结果，所以这项测试无法证明引擎用了索引。报告把 `query.indexed` 列为跳过项。
+
+## 在空项目里跑一次
+
+用 rustup 安装最新的 Rust stable（含 Cargo），在 Meros 仓库之外的空目录运行。首次运行需要从 crates.io 下载依赖。
+
+```sh
+cargo +stable new --lib --vcs none meros-check
+cd meros-check
+cargo +stable add --dev libmeros@0.2.0 meros-conformance@0.5.0
+mkdir tests
+```
+
+在 `meros-check` 下新建 `tests/query_contract.rs`，写入以下代码。先用默认的 `IndexedQuery`。内存存储 `Store` 和测试存储 `SnapshotStore` 分别运行同一套检查。
 
 ```rust
 use libmeros::composition::{IndexedQuery, Store};
-use meros_conformance::{SnapshotStore, run_declared_query_conformance};
+use meros_conformance::{SnapshotStore, run_declared_query_conformance as check};
 
 #[test]
 fn query_contract() {
     let required = ["query_contract_and_error_ordering"];
-    for report in [
-        run_declared_query_conformance::<Store, IndexedQuery>(),
-        run_declared_query_conformance::<SnapshotStore, IndexedQuery>(),
+    for (backend, report) in [
+        ("Store", check::<Store, IndexedQuery>()),
+        ("SnapshotStore", check::<SnapshotStore, IndexedQuery>()),
     ] {
+        println!("{backend} passed {:?}", report.passed);
         assert!(report.passed_all(&required), "{report:?}");
         for skip in &report.skipped {
-            assert_eq!(skip.name, "query.indexed", "{report:?}");
+            println!("{backend} skipped {}", skip.name);
+            assert_eq!(skip.name, "query.indexed", "{skip}");
         }
     }
 }
 ```
 
+留在 `meros-check` 中运行。测试应通过，输出里会出现页首四行。
+
 ```sh
-cargo +stable test --test query_contract
-cargo +stable tree -i libmeros
+cargo +stable test --test query_contract -- --show-output
 ```
 
-Both stores should pass. `IndexedQuery` declares `query.indexed`, so the report lists it as skipped. The test allows that one omission because a scan could return the same IDs. If your application requires index use, instrument the read path and verify it separately.
+## 让测试抓住一次漏验
 
-Replace `IndexedQuery` in both calls with your type. It needs `Default`, `CapabilityProvider` with `query.base`, and `QueryEngine<S>` for each selected store. The 0.5.0 suite shares `libmeros` 0.2 types with `meros` 0.5 and `meros-core` 0.6. Check that your engine and the suite resolve the same `libmeros` package. Mixing registry and path copies can produce incompatible IDs and traits. For a working replacement, see [ScanQuery](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/benchmarks/meros-equivalent-control/examples/route_evidence/scan.rs).
+把第二行里的 `run_declared_query_conformance` 改成 `run_query_conformance`，保留 `as check`，重跑上面的命令。这次会看到 `Store skipped query.capability`，随后最后一条断言失败。
 
-## Choose what to verify
+两个入口都检查查询结果和报错顺序，`passed_all` 仍然通过。但 `run_query_conformance` 没有检查引擎的能力声明，而示例只允许跳过索引使用情况的验证。把函数名改回 `run_declared_query_conformance` 再运行，两个后端都应通过。
 
-Each suite builds a fresh fixture. Use an empty, disposable store for `Default`. `SnapshotStore` is a test backend that saves a copy of its state for rollback. Running the same engine against it and the default `Store` can expose assumptions about one backend.
+## 换成你的实现
 
-| Component | Start with | Follow up in your integration |
-| --- | --- | --- |
-| Store | `run_store_conformance::<S>()` requires `store.base` and `store.transactional`. It checks identity, schemas, scopes, bindings, provenance and transactions. | Run `run_dynamic_scope_conformance::<S>()` if you support `scope.dynamic`. Test recovery with your actual persistence layer. |
-| Transaction | `run_transaction_conformance::<S>()` checks commit, rollback, the first write error and failed writes. | After a rejected write, check subsequent writes and commit return that first error. Verify rolled-back IDs stay consumed. |
-| Query | `run_declared_query_conformance::<S, Q>()` checks the declaration, result order, relation identity and error priority. | Exercise the builder-selected engine through `core.objects_of_type(...)`. A direct store read can bypass it. `run_query_conformance` checks behavior alone and skips `query.capability`. |
-| Derivation | `run_derivation_conformance::<S, D>()` requires `derivation.base` and `derivation.transitive`. It checks ordered inputs before applying a batch and rolls the batch back. | Compare closure on your own graphs. Check ordered paths in the plan, since stored lineage records input IDs as a set. |
-| Codec | `run_codec_conformance::<C>()` requires `codec.base` and uses `SnapshotStore` for round trips, invalid inputs and export during transactions. | Reopen a snapshot on your real backend. If you claim `codec.clone-import`, also check identity branching through `ModularBoundStore`. |
+把测试中导入的 `IndexedQuery` 和两处调用里的类型换成你的查询引擎。引擎需要实现 `Default`、声明 `query.base` 的 `CapabilityProvider` 和每个目标存储上的 `QueryEngine<S>`。可对照只声明基础能力的 [ScanQuery](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/benchmarks/meros-equivalent-control/examples/route_evidence/scan.rs)。
 
-## Decide what passes in CI
-
-Pick the required names **before** running the suite. Copy the relevant list from the [two-store test](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros-conformance/tests/composition.rs) in `memory_and_snapshot_stores_share_the_same_conformance_suite`. Building the list from `report.passed` would hide a missing check.
-
-- `is_success()` requires at least one pass, no failures and no pass with the same name as a skip. Unrelated skips are allowed.
-- `passed_all(&required)` also requires a nonempty list and exactly one pass per required name. Review `skipped` separately. Retain the selected checks, implementation label, feature set and lockfile with the result.
-- A pass covers the selected cases and configuration. Test the application path you ship, including failure recovery and any performance claims.
-
-## Migrate reports and transactions from 0.4
-
-`failed` and `skipped` now contain `Failure` and `Skip`. Compare their full `name` fields and match on `reason`. Use `Skip::new(name, detail)` to record a separate verification.
-
-| Reason | What to inspect |
-| --- | --- |
-| `FailureReason::Capability` | Fix the declared standard, version or required profiles. Blocked checks carry the first declaration error in `SkipReason::Capability`. |
-| `FailureReason::Core` or `Codec` | Inspect the operation and the original error via `std::error::Error::source` on the failure. A rejected batch can identify a zero-based product index. |
-| `FailureReason::Mismatch` | Compare the observed behavior with the named expectation. For a missing incoming relation, check whether the engine deduplicates endpoints instead of relation IDs. |
-| `SkipReason::Unverified` | Run the separate check if you rely on that capability. |
-
-Core and codec error sources may contain private payloads. Report formatting omits those sources. Keep implementation labels, capability declarations and custom diagnostics safe for CI logs.
-
-If you implement `TransactionWrite`, implement `insert_derived_relation_at` and preserve the supplied product position on rejection. A direct write has no batch position.
-
-## Run the bundled tests
-
-From the **Meros v0.5.0 source tree**, run `cargo +stable xtask run conformance` for composition tests or `cargo +stable test --locked -p meros-conformance` for the whole package. From an **extracted meros-conformance 0.5.0 crate**, run `cargo +stable test --locked` in the directory containing its `Cargo.toml`. The first build may need network access to fetch dependencies.
-
-[API reference](https://docs.rs/meros-conformance/0.5.0/meros_conformance/) · [Meros Conformance Standard 1.0](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/specs/conformance/standard.md) (`conformance.store`, `conformance.module`) · [Compatibility matrix](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/architecture/compatibility.md) · [Changelog](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros-conformance/CHANGELOG.md)
+- [选择套件、排查失败、从 0.4 迁移](VERIFY.md)涵盖存储、事务、查询、推导和编解码器，也说明如何复跑源码与解压包的测试。
+- [查公开 API](https://docs.rs/meros-conformance/0.5.0/meros_conformance/)或核对 [Meros Conformance Standard 1.0](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/specs/conformance/standard.md) 的 `conformance.store` 和 `conformance.module`。
+- [了解为什么保留每次引用的身份](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/philosophy.md) · [贡献指南与 DCO 签署](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/CONTRIBUTING.md#licensing-and-contributions) · [版本变化](CHANGELOG.md)
