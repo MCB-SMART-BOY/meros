@@ -103,7 +103,7 @@ Linux aarch64，Rust 1.100.1，release，固定逻辑 CPU 6。14、16、112、12
 
 ## 怎样复跑
 
-在仓库根目录执行。交叉检查需要安装对应 Rust 目标。下列命令在第三批验收时检查十二个库，现已扩展到[十八个库](facade-store.md#verify)。`verify` 包含工具的格式、Clippy、测试和联合检查。要在隔离副本里比对局部补跑和完整重跑，另行执行 `cargo xtask smoke audit-refresh`。
+在仓库根目录执行。交叉检查需要安装对应 Rust 目标。下列命令在第三批验收时检查十二个库，第五批扩展到[十八个库](facade-store.md#verify)，现行包组合见[工程分层](architecture.md#从-18-个包到-3-个包)。`verify` 包含工具的格式、Clippy、测试和联合检查。要在隔离副本里比对局部补跑和完整重跑，另行执行 `cargo xtask smoke audit-refresh`。
 
 ```sh
 cargo xtask run build-no-std lint-no-std

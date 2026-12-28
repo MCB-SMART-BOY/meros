@@ -1,6 +1,8 @@
 # Meros Universal Agent Harness
 
-仓库根 [AGENTS.md](../AGENTS.md) 提供通用工程指令。按当前任务选择下面的入口。
+这里保存本仓库的任务范围、权限声明和交接格式。先从根目录读 [AGENTS.md](../AGENTS.md)，写清改哪些文件、由谁验收、哪些操作需要人作决定。若只是使用库，请回到[文档入口](../docs/README.md)。
+
+在仓库根运行 `cargo +stable xtask run harness harness-tests` 检查配置和协议样例。看到 `check: ok` 后再看测试退出状态。它不能确认客户端已加载某个角色，也不能证明样例里的命令执行过。按下表选择需要补的证据。
 
 | 需要 | 入口 |
 | --- | --- |

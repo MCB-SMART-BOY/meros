@@ -1,8 +1,10 @@
 # projection-prototype
 
-将 **mcbtodo projection v1** 的只读导出转换成可查询的任务依赖图。可以复放连续导出，比较按需查询、热点缓存、完整物化和增量维护，在新进程恢复结果并核对 Vault 漂移。
+**历史实验，仅用于复验投影 v1。** 同一份输入再应用一次，代次和修订号应该保持不变。先用仓库内的合成文件检验这一点，再看[状态与恢复](#状态格式与中断恢复)。
 
-原型独立使用 crates.io 发布的 `meros-core = "0.3.0"`。此处的版本号属于 Core。新应用接入当前的 [meros 0.3.0 入口库](../../crates/meros/README.md)和[进程内 Runtime](../../docs/engineering/runtime.md)时，请使用那里的示例。
+本工具将 **mcbtodo projection v1** 的只读导出转换成可查询的任务依赖图。可以复放连续导出，比较按需查询、热点缓存、完整物化和增量维护，在新进程恢复结果并核对 Vault 漂移。
+
+原型的[独立锁文件](Cargo.lock)选择 crates.io 的 `meros-core 0.3.0`。运行 `cargo +stable xtask smoke projection-history` 可单独回归，常规检查不加载这个旧版本。新应用从 [meros 0.5.0](../../crates/meros/README.md) 或[进程内 Runtime](../../docs/engineering/runtime.md) 开始。
 
 **适用范围**限定为投影 v1，包含 Task 和 WorkUnit。原型的漂移检查会拒绝独立的 `work-items/*.md` 命名空间。需要核对原生 WorkItem v2 或迁移 Vault 时，请使用 mcbtodo 自己的工具。原型只写入它的状态目录，权威数据仍在 Vault。
 

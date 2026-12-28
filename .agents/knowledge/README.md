@@ -1,10 +1,10 @@
 # Meros Harness 知识
 
-记录已经复现、会影响后续工程判断的经验。将旧事实和复现条件一起保留。由项目维护者审查后，再把可执行要求写进规则、检查或权限配置。本页是 Harness 知识与历史经验记录：当前范围以 [Meros Roadmap](../../docs/roadmap.md) 为准，[生成清单](../../docs/engineering/verification.generated.md)记录任务与包版本，通过数和失败原因查对应实测日志，文档总索引与放置规则见 [文档门户](../../docs/README.md)。
+复现旧故障前，用 `git rev-parse HEAD` 确认源码版本，并在隔离副本保留触发条件、预期和实际输出。这里记录已经复现、会影响后续工程判断的经验。将旧事实和复现条件一起保留。由项目维护者审查后，再把可执行要求写进规则、检查或权限配置。本页是 Harness 知识与历史经验记录：当前范围以 [Meros Roadmap](../../docs/roadmap.md) 为准，[生成清单](../../docs/engineering/verification.generated.md)记录任务与包版本，通过数和失败原因查对应实测日志，文档总索引与放置规则见 [文档门户](../../docs/README.md)。
 
 ## 工具链与 Cargo 目标
 
-Meros 由[根工具链声明](../../rust-toolchain.toml)和[独立应用声明](../../tools/cargo-impact-map/rust-toolchain.toml)选择 stable 通道，跟随当前稳定版。通过 Cargo 执行任务，不设置 MSRV 或固定编译器版本。主线允许破坏性变更，当前源码、测试与变更记录优先于已发布快照。Cargo 清单的 `edition` 表示语言版次，与工具链版本分开核对。查目标时使用 `cargo metadata --no-deps --format-version 1`。虚拟 workspace 根目录不是包，放在根部的 `tests/` 或 `examples/` 不会成为 Cargo 包级目标（测试与示例应放在成员包目录中）。脚手架下的 `0 tests` 只提供编译和命令执行证据。[包清单](../../crates/meros-core/Cargo.toml)
+Meros 由[根工具链声明](../../rust-toolchain.toml)和[独立应用声明](../../tools/cargo-impact-map/rust-toolchain.toml)选择 stable 通道，跟随当前稳定版。通过 Cargo 执行任务，不设置 MSRV 或固定编译器版本。主线允许破坏性变更，当前源码、测试与变更记录优先于已发布快照。Cargo 清单的 `edition` 表示语言版次，与工具链版本分开核对。列出工作区自身目标可用 `cargo +stable metadata --no-deps --format-version 1`。确认依赖可解析须去掉 `--no-deps` 并加入 `--locked`，再做实际构建。虚拟 workspace 根目录不是包，放在根部的 `tests/` 或 `examples/` 不会成为 Cargo 包级目标（测试与示例应放在成员包目录中）。脚手架下的 `0 tests` 只提供编译和命令执行证据。[包清单](../../crates/meros-core/Cargo.toml)
 
 ## OpenCode 的技能发现检查
 

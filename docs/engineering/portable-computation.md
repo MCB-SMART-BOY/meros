@@ -1,6 +1,8 @@
 # 关系计算能离开标准库和默认存储吗？
 
-**当前源码的默认应用入口和普通依赖共十八个包，均已移植到 `no_std + alloc`。** [首批](#pilot)两个基础库、[第二批](evidence-verification.md#portable)五个语义包、[第三批](obligation-audit.md#portable)五个机制包和[第四批](store-refresh.md#portable)四个默认实现就绪后，[第五批](facade-store.md#portable)依次迁移 `meros-core` 和 `meros`。可选的 `runtime` 仍由支持 `std` 的主机提供线程能力。
+**当前 `meros` 默认入口连同普通依赖共三个包**，可在仓库根运行 `cargo +stable tree --locked -p meros -e normal` 核对。`meros` 依赖 `libmeros` 和 `meros-dag`。三者默认使用 `no_std + alloc`，目标需有指针宽度的原子操作，应用提供分配器。迁移后的[职责划分](architecture.md#从-18-个包到-3-个包)和[固件检查](../../tools/meros-virt/README.md)分别回答依赖来源和编译环境的问题。
+
+下面的分批运行记录使用当时的十八个包。 [首批](#pilot)两个基础库、[第二批](evidence-verification.md#portable)五个语义包、[第三批](obligation-audit.md#portable)五个机制包和[第四批](store-refresh.md#portable)四个默认实现就绪后，[第五批](facade-store.md#portable)依次迁移 `meros-core` 和 `meros`。可选的 `runtime` 仍由支持 `std` 的主机提供线程能力。
 
 运行 `cargo xtask profile portable` 可以复查当前源码的裸机编译、Clippy 和[最小固件链接](facade-store.md#firmware)。主机安装模拟器后可单独运行 `cargo xtask smoke firmware-virt`。实板仍需单独验证。
 

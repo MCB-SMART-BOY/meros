@@ -1,6 +1,6 @@
 # 原生接入与验证
 
-从 Meros 仓库根启动客户端。接入路径见 [适配注册表](registry.toml)，权限要求与客户端限制见 [权限声明](../policies/permissions.toml)。
+先在仓库根运行 `cargo +stable xtask run harness` 检查声明。要验证一个客户端是否实际发现项目规则，再从 Meros 仓库根启动它，记录版本、可见角色和适用权限。下表列出已检查的客户端版本。接入路径见 [适配注册表](registry.toml)，权限要求与客户端限制见 [权限声明](../policies/permissions.toml)。
 
 | 客户端 | 项目指令与技能 | 限权角色 |
 | --- | --- | --- |

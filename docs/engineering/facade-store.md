@@ -12,7 +12,7 @@
 
 从[第四批的十六个库](store-refresh.md#portable)开始。先迁移 [`meros-core`](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/meros-core/src/lib.rs)，保留默认实现的组合与能力检查。再迁移 [`meros`](../../crates/meros/src/lib.rs)，显式导入 `alloc` 中的集合、字符串与宏，错误链使用 `core::error::Error`。这两步各自先在目标上复现缺少 `std` 的编译错误，再分别验证目标构建。
 
-`meros` 默认普通依赖树含自身共十八个库，均使用 `no_std + alloc`，需要堆和指针宽度原子操作。没有新增 Core 第三方依赖或更改冻结规范。[`runtime`](runtime.md) 仍是需要显式启用的主机功能。打开它会引入 `std`，原有所有者线程、有限队列与票据继续工作。在该裸机目标上显式开启该功能，编译器报告找不到 `std`。
+第五批测量时，`meros` 默认普通依赖树含自身共十八个库，均使用 `no_std + alloc`，需要堆和指针宽度原子操作。当前三个包的结构见[分层说明](architecture.md#从-18-个包到-3-个包)。当时没有新增 Core 第三方依赖或更改冻结规范。[`runtime`](runtime.md) 仍是需要显式启用的主机功能。打开它会引入 `std`，原有所有者线程、有限队列与票据继续工作。在该裸机目标上显式开启该功能，编译器报告找不到 `std`。
 
 | 实际检查 | 结果 |
 | --- | --- |

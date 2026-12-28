@@ -1,12 +1,16 @@
 # Meros 在不同堆预算下的读写与回滚
 
-固件只有一个直接依赖，使用本地 [`meros`](../../crates/meros/Cargo.toml) 的默认入口。它从 crates.io 的 `libmeros 0.1.0` 取得内存 Store 和查询引擎，另依赖本地 `meros-dag`。固件不启用主机线程功能 `runtime`。
+**同一块堆上，一笔写入因空间不足被拒绝，下一笔小写入还能成功吗？** 这里用一个 RISC-V 测试固件检查拒绝、撤销和后续提交。只想查分配器，先跑下面前两行主机任务。要观察事务真的如何结束，还要在 QEMU 中运行。固件测试不接触真实设备。
+
+固件只有一个直接依赖，使用本地 [`meros`](../../crates/meros/Cargo.toml) 的默认入口。它从 crates.io 的 [`libmeros 0.2.0`](Cargo.lock) 取得内存 Store 和查询引擎，另依赖本地 `meros-dag`。固件不启用主机线程功能 `runtime`。
 
 `firmware-virt` 保留[第五批的查询检查](../../docs/engineering/facade-store.md#firmware)。写入对象 1、2 和关系 3，再比较 `Query` 与 `IndexedQuery` 查到的入边。两条路径必须都找到关系 3，载荷也必须匹配。`firmware-budgets` 在同一检查上增加持续读写和资源耗尽实验。
 
 `firmware-admission` 在[打开事务之前预留写入空间](#admission)。若总量不够或空闲空间过于分散，检查未改变的状态，并在相同内存压力下提交一笔更小的事务。`firmware-allocation` 复用这些负载，[比较三种分配策略，并逐次注入分配失败](#allocation)。第九批在此基础上验证[按分配轨迹预留](#planned)和 [Store 内部申请失败后的恢复](#recovery)。第十批[联合运行两者](#joint)，用插入和删除历史检验轨迹，再向回滚过程注入故障。第十一批让预留判断看不到历史标签，测试[连续多笔事务主分配路径都失败](#endurance)时的行为。
 
 ## 从仓库根目录复现
+
+用稳定版 Rust。每行单独执行，失败就在当前层排查。只检查主机或交叉构建时，在相应的一组任务结束后停下即可。若系统缺少 `qemu-system-riscv64`，不要把生成 ELF 记为固件已运行。
 
 ```sh
 cargo xtask run firmware-heap-tests firmware-admission-tests firmware-allocation-tests

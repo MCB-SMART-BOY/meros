@@ -190,6 +190,6 @@ cargo-impact-map impact tame-index < examples/cargo-deny.map.json | cargo-impact
 
 在应用源码根目录运行 `cargo xtask check` 检查格式、Clippy 和发行配置测试。`cargo xtask verify` 还会构建程序，用独立模型核对 13 份快照、4,446 次正反向查询、28 份完整报告与 1,810 份指定包报告。缓存齐备时可用 `CARGO_NET_OFFLINE=true cargo xtask verify`。参见[样本来源与复现方法](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/tools/cargo-impact-map/examples/SOURCES.md)。
 
-独立源码包使用 crates.io 的 `meros-graph 0.2.0`。在完整 Meros 仓库开发时，应用使用同仓图包。从仓库根目录运行 `cargo xtask run impact-dev` 验证本地修改，`cargo xtask impact-app` 检查归档重建、两种命令入口和宿主调用。提交前阅读[贡献指南](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/CONTRIBUTING.md)，使用 `git commit -s` 签署 DCO。
+独立源码包使用 crates.io 的 `meros-graph 0.2.0`。在完整 Meros 仓库开发时，应用使用同仓图包。从仓库根目录运行 `cargo xtask run impact-dev` 验证本地修改，在正式标签 `v0.5.0` 的干净检出中，`cargo xtask impact-app` 先比对注册表图包和本地源码（含 README），再检查归档重建、两种命令入口和宿主调用。提交前阅读[贡献指南](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/CONTRIBUTING.md)，使用 `git commit -s` 签署 DCO。
 
 程序和复验工具按 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 许可使用。

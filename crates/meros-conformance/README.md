@@ -24,7 +24,7 @@ SnapshotStore skipped query.indexed
 ```sh
 cargo +stable new --lib --vcs none meros-check
 cd meros-check
-cargo +stable add --dev libmeros@0.2.0 meros-conformance@0.5.0
+cargo +stable add --dev libmeros@=0.2.0 meros-conformance@=0.5.0
 mkdir tests
 ```
 

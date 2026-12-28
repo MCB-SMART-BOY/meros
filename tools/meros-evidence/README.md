@@ -1,6 +1,8 @@
 # meros-evidence
 
-**六个测试目标都执行成功，仍可能少跑一项。** 工具把每条具名观察和预先审定的清单对照。[原计划](cases.json)取自第二至第四轮试验，六个集成目标共 73 项。扩展计划保留全部原编号，再加[三个具名测试](cases-extra.json)，共 76 项，分布在八个目标中。完整项目检查仍用 `cargo xtask verify`。
+**六个测试目标都执行成功，仍可能少跑一项。** 例如某个测试被标记为忽略，进程成功退出，也没有失败用例。要知道计划中的每个测试是否完成，需要核对名字和各自结果。已收到了回执的读者可直接看[离线核对](#offline)。
+
+工具把每条具名观察和预先审定的清单对照。[原计划](cases.json)取自第二至第四轮试验，六个集成目标共 73 项。扩展计划保留全部原编号，再加[三个具名测试](cases-extra.json)，共 76 项，分布在八个目标中。完整项目检查仍用 `cargo xtask verify`。
 
 ## 在仓库根目录运行
 
@@ -9,9 +11,11 @@ cargo xtask run verify-evidence
 cargo xtask run verify-evidence-76
 ```
 
-第一条命令调用 `verify` 核对 73 项，第二条调用 `verify76` 核对 76 项。两者都在本次调用中运行测试，将观察编码为 [meros-proto](../meros-proto/README.md) 记录图，再从字节重新解析，检查完整图并核对计划。这两个入口不接受预先生成的回执。`cargo xtask evidence --check` 另行核对生成清单和版本。
+先检查两条命令是否分别以 `verify-evidence: exit=0` 与 `verify-evidence-76: exit=0` 结束。第一条命令调用 `verify` 核对 73 项，第二条调用 `verify76` 核对 76 项。两者都在本次调用中运行测试，将观察编码为 [meros-proto](../meros-proto/README.md) 记录图，再从字节重新解析，检查完整图并核对计划。这两个入口不接受预先生成的回执。`cargo xtask evidence --check` 另行核对生成清单和版本。
 
 测试仍从 `crates/meros-core/tests/` 运行。`meros-core` 重导出 `libmeros::composition`，测试使用 Cargo 锁定的发布实现。`c073` 继续在 `xtask` 检查发布材料。联合审计还会[核对依赖来源和源码版本](../meros-audit/README.md#依据和信任边界)。
+
+对照不符时，先确认测试名、目标和过滤条件，用同一份计划重跑。不要删掉缺失项来凑齐总数。若两份计划都通过但还要判断能否支撑规范条款，转到[联合验收](../meros-audit/README.md)。
 
 要把记录带走，在仓库根目录用 Bash 执行以下命令。正式使用时给每次执行单独的运行名并保存构建来源。只有采集命令成功后才能使用文件。
 

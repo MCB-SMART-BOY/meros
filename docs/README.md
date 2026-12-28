@@ -44,7 +44,7 @@
 
 [索引模型](../tools/evidence-index/src/model.rs)把同一来源到同一目标的多次链接合并。适合列出改名时要修的页面，要单独评第二处请保留[引用实例](guides/citation-review.md)。如果希望导出后再选目标页，用[离线查询示例](../tools/evidence-index/README.md#handoff)。只需在内存里校验记录和引用时，可使用 [`meros-graph`](../tools/meros-proto/graph/README.md)。主机上的 JSON 读写可选用 [`meros-proto` 源码预览](../tools/meros-proto/README.md)。
 
-另一个例子是 [cargo-impact-map](../tools/cargo-impact-map/README.md#复现这次升级)。两次解析都得到 188 个包和 372 条依赖，仍然有四个直接依赖方改用了另一版 windows-sys。要处理任务而非 Cargo 元数据，可继续看 [meros-repo-index](https://github.com/MCB-SMART-BOY/meros-repo-index)、[meros-collections](https://github.com/MCB-SMART-BOY/meros-collections) 与 [mcbtodo](https://github.com/MCB-SMART-BOY/mcbtodo)。它们独立发行，输入格式和人的审批规则由各自的应用说明。
+另一个例子是 [cargo-impact-map](../tools/cargo-impact-map/README.md#复现这次升级)。两次解析都得到 188 个包和 372 条依赖，仍然有四个直接依赖方改用了另一版 windows-sys。要索引仓库中的声明可看 [meros-repo-index](https://github.com/MCB-SMART-BOY/meros-repo-index)，比较文件集合看 [meros-collections](https://github.com/MCB-SMART-BOY/meros-collections)，由人组织任务和审核 Agent 提议看 [mcbtodo](https://github.com/MCB-SMART-BOY/mcbtodo)。它们独立发行，输入格式和人的审批规则由各自的应用说明。
 
 <a id="维护与替换模块"></a>
 

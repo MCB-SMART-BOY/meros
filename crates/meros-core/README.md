@@ -18,7 +18,7 @@
 ```sh
 cargo +stable new --bin shared-notes --vcs none
 cd shared-notes
-cargo +stable add meros-core@0.6.0 libmeros@0.2.0
+cargo +stable add meros-core@=0.6.0 libmeros@=0.2.0
 cargo +stable tree -i libmeros
 ```
 
@@ -82,7 +82,7 @@ cargo +stable run -q
 
 ```sh
 cargo +stable remove libmeros
-cargo +stable add libmeros@0.2.0
+cargo +stable add libmeros@=0.2.0
 cargo +stable tree -i libmeros
 cargo +stable run -q
 ```

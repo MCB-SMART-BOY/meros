@@ -1,5 +1,7 @@
 # meros-audit · 哪些旧结果还能用？
 
+**验收一条规范时，先查它要求的观察有没有收齐。** `meros-materials` 生成材料，`meros-audit` 独立检查。只需要比较实际运行和测试清单时，用 [meros-evidence](../meros-evidence/README.md) 即可。
+
 原有 73 项测试全部通过时，45 条登记义务有两条缺少证据。扩展计划加入三个现成的测试。独立程序可以重新使用原有观察，只执行缺少的三项，再与完整的 76 项执行逐条对照。见[第四批验收](../../docs/engineering/store-refresh.md#plans)。
 
 `meros-materials` 只在可信工作树中运行，调用[文档索引](../evidence-index/README.md#handoff)、[测试采集器](../meros-evidence/README.md)和[独立 Store 消费者](../../benchmarks/meros-equivalent-control/examples/store_evidence.rs)。`meros-audit` 只读指定文件，使用 [meros-proto](../meros-proto/README.md) 验证各图与引用。离线运行不需要 Cargo、Store、网络或原仓库。
@@ -13,6 +15,10 @@ cargo xtask run verify-evidence verify-evidence-76
 cargo xtask smoke verify-store-evidence
 cargo xtask smoke verify-route-evidence
 ```
+
+确认两份计划各自完整后，查 `verify-store-evidence` 是否同时覆盖 45 条义务和 576 组入边。最后的 `verify-route-evidence` 还核对调用路径。只看到测试全过，无法判断替换的引擎是否实际运行过。
+
+若出现 `review=["c073"]`，先看[标准索引](../../specs/README.md)和八份冻结规范的路径，再比对[登记的摘要](obligations.json)。只修正误改的输入，或在复核后按[文档检查说明](../../docs/engineering/verification.md)更新对应项。再跑同一检查。不要为了消除待复核项而改写旧回执。
 
 ### 重放旧版源码实验
 

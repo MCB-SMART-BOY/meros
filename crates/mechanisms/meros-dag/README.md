@@ -16,12 +16,12 @@ After    prepare, review, verify, handoff
 
 ## Try the edit in a new project
 
-With stable Rust and Cargo, start in an empty directory. For an existing `meros` project, see the import below the program.
+With [rustup](https://rustup.rs/) and stable Rust, start in an empty directory. For an existing `meros` project, see the import below the program.
 
 ```sh
-cargo new --bin dag-review
+cargo +stable new --bin dag-review
 cd dag-review
-cargo add meros-dag@0.2.0
+cargo +stable add meros-dag@=0.2.0
 ```
 
 In `dag-review`, replace `src/main.rs` with this program. It uses public sample names and changes only an in-memory graph.
@@ -63,9 +63,9 @@ fn main() -> Result<(), DagError<&'static str>> {
 }
 ```
 
-Run `cargo run --quiet` in `dag-review`. Expect the five lines above. Both `prepare` and `verify` start ready. At each step the smallest ready key wins, so `prepare` goes first, then the newly available `review`. Adding `verify -> handoff` makes handoff wait even though its name sorts first.
+Run `cargo +stable run --quiet` in `dag-review`. Expect the five lines above. Both `prepare` and `verify` start ready. At each step the smallest ready key wins, so `prepare` goes first, then the newly available `review`. Adding `verify -> handoff` makes handoff wait even though its name sorts first.
 
-Already using [meros 0.5](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/README.md)? You can skip adding a dependency. Save the program as `examples/dag_review.rs` in that project, change the import to `use meros::dag::{Dag, DagError};` and run `cargo run --quiet --example dag_review`.
+Already using [meros 0.5](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/README.md)? You can skip adding a dependency. Save the program as `examples/dag_review.rs` in that project, change the import to `use meros::dag::{Dag, DagError};` and run `cargo +stable run --quiet --example dag_review`.
 
 ## Replace a row or edit one edge?
 
@@ -77,7 +77,7 @@ A row lists the task first and its prerequisites second. An edge lists the prere
 | All prerequisites of one task | `plan([("handoff", ["review", "verify"])])` replaces that row. The last row for a task wins. An empty list clears it. Omitted tasks keep their prerequisites. |
 | One extra prerequisite | `plan_changes([], [("verify", "handoff")])` gives the same edit here. Both tasks must exist. The first argument lists removals, the second additions. Removing and adding back an existing edge in one batch cancels out. |
 
-**What if you forget review?** In `dag-review`, change the line that defines `change` to `let change = tasks.plan([("handoff", ["verify"])])?;` and run `cargo run --quiet`. The graph would still be acyclic, but this row would drop `review -> handoff`. The program catches that mistake before `apply` with `assertion failed: change.removed().is_empty()`.
+**What if you forget review?** In `dag-review`, change the line that defines `change` to `let change = tasks.plan([("handoff", ["verify"])])?;` and run `cargo +stable run --quiet`. The graph would still be acyclic, but this row would drop `review -> handoff`. The program catches that mistake before `apply` with `assertion failed: change.removed().is_empty()`.
 
 Restore `"review"` in the row or use `let change = tasks.plan_changes([], [("verify", "handoff")])?;`. Run the program again. Both fixes restore the five lines above.
 
@@ -93,7 +93,7 @@ Why this loop? Starting at `unresolved`, the algorithm follows the smallest bloc
 
 ### Apply only the reviewed change
 
-Inspect `added()` and `removed()` before approval. To reverse an edge, remove it and add its reverse in one batch. In `dag-review`, replace `src/main.rs` with the following program. Run `cargo run --quiet` again. Success is silent.
+Inspect `added()` and `removed()` before approval. To reverse an edge, remove it and add its reverse in one batch. In `dag-review`, replace `src/main.rs` with the following program. Run `cargo +stable run --quiet` again. Success is silent.
 
 ```rust
 use meros_dag::{Dag, DagError};
@@ -116,7 +116,7 @@ For persistent tasks, check permissions, completion and the reviewed revision in
 
 ## Show only selected tasks
 
-Task 2 waits for 4. Hiding 4 in a view keeps 3 ahead of 2. Removing 4 and its edge from the graph makes 2 ready immediately. To check both orders, replace `src/main.rs` again and run `cargo run --quiet`.
+Task 2 waits for 4. Hiding 4 in a view keeps 3 ahead of 2. Removing 4 and its edge from the graph makes 2 ready immediately. To check both orders, replace `src/main.rs` again and run `cargo +stable run --quiet`.
 
 ```rust
 use meros_dag::Dag;
@@ -146,8 +146,8 @@ This dependency-free crate uses `no_std` with `alloc`. It needs an allocator and
 To run the [packaged example](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/mechanisms/meros-dag/examples/task_dependencies.rs), start at the root of the unpacked [0.2.0 crate or source archive](https://github.com/MCB-SMART-BOY/meros/releases/tag/meros-dag-v0.2.0). The example belongs to the library. Cargo cannot select it from `dag-review`.
 
 ```sh
-cargo run --quiet --locked -p meros-dag --example task_dependencies
-cargo test --locked -p meros-dag
+cargo +stable run --quiet --locked -p meros-dag --example task_dependencies
+cargo +stable test --locked -p meros-dag
 ```
 
 In the Meros repository, `cargo xtask smoke dag-edits` runs the independent ordering checks. Use `cargo xtask bench topology` for the [comparison with rebuilding](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/engineering/performance-matrix.md#dag-topology). [Contributors](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/CONTRIBUTING.md#licensing-and-contributions) sign off each commit with `git commit -s`.
