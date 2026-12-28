@@ -2,9 +2,12 @@
 
 <a id="第一次来读到哪儿就够了"></a>
 
-**第一次使用**，从[反向链接](../README.md#快速开始)开始。**更新已有程序**，先看[0.5 迁移清单](releases/v0.5.md)。**正在排查故障**，直接查[错误与恢复](#recovery)。
+想在 Rust 应用里保留每一次关联，先走下面两步。正在升级的读者可直接查 [0.5 迁移清单](releases/v0.5.md)和[错误与恢复](#recovery)。
 
-**写应用只需添加 `meros`。** 它直接复用 `libmeros` 的 Store、编号和事务。已有代码使用底层库时，见[同一份数据如何互用](guides/library-choice.md)。
+1. **在自己的项目中查询。** [给第二次引用写评语](../README.md#快速开始)。从两边查回同一组编号，再试一次把评语挂错对象。
+2. **把结果交给另一个程序。** 沿用同一个项目，[让发送方退出，再从文件查出评语的对象](guides/citation-review.md)。接收者只能看到四条记录。试着让其中一条引用缺失，观察错误并恢复。
+
+**写应用只需添加 `meros`。** 它与 `libmeros` 共用 Store、编号和事务的条件是两者解析到同源同版本的底层库。见[选库与依赖检查](guides/library-choice.md)。从这里也能找到独立的 DAG 和图包。
 
 <a id="把对象和关系用起来"></a>
 
@@ -26,7 +29,7 @@
 
 | 现象 | 先检查什么 |
 | --- | --- |
-| 导入关系时缺少一个角色 | 读取 [`StrictEdgeError`](releases/v0.5.md) 的关系编号和原因。没有编号时先核对声明 |
+| 严格读取已存关系时缺少一个角色 | 读取 [`StrictEdgeError`](releases/v0.5.md) 的关系编号和原因。没有编号时先核对声明 |
 | 排序被阻塞，但报出的首个节点不在环里 | [沿实际闭环找出前置条件](../crates/mechanisms/meros-dag/README.md) |
 | 写入者没有收到答复 | [区分未接纳、已提交和结果未知](guides/operating-boundaries.md#retry)，先核实再决定是否重试 |
 | 升级后同名类型不能传递 | [核对依赖来源](guides/library-choice.md#migration)，再按[变更记录](releases/changelog.md)迁移 |
@@ -35,13 +38,19 @@
 
 ## 从文件到查询结果
 
+下面的工具各自决定保留什么。先问结果要精确到一个页面、一次引用，还是一份输入中的特定依赖。
+
 [文档索引工具](../tools/evidence-index/README.md)读取 Markdown 文件，找出哪些页面链接到指定文档。跟着 [Compose 实践](guides/compose.md)把查询结果交给另一个程序，再改一次原文，检查[旧结果还能用在哪里](guides/operating-boundaries.md#handoff)。
 
-如果希望导出后再选目标页，用[离线查询示例](../tools/evidence-index/README.md#handoff)。只需在内存里校验记录和引用时，可使用 [`meros-graph`](../tools/meros-proto/graph/README.md)。主机上的 JSON 读写可选用 [`meros-proto` 源码预览](../tools/meros-proto/README.md)。
+[索引模型](../tools/evidence-index/src/model.rs)把同一来源到同一目标的多次链接合并。适合列出改名时要修的页面，要单独评第二处请保留[引用实例](guides/citation-review.md)。如果希望导出后再选目标页，用[离线查询示例](../tools/evidence-index/README.md#handoff)。只需在内存里校验记录和引用时，可使用 [`meros-graph`](../tools/meros-proto/graph/README.md)。主机上的 JSON 读写可选用 [`meros-proto` 源码预览](../tools/meros-proto/README.md)。
+
+另一个例子是 [cargo-impact-map](../tools/cargo-impact-map/README.md#复现这次升级)。两次解析都得到 188 个包和 372 条依赖，仍然有四个直接依赖方改用了另一版 windows-sys。要处理任务而非 Cargo 元数据，可继续看 [meros-repo-index](https://github.com/MCB-SMART-BOY/meros-repo-index)、[meros-collections](https://github.com/MCB-SMART-BOY/meros-collections) 与 [mcbtodo](https://github.com/MCB-SMART-BOY/mcbtodo)。它们独立发行，输入格式和人的审批规则由各自的应用说明。
 
 <a id="维护与替换模块"></a>
 
 ## 契约与实现
+
+日常调用查 [meros 0.5.0 API](https://docs.rs/meros/0.5.0/meros/) 与[门面操作说明](../crates/meros/README.md)。看不懂一条查询为何得到两次命中，先读[身份、角色与集合](guides/concepts.md)。
 
 [标准索引](../specs/README.md)按可观察行为查规范，涵盖编号、具名角色、集合、事务、推导与快照。[兼容矩阵](architecture/compatibility.md)说明哪些模块可以替换。判断某个操作会不会修改外部系统时，还要查调用它的应用契约。
 
@@ -51,8 +60,10 @@
 
 
 - **定位实现**　沿[一次写入的路径](engineering/architecture.md)了解[默认组合](../crates/meros-core/README.md)、[依赖规则](engineering/dependencies.md)和[应用与库的分工](engineering/api-friction.md)。
-- **替换模块**　对照[模块化架构决策](architecture/mmas-001-modular-architecture.md)和[兼容表](architecture/compatibility.md)，运行[一致性测试](../crates/meros-conformance/README.md)。改动[冻结行为](../specs/README.md)前先裁决新规则，再实现、测试并登记。
+- **替换模块**　对照[模块化架构决策](architecture/mmas-001-modular-architecture.md)和[兼容表](architecture/compatibility.md)，按[替换步骤](../crates/meros-core/components.md)接入实现，再核对[一致性测试的通过条件](../crates/meros-conformance/VERIFY.md)。改动[冻结行为](../specs/README.md)前先裁决新规则，再实现、测试并登记。
 - **验证改动**　从[贡献指南](../CONTRIBUTING.md)和[验证指南](engineering/verification.md)选择检查。任务和包版本查[生成清单](engineering/verification.generated.md)，协作配置查[检查工具](../tools/meros-uah/README.md)。
+
+要追查一次「通过」到底覆盖了什么，从[测试清单与实际运行](../tools/meros-evidence/README.md)查漏项，再用[联合验收](../tools/meros-audit/README.md)关联规范与行为。需要评估替换方案时，用[独立调用工程](../benchmarks/meros-equivalent-control/README.md)核对答案和成本。
 
 ## 设计、计划与历史
 

@@ -1,6 +1,6 @@
 # Compose 实践 · 从一个工具的输出开始
 
-笔记 A 引用了 B。准备给 B 改名时，你想知道哪些页面要跟着改。用仓库自带的 [evidence-index](../../tools/evidence-index/README.md) 找出引用，再交给通用 JSON 工具 jq 取出你需要的字段。两个程序可以先后运行，读者只接触一份结果。
+即使笔记 A 两次引用 B，改名时也只需列出来源页 A 一次。若要辨认被评的那一次引用，请改用[逐条交付教程](citation-review.md)。准备给 B 改名时，你想知道哪些页面要跟着改。用仓库自带的 [evidence-index](../../tools/evidence-index/README.md) 找出引用，再交给通用 JSON 工具 jq 取出你需要的字段。两个程序可以先后运行，读者只接触一份结果。
 
 这里先用应用原有的查询 JSON。若想在提供者退出后再指定目标页，试用[索引的 `export` 和 `read`](../../tools/evidence-index/README.md#handoff)。它们使用[本地 Rust 参考库](../../tools/meros-proto/README.md)。Meros 目前没有要求所有程序实现统一的交换协议。若关心两个独立实现怎样只靠公开约定直接接上，可以跳到[第二个问题](#instance)。
 

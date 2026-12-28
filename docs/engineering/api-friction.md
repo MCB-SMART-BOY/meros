@@ -4,7 +4,7 @@
 
 ## 第一次使用，必须先懂什么？
 
-[首页示例](../../README.md#快速开始)只用一个 Store、一个数据类型和一个关系描述。关系名与两个角色名在 `Links::new` 中写一次，注册、写入和查询复用它。[文档索引](../../tools/evidence-index/src/model.rs)也只需定义一次 `DOC_LINKS`。
+[首页示例](../../README.md#快速开始)在一个 Store 里注册一种笔记类型。`citation` 连接两篇笔记，`review` 连接一次引用和一条评语。关系名与两个角色名在 `Links::new` 中写一次，注册、写入和查询复用它。[文档索引](../../tools/evidence-index/src/model.rs)也只需定义一次 `DOC_LINKS`。
 
 | 要做的事 | 先用什么 | 什么时候换接口 |
 | --- | --- | --- |

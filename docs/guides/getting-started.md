@@ -6,7 +6,7 @@
 
 Lin 负责「写设计文档」和「实现核心」。实现依赖设计，第三项任务「发布 v0.1」依赖实现。三项都在本周计划里。
 
-[首页示例](../../README.md#快速开始)查的是笔记之间的引用。这里用仓库里的 `readme_demo` 查任务依赖。原程序会打印「实现核心」的前置任务，接下来你会在副本里加一次反查，让它也打印出**谁直接依赖「写设计文档」**。
+[首页示例](../../README.md#快速开始)区分两次引用。[交付教程](citation-review.md)在同一项目中继续。**本页转到另一项任务**，用仓库里的 `readme_demo` 查任务依赖。原程序会打印「实现核心」的前置任务，接下来你会在副本里加一次反查，让它也打印出**谁直接依赖「写设计文档」**。
 
 已经运行过 `readme_demo`，或只想在纸上试一遍，可以直接[对照输出](#read-output)，不需要会 Rust。想用发布包，跳到[独立新建项目](#new-project)，不用下载仓库。
 
@@ -158,7 +158,7 @@ cargo run --locked -p meros --example reverse_demo
 ```sh
 cargo new meros-demo
 cd meros-demo
-cargo add meros@0.5.0
+cargo +stable add meros@=0.5.0
 ```
 
 第一行让 Rust 的项目工具 Cargo 创建 `meros-demo` 项目，第二行进入它的目录，第三行把 [meros](../../crates/meros/README.md) 加入项目依赖。首次下载需要联网。

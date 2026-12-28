@@ -6,59 +6,102 @@
   </picture>
 </h1>
 
-**Meros 是嵌入 Rust 程序的关系计算库。** 假设笔记 A 引用了报告 B 两次。你可以反查「哪些笔记引用了 B」，也可以给第二次引用单独写评语。Meros 为每次引用分配一个编号，让程序能区分这两件事。
+**Meros 是嵌入 Rust 应用的关系计算库。它为每次关联保留独立编号，让你能查询、引用和修改其中一次。**
 
-[API](https://docs.rs/meros/0.5.0/meros/) · [按任务查文档](docs/README.md) · [从 0.4 升级](docs/releases/v0.5.md) · [下载 0.5.0](https://github.com/MCB-SMART-BOY/meros/releases/tag/v0.5.0)
+[运行首例](#快速开始) · [选库](docs/guides/library-choice.md) · [文档](docs/README.md) · [API](https://docs.rs/meros/0.5.0/meros/) · [下载 0.5.0](https://github.com/MCB-SMART-BOY/meros/releases/tag/v0.5.0)
+
+一篇笔记 A 两次引用报告 B。评审者说「请核对单位」，说的是第二处。只存一对 `(A, B)` 足以回答「谁引用了 B」，却无法指明应该改哪一处。
+
+```text
+A《缓存设计》 ── r1 ──▶ B《压测记录》
+              └─ r2 ──▶ B（同一份报告）
+                 ▲
+                 └── 评审记录 v1「请核对单位」
+```
+
+Meros 给两次引用各发一个编号。评语通过 `r2` 指向第二次引用，正查和反查都保留 `r1` 和 `r2`。代价是每次引用都占一条记录。若只想列出引用来源，一个集合就够了。需要多进程协调、持久化或权限控制时，要另选承担这些职责的系统。
 
 ## 快速开始
 
-在空目录中使用[最新稳定版 Rust](https://rustup.rs/) 创建应用。已有 Cargo 项目只需在项目根目录运行最后一行。
+在空目录用 [rustup](https://rustup.rs/) 提供的最新稳定版 Rust 和 Cargo。首次构建需要访问 crates.io。下面创建的是你的应用，只依赖正式发布的 `meros 0.5.0`。
 
 ```sh
 cargo +stable new meros-demo
 cd meros-demo
-cargo +stable add meros@0.5.0
+cargo +stable add meros@=0.5.0
 ```
 
-用下列程序替换 `src/main.rs`，然后运行 `cargo +stable run`。两条断言验证正查和反查指向同一次引用。程序成功时没有额外输出。
+将下面的程序保存为 `src/main.rs`，替换 Cargo 生成的内容。
 
 ```rust
-use meros::{Links, MerosError, Provenance::Declared, Store};
+use meros::{Links, MerosError, Provenance::Declared, RoleTarget, Store};
 
 fn main() -> Result<(), MerosError> {
     let mut db = Store::new();
     db.register_type::<&str>("note")?;
-    let cites = Links::new("cites", "from", "to");
-    cites.register(&mut db, "note", "note")?;
+    let cites = Links::new("citation", "source", "target");
+    let citation = cites.register(&mut db, "note", "note")?;
+    let reviews = Links::new("review", "subject", "report");
+    reviews.register_roles(
+        &mut db,
+        RoleTarget::RelationOf(citation),
+        RoleTarget::Data("note".into()),
+    )?;
 
     let a = db.insert("缓存设计", Declared)?;
     let b = db.insert("压测记录", Declared)?;
-    let id = cites.insert(&mut db, a, b, Declared)?;
+    let r1 = cites.insert(&mut db, a, b, Declared)?;
+    let r2 = cites.insert(&mut db, a, b, Declared)?;
+    assert_ne!(r1, r2);
+    assert!(cites.sources(&db, b)?.eq([(r1, a), (r2, a)]));
+    assert!(cites.targets(&db, a)?.eq([(r1, b), (r2, b)]));
 
-    assert!(cites.sources(&db, b)?.eq([(id, a)]));
-    assert!(cites.targets(&db, a)?.eq([(id, b)]));
+    let comment = db.insert("请核对单位", Declared)?;
+    let v1 = reviews.insert(&mut db, r2.object_id(), comment, Declared)?;
+    let first = reviews.targets(&db, r1.object_id())?.count();
+    let second: Vec<_> = reviews.targets(&db, r2.object_id())?.collect();
+    assert_eq!(first, 0);
+    assert_eq!(second, [(v1, comment)]);
+    println!("r1 有 {first} 条评语");
+    println!(
+        "r2 有 {} 条评语，{}",
+        second.len(),
+        db.get::<&str>(second[0].1)?
+    );
     Ok(())
 }
 ```
 
-`cites.sources(&db, b)` 查谁引用了 B，`cites.targets(&db, a)` 查 A 引用了谁。每项结果都包含关系编号和另一端的笔记编号。再次插入相同的两个端点会得到新关系编号。若希望一对端点只保留一条边，见[受管关系](docs/guides/relation-modeling.md)。
+在 `meros-demo` 里运行。
 
-## 按你的问题选择下一步
+```sh
+cargo +stable run --quiet --locked
+```
 
-| 我想做的事 | 入口 |
+```text
+r1 有 0 条评语
+r2 有 1 条评语，请核对单位
+```
+
+`citation` 规定了谁引用谁。`review` 的 `subject` 需要一条符合 `citation` 规则的关系，`report` 需要一条笔记。`r2.object_id()` 让第二次引用本身参与评审。输出中的数量来自两次独立查询，断言还检查了评语指向的具体记录。
+
+**试一次错误。** 只在 `reviews.insert` 那一行把 `r2.object_id()` 改成 `b`，再运行。程序会返回 `TypeMismatch`，指出角色 `subject` 收到的是笔记。改回去再运行即可恢复上面的结果。若改成 `r1.object_id()`，写入合法，但末尾的断言会失败。库能检查类型，应用才知道人选的是哪一次。
+
+## 继续用这份数据
+
+| 你想做的事 | 接下来读什么 |
 | --- | --- |
-| 设计改了，查哪些任务受影响 | [用三项任务学会反向查询](docs/guides/getting-started.md) |
-| 让人决定是否采用 AI Agent 的提议 | [复核审阅过的版本，避免重复提交](docs/guides/review.md) |
-| 已有任务 UUID 或文件名 | [把业务键和存储编号放在同一笔提交里维护](docs/engineering/api-friction.md#objects) |
-| 打开已有存档，找出错误关系 | [按存储身份和模型恢复](docs/guides/operating-boundaries.md)，再用 [`strict_edges`](https://docs.rs/meros/0.5.0/meros/struct.Links.html#method.strict_edges) 定位首个无效实例 |
-| 只有排序或图校验需求 | [meros-dag](crates/mechanisms/meros-dag/README.md) 检查有向环，[meros-graph](tools/meros-proto/graph/README.md) 检查记录及引用 |
-| 已有 `libmeros` 的 Store | [共用存储和类型](docs/guides/library-choice.md) |
+| 把评审交给另一个程序，让它找到原文 | 在同一项目里[只交付 v1 和它引用的记录](docs/guides/citation-review.md)。接收者能找回 r2，无法推断是否还存在 r1 |
+| 让人确认 Agent 提议的依赖 | [在一笔事务里复核版本、移出待审项并写入依赖](docs/guides/review.md)。旧确认不会生效 |
+| 在多个计划中收录同一项任务 | [本周计划教程](docs/guides/getting-started.md)区分任务、集合成员和前置关系 |
+| 重启后继续工作 | [保存与恢复](docs/guides/operating-boundaries.md)解释存储身份、业务键与失败回执。默认存储只在内存里 |
+| 已有 `libmeros` 存储或只需排序 | [选库指南](docs/guides/library-choice.md)。传递 Store 要求同源同版本的底层包，只做拓扑排序可单用 [meros-dag](crates/mechanisms/meros-dag/README.md) |
 
-默认 Store 把数据保存在内存里。提交回执表明本库事务已完成，持久化、权限和外部操作由应用负责。默认配置使用 `no_std + alloc`，启用 [`runtime`](docs/engineering/runtime.md) 可在主机线程上串行处理请求。
+默认配置使用 `no_std + alloc`，需要分配器和指针宽度的原子操作。[架构](docs/engineering/architecture.md)解释依赖方向和事务边界。[成本与退化](docs/engineering/performance-matrix.md)区分查询时间、索引和存储代价。
 
 ## 在仓库里运行完整示例
 
-以下命令使用 Meros 源码。请在另一个终端的空目录中运行。
+**离开消费项目。** 想复验发行版时，请在另一个终端的空目录执行下面三行。需要 Git。仅运行上面的首例无需下载源码。
 
 ```sh
 git clone --depth 1 --branch v0.5.0 https://github.com/MCB-SMART-BOY/meros.git
@@ -66,15 +109,9 @@ cd meros
 cargo +stable xtask replay
 ```
 
-回放会核对模型与业务键、值班交接、人审提议和快照恢复。只看一个例子，可运行 `cargo +stable xtask smoke example-review`，或从[示例目录](crates/meros/examples)选择程序。
+最后应看到 `example-recover: exit=0`。这组[回放任务](docs/engineering/verification.generated.md)检查模型和业务键，并运行交接、[人审提议](docs/guides/review.md)及恢复示例。遇到 `no such command: xtask` 时，确认当前目录同时有 `.cargo/config.toml` 和 `xtask/tasks.toml`。
 
-## 看真实程序如何使用关系
-
-- [mcbtodo](https://github.com/MCB-SMART-BOY/mcbtodo) 让人围绕任务和依赖安排工作、审阅 Agent 提交的结果。应用负责授权，Meros 为关系与提交提供计算能力。
-- [仓库索引](https://github.com/MCB-SMART-BOY/meros-repo-index) 处理历史记录冲突，[文件集合](https://github.com/MCB-SMART-BOY/meros-collections) 区分多重归属。
-- [文档索引](tools/evidence-index/README.md) 查哪些文档引用了指定页面。[cargo-impact-map](tools/cargo-impact-map/README.md) 比较两次 Cargo 依赖解析的差异。
-
-[架构](docs/engineering/architecture.md) · [冻结规范](specs/README.md) · [验证](docs/engineering/verification.md) · [设计哲学](docs/philosophy.md) · [路线图](docs/roadmap.md)
+[看完整应用](docs/README.md#看完整应用) · [从 0.4 升级](docs/releases/v0.5.md) · [变更记录](docs/releases/changelog.md) · [设计取舍](docs/philosophy.md#two-freedoms) · [路线图](docs/roadmap.md) · [报告问题](CONTRIBUTING.md#report)
 
 ## 许可证与贡献
 

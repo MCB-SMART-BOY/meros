@@ -2,7 +2,7 @@
 
 # Meros 路线图
 
-**让开发者在自己的程序中，用少量 Rust 代码可靠地组织对象、集合和关系。** 第一次使用可以只查一条反向链接。需要推导、恢复、替换组件或交给其他程序时，再引入相应能力。
+**让开发者在自己的程序中，用少量 Rust 代码可靠地组织对象、集合和关系。** 第一次使用可以从两条端点相同的引用中找出被评的那一条。需要推导、恢复、替换组件或交给其他程序时，再引入相应能力。
 
 [已经可用](#current) · [下一步](#next) · [有实际需要时再评估](#conditional) · [历史依据](#archive)
 
@@ -10,10 +10,12 @@
 
 | 我正在做什么 | 交付入口 |
 | --- | --- |
-| 从空项目开始，注册自己的数据、写入关系、反查和回滚 | [meros 0.5.0](../README.md#快速开始)，只需一个直接依赖。已有项目查[升级说明](releases/v0.5.md) |
-| 只需计算核心或希望与已有 Store 互用 | [libmeros 0.2.0](guides/library-choice.md) 提供同一套类型和实现。两者默认都用 `no_std + alloc` |
-| 需要在另一份程序中检查局部编号和具名引用 | [meros-graph 0.2.0](../tools/meros-proto/graph/README.md) 可单独使用。读写交付材料的 [meros-proto](../tools/meros-proto/README.md) 为主机源码预览，协议仍在研究中 |
+| 从空项目开始，正反查两条引用，只评第二条 | [meros 0.5.0](../README.md#快速开始)，只需一个直接依赖。已有项目查[升级说明](releases/v0.5.md) |
+| 只需计算核心或希望与已有 Store 互用 | [libmeros 0.2.0](guides/library-choice.md) 提供底层实现。跨包传 Store 先核对依赖同源同版本。两者默认都用 `no_std + alloc` |
+| 需要在另一份程序中检查局部编号和具名引用 | [meros-graph 0.2.0](../tools/meros-proto/graph/README.md) 可单独使用，见[独立接收示例](guides/citation-review.md)。读写交付材料的 [meros-proto](../tools/meros-proto/README.md) 为主机源码预览，协议仍在研究中 |
 | 把建议和实际依赖分开，保留人的决定 | [审阅过期提议与重复确认](guides/review.md) |
+
+代码包、协议与试验的状态分别判断。上表的库已发布到 crates.io。[源码里的主机示例](../tools/meros-proto/README.md#试一次筛选)只演示一种交付方式，`meros-trial/1` 仍属试验。复验已发内容请按[发行标签步骤](engineering/verification.md#如何解读发布证据)执行。
 
 ### 已验证范围与产品承诺
 

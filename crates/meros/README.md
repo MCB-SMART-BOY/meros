@@ -1,125 +1,104 @@
 # meros
 
-Meros is an embedded Rust library for relational computing. Store your own Rust types and connect them through named roles. Meros checks references and role constraints before accepting a relationship.
+**在 Rust 程序里区分同一对对象之间的多次关联。** `Links` 能从任一端找回每次关联的编号，还能把一次关联交给下一次操作。只存唯一端点对时会丢失这种区别。
 
-Record a citation once and look it up as an outgoing link or a backlink. Each citation has its own ID, so a review can refer to that specific citation, the reviewer and the supporting report.
+[API 0.5.0](https://docs.rs/meros/0.5.0/meros/) · [升级说明](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/releases/v0.5.md) · [源码和示例](https://github.com/MCB-SMART-BOY/meros/tree/v0.5.0/crates/meros/examples)
 
-Add `meros` for the application API. It uses [libmeros](https://crates.io/crates/libmeros) directly. Values from the same resolved version of `libmeros` work here without conversion.
+需要成对链接、业务键、提交回执、拓扑排序或主机线程队列时选这个包。只需存储、查询和事务时可直接用 [libmeros](https://docs.rs/libmeros/0.2.0/libmeros/)。两者共用 Store 的条件是 Cargo 解析到同一来源、同一版本的 `libmeros`。在项目里用 `cargo +stable tree -i libmeros` 核对，即使版本号相同也不要混用路径包和注册表包。
 
-## Installation
+## 只给第二次引用写评语
+
+笔记 A 两次引用报告 B。你要给第二处加一句「请核对单位」。在空目录中用 [rustup](https://rustup.rs/) 的稳定版 Rust 创建项目，首次安装需联网。
 
 ```sh
-cargo add meros@0.5.0
+cargo +stable new meros-demo
+cd meros-demo
+cargo +stable add meros@=0.5.0
 ```
 
-Upgrading from 0.4? [Review the new error types](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/releases/v0.5.md). The [review example](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/review.rs) shows how an application can check what a person approved before recording a suggested dependency. A changed proposal stays pending.
-
-## Reopening a store
-
-The [snapshot example](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/recover.rs) declares the file codec and a binary relation once. Use `model.bound(id)`, `model.export(&db)` and `model.recover(&bytes, &id)` to check those declarations on both sides of a CSR round trip. For an in-memory model, use `objects` and `store` without codecs.
-
-Rebuild a local directory with `files.index_by(&db, String::clone)?`. Conflicting keys report both local IDs. Choose stable application keys and resolve conflicts before combining independent copies.
-
-## Quickstart
-
-Save this as `src/main.rs` and run `cargo run`. Both lookups return the same relation ID. Each insertion keeps its own identity, even for a repeated pair.
+将下面的程序保存为 `src/main.rs`，替换 Cargo 生成的内容。
 
 ```rust
-use meros::{Links, MerosError, Provenance::Declared, Store};
+use meros::{Links, MerosError, Provenance::Declared, RoleTarget, Store};
 
 fn main() -> Result<(), MerosError> {
     let mut db = Store::new();
     db.register_type::<&str>("note")?;
-    let cites = Links::new("cites", "from", "to");
-    cites.register(&mut db, "note", "note")?;
+    let cites = Links::new("citation", "source", "target");
+    let citation = cites.register(&mut db, "note", "note")?;
+    let reviews = Links::new("review", "subject", "report");
+    reviews.register_roles(
+        &mut db,
+        RoleTarget::RelationOf(citation),
+        RoleTarget::Data("note".into()),
+    )?;
 
-    let a = db.insert("Cache design", Declared)?;
-    let b = db.insert("Test results", Declared)?;
-    let id = cites.insert(&mut db, a, b, Declared)?;
+    let a = db.insert("缓存设计", Declared)?;
+    let b = db.insert("压测记录", Declared)?;
+    let r1 = cites.insert(&mut db, a, b, Declared)?;
+    let r2 = cites.insert(&mut db, a, b, Declared)?;
+    assert_ne!(r1, r2);
+    assert!(cites.sources(&db, b)?.eq([(r1, a), (r2, a)]));
+    assert!(cites.targets(&db, a)?.eq([(r1, b), (r2, b)]));
 
-    assert!(cites.sources(&db, b)?.eq([(id, a)]));
-    assert!(cites.targets(&db, a)?.eq([(id, b)]));
+    let comment = db.insert("请核对单位", Declared)?;
+    let v1 = reviews.insert(&mut db, r2.object_id(), comment, Declared)?;
+    let first = reviews.targets(&db, r1.object_id())?.count();
+    let second: Vec<_> = reviews.targets(&db, r2.object_id())?.collect();
+    assert_eq!(first, 0);
+    assert_eq!(second, [(v1, comment)]);
+    println!("r1 有 {first} 条评语");
+    println!(
+        "r2 有 {} 条评语，{}",
+        second.len(),
+        db.get::<&str>(second[0].1)?
+    );
     Ok(())
 }
 ```
 
-[`Links`](https://docs.rs/meros/0.5.0/meros/struct.Links.html) holds the schema name and two role names. Use `insert_in` inside a transaction. Use `register_roles` for explicit constraints such as `RoleTarget::AnyRelation`. Optional or repeated roles and three or more roles use `Store::register_schema`.
+在 `meros-demo` 里运行。
 
-If you already have the relation ID, `cites.endpoints(&db, id)?` reads exactly one pair in source-to-target order. It returns `None` for a different schema or a missing, repeated or unexpected binding. An unknown ID or a non-relation is an error. Use `cites.strict_edges(&db)?` to catch missing sources as well as missing targets. A normal `targets` query yields no pair for an unbound target.
+```sh
+cargo +stable run --quiet --locked
+```
 
-For an import, use `cites.schema()` and `cites.bindings(from_key, to_key)` to associate application keys with roles before object IDs exist. The store checks them when you write the resolved IDs.
+```text
+r1 有 0 条评语
+r2 有 1 条评语，请核对单位
+```
 
-## Using application keys
+`review` 的 `subject` 只能指向一条 `citation`。试着在 `reviews.insert` 中把 `r2.object_id()` 换成 `b`。传入报告本身会得到 `TypeMismatch`。改回第二次引用的编号后再运行，第一处仍没有评语。
 
-Use `Objects<T>` to share a type declaration across registration, relation roles, typed iteration and snapshot codecs. Use `put(tx, optional_id, value, origin)` when you already know which ID to update.
+## 选择读写方式
 
-For a one-to-one mapping, [the keyed example](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/keyed.rs) stages objects and a link in one `ObjectMap::commit`. Keep each directory with a single store generation. Use the supplied keys for mapped insertions and deletions. Rebuild the map on recovery.
+| 任务 | 做法与边界 |
+| --- | --- |
+| 查询和导入 | [Links](https://docs.rs/meros/0.5.0/meros/struct.Links.html) 复用角色名。`bindings` 可在分配库内编号前配对业务键。`endpoints` 读取指定关系，角色不符返回 `None`，编号无效或对象不是关系则报错。可选、多值和三个以上角色用 `Store::register_schema` |
+| 核查所有实例 | `strict_edges` 也能发现没有来源的实例。用 `StrictEdgeError::relation` 定位首个错误关系，`None` 表示扫描未能开始，`source` 保存具体原因 |
+| 更新一组唯一链接 | `managed(origin).reconcile` 只适合来源下全部出边都归你管、两个角色各一个对象、端点对唯一且来源标记一致的情况。给出完整目标清单可保留未变编号。首例有平行关系，应分别操作 |
+| 撤回与替换 | `reconcile_batch` 对同一来源采用最后一份清单，省略来源即不动它，空列表才清空。已知唯一端点可用 `insert_edge`、`remove_edge`。`replace_relations_involving` 删除后重建会改变编号，引用仍存在时删除会受阻 |
+| 批量读对象 | `Query::get_many` 遇首错返回，`get_many_each` 按输入顺序保留各项结果。`binding_pair` 只认恰好一对绑定，其他情况用 `bindings_of` |
+| 收录到多个集合 | `scopes_containing` 查直接归属，`reachable` 查递归可达。移出一个集合不会删除该对象。[共享收录测试](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/tests/shared_membership.rs)演示还有另一条可达路径的情形 |
 
-For an import, `links.strict_edges(&db)?` checks every instance, including those missing a source. Parallel instances keep their identities. On failure, `StrictEdgeError::relation` identifies the first invalid row. It is `None` if the scan could not start. Match `source` for the original `MerosError`. Use `Query::scopes_containing` for direct membership and `reachable` for recursive membership.
+`meros::prelude::*` 导入常用类型。`Registry` 和 `SchemaBuilder` 适合集中注册多个声明，先登记角色需要的类型。导入失败可在 `map_err` 中保留行号与原错。见[应用辅助接口示例](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/facade_helpers.rs)。
 
-A file can belong to both a team and a review group. Removing the file from the review group changes only that membership. The [shared membership tests](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/tests/shared_membership.rs) keep the same file ID, business key and explicit management relation. An indirect path through the team can still reach the file.
+## 修改何时生效
 
-The [shift handoff example](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/shift_handoff.rs) keeps a personal subscription active when an on-call subscription to the same device ends. It checks the previous relation ID and roster in the transaction that applies the change.
+多项修改交给 `meros::commit`，事务中用 `insert_in`。成功回执包含 `base_revision`、`revision` 和返回值 `value`。`changed()` 只比较修订号，不能从它推断净变化。首次写入错误使本次事务无法再提交，连空批次也会返回原错。传出错误，修正原因后另开事务。需要无环约束时，在提交前用 `meros::dag` 核对最终依赖图。普通引用允许环。
 
-## Using the library without the standard library
+提交后再将变化提供给 `ChangeWindow`。它只保存有限历史，读者落后太久需重新载入。`support_deltas` 适用于从匹配的起始版本更新直接链接计数。[交接示例](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/shift_handoff.rs)从两条指向同一设备的订阅中只移除值班订阅。
 
-Both `meros` and `libmeros` use `no_std + alloc` by default. Supply an allocator on a target with pointer-width atomics. The optional `runtime` feature uses host threads and `std`. The `fallible-writes` feature forwards to `libmeros` and checks reservations for undo logs and relation bindings. Other allocations may still terminate the process on exhaustion.
+默认 `Store` 由单个写者独占，数据留在进程中。启用 `runtime` 后，主机上的所有者线程按序执行。`execute` 等待结果，`submit`、`submit_commit` 成功入队后返回票据，只有后者自动开启事务。用 `wait()` 或等待一次票据取得结果，可克隆 `Arc<Commit<T>>` 共享回执。丢弃票据不会取消已接纳的写入。答复丢失后先核实结果，多个所有者之间没有共同的原子提交。见[队列与回执](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/engineering/runtime.md)。
 
-## Prelude
+## 保存、恢复与资源
 
-`meros::prelude::*` imports common names for storage, registration, queries, transactions and errors. The [complete list](src/lib.rs) includes `BoundStore` and `CodecRegistry` for saving and restoring data. Import specialized types such as `meros::TransitiveSession` separately.
+- [业务键示例](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/keyed.rs)用 `ObjectMap::commit` 同步修改目录与存储。`Objects<T>` 复用类型声明，已知编号可用 `put` 更新。每代存储单独维护目录。
+- [快照示例](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/recover.rs)通过 `model.bound(id)`、`model.export` 和 `model.recover` 校验存储身份与声明。恢复后用 `index_by` 重建业务键目录，重复键会报告两个编号。CSR v1 无法导出动态谓词，文件发布与崩溃恢复由应用负责。
+- 默认 `no_std + alloc` 需要分配器和指针宽度原子操作。`runtime` 要求 `std` 与线程。`fallible-writes` 只检查部分撤销日志与绑定预留，其他分配仍可能耗尽。推导会额外存储间接关系与来源，删除输入不会自动撤回结论。
 
-## Facade helpers
+## 替换组件与贡献
 
-The **facade** is the set of shortcuts `meros` offers on top of the component interfaces. Start with `Links` for named pairs. Use `SchemaBuilder` and `Query` for more general schemas and read views.
+本包实现 **Meros Facade 1.0** 的 `facade.default`，标准范围 `^1.0`。包版本和标准版本独立变化。普通依赖为 `libmeros` 和 `meros-dag`。`MerosCore::builder()` 选择存储、查询、推导、编解码组件，事务由存储提供。`Query::new(&store)` 直接读取存储，验证替换的查询引擎请经 `core.query()` 进入。见[双存储示例](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/modular_architecture.rs)和 [meros-conformance](https://docs.rs/meros-conformance/0.5.0/meros_conformance/)。
 
-| Task | API | What to check |
-| --- | --- | --- |
-| Register several types and schemas | `Registry::new(&mut store)` | Register each target type before its role |
-| Read many typed values | `Query::get_many` or `Query::get_many_each` | Choose first error or individual results in input order |
-| Extract a pair of roles | `Query::binding_pair` | An extra role or object yields `Ok(None)`. Use `bindings_of` to read all role/object pairs |
-| Replace outgoing links | `replace_relations_involving` | All matching old instances are removed. Replacement IDs are fresh. An empty input clears matches |
-| Locate an input row | `Result::map_err` | Store the line number and original error in the application |
-
-The [facade helpers example](examples/facade_helpers.rs) uses links between notes to show what survives a failed replacement, how to clear all matches and how to add context to errors.
-
-## Updating links
-
-Use the same `Links` value to declare the model, query endpoints and select the optional set policy with `links.managed(origin)`. If a write has already aborted the transaction, even an empty batch or unchanged list returns that first write error. Propagate the error and start a fresh transaction.
-
-Replacing all outgoing links gives even unchanged citations new IDs. If a review still refers to a citation, the store refuses to delete it.
-
-- To keep unchanged IDs, use `meros::relations::BinaryRelation::reconcile` inside a transaction. Supply the source note and its **complete** list of targets. It returns just the removed and added links. Use this only when your application controls all outgoing links of this kind for that source, both roles require one object, each ordered pair occurs at most once and the origin tags match. Use ordinary relations to keep separate records of the same pair.
-- `reconcile_batch` takes the last list for each source. Omit a source to leave it alone; give it an empty list to clear it. If you know the exact pair to add or remove, use `insert_edge` or `remove_edge` inside `commit` on the memory store. Return errors from the transaction so earlier writes roll back.
-- To count direct links by target, apply `support_deltas` to counts from the matching starting version. To let several readers catch up, publish successful changes to `ChangeWindow` after commit. It retains a limited history in this process; readers with expired versions must reload current state.
-
-If your application requires an acyclic graph, check the proposed final graph with [meros::dag](../mechanisms/meros-dag/README.md) before publishing. Ordinary Meros relations allow cycles.
-
-## Transactions and independent owners
-
-Call `meros::commit` when several writes must succeed together. It runs immediately and returns a receipt, `Commit<T>`, only on success. A **revision** counts effective commits in this store. The receipt carries the before and after counts (`base_revision`, `revision`) and the `value` you return. `changed()` checks whether the count advanced, even if writes canceled each other out. The receipt contains no history.
-
-For several submitting threads, enable the optional `runtime` feature. A single owner thread creates the store and runs queued jobs. `execute` waits for a result. `submit` and `submit_commit` return a ticket if the queue accepts the job, or an error if it is full. Only `submit_commit` opens a transaction automatically.
-
-Await the ticket once or call `wait()`. Clone the returned `Arc<Commit<T>>` to share a successful commit receipt. Dropping an admitted ticket discards only the response. A lost response may follow a successful write, so check application state before retrying. See the [runnable example](src/runtime.rs#L12-L28) and [runtime guide](../../docs/engineering/runtime.md).
-
-## Composition and replaceability
-
-`Query::new(&store)` reads directly from a store. It does not call a replaceable query engine. If you are testing a custom engine, use `core.relations_of(...)` or `core.objects_of_type(...)` on the `MerosCore` you built.
-
-`MerosCore::builder()` selects storage, query algorithms, rules for deriving new relations and the snapshot format. The store supplies transactions. Compare two stores in the [modular example](examples/modular_architecture.rs), then check the [composition contracts](../meros-core/README.md) and [conformance suites](../meros-conformance/README.md).
-
-This crate implements **Meros Facade 1.0**, profile `facade.default`. Its [direct runtime dependencies](Cargo.toml) are `libmeros` and `meros-dag`. The [standard range](../../docs/architecture/compatibility.md) is `^1.0`. Crate versions evolve independently; the `0.x` Rust API can change incompatibly. Check the [changelog](CHANGELOG.md) before upgrading.
-
-## Resource, concurrency and recovery boundaries
-
-- The default `Store` and `DefaultMerosCore` cannot be shared by reference across threads (`!Sync`). Each owner processes jobs serially. Independent owners may run concurrently, with no atomic commit across owners.
-- State lives in memory. To keep it after exit, `BoundStore` can export and recover a complete snapshot in the [CSR v1 format](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/csr.rs) tied to a fixed `StoreId`. Scopes whose members are computed by Rust functions cannot be exported. Applications handle file publication and crash recovery.
-- [Transitive derivation](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/transitive.rs) can store indirect dependencies together with the IDs of the links that first produced them. Deleting an input does not retract the conclusion or its history. Budget space for both.
-- The [project roadmap](../../docs/roadmap.md) distinguishes current features from proposed ones.
-
-## Documentation and contributing
-
-From a repository checkout, run `cargo doc --locked -p meros --features runtime --open` to browse the local API. For a second example using notes and store identity, run `cargo run --locked -p meros --example quickstart`.
-
-[Guides](../../docs/README.md) · [Semantic contracts](../../specs/README.md) · [Contributing](../../CONTRIBUTING.md)
+在消费项目里用 `cargo +stable doc --open` 查看本地文档。准备改库时请另行检出[项目源码](https://github.com/MCB-SMART-BOY/meros)，按[贡献指南](https://github.com/MCB-SMART-BOY/meros/blob/master/CONTRIBUTING.md)检查改动。代码采用 MIT OR Apache-2.0。

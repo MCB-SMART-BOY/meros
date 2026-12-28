@@ -6,6 +6,12 @@
 
 本仓库维护 `meros` 的应用接口、DAG、兼容导出、一致性测试、规范和参考工具。底层实现与类型在 [libmeros](https://github.com/MCB-SMART-BOY/libmeros) 维护。修改底层行为时先在独立库补回归测试，在并列检出的工作区运行[下游对照](docs/engineering/verification.md#candidates)，按[职责划分](docs/engineering/architecture.md#modules)和[迁移对照](docs/guides/library-choice.md#migration)复核调用方。
 
+<a id="report"></a>
+
+## 报告问题
+
+一般问题可在 [Issues](https://github.com/MCB-SMART-BOY/meros/issues) 提交最小复现。写清包版本或提交号、`rustc +stable -V`、运行目录、命令、预期和实测结果。用合成的两个对象和一条关系代替真实工作数据。涉及安全或隐私时，公开区只请求私下联络方式，等维护者提供渠道后再交细节。不要公开令牌、存档、私人路径或未脱敏日志。
+
 ## 在本地试一次小改动
 
 用 [rustup](https://rustup.rs/) 安装 Rust。仓库的 [rust-toolchain.toml](rust-toolchain.toml) 选择 `stable` 通道，包含 rustfmt 和 Clippy。用 `rustup update stable` 获取最新稳定版，用 `cargo xtask doctor` 查看实际版本。开发和 CI 使用同一套 Cargo 任务。
@@ -74,13 +80,15 @@ cargo run --locked -q -p meros --example readme_demo
 
 ## 发布前
 
+正常开发按上面的 `verify` 检查。复验 **0.5.0 已发物** 请[另行检出 `v0.5.0`](docs/engineering/verification.md#如何解读发布证据)。`published-audit` 比较已发源码和 README，图应用的打包还要求图包与注册表原件一致。主线编辑过图包 README 后，手动发行检查报告差异是预期行为。不要覆盖已发包，也不要跳过比对。
+
 主线允许破坏性变更。切换接口时同步迁移调用方、测试和示例，删除旧实现、别名和双写路径。在[变更记录](docs/releases/changelog.md)写明替换方式。历史复现实验标明依赖来源。需要保留用户数据时由应用提供可核验的一次性转换，运行路径只维护当前格式。
 
 Rust 把独立编译的库或程序叫作 crate。本仓库每个正式发布的库包各有版本，分别维护 README、CHANGELOG 和标准元数据。`cargo xtask release-check` 运行完整检查并验证打包结果。打标签、上传 crate 和创建 GitHub Release 由维护者分别执行。
 
 [图包与主机库](docs/engineering/reservations-reuse.md#graph)在独立工具工作区。`meros-graph` 独立发布，主机包仍为 `publish = false`。变更时执行 `cargo xtask run graph-tests proto-tests check-proto-graph check-proto-serde package-graph`。发布前另用外部项目验证裸机图包和主机读写，确保传递 Rust 类型的两端使用同一依赖来源。
 
-验证[独立 Cargo 应用](tools/cargo-impact-map/README.md)时，运行 `cargo xtask impact-app`。任务从源码归档构建，解压主机二进制附件后，用两种命令入口检查同一批样本，再执行 `graph-impact` 与 `graph-diff`。用 `--out DIR` 保存通过检查的两个归档。已有同名文件时会拒绝写入。
+开发[独立 Cargo 应用](tools/cargo-impact-map/README.md)用 `cargo xtask run impact-dev`。验证发行附件时在对应标签运行 `cargo xtask impact-app`。任务从源码归档构建，解压主机二进制附件后，用两种命令入口检查同一批样本，再执行 `graph-impact` 与 `graph-diff`。用 `--out DIR` 保存通过检查的两个归档。已有同名文件时会拒绝写入。
 
 复验旧版独立程序时，可按[单快照说明](tools/meros-proto/README.md#impact)和[双快照说明](tools/meros-proto/README.md#diff)指定 `CARGO_IMPACT_MAP_BIN` 及 `CARGO_IMPACT_MAP_DIR`。
 

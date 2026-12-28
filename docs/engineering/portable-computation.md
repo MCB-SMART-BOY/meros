@@ -24,7 +24,7 @@
 
 [第十一批](unknown-runtime.md#resources)在未标注历史下比较写前预留。按占用缩小范围后，直接能写的 400 笔中完成 389 笔，放行后没有失败。共同成功的 200 笔仍需直接写的 4.54 倍指令。固件还验证了[跨事务持续拒绝](unknown-runtime.md#recovery)，不改变默认库的分配约定。
 
-[记录图的交叉编译](reservations-reuse.md#graph)另查已发布的 [`meros-graph 0.1.0`](https://crates.io/crates/meros-graph/0.1.0)。这个包独立于应用入口的十八个库，默认和启用 `serde` 两种配置都可用 `no_std + alloc`。上述固件没有链接或运行记录图包。
+[记录图的交叉编译](reservations-reuse.md#graph)记录了当时的 0.1.0。复验现有 [`meros-graph 0.2.0`](https://crates.io/crates/meros-graph/0.2.0) 请在仓库根运行 `cargo +stable xtask profile portable`。这个包独立于应用入口，默认和启用 `serde` 两种配置都可用 `no_std + alloc`。上述固件没有链接或运行记录图包。
 
 两种注册表分别测量。[类型注册表](evidence-verification.md#cost)有两种普通查询变慢，部分规模的内存占用增加。[编解码注册表](obligation-audit.md#registry)在 512 种类型、无捕获闭包时，建表峰值从 166,792 降到 110,752 字节。同一负载下，整份快照的恢复时间在首次测量中略增，在复测中略降。
 
@@ -46,7 +46,7 @@ cargo build --locked --lib -p meros --no-default-features --target riscv64gc-unk
 | --- | --- |
 | 裸机目标编译与 Clippy | `meros` 连同依赖共 18 个库编译通过，Clippy 将警告视为错误也通过 |
 | 主机工作区测试，排除 `xtask` | 245 项通过，默认忽略 1 项 |
-| 单独以 release 模式运行[被忽略的状态机测试](../../crates/meros-core/tests/state_machine.rs#L1856) | 10,000 步逐步对照通过 |
+| 单独以 release 模式运行[状态机长测 `gated_ten_thousand_steps_per_tick_identity`](../../crates/meros-core/tests/state_machine.rs) | 10,000 步逐步对照通过 |
 | 主机上为 `meros` 启用 `runtime` | 19 项通过，与默认测试有重叠 |
 
 这次早期试验只生成库，未链接固件或在设备上执行。`no_std + alloc` 仍使用[堆分配](https://doc.rust-lang.org/alloc/)，最终程序须提供分配器。[类型键](https://github.com/MCB-SMART-BOY/meros/blob/meros-preview-wave11/crates/foundation/meros-types/src/type_key.rs)等处保留了 [`Arc`](https://doc.rust-lang.org/alloc/sync/struct.Arc.html)，还要求目标支持指针宽度的原子操作。确认设备支持前，需在目标上核对链接、体积、峰值内存及分配失败时的行为。完全无堆的实现另需验证容量上限与临时空间。

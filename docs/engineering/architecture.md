@@ -4,7 +4,7 @@
 
 ## 在自己的程序中直接使用 Store
 
-一篇笔记两次引用同一篇报告。只需要知道「引用过吗」，取第一条就可以停止。要写评语，必须得到被评的那一次引用的编号。两种操作读同一个 Store，选择由调用者作出。**程序拥有数据、控制流和错误处理，库只在调用时计算。**
+一篇笔记两次引用同一篇报告。只需要知道「引用过吗」，取第一条就可以停止。要写评语，必须得到被评的那一次引用的编号。两种操作读同一个 Store，选择由调用者作出。见[两次引用的程序](../../crates/meros/examples/links.rs)。**程序拥有数据、控制流和错误处理，库只在调用时计算。**
 
 ```text
 你的 Rust 程序
@@ -28,6 +28,14 @@
 | 原子提交关系和集合变更，保留首个写入错误 | [`commit`](../../crates/meros/src/commit.rs) 和计算库的[事务契约](../../specs/transaction/standard.md) |
 | 持久化决定，执行外部动作，核实丢失的回执 | 持有这些资源的应用或服务，见[操作边界](../guides/operating-boundaries.md) |
 
+## 沿评语走到另一个程序
+
+1. [`Links::insert`](../../crates/meros/src/links.rs) 组织角色绑定，存储检查声明、分配关系编号。评语通过 `subject` 引用第二条关系。只存端点对会合并两次引用，给 B 挂一条注释又会扩大注释适用范围。
+2. [发送方](../guides/citation-review.md#发送方从-store-读取角色)读取实际绑定，给两次引用分配不同的局部编号。在这里选择哪些字段可以离开应用。把整份存储快照交出去会连其他数据一起带走。
+3. [`meros-graph`](../../tools/meros-proto/graph/src/lib.rs) 按约定校验记录和角色，从评审开始选择它直接或间接引用的记录。接收方再次检查，只依靠交付物就能从 `v1` 走到 `r2`。它不能据此断言原存储没有 `r1`，也不知道谁批准了这次交付。
+
+图包是应用可以另选的依赖。只传查询结果时，双方也可以直接约定[字段与适用范围](../guides/compose.md)。要完整恢复存储身份与其他记录，应评估[快照](../guides/operating-boundaries.md)。
+
 ## 从 18 个包到 3 个包
 
 原来的 18 个包给出了职责划分。用户只要在两个数据对象之间插入一条关系，就会依赖整套包。现在其中 16 项职责由 [libmeros 的模块](https://github.com/MCB-SMART-BOY/libmeros/tree/v0.2.0/src)共同实现，另外两个包保留独立用途。工作区中的测试工具和兼容入口不进入应用的普通依赖树。
@@ -39,11 +47,11 @@
 | store-memory、query-indexed、derivation-transitive、codec-csr | `libmeros` 提供四个默认实现和行为测试 |
 | core | 构建器和能力检查位于 `libmeros::composition`。原 [meros-core](../../crates/meros-core/src/lib.rs) 只保留兼容导出 |
 | dag | [meros-dag](../../crates/mechanisms/meros-dag/README.md) 可独立使用。普通关系和集合仍允许环 |
-| meros | 直接导出底层类型，在调用侧组织常用操作。见 [Links](../../crates/meros/src/links.rs) 和[文档索引](../../tools/evidence-index/src/state.rs) |
+| meros | 直接导出底层类型，在调用侧组织常用操作。见 [Links](../../crates/meros/src/links.rs) 和[文档索引的关系模型](../../tools/evidence-index/src/model.rs) |
 
 ### 同一类型只有一个实现来源
 
-`meros::Store`、`meros_core::Store` 与 `libmeros::Store` 指向同一个类型，前提是 Cargo 将它们解析到同一份包。一次事务可以同时用底层写入和 `Links::insert_in`。校验、错误、撤销和编号分配始终由同一个存储执行。见[迁移指南](../guides/library-choice.md#migration)与[跨包回归测试](../../crates/meros/tests/shared_store.rs)。
+`meros::Store`、`meros_core::Store` 与 `libmeros::Store` 指向同一个类型，前提是 Cargo 将底层依赖解析到同来源、同版本的一份 `libmeros`。一次事务可以同时用底层写入和 `Links::insert_in`。校验、错误、撤销和编号分配始终由同一个存储执行。见[迁移指南](../guides/library-choice.md#migration)与[跨包回归测试](../../crates/meros/tests/shared_store.rs)。
 
 底层修复在独立库中实现并发布，随后在本仓库更新依赖和锁文件，复核[规范](../../specs/README.md)、[组合测试](../architecture/compatibility.md)与[调用方](../releases/v0.4.md#verification)。门面新增的辅助调用留在这里。减少包数只能说明依赖结构发生了变化，编译时间、产物大小与内存需要分别测量。
 
@@ -61,7 +69,7 @@ Lin 负责「写设计文档」和「实现核心」。实现要等设计完成�
 2. **看第 5 步怎样把两个任务连起来。** 依赖记录 `demo.depends_on` 里，`task` 是要做的任务，`prerequisite` 是它的前置任务。这两个位置叫角色。第 3 步注册的关系规则（Schema）要求每个位置各填一个任务。第 5 步实际填的是 `task = code`、`prerequisite = design`，另一条记录把发布连到实现。
 3. **看第 7 步从哪端查。** 示例打印的是「实现核心」的前置任务：`involving_role("demo.depends_on", "task", code)` 找到符合条件的关系编号，`binding_pair` 读出两个角色对应的编号，再按后一个编号读取标题。反过来查时，用 `"prerequisite", design` 找关系，再取 `task` 对应的编号。这样只走一步；找发布还得从实现再查一步。
 
-到这里，改查询只需改调用点。若查到的关系不对，沿 [`Query::involving_role`](../../crates/meros/src/query.rs) 往下看。它把请求交给当前借用的存储；[默认内存实现](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/memory/relation.rs)按对象、关系名和角色查索引。`binding_pair` 在 `Query` 里按指定顺序配对。两次读取使用同一份只读数据。
+到这里，改查询只需改调用点。若查到的关系不对，沿 [`Query::involving_role`](../../crates/meros/src/query.rs) 往下看。它把请求交给当前借用的存储；[默认内存实现](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/memory/relation.rs)按对象、关系名和角色查索引。`binding_pair` 在 `Query` 里按指定顺序配对。两次读取使用同一份只读数据。
 
 `Query` 属于应用入口 [`meros`](../../crates/meros/README.md)。这个入口也叫 facade，负责把常用操作放到一起。示例用的是 `Query::new(core.store())`。若要检查替换后的查询引擎，改从 [`core.query().involving_role(...)`](../../benchmarks/meros-equivalent-control/examples/store_workload/workload.rs#L184-L189) 发起同样的读取。
 
@@ -74,9 +82,9 @@ Lin 负责「写设计文档」和「实现核心」。实现要等设计完成�
 | 到哪里查 | 在这一步能看到什么 |
 | --- | --- |
 | [示例第 8 步](../../crates/meros/examples/readme_demo.rs) | 应用决定把「创建临时任务」和「指定负责人」放进同一笔事务，即两步共同成功或一起撤销。前面写好的三项任务在这笔事务之外 |
-| [`core.transaction`](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/composition.rs) → [事务接口](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/transaction.rs) | `coordinate` 把这一组操作交给选中的存储。[默认存储](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/memory/contracts.rs)转给 `Store::transaction`。同一笔事务里，后一步已经能引用刚建的任务 |
-| [关系写入](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/memory/relation.rs) | `insert_relation_inner` 在发放关系编号之前核对规则和引用。负责人编号 `999` 不存在，拒绝这条关系 |
-| [内存事务](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/memory/transaction.rs) | 记录首次写入错误。撤销时，`restore` 按相反顺序还原数据和索引。表示库内已提交变化的修订号（`Revision`）没有推进，临时任务已拿到的编号也不会再发给别人 |
+| [`core.transaction`](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/composition.rs#L441-L448) → [事务接口](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/transaction.rs#L99-L133) | `TransactionCoordinator::coordinate` 调用 `TransactionalStore::transaction`。默认实现先调用[存储的 `begin`](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/memory/contracts.rs#L355-L357)，再把事务句柄交给闭包。后一步能引用刚建的任务。直接调用 [`Store::transaction`](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/memory/transaction.rs#L621-L626) 也会进入同一个 trait 方法 |
+| [关系写入](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/memory/relation.rs) | `insert_relation_inner` 在发放关系编号之前核对规则和引用。负责人编号 `999` 不存在，拒绝这条关系 |
+| [内存事务](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/memory/transaction.rs) | 闭包返回错误时先取首次写入错误，再回滚。即使调用方吞掉写入错误，提交也会失败。撤销时，`restore` 按相反顺序还原数据和索引。表示库内已提交变化的修订号（`Revision`）没有推进，临时任务已拿到的编号也不会再发给别人 |
 
 可以用[事务测试](../../crates/meros-core/tests/transaction.rs)里的 `assert_restored` 查看怎样从公开查询逐一核对，或按[验证指南](verification.md)运行其中一个用例。
 
@@ -87,7 +95,7 @@ Lin 负责「写设计文档」和「实现核心」。实现要等设计完成�
 | 要找的代码 | 入口 |
 | --- | --- |
 | 编号、语义、存储和四个默认实现 | [源码位置对照](../../specs/README.md#historical-source-path-mapping) |
-| 如何选择与组合这些实现 | [组件装配](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.1.0/src/composition.rs) |
+| 如何选择与组合这些实现 | [组件装配](https://github.com/MCB-SMART-BOY/libmeros/blob/v0.2.0/src/composition.rs) |
 | 替换后怎样核对结果、顺序和错误 | [meros-conformance](../../crates/meros-conformance/README.md) 向默认存储和替代实现提供相同的测试，可参考 `SnapshotStore` |
 | 多个应用共用的便利操作 | [meros](../../crates/meros/src/lib.rs) 与 [API 取舍](api-friction.md) |
 

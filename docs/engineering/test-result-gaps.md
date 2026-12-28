@@ -87,7 +87,7 @@ two_paths_distinguish_live_reachability_from_historical_products
 | 单独计划快照用例，分别正确点名和故意拼错名字 | 正确点名通过 1 项，拼错时运行 0 项、退出 0、缺 1 项 |
 | 从完整基线的日志副本中去掉该用例的具名行，保留汇总 | 采集器发现数量不符，拒绝该日志。另取基线中其余 72 条构造未收齐的交付，读者报 72 项通过、1 项未知 |
 | 仅交付通过项，或模拟上游写出 72 条结果后退出 23 | 未出现的用例归为未知。只给 73 项成功记录的对照仍标明交付范围受限 |
-| 单独选择[默认忽略的长测试](../../crates/meros-core/tests/state_machine.rs#L1855) | 具名报告显示忽略 1 项。只交付通过项时变成未知 |
+| 单独选择[默认忽略的 `gated_ten_thousand_steps_per_tick_identity`](../../crates/meros-core/tests/state_machine.rs) | 具名报告显示忽略 1 项。只交付通过项时变成未知 |
 | 临时副本少一份商标文档，独立构建后运行发布信息检查 | Cargo 退出 101，有具名失败 1 项，缺 0 项。只交付通过项时变成未知 |
 | 运行 `cargo xtask run release-metadata` 的安静输出 | 汇总为 1 项通过。按本轮要求逐项具名的规则，无法核对名字，记 1 项未知 |
 

@@ -44,7 +44,7 @@ Lin 把「实现核心」[移出本周计划](recipes.md#移出本周再试着�
 ```sh
 cargo new share-receipt
 cd share-receipt
-cargo add meros@0.5.0 --features runtime
+cargo +stable add meros@=0.5.0 --features runtime
 ```
 
 用以下代码替换练习项目的 `src/main.rs`，在 `share-receipt` 目录运行 `cargo run`。`??` 是连续两次检查错误，先检查线程间通信，再检查存储操作。`Arc::clone` 让另一个读者也能持有这份只读回执。
@@ -117,7 +117,7 @@ cargo test --locked -p meros-core --test codec round_trip_preserves_state_querie
 <details>
 <summary>用本周计划练习：移出一项，丢弃原库，再读回两项</summary>
 
-这是**独立的**程序。只保留任务标题和本周名单，省去指派与依赖。按[入门](getting-started.md#new-project)在仓库外用 `cargo new restore-plan` 新建项目，进入 `restore-plan` 后执行 `cargo add meros@0.5.0`。用下面整段替换项目的 `src/main.rs`，运行 `cargo run`。
+这是**独立的**程序。只保留任务标题和本周名单，省去指派与依赖。按[入门](getting-started.md#new-project)在仓库外用 `cargo new restore-plan` 新建项目，进入 `restore-plan` 后执行 `cargo +stable add meros@=0.5.0`。用下面整段替换项目的 `src/main.rs`，运行 `cargo run`。
 
 看代码时先找 `remove_member`（从本周移出实现）、`export`（导出修改后的库）和 `recover`（从字节恢复）。这里用 `String` 保存标题文字，`Model` 记录类型以及如何把标题和字节相互转换，`1` 是我们给标题格式取的版本号。
 

@@ -57,3 +57,16 @@ fn source_walk_excludes_only_generated_and_private_state() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].replace('\\', "/").contains("docs/state/doc.md"));
 }
+
+#[test]
+fn readmes_use_the_citation_program_tested_by_rustdoc() {
+    let example = include_str!("../../crates/meros/examples/links.rs");
+    for (name, text) in [
+        ("project", include_str!("../../README.md")),
+        ("crate", include_str!("../../crates/meros/README.md")),
+    ] {
+        let (_, rest) = text.split_once("```rust\n").expect("first Rust example");
+        let (program, _) = rest.split_once("\n```").expect("closing fence");
+        assert_eq!(program, example.trim_end(), "{name} first example");
+    }
+}
