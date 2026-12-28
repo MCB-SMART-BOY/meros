@@ -1,101 +1,96 @@
 # meros-core
 
-Keep existing `meros_core::` imports when upgrading a store or replacing a component. This crate re-exports [`libmeros::composition`](https://docs.rs/libmeros/0.2.0/libmeros/composition/) and adds two names for stores with a snapshot codec.
+`meros-core` 让 Rust 项目保留已有的 `meros_core::Store` 导入，把同一份存储直接借给使用 [`libmeros::Store`](https://docs.rs/libmeros/0.2.0/libmeros/) 的新模块。两个包共用对象编号和错误类型，前提是 Cargo 只解析到一份 `libmeros`，来源和版本都相同。
 
-For a new project, [`meros`](https://docs.rs/meros/0.5.0/meros/) provides application helpers for models, links and commits. [`libmeros`](https://docs.rs/libmeros/0.2.0/libmeros/) provides the underlying store and component traits.
+新项目可以直接用 `libmeros` 操作对象、关系和事务。需要业务键、链接或提交回执时，先看 [`meros` 的应用接口](https://docs.rs/meros/0.5.0/meros/)。
 
-## Find out why a note cannot be deleted
+## 清理收件箱时，谁还在用这条笔记？
 
-In a Rust project, run `cargo +stable add meros-core@0.6.0`. Put this in `src/main.rs` and run `cargo +stable run`.
+收件箱和项目文件夹都收录了《评审草稿》。程序先试着连笔记一起删，再试着只把它移出收件箱。
+
+```text
+删除受阻，收件箱里仍有《评审草稿》。
+移出收件箱后，项目文件夹里仍有《评审草稿》。
+```
+
+用最新稳定版 Rust 和 Cargo，在工作区外找一个空目录运行以下命令。这段程序同时用到两个包，所以都要添加。首次下载需要联网。
+
+```sh
+cargo +stable new --bin shared-notes --vcs none
+cd shared-notes
+cargo +stable add meros-core@0.6.0 libmeros@0.2.0
+cargo +stable tree -i libmeros
+```
+
+依赖树顶端应只有一份 `libmeros`，下面能同时看到 `meros-core` 和 `shared-notes`。将这段程序保存为 `shared-notes` 项目里的 `src/main.rs`。
 
 ```rust
-use meros_core::{MerosError, Provenance, Store};
+use meros_core::{MerosError, Provenance::Declared, Store};
 
 fn main() -> Result<(), MerosError> {
-    let mut db = Store::new();
-    db.register_type::<String>("note")?;
-    let note = db.insert(String::from("Draft"), Provenance::Declared)?;
-    let folder = db.create_scope([note], Provenance::Declared)?.object_id();
+    let mut store = Store::new();
+    store.register_type::<String>("note")?;
+    let note = store.insert(String::from("评审草稿"), Declared)?;
+    let inbox = store.create_scope([note], Declared)?.object_id();
+    let project = store.create_scope([note], Declared)?.object_id();
 
-    match db.remove(note) {
-        Err(MerosError::Referenced { object, blockers }) if object == note => {
-            assert_eq!(blockers, [folder]);
-            println!("Remove the note from the folder first.");
-        }
-        Err(other) => return Err(other),
-        Ok(()) => panic!("the folder still refers to this note"),
-    }
+    // 新模块直接借用已有的存储和编号。
+    let db: &mut libmeros::Store = &mut store;
+    let before = db.revision();
+    let result = db.transaction(|tx| {
+        tx.remove_member(inbox, note)?;
+        tx.remove(note)
+    });
+    assert_eq!(
+        result,
+        Err(MerosError::Referenced {
+            object: note,
+            blockers: vec![project],
+        })
+    );
+    assert_eq!(db.revision(), before);
+    assert!(db.contains_member(inbox, note)?);
+    println!("删除受阻，收件箱里仍有《{}》。", db.get::<String>(note)?);
 
-    db.remove_member(folder, note)?;
-    assert_eq!(db.get::<String>(note)?, "Draft");
-    db.remove(note)?;
-    assert!(db.exists(folder));
+    // 只整理收件箱，保留项目文件夹里的笔记。
+    db.remove_member(inbox, note)?;
+    assert!(!db.contains_member(inbox, note)?);
+    assert!(db.contains_member(project, note)?);
+    println!(
+        "移出收件箱后，项目文件夹里仍有《{}》。",
+        db.get::<String>(note)?
+    );
     Ok(())
 }
 ```
 
-A scope groups objects by ID. The first deletion fails because the folder still contains the note. Removing that membership leaves the note readable. The final deletion removes the note and leaves the folder in place. In an application, show only the references the user can inspect and let them decide which ones to remove.
-
-## Upgrade from 0.5
-
-The import paths stay the same. Version 0.6 uses `libmeros 0.2` with structured errors. If you also depend on `meros` or `meros-conformance`, use their 0.5 releases. Run `cargo tree -i libmeros` in your project. Components exchanging stores, IDs and errors must resolve to the same package. A registry copy and a path dependency can define distinct Rust types even at the same version.
-
-| Existing name | Equivalent name with a direct `libmeros` dependency |
-| --- | --- |
-| `meros_core::Store` | `libmeros::Store` |
-| `meros_core::DefaultMerosCore` | `libmeros::composition::DefaultMerosCore` |
-| `meros_core::DefaultBoundStore` | `libmeros::BoundStore` |
-| `meros_core::GenericBoundStore<S, C>` | `libmeros::composition::ModularBoundStore<S, C>` |
-
-### Handle failed writes and recovery
-
-Match the error variant and fields. Use local wording for the user. Keep object IDs, schema keys and raw diagnostics within the authorized store view.
-
-| Operation | What the caller can inspect |
-| --- | --- |
-| Bind a role | `TypeMismatch` gives the expected `RoleTarget` and the observed `ActualType`. `MultiplicityViolation` gives the schema, role, required `Multiplicity` and actual count. |
-| Declare a rule | `IncompatibleAnnotation` carries an `AnnotationReason`. A rejected declaration leaves the previous rule in place. |
-| Derive relations | `InvalidDerivationPlan` carries a stage, a reason and an optional zero-based product index. `MissingEdge` identifies the schema and endpoints. `SchemaOrder` identifies the expected and actual schemas at the first blocking product. |
-| Recover a snapshot | `CodecError::Semantic` exposes the original `MerosError` through `core::error::Error::source`. A rejected snapshot yields no partial store. The CSR format is unchanged. |
-
-A failed write aborts the transaction. The caller receives the first write error even if the closure later returns another error. Rollback restores records and revision. IDs issued before rollback remain consumed. See the [transaction and shared-store examples](https://docs.rs/meros-core/0.6.0/meros_core/).
-
-### Replace a component
-
-Start with `MerosCore::builder()`, select components, then call `build()`. Use the corresponding host method to exercise a replacement.
-
-| Builder method | Default | How to exercise it |
-| --- | --- | --- |
-| `store` | `Store` | Use `core.store()` and `core.transaction(...)`. The store supplies transactions. |
-| `query` | `IndexedQuery` | Call `core.relations_of(...)`. A query built directly on `core.store()` bypasses the selected engine. |
-| `derivation` | `TransitiveDeriver` | Call `core.derive()`. Explicitly selecting an engine enables verification of the complete closure before any writes. |
-| `codec` | `CsrCodec` | Take the store and codec from `core.into_parts()` and bind them with `ModularBoundStore::bind_with_codec`. `DefaultBoundStore` always uses `Store` and `CsrCodec`. |
-
-For a partial batch, call `apply_derivation_plan` in a transaction over the same state used to plan it. Custom stores must implement `TransactionWrite::insert_derived_relation_at` and retain the supplied index with the first write error. Direct calls to `insert_derived_relation` pass `None`.
-
-## Verify the release
-
-Run these checks in the unpacked `meros-core-0.6.0` crate or at the root of the [Meros v0.5.0 source archive](https://github.com/MCB-SMART-BOY/meros/releases/tag/v0.5.0). Cargo fetches `libmeros` from crates.io.
+留在 `shared-notes` 目录，运行下面的命令。程序只操作内存里的示例数据，应打印开头的两行。
 
 ```sh
-cargo +stable test --locked -p meros-core --doc
-cargo +stable test --locked -p meros-core --test codec_file_recovery
-cargo +stable run --locked -p meros-core --example tour
+cargo +stable run -q
 ```
 
-The recovery test opens a snapshot in a second process through `libmeros` and checks that an ID issued before rollback stays consumed. Step 7 of the [campus example](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros-core/examples/tour.rs) rejects an assignment with two tasks and checks that the whole import rolled back.
+**为什么只有项目文件夹阻止了删除？** 每个文件夹都是保存对象编号的集合（`Scope`）。事务先把笔记移出收件箱，再删除笔记。此时只有项目文件夹还引用它，所以错误里的 `blockers` 只包含项目文件夹的编号。删除失败，移出操作也随之回滚，修订号保持不变。
 
-The full Meros source archive also includes a [two-store example](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros/examples/modular_architecture.rs). Run `cargo +stable run --locked -q -p meros --example modular_architecture` at its root. After the failed transaction both stores still have two notes, one folder member and the original link with ID 4.
+事务结束后，程序只取消收件箱的收录。项目文件夹仍指向原来的编号，笔记也还能读。这里两段代码操作的是同一个 `Store`。独立创建的存储各自分配编号，跨库传递时还要核对存储身份。
 
-```text
-default: revision=6 objects=2 scope_members=1 relation=4
-custom-store: revision=6 objects=2 scope_members=1 relation=4
+## 两边都叫 Store，却借用不了
+
+若借用处报类型不匹配，或 `cargo +stable tree -i libmeros` 提示包名有歧义，在项目目录执行 `cargo +stable tree -d`。如果同名同版本的包出现两次，其中一份带本地路径，另一份来自 crates.io，Rust 会把它们的 `Store` 视为不同类型。
+
+若练习项目误用了本地路径，可在 `shared-notes` 中恢复注册表依赖。重新运行后应看到与第一次相同的两行。
+
+```sh
+cargo +stable remove libmeros
+cargo +stable add libmeros@0.2.0
+cargo +stable tree -i libmeros
+cargo +stable run -q
 ```
 
-For a `no_std` library build with the target installed, run `cargo +stable build --locked --lib -p meros-core --target riscv64gc-unknown-none-elf`. The defaults use `alloc` and pointer-width atomics. A bare-metal application supplies its allocator, panic handler and startup code. Check any replacement component's platform requirements separately.
+现有应用还要保留所需的特性和工作区配置。按[升级清单](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/releases/v0.5.md)统一依赖，在副本上验证保存和恢复。
 
-## Standard and conformance
+## 接下来
 
-[Meros Composition Contract 1.0](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/specs/README.md) covers the `composition.default` profile. Rust checks the trait bounds. At assembly time `build()` checks the declared standard name, exact version `"1.0"` and capability profiles. A mismatch returns `BuildError`. Use the [compatibility matrix](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/architecture/compatibility.md) and [conformance suites](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros-conformance/README.md) to test the behavior of your replacement.
-
-[Getting started](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/guides/getting-started.md) · [Upgrade notes](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/releases/v0.5.md) · [Package changes](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros-core/CHANGELOG.md) · [Documentation](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/README.md)
+- **要换存储或查询引擎**，看[组件替换与验证](components.md)。用 [`meros-conformance`](https://docs.rs/meros-conformance/0.5.0/meros_conformance/) 检查新实现的行为。
+- **要查类型或错误**，看 [0.6.0 API](https://docs.rs/meros-core/0.6.0/meros_core/) 和[版本变化](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/crates/meros-core/CHANGELOG.md)。[Meros Composition Contract 1.0](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/specs/README.md) 的默认组合对应 `composition.default`。
+- **想理解为什么保留对象身份**，读[设计取舍](https://github.com/MCB-SMART-BOY/meros/blob/v0.5.0/docs/philosophy.md)。要修改实现或参与测试，见[贡献指南](https://github.com/MCB-SMART-BOY/meros/blob/master/CONTRIBUTING.md)。代码按 MIT 或 Apache-2.0 许可。
