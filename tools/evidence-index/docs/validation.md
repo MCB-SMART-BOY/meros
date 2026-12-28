@@ -1,6 +1,6 @@
 # evidence-index 验证与测量
 
-从[使用指南](../README.md)开始扫描，或[在临时目录重现一次中断](recovery.md)。要复核索引与从头导入是否一致，在完整的 Meros 源码根目录运行以下命令。
+要确认增量索引和从头导入是否一致，在[完整的 Meros 源码](../README.md#准备命令)根目录运行以下命令。只想检查更新失败后保存了哪一代，请看[临时目录中的恢复练习](recovery.md)。
 
 ```sh
 cargo +stable xtask run fmt-consumer lint-consumer evidence-index evidence-reference
@@ -14,9 +14,33 @@ cargo +stable xtask docs
 | 主文件或输出流损坏时，调用方能知道什么 | [诊断检查](#diagnostic-checks)核对退出码、两条输出流和实际保存的文件 |
 | 修改一条链接花在哪里 | [分段测量](#full-update-stages)分别计时扫描、恢复、事务和落盘。[接口分析](../../../docs/engineering/api-friction.md)解释库与工具的分工 |
 
+<a id="diagnostic-checks"></a>
+
+## 怎样核对错误和回退告警
+
+[集成测试](../tests/evidence.rs)直接匹配 Rust 错误变体，并将标准错误解析为 JSON。不存在、有效和截断的三份状态上，非法查询路径都应先返回参数错误。合法路径才会进入恢复。无效 UTF-8 输入应保留原有代次。
+
+在 Unix 上，测试还会关闭接收端，使输出失败。更新可能已经发布新代次，核验以读回的文件为准。若先从备份回退，再更新成功而输出失败，主诊断保留新代次，嵌套告警保留备份代次。详见[调用方的处置步骤](cli.md#diagnostics)。
+
+[状态测试](../src/state.rs)在替换主文件前后分别注入中断，检查恢复结果、第一次失败和清理状态。它们没有模拟真实掉电。
+
+## 如何区分内存查询和完整更新
+
+下面两条命令分别测仓库文档副本和合成文档。三轮只用来验证能否运行，不足以推断稳定耗时。
+
+```sh
+cargo +stable run --locked --release --quiet --manifest-path tools/evidence-index/Cargo.toml --example scale_probe -- --stages --root . --cycles 3
+cargo +stable run --locked --release --quiet --manifest-path tools/evidence-index/Cargo.toml --example scale_probe -- --synthetic 500 --cycles 3
+```
+
+- `--stages` 分开测量正文修改、无变化和单条链接变化。每种重复 `--cycles` 次。`avg_ms.*.wall` 含索引释放，扫描的三项 `*_work` 相加得到 `scan`。至少一篇文档应允许添加自链接。
+- 普通模式中，`incremental_avg_ms` 包含完整更新。`apply_scan_avg_ms` 只测内存核对，排除扫描、恢复和写盘。`backlinks_avg_us` 单独测一个目标的反查。
+
 下文保留各次实验的输入、构建条件和结果。历史版本的文件格式、依赖、行数和耗时只适用于标明的那次测量。
 
-## Direct backlink changes
+<a id="direct-backlink-changes"></a>
+
+## 直接引用的变化
 
 **2026-12-19。** 基线为 `58eebfb` 上迁移前的工作区，已按目标差集保留关系 ID。现实现使用 `BinaryRelation::diff`，把路径核对改为有序归并，去掉扫描结果的临时路径树，并从恢复校验取得一个关系计数。没有新增索引文件或持久化变更历史。对照同时包含这些变化，无法把全部收益归给差分算法。
 
@@ -32,7 +56,9 @@ cargo +stable xtask docs
 
 常驻调用 `apply_scan` 仍然核对全部文档。移除目标需要读取它参与的关系，补齐新目标还需扫描全部文档的引用路径。链接编辑只比较有变化来源的出边。重复引用同一路径、替换来源、撤销最后一个来源、订阅落后和重启的判断见[回执测试](../tests/evidence.rs)。需要完整来源列表时保留按目标反查，避免为少量点查长期维护第二份边集合。
 
-## Full update stages
+<a id="full-update-stages"></a>
+
+## 完整更新各阶段
 
 **2026-12-17，单篇正文变化。** 真实文档在 Btrfs 上每次完整更新从 **48.78 ms 降到 21.14 ms**。原先写入、备份、发布和同步占 42.15 ms，事务只占 0.0042 ms。改动重点是应用快照和重复分配。现在文件和目录同步仍占大头。无变化时不落盘，主要花在扫描和恢复上。
 
@@ -82,7 +108,7 @@ cargo +stable xtask docs
 
 - `walk` 包含根路径解析、目录遍历与排序。`scan` 是读取、摘要和解析三项 `*_work` 的合计，计入 `wall` 一次。两版都按路径顺序读取所有文件。即使大小和修改时间都没变，仍读正文。新版减少路径复制，直接查找链接标记。
 - `csr_recover` 包含注册、解码、校验和重建存储。`reindex` 从文档对象恢复路径目录，取代在文本中重复存储目录。`validate` 校验应用约束。`plan` 处理扫描差异和报告。无新增目标时，链接列表未变的来源跳过逐链接解析。`transaction` 包含提交，`directory` 更新目录和墓碑。`cleanup` 计入阶段间释放临时数据的时间，`drop_index` 包含返回前剩余的释放工作。
-- `io` 是此表按轮汇总的落盘时间，覆盖 `write` 至 `publish_sync` 五项。旧版 `write_sync` 包含两个临时文件的写入和同步，`backup` 还需读回、复制并同步两个文件。新版分列写入与同步，把已验证主文件重命名为备份。仓库组落盘占比从约 86% 降到 74%。两个版本都同步文件和目录。详见[状态格式与重建](../README.md#rebuilding-after-the-state-format-change)。
+- `io` 是此表按轮汇总的落盘时间，覆盖 `write` 至 `publish_sync` 五项。旧版 `write_sync` 包含两个临时文件的写入和同步，`backup` 还需读回、复制并同步两个文件。新版分列写入与同步，把已验证主文件重命名为备份。仓库组落盘占比从约 86% 降到 74%。两个版本都同步文件和目录。详见[状态格式与重建](recovery.md#rebuild)。
 - **编解码。** Meros 复用已声明的类型键、Schema 键和角色名，减少恢复时的分配与导出时的复制。另用同一份 3,000 篇 CSR 在 CPU 7 上隔离比较这组改动前后，启动并回收一个线程后预热 10 次，每轮测 100 次，交替四轮。解码、重建、释放、导出的中位数分别为 2.10 → 1.71、1.07 → 0.71、1.44 → 0.90、1.41 → 0.64 ms。每轮核对导出字节。该实验排除了扫描、文件读写和应用校验。
 
 ### 关闭计时后的复核与代价
@@ -118,7 +144,9 @@ probe="${CARGO_TARGET_DIR:-tools/evidence-index/target}/release/examples/scale_p
 "$probe" --root . --cycles 100
 ```
 
-## Relation queries and incremental updates
+<a id="relation-queries-and-incremental-updates"></a>
+
+## 关系查询与增量更新
 
 本节及后续迁移记录保留双文件快照阶段的数据。当前行为见[直接引用更新](#direct-backlink-changes)，单文件快照首次落地时的耗时见[完整更新阶段](#full-update-stages)。
 
@@ -151,93 +179,65 @@ cargo run --locked --release --manifest-path tools/evidence-index/Cargo.toml --e
 cargo run --locked --release --manifest-path tools/evidence-index/Cargo.toml --example scale_probe -- --synthetic 3000 --cycles 100
 ```
 
-## Earlier long-running and incremental evidence
+<a id="earlier-long-running-and-incremental-evidence"></a>
 
-`examples/scale_probe.rs` is a release-runnable probe for repeated incremental updates and process
-memory. In real mode it copies `docs/` + `specs/` Markdown from `--root` into a temporary repo
-(no source repo files are modified); `--synthetic N` generates a linked N-document Markdown tree.
-Each cycle edits a document body and checks the mode, generation, updated path and lack of
-relation changes. The probe then measures a no-op update, recovery, a full summary and
-in-memory backlinks and updates. RSS and VmHWM come from `/proc/self/status`. The default is 100 cycles.
+## 双文件版本的连续更新
 
-Earlier release runs on 2026-12-17 (HEAD `ed4ba84` plus the working-tree changes at that time).
+2026-12-17 在 `ed4ba84` 和当时的工作区改动上，用 release 构建的 [scale_probe](../examples/scale_probe.rs) 做了一轮热缓存测量。每次保存都要原子更新旧版双文件状态并创建 `.bak`。
 
-| Probe | Documents | Cycles | Initial update | Incremental avg (min–max) | No-op | Recover | Query | State bytes | RSS / HWM |
+| 输入 | 文档数 | 轮次 | 首次导入 | 平均增量更新（最小–最大） | 无变化 | 恢复 | 查询 | 状态字节 | RSS / HWM |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Real repo copy | 53 | 100 | 4.899 ms | 2.995 ms (2.883–5.680) | 2.616 ms | 0.380 ms | 0.087 ms | 103,512 | 5,228 / 5,228 KiB |
-| Synthetic | 500 | 100 | 2.830 ms | 3.362 ms (3.314–4.021) | 2.674 ms | 1.152 ms | 0.242 ms | 333,774 | 6,200 / 6,200 KiB |
+| 仓库副本 | 53 | 100 | 4.899 ms | 2.995 ms (2.883–5.680) | 2.616 ms | 0.380 ms | 0.087 ms | 103,512 | 5,228 / 5,228 KiB |
+| 合成 | 500 | 100 | 2.830 ms | 3.362 ms (3.314–4.021) | 2.674 ms | 1.152 ms | 0.242 ms | 333,774 | 6,200 / 6,200 KiB |
 
-Real copy ended at generation 101, 53 documents, 316 relations, 0 broken links; synthetic ended at
-generation 101, 500 documents, 500 relations, 0 broken links. Timing is warm-cache single run of
-the release example; every cycle wrote an atomic state pair (including `.bak` creation).
+仓库组将 `--root` 下 `docs/` 与 `specs/` 中的 Markdown 复制到临时目录，合成组用 `--synthetic N` 生成 N 篇相互链接的文档。每次只改正文，检查模式、代次、修改的路径和关系增删数。默认 100 次。随后测量无变化更新、恢复、完整摘要及内存中的反查和更新。RSS 和 VmHWM 取自 `/proc/self/status`。
 
-## Facade migration record
+两组都停在第 101 代，无断链。仓库组保留 53 篇文档和 316 条关系，合成组保留 500 篇文档和 500 条关系。
 
-On 2026-12-17, `evidence-index` switched from published Core to the facade in this checkout.
-The comparison uses commit `8b45793` as the pre-migration baseline.
+<a id="facade-migration-record"></a>
 
-| Area | Before | At the migration step |
+## 从 meros-core 迁到 meros
+
+2026-12-17，工具从已发布的 `meros-core` 迁到同仓 `meros`。表中的版本和接口以这次迁移为准，迁移前基线为 `8b45793`。
+
+| 项目 | 迁移前 | 迁移后 |
 | --- | --- | --- |
-| Direct dependency | `meros-core = "0.3.0"` | `meros = { path = "../../crates/meros" }` |
-| Lockfile including the adapter | 17 packages, 16 from crates.io | 18 local packages, one direct dependency |
-| `register_adapter` | 19 lines of type and role declarations | 9 lines with `SchemaBuilder::exactly_one` |
-| Link reads | Separate role decoding for queries and updates | One traversal with `Query::relations_of` and `Query::bindings_of` |
-| `documents` | 22 lines including error handling | 23 lines with `Query::get` and lazy `ResultContext`, retaining the path, object ID and `corrupt_state` code |
+| 直接依赖 | `meros-core = "0.3.0"` | `meros = { path = "../../crates/meros" }` |
+| 锁文件中的包，含工具本身 | 17 个，其中 16 个来自 crates.io | 18 个本地包，直接依赖只有一个 |
+| `register_adapter` | 用 19 行声明类型和角色 | 用 `SchemaBuilder::exactly_one` 写了 9 行 |
+| 读取链接 | 查询和更新分别解码角色 | 用 `Query::relations_of` 和 `Query::bindings_of` 遍历一次 |
+| `documents` | 含错误处理共 22 行 | 用 `Query::get` 和延迟构造的 `ResultContext` 写了 23 行，保留路径、对象编号和 `corrupt_state` 错误码 |
 
-The four files under `src/` went from 2,198 to 2,164 lines, including comments and unit tests.
-This includes the adapter's removal of duplicate link handling. The transaction still reconciles
-all document and link changes together. That migration kept the payload key, CSR v1 codec and then-current metadata format.
+`src/` 下的四个文件从 2,198 行减到 2,164 行，含注释和单元测试。这次还删除了重复的链接处理代码。文档和链接仍在同一事务内更新，载荷类型键、CSR v1 和当时的元数据格式不变。
 
-The original CLI and the migrated CLI indexed the same temporary copy of the repository's
-`docs/` and `specs/`. The new CLI recovered the original state, reported a no-op at generation 1
-and revision 3, and returned the same backlinks for `docs/roadmap.md`. Adding one document and
-editing the roadmap advanced the index to generation 2 and revision 4. The two builds produced
-byte-identical `metadata.txt` and `store.csr` after both the initial import and incremental update.
+两版命令行读取同一份临时文档副本。新版恢复旧版状态后报告 `noop`，仍为第 1 代、修订号 3，反查 `docs/roadmap.md` 得到相同结果。新增一篇文档并编辑路线图后，进到第 2 代、修订号 4。首次导入和增量更新后各比较一次，两版生成的 `metadata.txt` 和 `store.csr` 均逐字节相同。
 
-The release examples below exercise the current checkout. Their input counts vary with the repository.
+当时有 61 篇文档、376 条关系，独立模型的 466 项检查全部通过，覆盖增删改和无变化更新。100 次更新后停在第 101 代，无断链。以下命令使用当前源码，文档数和检查数会随输入变化。
 
 ```sh
 cargo run --locked --release --manifest-path tools/evidence-index/Cargo.toml --example plain_equivalence -- --root .
 cargo run --locked --release --manifest-path tools/evidence-index/Cargo.toml --example scale_probe -- --root . --cycles 100
 ```
 
-The migration run covered 61 documents and 376 relations. All 466 plain Rust comparisons passed,
-including an add, edit, removal and no-op. The 100-cycle probe ended at generation 101 with zero
-broken links. These figures apply to the migration checkout.
+<a id="plain-rust-equivalent-comparison"></a>
 
-## Plain Rust equivalent comparison
+## 用独立 Rust 模型逐项核对
 
-`examples/plain_equivalence.rs` is a compact, single-file independent plain `std`-only Markdown
-index: recursive `docs/`+`specs/` scan, title/status parsing, inline link extraction/resolution,
-FNV-1a digest, update/remove reconciliation, relation pairs, broken links, backlinks and status
-counts. It does **not** call adapter model helpers; it only uses `evidence-index`'s public
-scan/update/recover/query API as the comparison side. It copies the supplied repo's Markdown into a
-temporary repo, compares initial scan documents, fresh update report, recovered payloads, relation
-pair set, broken-link list, all backlinks and status counts, then performs a modify + add + remove
-incremental cycle plus a no-op cycle and repeats the comparisons. Any mismatch fails non-zero.
+[plain_equivalence](../examples/plain_equivalence.rs) 在一个文件中用标准库实现独立索引。它递归扫描 `docs/` 和 `specs/`，解析标题和状态，提取并解析行内链接，计算 FNV-1a 指纹，处理增删改并统计关系对、断链、反向引用和状态。索引逻辑不调用工具的模型辅助函数。对照一侧通过工具公开的扫描、更新、恢复和查询接口取数。
 
-Earlier two-file release run against this repository on 2026-12-17 (53 documents).
+先把原文复制到临时目录，比较扫描结果、首次更新报告、恢复后的文档记录、全部关系对、断链名单、每篇文档的反向引用和状态分布。再依次做一轮混合增删改、一轮无变化更新，重复核对。发现差异时程序以非零状态退出。这个例子不增加新包，也不占用常规测试的运行时间。
+
+以下原始输出来自 2026-12-17 的双文件版本，输入为当时的 53 篇文档。
 
 ```json
 {"outcome":"plain_equivalence","checks_passed":410,"checks_failed":0,"plain_loc":773,"adapter_src_loc":2198,"adapter_tests_loc":717,"documents":53,"initial_relations":316,"incremental":{"added":1,"updated":1,"removed":1},"final_documents":53,"status_kinds":38}
 ```
 
-Actual raw line counts at that run: plain equivalent example **773 LOC** (includes the comparison
-harness and fixture setup in the same file), adapter `src/` **2,198 LOC** (`lib.rs` 59, `model.rs`
-587 incl. unit tests, `state.rs` 1,256, `main.rs` 296), integration tests **717 LOC**. All 410
-equivalence checks passed (0 failed), covering 53 documents, initial relations and incremental
-added/updated/removed mutation, broken links, backlinks and status counts. The example does not add
-a crate or heavy default tests.
+当时的 410 项检查全部通过。独立例子共 773 行，含样本准备和对照代码。工具源码共 2,198 行，另有集成测试 717 行。[同一批实测](#earlier-real-repository-run-metrics)列出了各文件的行数。
 
-## Diagnostic checks
+<a id="earlier-verification"></a>
 
-[集成测试](../tests/evidence.rs)直接匹配 Rust 错误变体，并将标准错误解析为 JSON。不存在、有效和截断的三份状态上，非法查询路径都应先返回参数错误。合法路径才会进入恢复。无效 UTF-8 输入应保留原有代次。
-
-在 Unix 上，测试还会关闭接收端，使输出失败。更新可能已经发布新代次，核验以读回的文件为准。若先从备份回退，再更新成功而输出失败，主诊断保留新代次，嵌套告警保留备份代次。详见[调用方的处置步骤](../README.md#diagnostics-and-error-locations)。
-
-[状态测试](../src/state.rs)在替换主文件前后分别注入中断，检查恢复结果、第一次失败和清理状态。它们没有模拟真实掉电。
-
-## Earlier verification
+## 早期测试覆盖了什么
 
 ```sh
 cargo fmt --manifest-path tools/evidence-index/Cargo.toml -- --check
@@ -246,69 +246,54 @@ cargo test --locked --manifest-path tools/evidence-index/Cargo.toml
 cargo tree --locked --manifest-path tools/evidence-index/Cargo.toml
 ```
 
-Format and clippy (`-D warnings`) passed. **32 tests passed** (11 unit and 21 integration, 0 failed).
-Coverage includes retained relation IDs, link deltas, restored targets, self-links, sorted backlinks,
-all eight interruption points of a mixed update, scan metadata/link rules, initial import counts and `Observed`
-provenance, transactional incremental modify/add/remove with payload identity preservation and
-tombstones, injected-failure rollback, CSR recover in-process and new subprocess CLI roundtrip,
-drift detection, checksums and semantic rejection of damaged snapshots, source path/offset and
-payload `link[0]` context, backup rotation failure, repeated fallback, stale saves, legacy files,
-same-size edits with restored modification time, identical profiled and ordinary snapshots,
-root-derived stable StoreId, and static dependency-boundary checks. `cargo tree --locked`
-resolves the current checkout's `meros` facade and its local Meros crates. The separate
-`projection-prototype` consumer retains the crates.io `meros-core = "0.3.0"` compatibility check.
+当时格式检查与 Clippy（`-D warnings`）通过，11 项单元测试和 21 项集成测试全部通过。主要覆盖以下情况。
 
-## Earlier real repository run metrics
+- 扫描元数据、链接解析、首次导入计数、`Observed` 来源标记，同样大小且恢复修改时间的正文变化。
+- 保留关系编号、链接差量、目标恢复、自链接、反向引用排序，混合增删改中保留对象身份和记录删除，8 个中断点及故障回滚。
+- 进程内 CSR 恢复、独立 CLI 进程读回、原文变化、校验和与语义损坏，原始路径、字节偏移和载荷 `link[0]` 的错误定位。
+- 轮换备份失败、反复回退、过期写入、旧文件，打开计时前后快照一致，按根路径派生稳定的 `StoreId`，以及依赖边界静态检查。
 
-Release binary run against the Meros checkout on **2026-12-17** (HEAD `ed4ba84`
-plus working-tree changes), using a temporary state directory. The run saw 53 documents, 316 in-scope links, 316 resolved, **0 broken links** (all
-links across `docs/` and `specs/` resolve).
+当时 `cargo tree --locked` 解析到本地 `meros` 及同仓各包。独立的 `projection-prototype` 另行检查 crates.io 的 `meros-core = "0.3.0"`。
 
-| Operation | Mode / result | Wall time | Max RSS |
+<a id="earlier-real-repository-run-metrics"></a>
+
+## 在早期仓库副本上运行命令行
+
+2026-12-17 在 `ed4ba84` 和当时的工作区改动上构建 release 版，使用临时状态目录。53 篇文档共识别出 316 条范围内的链接，全部可解析。独立模型对照时 `status_counts` 共有 38 种状态值。
+
+| 操作 | 结果 | 实际耗时 | 峰值 RSS |
 | --- | --- | ---: | ---: |
-| `scan --root .` | 53 documents, 316 in-scope links, 316 resolved, 0 broken links | 6.657 ms | 15,512 KiB |
-| `update --state ... --root .` | fresh import: generation 1, 53 docs, 316 relations, 0 broken links, revision 3 | 8.973 ms | 15,512 KiB |
-| `update` (immediate repeat) | noop, generation 1 unchanged, revision 3 | 9.941 ms | 15,512 KiB |
-| `recover --state ...` (new process) | generation 1, 53 docs, 316 relations, revision 3, 0 broken links | 5.157 ms | 15,512 KiB |
-| `query --state ... --root . --backlinks docs/philosophy.md` | clean drift, 14 backlinks | 6.422 ms | 15,512 KiB |
+| `scan --root .` | 53 篇，316 条链接，断链 0 | 6.657 ms | 15,512 KiB |
+| `update --state ... --root .` | 首次导入，第 1 代，53 篇、316 条关系、断链 0，修订号 3 | 8.973 ms | 15,512 KiB |
+| 立即重复 `update` | `noop`，仍为第 1 代、修订号 3 | 9.941 ms | 15,512 KiB |
+| 新进程 `recover --state ...` | 第 1 代，53 篇、316 条关系、断链 0，修订号 3 | 5.157 ms | 15,512 KiB |
+| `query --state ... --root . --backlinks docs/philosophy.md` | 原文未变，14 篇来源 | 6.422 ms | 15,512 KiB |
 
-Timings/RSS are single warm-cache runs measured with `os.wait4` rusage; `status_counts` has 38
-distinct status values across the 53 docs in the plain-comparison snapshot.
+每项只在热缓存下测一次，使用 `os.wait4` 的资源统计。当时的 2,198 行源码包括 `lib.rs` 59 行、含单元测试的 `model.rs` 587 行、`state.rs` 1,256 行和 `main.rs` 296 行。集成测试 717 行，`examples/scale_probe.rs` 292 行，`examples/plain_equivalence.rs` 773 行。
 
-Source size: **2,198 LOC in `src/`** (`lib.rs` 59, `model.rs` 587 incl. unit tests, `state.rs`
-1,256, `main.rs` 296) plus 717 LOC integration tests, 292 LOC `examples/scale_probe.rs`, and 773
-LOC `examples/plain_equivalence.rs`. All domain logic (scanning, payload, schema, links, status,
-directory, metadata, save/backup, queries, drift) lives in this adapter; it adds no Core
-abstraction and does not depend on any mcbtodo/projection code.
+<a id="meros-solved-vs-l2-remains"></a>
 
-## Meros solved vs L2 remains
+## 如何判断一次改动属于哪一层
 
-| Concern | What Meros Core solved | What remains adapter/L2 |
+工具不依赖 mcbtodo 或投影原型。下面按[当前索引](design.md)列出职责。
+
+| 改动领域 | Meros 提供 | 文档索引负责 |
 | --- | --- | --- |
-| Typed identity and lifecycle | Stable `ObjectId`/`StoreId`, typed payload objects, update-in-place, delete, `BoundStore` binding | Adapter owns canonical-root StoreId derivation, external path→ObjectId directory, tombstones and document schema |
-| Transactions and consistency | One atomic multi-object transaction with rollback, snapshot reads, revision tracking, referential integrity | Adapter computes diff/relation reconciliation and keeps broken links in payload because relations cannot dangle |
-| Persistence | Versioned `CodecRegistry` contract, `BoundStore::export` / `recover`, CSR v1 bytes | Adapter owns the document codec, single-file v2 snapshot, path directory reconstruction, checksum and backup rotation |
-| Relations and queries | Borrowed relation reads, role participation index, exact binding pairs in the facade | Link uniqueness, missing targets, path ordering and conversion between paths and object IDs |
-| Change detection | Explicit payload updates with provenance and revisions | Adapter owns FNV-1a digest, Markdown scan/diff, generation/tombstone policy and no-op detection |
-| Diagnostics and operations | Stable Meros error results and recovery failures | Adapter adds source path, byte offset and payload or relation context, prints CLI JSON and chooses the recovery policy |
-| Deployment | `!Sync` store with safe single-owner or externally synchronized use | No daemon, WAL, multi-process lock, incremental backup manifest or parallel shared-reader model; single writer is a deployment requirement |
+| 身份与生命周期 | 稳定的 `ObjectId` 和 `StoreId`，带类型的对象、原位更新、删除和 `BoundStore` 绑定 | 从根路径派生标识，维护路径与编号的映射、删除记录和文档类型 |
+| 事务 | 多对象原子提交与回滚、快照读取、修订号、引用完整性 | 计算差异，增删关系。缺失目标保留在文档记录中 |
+| 持久化 | 带版本的 `CodecRegistry`、`BoundStore::export` 和恢复、CSR v1 字节 | 文档编解码、v2 单文件快照、目录重建、校验和与备份轮换 |
+| 关系与查询 | 借用读取、角色参与索引、按角色查找两端 | 链接去重、缺失目标、路径排序及其与对象编号的转换 |
+| 变化检测 | 带来源和修订号的显式载荷更新 | FNV-1a 指纹、扫描与比较、代次、删除与无变化判断 |
+| 诊断 | 库操作和恢复的错误类型 | 补充本地位置和关系上下文，选择恢复策略，输出[受限的诊断字段](cli.md#diagnostics) |
+| 部署 | 单一所有者或外部同步下可使用的 `!Sync` 存储 | 一个状态目录只能有一个写入方。没有常驻服务、预写日志、跨进程锁或增量备份清单 |
 
-## API friction notes
+<a id="api-friction-notes"></a>
 
-- **Codec and packaging.** The document codec and snapshot wrapper share length-prefixed
-  string handling. The adapter owns the generation, root, tombstones, checksum and file
-  operations. The CSR codec can share repeated schema and role names across relations.
-  The CSR and payload versions stay at v1.
-- **Error context.** The adapter adds source paths, snapshot byte offsets, payload link
-  indices and relation pairs to local typed errors. The CLI exposes only selected fields.
-- **External identity:** Meros objects have internal ids; mapping repository-relative paths (and
-  canonical root hashes) to `ObjectId`/`StoreId`, preserving ids across updates and handling
-  removals/tombstones is adapter-owned.
-- **No `Sync`:** `BoundStore` is `!Sync`, so parallel readers cannot share one recovered index
-  directly. Deployment must use a single owner thread or an external `Mutex`; every CLI command
-  recovers its own in-memory store.
-- **Dangling targets:** Meros referential integrity forbids relations to missing objects, so
-  broken links cannot be modeled as relation edges; they live in the document payload list and are
-  recomputed against the external directory at query time.
-- The checkout facade provides registration, query and error helpers and re-exports
-  `BoundStore`, `CodecRegistry` and transactions. The consumer uses no private Core interfaces.
+## 验证实现边界
+
+- 文档和快照共用带长度前缀的字符串读写。CSR 可以在关系间复用相同的模式名与角色名。CSR 和文档载荷仍为 v1，外层快照为 v2。
+- 查询断链时用文档记录中的目标路径与当前目录比较。Meros 不允许关系指向缺失对象。要测目标恢复，就要保留原页面并单独恢复目标页。
+- 进程内共享可用单一持有者或外部 `Mutex`。命令行每次读取已有状态都要单独恢复，测内存反查时排除这段时间。
+- 工具通过 `meros` 公开的注册、查询和错误处理接口以及它导出的 `BoundStore`、`CodecRegistry` 和事务工作，不调用 Core 私有接口。
+
+[索引原理](design.md) · [命令与输出](cli.md) · [回到使用指南](../README.md)
